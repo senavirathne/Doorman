@@ -27,6 +27,17 @@ Right now, apps on your Mac are probably talking to servers you've never heard o
 
 ## What changes for you
 
+### Every app gets a switch
+
+Click the door in your menu bar, and there are your apps, with the data they used today and their speed right now. Switch one off, and its connections end at once. Or open it and block a single site: for an hour, until the app quits, or for good.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
+    <img src="docs/images/menu-light.png" width="600" alt="The menu below a door in the Mac's menu bar. Each app has an icon, the data it used today and a switch. A web browser is open and shows three sites, one of them blocked. A weather app is switched off.">
+  </picture>
+</p>
+
 ### You see who talks to whom
 
 Which app, to which site, in which country, how often, and how much it sent. For the odd ones, you also see who signed the app and what started it.
