@@ -7,14 +7,15 @@ mod packet_filter;
 mod processes;
 
 use std::ffi::CString;
-use std::fs::File;
+use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::os::unix::fs::{PermissionsExt, chown};
 use std::sync::Arc;
 
-use doorman::{Answer, Connection, Firewall, Mac, Origin, RulesFile, refuse_quic};
+use doorman::{Answer, Connection, Firewall, Mac, Origin, RECENT_SOCKET, RulesFile, refuse_quic};
 use packet_filter::{PacketFilter, Ports};
-use tokio::net::{TcpListener, UdpSocket};
+use tokio::net::{TcpListener, UdpSocket, UnixListener};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -58,6 +59,7 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
         quic_v4: quic_v4.local_addr()?.port(),
         quic_v6: quic_v6.local_addr()?.port(),
     };
+    let recent = recent_listener()?;
     // Closing the Terminal window sends a hangup.
     let mut hangup = signal(SignalKind::hangup())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -68,7 +70,8 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     log("started");
     tokio::select! {
         () = firewall.clone().guard(tcp_v4) => {}
-        () = firewall.guard(tcp_v6) => {}
+        () = firewall.clone().guard(tcp_v6) => {}
+        () = firewall.show_recent(recent) => {}
         result = refuse_quic(quic_v4) => result?,
         result = refuse_quic(quic_v6) => result?,
         () = redirect.maintain() => {}
@@ -78,6 +81,16 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     }
     log("stopped");
     Ok(())
+}
+
+/// Only administrators may see which app connects where.
+fn recent_listener() -> io::Result<UnixListener> {
+    const ADMIN: u32 = 80; // the group of this Mac's administrators
+    let _ = fs::remove_file(RECENT_SOCKET); // from the last run
+    let listener = UnixListener::bind(RECENT_SOCKET)?;
+    chown(RECENT_SOCKET, None, Some(ADMIN))?;
+    fs::set_permissions(RECENT_SOCKET, Permissions::from_mode(0o660))?;
+    Ok(listener)
 }
 
 /// A second copy would take over the redirect, and remove it for both when it stops.

@@ -15,6 +15,8 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use doorman::RECENT_SOCKET;
+
 const RULES: &str = "/var/run/doorman-test.rules";
 
 /// The firewall, running until the end of a test.
@@ -132,6 +134,17 @@ fn blocks_one_app_and_leaves_the_others_alone() {
     doorman.expect("allow /usr/bin/curl www.iana.org:443");
     assert!(loads_with_urlsession("https://example.com"));
     doorman.expect("allow /usr/bin/nscurl example.com:443");
+}
+
+/// The list says which sites someone visits.
+#[test]
+#[ignore = "takes over the network"]
+fn shows_the_latest_connections_to_administrators_only() {
+    let _doorman = Doorman::start("block /usr/bin/curl *");
+    assert!(!loads_with_curl("https://example.com"));
+    let list_for = |user: &str| run("/usr/bin/sudo", &["-u", user, "/usr/bin/nc", "-U", RECENT_SOCKET]);
+    assert!(list_for("root").contains("block /usr/bin/curl example.com:443\n"));
+    assert_eq!(list_for("nobody"), "");
 }
 
 /// The site offers HTTP/3, so the app tries QUIC as well, and gives up when both have failed.

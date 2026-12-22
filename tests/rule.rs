@@ -107,6 +107,17 @@ fn an_app_is_the_outermost_bundle_or_the_program_itself() {
     );
 }
 
+#[test]
+fn an_app_goes_by_the_name_of_its_bundle() {
+    let name = |program: &str| program.parse::<AppPath>().unwrap().name().to_string();
+    assert_eq!(name("/usr/bin/curl"), "curl");
+    assert_eq!(name("/Applications/Google Chrome.app"), "Google Chrome");
+    assert_eq!(
+        name("/Applications/Google Chrome.app/Contents/Helpers/Helper.app/Contents/MacOS/Helper"),
+        "Google Chrome"
+    );
+}
+
 /// The shell completes an app's name with a slash, since a bundle is a folder.
 #[test]
 fn a_slash_at_the_end_of_an_app_is_ignored() {

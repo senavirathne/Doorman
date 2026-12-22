@@ -19,8 +19,7 @@ const SECONDS_TO_ANSWER: f64 = 60.0;
 
 /// Shows the alert and waits. None if nobody answers in time.
 pub fn ask(connection: &Connection) -> Option<Answer> {
-    let app = connection.app.bundle();
-    let name = app.as_str().rsplit('/').next().unwrap_or_default().trim_end_matches(".app");
+    let name = connection.app.name();
     let host = Destination::of(connection).host;
     let choices = [
         (format!("Always, for {host}"), Scope::Host),

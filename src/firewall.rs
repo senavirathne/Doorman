@@ -5,16 +5,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
-use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener};
 use tokio::sync::OnceCell;
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 
+use crate::recent::Recent;
 use crate::{Action, App, AppPath, Connection, Destination, Host, Hostname, Rule, Rules, RulesFile, requested_host};
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
 const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(1);
 const FIRST_BYTES_LIMIT: usize = 64 * 1024;
+/// Accepting a connection most likely fails for lack of file descriptors, until other connections close.
+const RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 /// What the firewall needs from macOS.
 pub trait Mac: Send + Sync + 'static {
@@ -51,13 +54,14 @@ pub enum Scope {
 }
 
 impl Answer {
-    fn rule(self, connection: &Connection) -> Option<Rule> {
+    /// The rule that remembers this answer about an app and a host. None if it's only for now.
+    pub fn rule(self, app: &AppPath, host: &Host) -> Option<Rule> {
         let host = match self.scope {
             Scope::Now => return None,
-            Scope::Host => Destination::of(connection).host,
+            Scope::Host => host.clone(),
             Scope::Everything => Host::Any,
         };
-        let app = App::At(connection.app.bundle());
+        let app = App::At(app.bundle());
         Some(Rule { action: self.action, app, destination: Destination { host, port: None } })
     }
 }
@@ -69,6 +73,7 @@ pub struct Firewall<M> {
     last_good: Mutex<Rules>,
     one_alert_at_a_time: tokio::sync::Mutex<()>,
     questions: Mutex<Questions>,
+    recent: Mutex<Recent>,
 }
 
 /// The questions nobody has answered yet. Connections with the same question share the answer.
@@ -82,6 +87,7 @@ impl<M: Mac> Firewall<M> {
             last_good: Mutex::default(),
             one_alert_at_a_time: tokio::sync::Mutex::default(),
             questions: Mutex::default(),
+            recent: Mutex::default(),
         }
     }
 
@@ -91,11 +97,23 @@ impl<M: Mac> Firewall<M> {
             match listener.accept().await {
                 Ok((app, _)) => drop(tokio::spawn(self.clone().handle(app))),
                 Err(error) => {
-                    // Most likely out of file descriptors, until other connections close.
                     self.mac.log(&format!("can't accept a connection: {error}"));
-                    sleep(Duration::from_millis(100)).await;
+                    sleep(RETRY_INTERVAL).await;
                 }
             }
+        }
+    }
+
+    /// Writes the latest connections to everyone who connects to the listener. `recent_connections` reads them.
+    pub async fn show_recent(self: Arc<Self>, listener: UnixListener) {
+        loop {
+            let Ok((mut reader, _)) = listener.accept().await else {
+                sleep(RETRY_INTERVAL).await;
+                continue;
+            };
+            let recent = self.recent.lock().unwrap().to_string();
+            // One that doesn't read keeps the next one waiting for a second at most.
+            let _ = timeout(Duration::from_secs(1), reader.write_all(recent.as_bytes())).await;
         }
     }
 
@@ -117,7 +135,9 @@ impl<M: Mac> Firewall<M> {
             Some(action) => action,
             None => self.ask(&connection).await,
         };
-        self.mac.log(&format!("{action} {} {}", connection.app, Destination::of(&connection)));
+        let destination = Destination::of(&connection);
+        self.mac.log(&format!("{action} {} {destination}", connection.app));
+        self.recent.lock().unwrap().add(Rule { action, app: App::At(connection.app.bundle()), destination });
         match action {
             Action::Allow => relay(app, app_end, &first_bytes, connection.address).await,
             Action::Block => Err(io::ErrorKind::PermissionDenied.into()),
@@ -154,7 +174,7 @@ impl<M: Mac> Firewall<M> {
         let (firewall, about) = (self.clone(), connection.clone());
         let answer = spawn_blocking(move || firewall.mac.ask(&about)).await.ok().flatten();
         let Some(answer) = answer else { return Action::Block };
-        if let Some(rule) = answer.rule(connection)
+        if let Some(rule) = answer.rule(&connection.app, &Destination::of(connection).host)
             && let Err(error) = self.file.change(|rules| rules.add(rule))
         {
             self.mac.log(&format!("can't save the answer: {error}"));

@@ -29,8 +29,18 @@ impl AppPath {
 
     /// The outermost app bundle around a program, or the program itself. An app's helpers count as the app.
     pub fn bundle(&self) -> Self {
+        Self(self.bundle_path().to_string())
+    }
+
+    /// What people call the app.
+    pub fn name(&self) -> &str {
+        let file = self.bundle_path().rsplit('/').next().unwrap_or_default();
+        file.strip_suffix(".app").unwrap_or(file)
+    }
+
+    fn bundle_path(&self) -> &str {
         let end = self.0.find(".app/").map_or(self.0.len(), |start| start + ".app".len());
-        Self(self.0[..end].to_string())
+        &self.0[..end]
     }
 
     pub fn contains(&self, other: &Self) -> bool {

@@ -1,10 +1,11 @@
 //! The parts of Doorman that don't call macOS: the rules, the firewall's decisions, and reading what
-//! apps and the kernel say. They build and test on any platform.
+//! apps and the kernel say. They build and test on Linux too.
 
 mod firewall;
 mod names;
 mod options;
 mod quic;
+mod recent;
 mod requested_host;
 mod rule;
 mod rules;
@@ -15,6 +16,7 @@ pub use firewall::{Answer, Firewall, Mac, Origin, Scope};
 pub use names::{AppPath, Hostname, Invalid};
 pub use options::{Command, Options, Usage};
 pub use quic::refuse_quic;
+pub use recent::{RECENT_SOCKET, recent_connections};
 pub use requested_host::{Incomplete, requested_host};
 pub use rule::{Action, App, Connection, Destination, Host, Rule};
 pub use rules::{InvalidLine, Rules};

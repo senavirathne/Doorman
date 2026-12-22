@@ -9,9 +9,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use doorman::{Action, Answer, Connection, Firewall, Mac, Origin, RulesFile, Scope};
+use doorman::{Action, Answer, Connection, Firewall, Mac, Origin, RulesFile, Scope, recent_connections};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpStream, UnixListener};
+use tokio::task::spawn_blocking;
 
 /// Every connection comes from curl and wants to reach `server`.
 #[derive(Clone)]
@@ -41,6 +42,7 @@ impl Mac for FakeMac {
 struct Setup {
     mac: FakeMac,
     rules: PathBuf,
+    recent: PathBuf,
     address: SocketAddr,
 }
 
@@ -50,12 +52,16 @@ impl Setup {
         let name = format!("doorman-firewall-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
         let path = std::env::temp_dir().join(name);
         fs::write(&path, rules).unwrap();
+        let recent = path.with_extension("sock");
+        let recent_listener = UnixListener::bind(&recent).unwrap();
         let answers = Arc::new(Mutex::new(answers.iter().copied().collect()));
         let mac = FakeMac { server, answers, log: Arc::default() };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        tokio::spawn(Arc::new(Firewall::new(mac.clone(), RulesFile::new(&path))).guard(listener));
-        Self { mac, rules: path, address }
+        let firewall = Arc::new(Firewall::new(mac.clone(), RulesFile::new(&path)));
+        tokio::spawn(firewall.clone().show_recent(recent_listener));
+        tokio::spawn(firewall.guard(listener));
+        Self { mac, rules: path, recent, address }
     }
 
     async fn connect(&self) -> TcpStream {
@@ -66,6 +72,12 @@ impl Setup {
         fs::read_to_string(&self.rules).unwrap()
     }
 
+    async fn recent(&self) -> Vec<String> {
+        let socket = self.recent.clone();
+        let recent = spawn_blocking(move || recent_connections(socket)).await.unwrap().unwrap();
+        recent.iter().map(ToString::to_string).collect()
+    }
+
     fn alerts(&self) -> usize {
         self.mac.log.lock().unwrap().iter().filter(|line| line.starts_with("asked")).count()
     }
@@ -74,6 +86,7 @@ impl Setup {
 impl Drop for Setup {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.rules);
+        let _ = fs::remove_file(&self.recent);
     }
 }
 
@@ -147,6 +160,35 @@ async fn decides_by_the_host_the_app_asks_for() {
         log,
         [format!("allow /usr/bin/curl example.com:{port}"), format!("block /usr/bin/curl x.ads.com:{port}")]
     );
+}
+
+#[tokio::test]
+async fn lists_the_latest_connections_and_what_happened_to_them() {
+    let setup = Setup::new("allow * *\nblock * *.ads.com\n", Some(echo_server().await), &[]).await;
+    assert!(setup.recent().await.is_empty());
+    for host in ["example.com", "x.ads.com", "example.com"] {
+        let _ = exchange(setup.connect().await, format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes()).await;
+    }
+    let port = setup.mac.server.unwrap().port();
+    let [allowed, blocked] = ["allow /usr/bin/curl example.com", "block /usr/bin/curl x.ads.com"];
+    assert_eq!(setup.recent().await, [format!("{allowed}:{port}"), format!("{blocked}:{port}")]);
+
+    fs::write(&setup.rules, "block * *\n").unwrap();
+    assert!(exchange(setup.connect().await, b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n").await.is_err());
+    let recent = setup.recent().await;
+    assert_eq!(recent, [format!("block /usr/bin/curl example.com:{port}"), format!("{blocked}:{port}")]);
+}
+
+#[tokio::test]
+async fn the_list_of_connections_stays_short() {
+    let setup = Setup::new("block * *\n", Some(echo_server().await), &[]).await;
+    for number in 1..=40 {
+        let request = format!("GET / HTTP/1.1\r\nHost: {number}.example.com\r\n\r\n");
+        assert!(exchange(setup.connect().await, request.as_bytes()).await.is_err());
+    }
+    let recent = setup.recent().await;
+    assert_eq!(recent.len(), 30);
+    assert!(recent[0].contains(" 40.example.com:") && recent[29].contains(" 11.example.com:"), "{recent:?}");
 }
 
 #[tokio::test]
