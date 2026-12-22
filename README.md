@@ -3,6 +3,7 @@
 Doorman asks before an app on your Mac connects to the internet, and remembers your answer. It is a small, open alternative to Little Snitch for Intel Macs with macOS 13 Ventura or later.
 
 - **Block** or **Allow** an app: always for this host, always for every address, or only this time. For a browser, *every address* saves you an alert for each site. Without an answer, the connection is blocked after a minute.
+- **The door in the menu bar** lists the latest connections: which app, where to, and whether it was allowed or blocked.
 - Nothing to approve in System Settings, no kernel extension and no account.
 - The rules are one text file that you can read and edit.
 
@@ -20,6 +21,14 @@ bash ~/Downloads/Doorman/install.sh
 ```
 
 Doorman now runs in the background and starts with your Mac. Programs that are part of macOS, including Safari, may connect from the start. Everything else asks the first time. To install a newer version, first move the old `Doorman` folder and `Doorman.tar.gz` from Downloads to the Trash, then do the same again. Your rules stay.
+
+## Menu bar
+
+Click the door to see the latest connections, with the newest at the top. Point at one to change what happens from now on, such as *Always block, for example.com*. macOS then asks for an administrator's password, so that an app can't allow itself.
+
+- The list is as it was when you opened the menu. Open it again to see what's new.
+- Only administrators can see it, because it says which sites you visit.
+- To hide the door, turn off `doorman-menu` in **System Settings → General → Login Items**. Doorman keeps working without it.
 
 ## Rules
 
@@ -40,7 +49,7 @@ sudo doorman block "/Applications/Google Chrome.app" "*.doubleclick.net"
 `doorman` alone lists the commands. To watch the connections as they happen:
 
 ```bash
-log stream --process doorman
+log stream --predicate 'process == "doorman"'
 ```
 
 ## How it works
