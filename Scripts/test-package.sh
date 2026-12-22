@@ -173,7 +173,7 @@ can_be_changed() { find /Applications/Doorman.app \( ! -user root -o -perm +022 
 check "only root can change the installed app" refute can_be_changed
 check "the icon appears" within 10 pgrep -x Doorman
 log stream --style compact --predicate 'process == "doorman"' >doorman.log & log_stream=$!
-from_macos='(process == "Doorman" OR process == "usernoted" OR process == "NotificationCenter")'
+from_macos='(subsystem == "com.apple.UserNotifications" OR subsystem == "com.apple.unc")'
 log stream --level debug --style compact \
     --predicate "$from_macos AND eventMessage CONTAINS \"com.local.doorman.menu\"" >notifications.log & notification_stream=$!
 
@@ -257,6 +257,7 @@ doorman remove-profile "It's \"odd\""
 
 travel=/etc/doorman.profiles/Travel.rules
 large_file=https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-apple-darwin.tar.xz
+launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist  # GitHub turns it off
 check "a profile can be added" sudo doorman add-profile Travel allow-list
 allow_runner "$travel"
 sudo doorman allow /usr/bin/curl static.rust-lang.org
@@ -271,7 +272,6 @@ check "apps that aren't on its list can't connect" is_refused https://www.iana.o
 click_door
 sleep 1
 check "another click on the door closes the menu" refute is_shown "$popover"
-launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist  # GitHub turns it off
 check "macOS asks whether Doorman may show notifications" within 20 notification "“Doorman” Notifications"
 screencapture -x permission.png
 check "Allow can be chosen" notification "“Doorman” Notifications" "Name:Allow"
@@ -407,10 +407,11 @@ check "a signed app can connect" \
 check "the log says who signed it" grep -Eq "Genuine.app.*Node.js Foundation \(HX7739G8FX\),allow,,www.iana.org" <(doorman log)
 sudo launchctl kickstart -k system/com.local.doorman  # forgets which code it has seen
 within 10 redirects
+update="$HOME/genuine-update"
+cp "$(find "$RUNNER_TOOL_CACHE/node" -path "*/bin/node" | sort | head -1)" "$update"  # another version
 "$genuine" -e 'setTimeout(() => require("https").get("https://www.iana.org", () => process.exit(0)), 3000)' & request=$!
 sleep 1
-rm "$genuine"
-cp "$(find "$RUNNER_TOOL_CACHE/node" -path "*/bin/node" | sort | head -1)" "$genuine"  # another version
+mv "$update" "$genuine"  # at once, as updaters do
 check "an app can update itself while it runs" wait $request
 rm "$genuine"
 cp /usr/local/opt/curl/bin/curl "$genuine"  # signed by nobody
