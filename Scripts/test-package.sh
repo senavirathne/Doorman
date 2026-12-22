@@ -72,42 +72,27 @@ icon='menu bar item 1 of last menu bar of process "Doorman"'
 
 is_shown() { osascript -e "tell application \"System Events\" to exists ($1)" | grep -q true; }
 
-click() {
-    within 10 is_shown "$1" && osascript >/dev/null <<EOS
-        tell application "System Events"
-            set wanted to $1
-            try
-                with timeout of 2 seconds  -- the answer only comes when the menu or the dialog closes
-                    click wanted
-                end timeout
-            on error number -1712  -- no answer yet
-            end try
-        end tell
-EOS
-}
-
 page() {  # page <label> [action]: finds something on the page in the window, and does something with it
-    local action="${2:-get} part"
-    if [[ "$2" == *" part "* ]]; then action="$2"; fi
+    local action="${2:-get} part" ignored='{"AXStaticText", "AXGroup"}'  # they can have the same name as a control
+    if [ -z "$2" ]; then ignored="{}"; fi
+    if [[ "$2" == *" part"* ]]; then action="$2"; fi
     local place="${container:-window \"Doorman\" of process \"Doorman\"}"
-    # Texts and groups can have the same name as a control. Only a control can be clicked.
     perl -e 'alarm 60; exec @ARGV' osascript <<EOS  # a long page takes half a minute
         set seen to ""
         tell application "System Events"
             repeat with part in (get entire contents of $place)
                 try
                     if {name of part, description of part} contains "$1" then
-                        set kind to role of part
-                        set seen to seen & kind & " "
-                        if "$2" is not "click" or kind is not in {"AXStaticText", "AXGroup"} then
+                        set seen to seen & role of part & " "
+                        if role of part is not in $ignored then
                             $action
-                            return "$1: " & kind
+                            return "$1: " & role of part
                         end if
                     end if
                 end try
             end repeat
         end tell
-        error "there is no $1 to ${2:-find}, only: " & seen
+        error "there is no $1, only: " & seen
 EOS
 }
 
@@ -142,8 +127,17 @@ doorman_change() {  # asks for a change as another program would
 }
 
 popover='pop over 1 of last menu bar of process "Doorman"'
-menu() { container="$popover" page "$@"; }  # the same for what opens below the door
-open_menu() { is_shown "$popover" || click "$icon"; }
+middle='set {{x, y}, {w, h}} to {position of part, size of part}
+    return "" & ((x + w / 2) as integer) & " " & ((y + h / 2) as integer)'
+menu() {  # the same for what opens below the door, but with the mouse, because WebKit lets no script open a row
+    if [ "$2" != click ]; then container="$popover" page "$1"; return; fi
+    local place
+    place=$(container="$popover" page "$1" "$middle") && ./mouse $place
+}
+open_menu() {
+    is_shown "$popover" ||
+        ./mouse $(osascript -e 'tell application "System Events"' -e "set part to $icon" -e "$middle" -e "end tell")
+}
 
 finish() {
     sleep 1
@@ -163,6 +157,7 @@ finish() {
     exit $((failures > 0))
 }
 
+swiftc -o mouse Scripts/mouse.swift
 xattr -r -w com.apple.quarantine "0081;00000000;Safari;" "$package"  # as a browser does
 check "it installs" bash "$package/install.sh"
 check "launchd starts it" within 10 redirects
@@ -171,6 +166,8 @@ has_licenses() {  # has_licenses <folder>
 }
 check "the download has the licenses" has_licenses "$package/Licenses"
 check "the installed app has them too" has_licenses /Applications/Doorman.app/Contents/Resources/Licenses
+can_be_changed() { find /Applications/Doorman.app \( ! -user root -o -perm +022 \) | grep .; }
+check "only root can change the installed app" refute can_be_changed
 check "the icon appears" within 10 pgrep -x Doorman
 log stream --style compact --predicate 'process == "doorman"' >doorman.log & log_stream=$!
 
@@ -488,7 +485,8 @@ check "the icon is back" within 10 pgrep -x Doorman
 sudo doorman block /usr/bin/nc until restart
 check "it can be turned off" sudo launchctl bootout system/com.local.doorman
 check "the redirect is gone meanwhile" within 10 refute redirects
-click "$icon"
+open_menu
+sleep 1
 screencapture -x off.png
 osascript -e 'tell application "System Events" to key code 53'  # Escape closes it
 check "it can be turned on again" sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
