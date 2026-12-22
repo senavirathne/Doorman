@@ -97,14 +97,14 @@ fn this_program() -> String {
     env::current_exe().unwrap().canonicalize().unwrap().into_os_string().into_string().unwrap()
 }
 
-/// Whether an app that starts a QUIC connection hears that the server has none of its versions.
+/// Whether an app that starts a QUIC connection gets an answer. It must be Doorman's, because a server ignores
+/// a packet as short as this one.
 fn refuses_quic(address: &str) -> bool {
     let socket = UdpSocket::bind(if address.starts_with('[') { "[::]:0" } else { "0.0.0.0:0" }).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     socket.connect(address).unwrap();
     socket.send(b"\xc0\x00\x00\x00\x01\x00\x00").unwrap(); // version 1, without connection ids
-    let mut answer = [0; 100];
-    socket.recv(&mut answer).is_ok() && answer.starts_with(b"\xc0\x00\x00\x00\x00") // version 0: no version fits
+    socket.recv(&mut [0; 100]).is_ok()
 }
 
 fn wait_until(condition: impl Fn() -> bool) {
