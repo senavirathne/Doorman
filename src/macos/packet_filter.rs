@@ -43,7 +43,8 @@ pub struct Ports {
 pub struct PacketFilter {
     rules: String,
     address_changes: AddressChanges,
-    token: Token,
+    /// Only missing if pf couldn't be switched on again.
+    token: Option<Token>,
     _small_packets: SmallPackets,
 }
 
@@ -54,7 +55,7 @@ impl PacketFilter {
             rules: rules(ports),
             address_changes: AddressChanges::new()?,
             _small_packets: SmallPackets::new()?,
-            token: Token::new()?,
+            token: Some(Token::new()?),
         };
         filter.load()?;
         Ok(filter)
@@ -79,7 +80,8 @@ impl PacketFilter {
     }
 
     fn restore(&mut self) -> io::Result<()> {
-        self.token = Token::new()?;
+        self.token = None; // first, because the next one can get the same number, and would end with this one
+        self.token = Some(Token::new()?);
         self.load()
     }
 
