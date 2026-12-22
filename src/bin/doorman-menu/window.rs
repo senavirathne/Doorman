@@ -1,4 +1,4 @@
-use doorman::{AppPath, Desktop, PageAnswer, Pages, Profiles, RECENT_SOCKET, RULES, Rule, recent_connections};
+use doorman::{ACTIVITY_SOCKET, Activity, AppPath, Desktop, PageAnswer, Pages, Profiles, RULES};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -44,11 +44,13 @@ impl Window {
         Self { window, web_view, main_thread }
     }
 
-    /// Opens the window, or brings it to the front, with the profile in use.
-    pub fn show(&self) {
-        let start = NSURL::URLWithString(ns_string!("doorman://window/")).expect("a valid address");
+    /// Opens the window at an address, or brings it to the front. `?data` is the page about data use, and an
+    /// empty address the profile in use.
+    pub fn show(&self, address: &str) {
+        let address = NSString::from_str(&format!("doorman://window/{address}"));
+        let address = NSURL::URLWithString(&address).expect("a valid address");
         // SAFETY: this is the main thread.
-        unsafe { self.web_view.loadRequest(&NSURLRequest::requestWithURL(&start)) };
+        unsafe { self.web_view.loadRequest(&NSURLRequest::requestWithURL(&address)) };
         #[allow(deprecated)] // its successor needs macOS 14
         NSApplication::sharedApplication(self.main_thread).activateIgnoringOtherApps(true);
         self.window.makeKeyAndOrderFront(None);
@@ -103,8 +105,8 @@ impl PageServer {
 struct Mac(MainThreadMarker);
 
 impl Desktop for Mac {
-    fn recent(&self) -> Option<Vec<Rule>> {
-        recent_connections(RECENT_SOCKET).ok()
+    fn activity(&self) -> Option<Activity> {
+        Activity::read(ACTIVITY_SOCKET).ok()
     }
 
     fn run_as_administrator(&self, purpose: &str, arguments: &[&str]) -> Result<(), String> {

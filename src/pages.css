@@ -29,7 +29,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visibl
 .button { padding: 3px 11px; border: 0; border-radius: 6px; color: inherit; background: var(--button); font: inherit; }
 .quiet { color: var(--accent); }
 
-nav h2 { padding: 0 8px 6px; color: var(--soft); font-size: 11px; }
+nav h2 { padding: 16px 8px 6px; color: var(--soft); font-size: 11px; }
 nav a { display: block; padding: 5px 8px; border-radius: 6px; overflow-wrap: anywhere; }
 nav a[aria-current] { background: var(--button); }
 nav a.in-use::after { content: ""; float: right; width: 8px; height: 8px; margin: 5px 0 0 6px; border-radius: 50%; background: var(--on); }
@@ -64,3 +64,12 @@ input[type="text"] { padding: 5px 8px; border: 1px solid var(--off); border-radi
 .kind { display: flex; gap: 8px; }
 .kind strong { font-weight: 500; }
 form .button { justify-self: start; margin-top: 6px; }
+
+.amount { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.total { color: inherit; font-size: 15px; font-variant-numeric: tabular-nums; }
+.data li { flex-wrap: nowrap; }
+.data .app { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.data .bar { flex: 0 0 34%; }
+.data .bar i { display: block; min-width: 3px; height: 8px; border-radius: 4px; background: var(--accent); }
+.data .amount { width: 68px; text-align: right; }
+.speed { width: 66px; color: var(--soft); font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; }

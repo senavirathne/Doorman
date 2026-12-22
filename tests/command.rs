@@ -10,6 +10,7 @@ fn command(arguments: &[&str]) -> Command {
 fn reads_each_command() {
     assert_eq!(command(&["run"]), Command::Run);
     assert_eq!(command(&["rules"]), Command::Rules);
+    assert_eq!(command(&["data"]), Command::Data);
     assert_eq!(
         command(&["allow", "/usr/bin/curl", "example.com:443"]),
         Command::Add("allow /usr/bin/curl example.com:443".parse().unwrap())
@@ -64,7 +65,8 @@ fn rejects_wrong_arguments() {
 #[test]
 fn usage_shows_every_command() {
     let usage = Usage.to_string();
-    let commands = ["run", "rules", "allow", "block", "remove", "profiles", "profile", "add-profile", "remove-profile"];
+    let commands =
+        ["run", "rules", "allow", "block", "remove", "profiles", "profile", "add-profile", "remove-profile", "data"];
     for command in commands {
         assert!(usage.contains(&format!("doorman {command}")), "{command}");
     }

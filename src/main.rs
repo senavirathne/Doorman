@@ -10,7 +10,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use doorman::{App, Command, Options, Profiles, Rule, RulesFile};
+use doorman::{ACTIVITY_SOCKET, Activity, App, Command, Options, Profiles, Rule, RulesFile, size};
 
 fn main() -> ExitCode {
     let options = match Options::parse(std::env::args().skip(1)) {
@@ -51,7 +51,23 @@ fn perform(options: Options) -> io::Result<()> {
         Command::AddProfile(name, kind) => profiles.add(&name, kind),
         Command::UseProfile(name) => profiles.switch_to(&name),
         Command::RemoveProfile(name) => profiles.remove(&name),
+        Command::Data => show_data(),
     }
+}
+
+/// The apps that have used the most today come first.
+fn show_data() -> io::Result<()> {
+    let mut data = Activity::read(ACTIVITY_SOCKET)
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => io::Error::other("the firewall is off"),
+            _ => error,
+        })?
+        .data;
+    data.sort_by_key(|data| std::cmp::Reverse((data.today, data.this_month)));
+    data.iter().try_for_each(|data| {
+        let (today, month) = (size(data.today), size(data.this_month));
+        writeln!(io::stdout(), "{today:>10} today {month:>10} this month  {}", data.app)
+    })
 }
 
 /// Follows symbolic links, such as those in Homebrew's bin folder, because macOS reports the real path.

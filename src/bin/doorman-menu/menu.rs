@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 use std::io;
 
-use doorman::{Action, Answer, App, Profile, Profiles, RECENT_SOCKET, RULES, Rule, Scope, recent_connections};
+use doorman::{ACTIVITY_SOCKET, Action, Activity, Answer, App, Profile, Profiles, RULES, Rule, Scope, size};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -45,15 +45,20 @@ define_class!(
         fn menu_needs_update(&self, menu: &NSMenu) {
             menu.removeAllItems();
             menu.addItem(&self.profiles());
-            menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-            match recent_connections(RECENT_SOCKET) {
-                Ok(recent) if recent.is_empty() => menu.addItem(&self.note("No connections yet")),
-                Ok(recent) => recent.iter().for_each(|connection| menu.addItem(&self.connection(connection))),
+            let activity = match Activity::read(ACTIVITY_SOCKET) {
+                Ok(activity) => activity,
                 Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                    menu.addItem(&self.note("Only administrators can see the connections"));
+                    return menu.addItem(&self.note("Only administrators can see the connections"));
                 }
-                Err(_) => menu.addItem(&self.note("Doorman is off")),
+                Err(_) => return menu.addItem(&self.note("Doorman is off")),
+            };
+            let today = size(activity.data.iter().map(|data| data.today).sum());
+            menu.addItem(&self.item(&format!("{today} Used Today"), sel!(showDataUse:)));
+            menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+            if activity.recent.is_empty() {
+                menu.addItem(&self.note("No connections yet"));
             }
+            activity.recent.iter().for_each(|connection| menu.addItem(&self.connection(connection)));
         }
     }
 
@@ -76,7 +81,12 @@ define_class!(
 
         #[unsafe(method(editProfiles:))]
         fn edit_profiles(&self, _: &NSMenuItem) {
-            self.ivars().get_or_init(|| Window::new(self.mtm())).show();
+            self.show_window("");
+        }
+
+        #[unsafe(method(showDataUse:))]
+        fn show_data_use(&self, _: &NSMenuItem) {
+            self.show_window("?data");
         }
     }
 );
@@ -86,6 +96,10 @@ impl Controller {
         let this = Self::alloc(main_thread).set_ivars(OnceCell::new());
         // SAFETY: this is how an NSObject is created.
         unsafe { msg_send![super(this), init] }
+    }
+
+    fn show_window(&self, address: &str) {
+        self.ivars().get_or_init(|| Window::new(self.mtm())).show(address);
     }
 
     fn change(&self, purpose: &str, arguments: &[&str]) {

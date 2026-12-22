@@ -23,6 +23,7 @@ pub enum Command {
     AddProfile(ProfileName, Kind),
     UseProfile(ProfileName),
     RemoveProfile(ProfileName),
+    Data,
 }
 
 /// The arguments were wrong. Displays the usage.
@@ -44,6 +45,7 @@ impl Options {
         let command = match words {
             ["run"] => Command::Run,
             ["rules"] => Command::Rules,
+            ["data"] => Command::Data,
             ["profiles"] => Command::Profiles,
             ["profile", name] => Command::UseProfile(name.parse().map_err(|_| Usage)?),
             ["add-profile", name, kind] => {
@@ -81,6 +83,7 @@ usage:
   doorman profile <name>                use another profile
   doorman add-profile <name> <kind>     add a profile
   doorman remove-profile <name>         remove a profile
+  doorman data                          show how much data each app has used
   doorman run                           run the firewall (the installer sets this up)
 
 <app> is the full path of a program, an app or a folder, or \"*\" for every app.

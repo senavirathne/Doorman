@@ -5,19 +5,19 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use doorman::{AppPath, Desktop, Pages, Profiles, Rule};
+use doorman::{Activity, AppPath, Desktop, Pages, Profiles};
 
 /// A stand-in for the Mac. It changes files in a folder of its own, and never asks for a password.
 struct FakeDesktop {
     folder: PathBuf,
-    recent: Option<Vec<Rule>>,
+    activity: Option<Activity>,
     choice: Option<AppPath>,
     purposes: RefCell<Vec<String>>,
 }
 
 impl Desktop for &FakeDesktop {
-    fn recent(&self) -> Option<Vec<Rule>> {
-        self.recent.clone()
+    fn activity(&self) -> Option<Activity> {
+        self.activity.clone()
     }
 
     fn run_as_administrator(&self, purpose: &str, arguments: &[&str]) -> Result<(), String> {
@@ -32,12 +32,12 @@ impl Desktop for &FakeDesktop {
 }
 
 impl FakeDesktop {
-    fn new(name: &str, rules: &str, recent: &[&str]) -> Self {
+    fn new(name: &str, rules: &str, activity: &[&str]) -> Self {
         let folder = std::env::temp_dir().join(format!("doorman-pages-{name}-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("doorman.rules"), rules).unwrap();
-        let recent = Some(recent.iter().map(|line| line.parse().unwrap()).collect());
-        Self { folder, recent, choice: None, purposes: RefCell::default() }
+        let activity = Some(activity.join("\n").parse().unwrap());
+        Self { folder, activity, choice: None, purposes: RefCell::default() }
     }
 
     fn open(&self, address: &str) -> String {
@@ -191,6 +191,42 @@ fn an_app_can_be_picked_before_it_connects() {
     }
 }
 
+const DATA: [&str; 3] = [
+    "used 0 5000 5000 /usr/bin/curl",
+    "used 1100000 210300000 1254000000 /Applications/Google Chrome.app",
+    "used 0 0 3000000000 /Applications/Dropbox.app",
+];
+
+#[test]
+fn the_data_page_starts_with_the_app_that_used_the_most() {
+    let mac = FakeDesktop::new("data", "allow * *\n", &DATA);
+    let texts = |page: &str| -> Vec<String> {
+        let main = page.split_once("<main").unwrap().1;
+        main.split('<')
+            .filter_map(|part| Some(part.split_once('>')?.1.trim().to_string()))
+            .filter(|text| !text.is_empty())
+            .collect()
+    };
+    let today = mac.click(&mac.open("doorman://window/"), "Data use");
+    let expected = ["Google Chrome", "210.3 MB", "1.1 MB/s", "curl", "5 KB"];
+    assert!(texts(&today).windows(5).any(|part| part == expected), "{today}");
+    assert!(!today.contains("Dropbox"), "it has used nothing today");
+    assert!(texts(&today).contains(&"210.3 MB in total, 1.1 MB/s now".to_string()), "{today}");
+    let month = mac.click(&today, "This month");
+    let expected = ["Dropbox", "3.00 GB", "Google Chrome", "1.25 GB", "1.1 MB/s", "curl", "5 KB"];
+    assert!(texts(&month).windows(7).any(|part| part == expected), "{month}");
+}
+
+#[test]
+fn the_data_page_leads_to_an_apps_switch() {
+    let mac = FakeDesktop::new("data-link", "allow * *\n", &DATA);
+    let page = mac.click(&mac.open("doorman://window/?data"), "Google Chrome");
+    assert!(page.contains("<h1>Default</h1>") && page.contains("210.3 MB today"), "{page}");
+    assert_eq!(state(&page, "Google Chrome"), "true");
+    assert_eq!(state(&page, "Dropbox"), "true", "it has no connection or rule, but it used data this month");
+    assert!(mac.purposes.borrow().is_empty());
+}
+
 #[test]
 fn says_what_went_wrong() {
     let mut mac = FakeDesktop::new("errors", "allow * *\n", &[]);
@@ -198,7 +234,7 @@ fn says_what_went_wrong() {
     assert!(mac.open("doorman://window/?add=Travel&kind=ask").contains("there already is a profile Travel"));
     assert!(mac.open("doorman://window/?add=a%2Fb&kind=ask").contains("can’t be the name of a profile"));
     assert!(!mac.open("doorman://window/").contains("Doorman is off"));
-    mac.recent = None;
+    mac.activity = None;
     assert!(mac.open("doorman://window/").contains("Doorman is off"));
     fs::write(mac.folder.join("doorman.profiles/Default.rules"), "alow * *\n").unwrap();
     assert!(mac.open("doorman://window/").contains("line 1"));

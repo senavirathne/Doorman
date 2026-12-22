@@ -12,12 +12,15 @@ use std::str::FromStr;
 use form_urlencoded::Serializer;
 use maud::{DOCTYPE, Html, html};
 
-use crate::{Action, App, AppPath, Connection, Destination, Host, Kind, Profile, ProfileName, Profiles, Rule, Rules};
+use crate::{
+    Action, Activity, App, AppPath, Connection, DataUse, Destination, Host, Kind, Profile, ProfileName, Profiles,
+    Rules, size,
+};
 
 /// What the window needs from the Mac.
 pub trait Desktop {
-    /// The latest connections, newest first. None if the firewall is off.
-    fn recent(&self) -> Option<Vec<Rule>>;
+    /// None if the firewall is off.
+    fn activity(&self) -> Option<Activity>;
 
     /// Runs the `doorman` command. The purpose is for whoever enters the password, and an error for the user.
     fn run_as_administrator(&self, purpose: &str, arguments: &[&str]) -> Result<(), String>;
@@ -41,6 +44,7 @@ enum Page {
     /// Without a name, the profile in use.
     Profile(Option<ProfileName>),
     New,
+    Data,
 }
 
 impl<D: Desktop> Pages<D> {
@@ -67,6 +71,7 @@ impl<D: Desktop> Pages<D> {
         let content = match page {
             Page::Profile(name) => self.profile_page(name, &query, problem),
             Page::New => self.new_page(problem),
+            Page::Data => self.data_page(query.text("data") == Some("month")),
         };
         let content = content.unwrap_or_else(|error| html! { main { (problem_note(&error.to_string())) } });
         html! {
@@ -76,7 +81,7 @@ impl<D: Desktop> Pages<D> {
                     meta charset="utf-8";
                     title { "Doorman" }
                     meta http-equiv="Content-Security-Policy"
-                        content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; form-action 'self'";
+                        content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'";
                     style { (STYLE) }
                     script defer src=(SCRIPT_NAME) {}
                 }
@@ -89,6 +94,9 @@ impl<D: Desktop> Pages<D> {
     fn change(&self, query: &Query) -> Result<Page, String> {
         if query.has("new") {
             return Ok(Page::New);
+        }
+        if query.has("data") {
+            return Ok(Page::Data);
         }
         if let Some(name) = query.text("add") {
             let name: ProfileName = name.parse().map_err(|_| format!("“{name}” can’t be the name of a profile."))?;
@@ -159,7 +167,7 @@ impl<D: Desktop> Pages<D> {
 
     fn new_page(&self, problem: Option<String>) -> io::Result<Html> {
         Ok(html! {
-            (navigation(&self.profiles.list()?, None))
+            (navigation(&self.profiles.list()?, &Page::New))
             main {
                 h1 { "New profile" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
@@ -178,18 +186,57 @@ impl<D: Desktop> Pages<D> {
         })
     }
 
+    fn data_page(&self, whole_month: bool) -> io::Result<Html> {
+        let profiles = self.profiles.list()?;
+        let in_use = profiles.iter().find(|profile| profile.is_in_use);
+        let amount = |data: &DataUse| if whole_month { data.this_month } else { data.today };
+        let activity = self.desktop.activity();
+        let is_off = activity.is_none();
+        let mut data = activity.unwrap_or_default().data;
+        data.retain(|data| amount(data) > 0);
+        data.sort_by_key(|data| std::cmp::Reverse(amount(data)));
+        let (most, total) = (data.first().map_or(0, amount), data.iter().map(amount).sum());
+        let speed = data.iter().map(|data| data.last_second).sum();
+        Ok(html! {
+            (navigation(&profiles, &Page::Data))
+            main data-live {
+                h1 { "Data use" }
+                @if is_off { (problem_note("Doorman is off, so it can’t count.")) }
+                div.kinds role="radiogroup" {
+                    a role="radio" aria-checked=(!whole_month) href="?data" { "Today" }
+                    a role="radio" aria-checked=(whole_month) href="?data=month" { "This month" }
+                }
+                p.total { (size(total)) " in total, " (size(speed)) "/s now" }
+                ul.data {
+                    @for data in &data {
+                        li {
+                            @let link = in_use.map(|profile| profile.link(&[("app", data.app.as_str())]) + "#clicked");
+                            a.app href=[link] { (data.app.name()) }
+                            span.bar { i style={ "width:" (percent(amount(data), most)) "%" } {} }
+                            span.amount { (size(amount(data))) }
+                            span.speed { @if data.last_second > 0 { (size(data.last_second)) "/s" } }
+                        }
+                    }
+                }
+                p { "This counts what your apps send and receive over the internet. It leaves out your own network, and what doesn’t use TCP, such as most calls." }
+            }
+        })
+    }
+
     fn profile_page(&self, name: Option<ProfileName>, query: &Query, problem: Option<String>) -> io::Result<Html> {
         let profiles = self.profiles.list()?;
         let is_wanted = |profile: &&Profile| name.as_ref().map_or(profile.is_in_use, |name| profile.name == *name);
         let shown = profiles.iter().find(is_wanted).or(profiles.iter().find(|profile| profile.is_in_use));
         let shown = shown.ok_or_else(|| io::Error::other("The profile in use is missing."))?;
         let rules = self.rules(&shown.name)?;
-        let recent = self.desktop.recent();
-        let entries = entries(&rules, recent.as_deref().unwrap_or_default());
+        let activity = self.desktop.activity();
+        let is_off = activity.is_none();
+        let activity = activity.unwrap_or_default();
+        let entries = entries(&rules, &activity);
         let (macos, apps): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| is_part_of_macos(&entry.app));
-        let list = List { profile: shown, rules: &rules, last_clicked: query.get("app") };
+        let list = List { profile: shown, rules: &rules, data: &activity.data, last_clicked: query.get("app") };
         Ok(html! {
-            (navigation(&profiles, Some(&shown.name)))
+            (navigation(&profiles, &Page::Profile(Some(shown.name.clone()))))
             main {
                 header {
                     h1 { (shown.name) }
@@ -201,7 +248,7 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
-                @if recent.is_none() { (problem_note("Doorman is off, so every app can connect.")) }
+                @if is_off { (problem_note("Doorman is off, so every app can connect.")) }
                 div.kinds role="radiogroup" {
                     @for kind in KINDS {
                         a role="radio" aria-checked=(kind == shown.kind) href=(shown.link(&[("kind", &kind.to_string())])) {
@@ -291,22 +338,29 @@ struct Entry {
     destinations: BTreeSet<Destination>,
 }
 
-fn entries(rules: &Rules, recent: &[Rule]) -> Vec<Entry> {
+/// Everything that the rules or the latest activity name, sorted by the apps' names.
+fn entries(rules: &Rules, activity: &Activity) -> Vec<Entry> {
+    let ruled = rules.iter().map(|rule| (rule.app.clone(), rule.destination.clone()));
+    let recent = activity.recent.iter().map(|rule| {
+        let host = rule.destination.host.clone();
+        (rule.app.clone(), Destination { host, port: None })
+    });
+    let using_data = activity.data.iter().map(|data| (App::At(data.app.clone()), EVERYTHING));
     let mut entries = BTreeMap::<_, BTreeSet<_>>::new();
-    let recent = recent.iter().map(|rule| (&rule.app, Destination { host: rule.destination.host.clone(), port: None }));
-    for (app, destination) in rules.iter().map(|rule| (&rule.app, rule.destination.clone())).chain(recent) {
-        if (app, &destination) != (&App::Any, &EVERYTHING) {
+    for (app, destination) in ruled.chain(recent).chain(using_data) {
+        if app != App::Any || destination != EVERYTHING {
             let destinations = entries.entry((app.name().to_lowercase(), app)).or_default();
             destinations.extend((destination != EVERYTHING).then_some(destination));
         }
     }
-    entries.into_iter().map(|((_, app), destinations)| Entry { app: app.clone(), destinations }).collect()
+    entries.into_iter().map(|((_, app), destinations)| Entry { app, destinations }).collect()
 }
 
 /// What the entries of a profile's list have in common.
 struct List<'a> {
     profile: &'a Profile,
     rules: &'a Rules,
+    data: &'a [DataUse],
     /// Its details stay open.
     last_clicked: Option<App>,
 }
@@ -320,10 +374,13 @@ impl List<'_> {
         let Entry { app, destinations } = entry;
         let name = app.name();
         html! {
-            li {
+            li id=[self.was_clicked(entry).then_some("clicked")] {
                 @if let App::At(path) = app {
                     (self.switch(app, &EVERYTHING, name))
                     span.app { strong { (name) } small { (path) } }
+                    @if let Some(data) = self.data.iter().find(|data| data.app == *path && data.today > 0) {
+                        span.amount { (size(data.today)) " today" }
+                    }
                     @if self.profile.kind == Kind::Ask && self.rules.find(app, &EVERYTHING).is_some() {
                         a.quiet aria-label={ "Ask again about " (name) } href=(self.address(app, &EVERYTHING, "ask")) { "Ask again" }
                     }
@@ -370,9 +427,11 @@ impl Profile {
     }
 }
 
-fn navigation(profiles: &[Profile], shown: Option<&ProfileName>) -> Html {
+fn navigation(profiles: &[Profile], page: &Page) -> Html {
+    let shown = if let Page::Profile(name) = page { name.as_ref() } else { None };
     html! {
         nav {
+            a aria-current=[matches!(page, Page::Data).then_some("page")] href="?data" { "Data use" }
             h2 { "Profiles" }
             @for profile in profiles {
                 a.in-use[profile.is_in_use] aria-current=[(shown == Some(&profile.name)).then_some("page")] href=(profile.link(&[])) {
@@ -382,6 +441,10 @@ fn navigation(profiles: &[Profile], shown: Option<&ProfileName>) -> Html {
             a.quiet href="?new" { "New profile" }
         }
     }
+}
+
+fn percent(part: u64, whole: u64) -> u64 {
+    (part as f64 / whole as f64 * 100.0).round() as u64
 }
 
 fn problem_note(problem: &str) -> Html {
