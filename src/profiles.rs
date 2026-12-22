@@ -8,7 +8,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::symlink;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use crate::{ProfileName, RulesFile};
@@ -58,7 +58,7 @@ impl Profiles {
             if file.extension().is_some_and(|extension| extension == "rules")
                 && let Some(Ok(name)) = file.file_stem().and_then(|name| name.to_str()).map(str::parse)
             {
-                let kind = self.rules(&name).load()?.kind();
+                let kind = RulesFile::new(self.path(&name)).load()?.kind();
                 profiles.push(Profile { is_in_use: name == in_use, name, kind });
             }
         }
@@ -66,9 +66,15 @@ impl Profiles {
         Ok(profiles)
     }
 
+    /// The file that the firewall reads.
+    pub fn file_in_use(&self) -> &Path {
+        &self.in_use
+    }
+
     /// A profile's rules.
-    pub fn rules(&self, name: &ProfileName) -> RulesFile {
-        RulesFile::new(self.path(name))
+    pub fn rules(&self, name: &ProfileName) -> io::Result<RulesFile> {
+        let is_only_one = self.in_use()?.is_none();
+        Ok(RulesFile::new(if is_only_one { self.in_use.clone() } else { self.path(name) }))
     }
 
     pub fn add(&self, name: &ProfileName, kind: Kind) -> io::Result<()> {

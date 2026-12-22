@@ -29,20 +29,20 @@ pub struct Rule {
 }
 
 /// The apps a rule applies to: `*`, or everything at or inside a path.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum App {
     Any,
     At(AppPath),
 }
 
 /// Where a rule applies: `*`, `example.com`, `*.example.com` or an IP address, with or without a port.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Destination {
     pub host: Host,
     pub port: Option<u16>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Host {
     Any,
     /// A domain and every name below it.
@@ -72,6 +72,14 @@ impl Rule {
 }
 
 impl App {
+    /// What people call the app.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Any => "Every app",
+            Self::At(path) => path.name(),
+        }
+    }
+
     fn includes(&self, app: &AppPath) -> bool {
         match self {
             Self::Any => true,

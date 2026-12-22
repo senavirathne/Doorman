@@ -1,17 +1,18 @@
+use std::cell::OnceCell;
 use std::io;
 
-use doorman::{Action, Answer, App, RECENT_SOCKET, Rule, Scope, recent_connections};
+use doorman::{Action, Answer, App, Profile, Profiles, RECENT_SOCKET, RULES, Rule, Scope, recent_connections};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject, Sel};
-use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar,
-    NSVariableStatusItemLength,
+    NSAlert, NSApplication, NSApplicationActivationPolicy, NSControlStateValueOn, NSImage, NSMenu, NSMenuDelegate,
+    NSMenuItem, NSStatusBar, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSAppleScript, NSObjectProtocol, NSString};
+use objc2_foundation::{NSObjectProtocol, NSString, ns_string};
 
-/// Only root can replace this file. The folder with the link to it, /usr/local/bin, may belong to the user.
-const DOORMAN: &str = "/Library/PrivilegedHelperTools/doorman";
+use super::administrator;
+use super::window::Window;
 
 /// Shows the icon. Never returns.
 pub fn run() {
@@ -33,6 +34,7 @@ define_class!(
     // SAFETY: NSObject has no requirements for a subclass, and Controller doesn't implement Drop.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
+    #[ivars = OnceCell<Window>]
     struct Controller;
 
     unsafe impl NSObjectProtocol for Controller {}
@@ -42,6 +44,8 @@ define_class!(
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, menu: &NSMenu) {
             menu.removeAllItems();
+            menu.addItem(&self.profiles());
+            menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
             match recent_connections(RECENT_SOCKET) {
                 Ok(recent) if recent.is_empty() => menu.addItem(&self.note("No connections yet")),
                 Ok(recent) => recent.iter().for_each(|connection| menu.addItem(&self.connection(connection))),
@@ -57,17 +61,62 @@ define_class!(
         #[unsafe(method(addRule:))]
         fn add_rule(&self, item: &NSMenuItem) {
             let rule = item.representedObject().and_then(|rule| rule.downcast::<NSString>().ok());
-            if let Some(Ok(rule)) = rule.map(|rule| rule.to_string().parse()) {
-                add(&rule);
+            if let Some(Ok(rule)) = rule.map(|rule| rule.to_string().parse::<Rule>()) {
+                let words = [rule.action.to_string(), rule.app.to_string(), rule.destination.to_string()];
+                self.change(&format!("Doorman will add this rule:\n{rule}"), &words.each_ref().map(String::as_str));
             }
+        }
+
+        /// The item's title is the profile's name.
+        #[unsafe(method(useProfile:))]
+        fn use_profile(&self, item: &NSMenuItem) {
+            let name = item.title().to_string();
+            self.change(&format!("Doorman will use the profile {name}."), &["profile", &name]);
+        }
+
+        #[unsafe(method(editProfiles:))]
+        fn edit_profiles(&self, _: &NSMenuItem) {
+            self.ivars().get_or_init(|| Window::new(self.mtm())).show();
         }
     }
 );
 
 impl Controller {
     fn new(main_thread: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(main_thread).set_ivars(OnceCell::new());
         // SAFETY: this is how an NSObject is created.
-        unsafe { msg_send![Self::alloc(main_thread), init] }
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn change(&self, purpose: &str, arguments: &[&str]) {
+        if let Err(problem) = administrator::run(purpose, arguments, self.mtm()) {
+            let alert = NSAlert::new(self.mtm());
+            alert.setMessageText(ns_string!("Doorman couldn’t make this change."));
+            alert.setInformativeText(&NSString::from_str(&problem));
+            alert.runModal();
+        }
+    }
+
+    /// The profile in use, with the others in its submenu.
+    fn profiles(&self) -> Retained<NSMenuItem> {
+        let profiles = match Profiles::new(RULES).list() {
+            Ok(profiles) => profiles,
+            Err(problem) => return self.note(&problem.to_string()),
+        };
+        let submenu = NSMenu::new(self.mtm());
+        let entry = self.note("Profile");
+        for Profile { name, is_in_use, .. } in profiles {
+            let item = self.item(&name.to_string(), sel!(useProfile:));
+            if is_in_use {
+                item.setState(NSControlStateValueOn);
+                entry.setTitle(&NSString::from_str(&format!("Profile: {name}")));
+            }
+            submenu.addItem(&item);
+        }
+        submenu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+        submenu.addItem(&self.item("Edit Profiles…", sel!(editProfiles:)));
+        entry.setSubmenu(Some(&submenu));
+        entry
     }
 
     /// An entry for a connection. Its submenu offers the answers that an alert would.
@@ -86,7 +135,10 @@ impl Controller {
             submenu.addItem(&NSMenuItem::separatorItem(self.mtm()));
             for (scope, whereto) in [(Scope::Host, host.to_string()), (Scope::Everything, "every address".into())] {
                 if let Some(rule) = (Answer { action, scope }).rule(app, host) {
-                    submenu.addItem(&self.choice(&format!("Always {action}, for {whereto}"), &rule));
+                    let item = self.item(&format!("Always {action}, for {whereto}"), sel!(addRule:));
+                    // SAFETY: `addRule:` expects a string.
+                    unsafe { item.setRepresentedObject(Some(&NSString::from_str(&rule.to_string()))) };
+                    submenu.addItem(&item);
                 }
             }
         }
@@ -96,26 +148,22 @@ impl Controller {
         entry
     }
 
-    /// An item that adds a rule.
-    fn choice(&self, title: &str, rule: &Rule) -> Retained<NSMenuItem> {
-        let item = self.item(title, Some(sel!(addRule:)));
-        // SAFETY: this object outlives the menu and implements `addRule:`, which expects a string.
-        unsafe {
-            item.setTarget(Some(self));
-            item.setRepresentedObject(Some(&NSString::from_str(&rule.to_string())));
-        }
+    /// An item that does nothing. macOS greys it out, unless it has a submenu.
+    fn note(&self, text: &str) -> Retained<NSMenuItem> {
+        let item = NSMenuItem::new(self.mtm());
+        item.setTitle(&NSString::from_str(text));
         item
     }
 
-    /// An item that does nothing. macOS greys it out, unless it has a submenu.
-    fn note(&self, text: &str) -> Retained<NSMenuItem> {
-        self.item(text, None)
-    }
-
-    fn item(&self, title: &str, action: Option<Sel>) -> Retained<NSMenuItem> {
-        let (title, no_key) = (NSString::from_str(title), NSString::new());
-        // SAFETY: `addRule:`, the only action here, takes the item as its argument.
-        unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(self.mtm().alloc(), &title, action, &no_key) }
+    /// An item that calls one of this object's methods.
+    fn item(&self, title: &str, method: Sel) -> Retained<NSMenuItem> {
+        let item = self.note(title);
+        // SAFETY: this object outlives the menu, and each of its methods takes the item that calls it.
+        unsafe {
+            item.setTarget(Some(self));
+            item.setAction(Some(method));
+        }
+        item
     }
 }
 
@@ -123,27 +171,4 @@ impl Controller {
 fn symbol(name: &str, description: &str) -> Option<Retained<NSImage>> {
     let (name, description) = (NSString::from_str(name), NSString::from_str(description));
     NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, Some(&description))
-}
-
-/// Has macOS ask for an administrator's password, so that an app can't allow itself. The dialog shows the
-/// rule. Waits until it is closed. Error -128 means that the user cancelled.
-fn add(rule: &Rule) {
-    let Rule { action, app, destination } = rule;
-    let [doorman, app, destination] = [DOORMAN, &app.to_string(), &destination.to_string()].map(applescript_text);
-    let prompt = applescript_text(&format!("Doorman will add this rule:\n{rule}"));
-    let source = format!(
-        r#"try
-            set command to quoted form of {doorman} & " {action} " & quoted form of {app} & " " & quoted form of {destination}
-            do shell script command with prompt {prompt} with administrator privileges
-        on error reason number code
-            if code is not -128 then display alert "Doorman couldn't add the rule." message reason
-        end try"#
-    );
-    let script = NSAppleScript::initWithSource(NSAppleScript::alloc(), &NSString::from_str(&source));
-    // SAFETY: this runs on the main thread, and the script handles its errors itself.
-    unsafe { script.expect("the source is text").executeAndReturnError(None) };
-}
-
-fn applescript_text(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', r"\\").replace('"', "\\\""))
 }

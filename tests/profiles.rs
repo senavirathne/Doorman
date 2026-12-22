@@ -82,8 +82,10 @@ fn a_new_rule_goes_to_the_profile_in_use() {
     let rule: doorman::Rule = "allow /usr/bin/curl *".parse().unwrap();
     RulesFile::new(folder.rules()).change(|rules| rules.add(rule.clone())).unwrap();
     assert_eq!(folder.list(), ["  Default (block-list)", "* Travel (allow-list)"]);
-    assert!(profiles.rules(&name("Travel")).load().unwrap().to_string().ends_with("\nallow /usr/bin/curl *\n"));
-    assert_eq!(profiles.rules(&name("Default")).load().unwrap().to_string(), "allow * *\n");
+    assert!(
+        profiles.rules(&name("Travel")).unwrap().load().unwrap().to_string().ends_with("\nallow /usr/bin/curl *\n")
+    );
+    assert_eq!(profiles.rules(&name("Default")).unwrap().load().unwrap().to_string(), "allow * *\n");
 }
 
 #[test]

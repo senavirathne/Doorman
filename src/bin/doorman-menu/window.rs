@@ -1,0 +1,122 @@
+use doorman::{AppPath, Desktop, PageAnswer, Pages, Profiles, RECENT_SOCKET, RULES, Rule, recent_connections};
+use objc2::rc::Retained;
+use objc2::runtime::{NSObject, ProtocolObject};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{NSApplication, NSBackingStoreType, NSModalResponseOK, NSOpenPanel, NSWindow, NSWindowStyleMask};
+use objc2_foundation::{
+    NSData, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSURLResponse, ns_string,
+};
+use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask, WKWebView, WKWebViewConfiguration};
+
+use super::administrator;
+
+/// The window for profiles. A web view shows its pages. They come from this program, not from the internet.
+pub struct Window {
+    window: Retained<NSWindow>,
+    web_view: Retained<WKWebView>,
+    main_thread: MainThreadMarker,
+}
+
+impl Window {
+    pub fn new(main_thread: MainThreadMarker) -> Self {
+        let frame = NSRect::new(NSPoint::ZERO, NSSize::new(680.0, 540.0));
+        let server = PageServer::new(main_thread);
+        // SAFETY: this is the main thread, and WebKit has no scheme of this name.
+        let web_view = unsafe {
+            let configuration = WKWebViewConfiguration::new(main_thread);
+            let handler = ProtocolObject::from_ref(&*server);
+            configuration.setURLSchemeHandler_forURLScheme(Some(handler), ns_string!("doorman"));
+            WKWebView::initWithFrame_configuration(main_thread.alloc(), frame, &configuration)
+        };
+        let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable;
+        // SAFETY: the window isn't released when it closes, so this can keep it.
+        let window = unsafe {
+            let buffered = NSBackingStoreType::Buffered;
+            let window = NSWindow::alloc(main_thread);
+            let window = NSWindow::initWithContentRect_styleMask_backing_defer(window, frame, style, buffered, false);
+            window.setReleasedWhenClosed(false);
+            window
+        };
+        window.setTitle(ns_string!("Doorman"));
+        window.setContentView(Some(&web_view));
+        window.setContentMinSize(NSSize::new(480.0, 320.0));
+        window.center();
+        Self { window, web_view, main_thread }
+    }
+
+    /// Opens the window, or brings it to the front, with the profile in use.
+    pub fn show(&self) {
+        let start = NSURL::URLWithString(ns_string!("doorman://window/")).expect("a valid address");
+        // SAFETY: this is the main thread.
+        unsafe { self.web_view.loadRequest(&NSURLRequest::requestWithURL(&start)) };
+        #[allow(deprecated)] // its successor needs macOS 14
+        NSApplication::sharedApplication(self.main_thread).activateIgnoringOtherApps(true);
+        self.window.makeKeyAndOrderFront(None);
+    }
+}
+
+define_class!(
+    // SAFETY: NSObject has no requirements for a subclass, and PageServer doesn't implement Drop.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Pages<Mac>]
+    struct PageServer;
+
+    unsafe impl NSObjectProtocol for PageServer {}
+
+    unsafe impl WKURLSchemeHandler for PageServer {
+        /// Answers at once, so the web view has no time to stop the request.
+        #[unsafe(method(webView:startURLSchemeTask:))]
+        fn start(&self, _: &WKWebView, task: &ProtocolObject<dyn WKURLSchemeTask>) {
+            // SAFETY: this is the main thread, and the calls come in the order that WebKit asks for.
+            unsafe {
+                let Some(url) = task.request().URL() else { return };
+                let address = url.absoluteString().map(|address| address.to_string()).unwrap_or_default();
+                let PageAnswer { content_type, body } = self.ivars().open(&address);
+                let response = NSURLResponse::initWithURL_MIMEType_expectedContentLength_textEncodingName(
+                    NSURLResponse::alloc(),
+                    &url,
+                    Some(&NSString::from_str(content_type)),
+                    body.len().cast_signed(),
+                    Some(ns_string!("utf-8")),
+                );
+                task.didReceiveResponse(&response);
+                task.didReceiveData(&NSData::with_bytes(body.as_bytes()));
+                task.didFinish();
+            }
+        }
+
+        #[unsafe(method(webView:stopURLSchemeTask:))]
+        fn stop(&self, _: &WKWebView, _: &ProtocolObject<dyn WKURLSchemeTask>) {}
+    }
+);
+
+impl PageServer {
+    fn new(main_thread: MainThreadMarker) -> Retained<Self> {
+        let pages = Pages::new(Profiles::new(RULES), Mac(main_thread));
+        let this = Self::alloc(main_thread).set_ivars(pages);
+        // SAFETY: this is how an NSObject is created.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+struct Mac(MainThreadMarker);
+
+impl Desktop for Mac {
+    fn recent(&self) -> Option<Vec<Rule>> {
+        recent_connections(RECENT_SOCKET).ok()
+    }
+
+    fn run_as_administrator(&self, purpose: &str, arguments: &[&str]) -> Result<(), String> {
+        administrator::run(purpose, arguments, self.0)
+    }
+
+    fn choose_app(&self) -> Option<AppPath> {
+        let panel = NSOpenPanel::openPanel(self.0);
+        panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(ns_string!("/Applications"))));
+        if panel.runModal() != NSModalResponseOK {
+            return None;
+        }
+        panel.URLs().firstObject()?.path()?.to_string().parse().ok()
+    }
+}

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use crate::{App, Destination, Kind, ProfileName, Rule};
 
 /// Only root may change it, so an app can't allow itself.
-const RULES: &str = "/etc/doorman.rules";
+pub const RULES: &str = "/etc/doorman.rules";
 
 /// The command line: `doorman [--rules <file>] <command>`.
 #[derive(Clone, Debug, PartialEq, Eq)]

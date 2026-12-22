@@ -1,4 +1,4 @@
-//! Doorman asks before a Mac app connects to the internet, and remembers the answer.
+//! Doorman decides which Mac apps may connect to the internet.
 //!
 //! `doorman run` is the firewall. launchd keeps it running as root. The other commands read or change
 //! the rules file, which the firewall reads for each connection. `doorman` alone shows the usage.

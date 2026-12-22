@@ -19,7 +19,7 @@ impl fmt::Display for Invalid {
 impl Error for Invalid {}
 
 /// The full path of a program, an app bundle or a folder.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AppPath(String);
 
 impl AppPath {
@@ -92,7 +92,7 @@ impl fmt::Display for ProfileName {
 }
 
 /// A host name in lower case, such as `example.com`. An IP address isn't one.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Hostname(String);
 
 impl Hostname {

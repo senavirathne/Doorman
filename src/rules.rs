@@ -25,21 +25,26 @@ pub struct InvalidLine {
 impl Rules {
     /// What the most specific matching rule says, or None if no rule matches.
     pub fn decide(&self, connection: &Connection) -> Option<Action> {
-        let matching = self.0.iter().filter_map(|line| match line {
-            Line::Rule(rule) if rule.matches(connection) => Some((rule.specificity(), rule.action)),
-            _ => None,
-        });
-        matching.max().map(|(_, action)| action)
+        let matching = self.iter().filter(|rule| rule.matches(connection));
+        matching.map(|rule| (rule.specificity(), rule.action)).max().map(|(_, action)| action)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Rule> {
+        self.0.iter().filter_map(|line| match line {
+            Line::Rule(rule) => Some(rule),
+            Line::Note(_) => None,
+        })
+    }
+
+    /// What the rule for exactly this app and destination says, if there is one.
+    pub fn find(&self, app: &App, destination: &Destination) -> Option<Action> {
+        let same = self.iter().filter(|rule| rule.app == *app && rule.destination == *destination);
+        same.map(|rule| rule.action).max()
     }
 
     /// What the rule for every app and every destination makes of these rules.
     pub fn kind(&self) -> Kind {
-        let everything = Destination { host: Host::Any, port: None };
-        let actions = self.0.iter().filter_map(|line| match line {
-            Line::Rule(rule) if rule.app == App::Any && rule.destination == everything => Some(rule.action),
-            _ => None,
-        });
-        match actions.max() {
+        match self.find(&App::Any, &Destination { host: Host::Any, port: None }) {
             Some(Action::Allow) => Kind::BlockList,
             Some(Action::Block) => Kind::AllowList,
             None => Kind::Ask,

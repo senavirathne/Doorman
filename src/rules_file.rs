@@ -1,6 +1,6 @@
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::Rules;
 
@@ -12,6 +12,10 @@ pub struct RulesFile {
 impl RulesFile {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self { path: path.into() }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     /// A missing file has no rules.
