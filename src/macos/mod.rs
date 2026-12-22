@@ -14,13 +14,14 @@ use std::os::unix::fs::{PermissionsExt, chown};
 use std::ptr;
 use std::sync::Arc;
 
-use doorman::{ACTIVITY_SOCKET, Answer, Connection, Day, Firewall, Mac, Origin, RulesFile, refuse_quic};
+use doorman::{ACTIVITY_SOCKET, Answer, Connection, Day, Firewall, Mac, Moment, Origin, RulesFile, refuse_quic};
 use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 
-const DATA_USE: &str = "/var/db/doorman";
+/// The data use and the log of connections go here.
+const RECORDS: &str = "/var/db/doorman";
 
 struct ThisMac;
 
@@ -37,14 +38,15 @@ impl Mac for ThisMac {
         log(message);
     }
 
-    fn today(&self) -> Day {
+    fn now(&self) -> Moment {
         // SAFETY: the time and the result outlive both calls, and all zeros are a valid `tm`.
         let now = unsafe {
             let mut now: libc::tm = std::mem::zeroed();
             libc::localtime_r(&libc::time(ptr::null_mut()), &mut now);
             now
         };
-        Day { year: (now.tm_year + 1900) as u16, month: (now.tm_mon + 1) as u8, day: now.tm_mday as u8 }
+        let day = Day { year: (now.tm_year + 1900) as u16, month: (now.tm_mon + 1) as u8, day: now.tm_mday as u8 };
+        Moment { day, hour: now.tm_hour as u8, minute: now.tm_min as u8, second: now.tm_sec as u8 }
     }
 }
 
@@ -72,21 +74,21 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
         quic_v4: quic_v4.local_addr()?.port(),
         quic_v6: quic_v6.local_addr()?.port(),
     };
-    let activity = activity_listener()?;
-    fs::create_dir_all(DATA_USE)?;
-    fs::set_permissions(DATA_USE, Permissions::from_mode(0o700))?;
+    let requests = request_listener()?;
+    fs::create_dir_all(RECORDS)?;
+    fs::set_permissions(RECORDS, Permissions::from_mode(0o700))?;
     // Closing the Terminal window sends a hangup.
     let mut hangup = signal(SignalKind::hangup())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
 
     let mut redirect = PacketFilter::redirect(&ports)?;
-    let firewall = Arc::new(Firewall::new(ThisMac, rules, DATA_USE));
+    let firewall = Arc::new(Firewall::new(ThisMac, rules, RECORDS));
     log("started");
     tokio::select! {
         () = firewall.clone().guard(tcp_v4) => {}
         () = firewall.clone().guard(tcp_v6) => {}
-        () = firewall.clone().show_activity(activity) => {}
+        () = firewall.clone().answer_requests(requests) => {}
         () = firewall.clone().watch() => {}
         result = refuse_quic(quic_v4) => result?,
         result = refuse_quic(quic_v6) => result?,
@@ -95,13 +97,13 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
         _ = interrupt.recv() => {}
         _ = terminate.recv() => {}
     }
-    firewall.save_data_use();
+    firewall.save();
     log("stopped");
     Ok(())
 }
 
 /// Only administrators may see which app connects where.
-fn activity_listener() -> io::Result<UnixListener> {
+fn request_listener() -> io::Result<UnixListener> {
     const ADMIN: u32 = 80; // the group of this Mac's administrators
     let _ = fs::remove_file(ACTIVITY_SOCKET); // from the last run
     let listener = UnixListener::bind(ACTIVITY_SOCKET)?;

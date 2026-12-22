@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fs;
 use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -6,22 +7,25 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
 use tokio::sync::{OnceCell, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::activity::Recent;
+use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::{
-    Action, Activity, App, AppPath, Connection, Day, Destination, Host, Hostname, Rule, Rules, RulesFile,
-    requested_host,
+    Action, Activity, App, AppPath, Connection, Destination, Host, Hostname, LoggedConnection, Moment, Rule, Rules,
+    RulesFile, http_path, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
 const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(1);
 const FIRST_BYTES_LIMIT: usize = 64 * 1024;
+/// The log of a whole month takes a while.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 /// How much of the data use a crash can lose.
 const SAVE_INTERVAL: Duration = Duration::from_secs(60);
 /// Accepting a connection most likely fails for lack of file descriptors, until other connections close.
@@ -37,12 +41,14 @@ pub trait Mac: Send + Sync + 'static {
 
     fn log(&self, message: &str);
 
-    fn today(&self) -> Day;
+    fn now(&self) -> Moment;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
     pub app: AppPath,
+    /// The programs and scripts that led to it, the nearest first. Empty if macOS started it.
+    pub started_by: String,
     pub address: SocketAddr,
 }
 
@@ -85,6 +91,7 @@ pub struct Firewall<M> {
     questions: Mutex<Questions>,
     recent: Mutex<Recent>,
     meter: Mutex<Meter>,
+    log: Mutex<ConnectionLog>,
     rule_changes: watch::Sender<()>,
 }
 
@@ -92,9 +99,11 @@ pub struct Firewall<M> {
 type Questions = HashMap<(AppPath, Destination), Arc<OnceCell<Action>>>;
 
 impl<M: Mac> Firewall<M> {
-    /// Keeps the data use in the folder.
-    pub fn new(mac: M, file: RulesFile, data_use: impl Into<PathBuf>) -> Self {
-        let meter = Mutex::new(Meter::new(data_use.into(), mac.today()));
+    /// Keeps the data use and the log of connections in the folder.
+    pub fn new(mac: M, file: RulesFile, records: impl Into<PathBuf>) -> Self {
+        let records = records.into();
+        let log = Mutex::new(ConnectionLog::new(records.join("connections")));
+        let meter = Mutex::new(Meter::new(records, mac.now().day));
         Self {
             mac,
             file,
@@ -103,6 +112,7 @@ impl<M: Mac> Firewall<M> {
             questions: Mutex::default(),
             recent: Mutex::default(),
             meter,
+            log,
             rule_changes: watch::Sender::default(),
         }
     }
@@ -120,18 +130,38 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
-    /// Writes what the apps have done to everyone who connects to the listener. `Activity::read` reads it.
-    pub async fn show_activity(self: Arc<Self>, listener: UnixListener) {
+    /// Answers `Activity::read` and `LoggedConnection::read`.
+    pub async fn answer_requests(self: Arc<Self>, listener: UnixListener) {
         loop {
-            let Ok((mut reader, _)) = listener.accept().await else {
-                sleep(RETRY_INTERVAL).await;
-                continue;
-            };
-            let recent = self.recent.lock().unwrap().list();
-            let activity = Activity { recent, data: self.meter.lock().unwrap().list() }.to_string();
-            // One that doesn't read keeps the next one waiting for a second at most.
-            let _ = timeout(Duration::from_secs(1), reader.write_all(activity.as_bytes())).await;
+            match listener.accept().await {
+                Ok((client, _)) => drop(tokio::spawn(timeout(ANSWER_TIMEOUT, self.clone().answer(client)))),
+                Err(_) => sleep(RETRY_INTERVAL).await,
+            }
         }
+    }
+
+    async fn answer(self: Arc<Self>, client: UnixStream) -> io::Result<()> {
+        let mut client = BufReader::new(client);
+        let mut request = String::new();
+        (&mut client).take(100).read_line(&mut request).await?;
+        let (files, rest) = match request.trim_end().split_once(' ') {
+            Some(("log", days)) => {
+                let days = days.parse().unwrap_or(1);
+                let today = self.mac.now().day;
+                self.save_log(false);
+                let log = self.log.lock().unwrap();
+                (log.recent_files(today, days), log.open_connections())
+            }
+            _ => {
+                let recent = self.recent.lock().unwrap().list();
+                (Vec::new(), Activity { recent, data: self.meter.lock().unwrap().list() }.to_string())
+            }
+        };
+        for file in files {
+            let text = spawn_blocking(|| fs::read(file)).await??;
+            client.write_all(&text).await?;
+        }
+        client.write_all(rest.as_bytes()).await
     }
 
     /// Once a second, adds up the apps' data, and ends the open connections that a change of the rules blocks,
@@ -140,9 +170,10 @@ impl<M: Mac> Firewall<M> {
         let mut last = None;
         let mut last_save = Instant::now();
         loop {
-            if let Err(error) = self.meter.lock().unwrap().tick(self.mac.today()) {
+            if let Err(error) = self.meter.lock().unwrap().tick(self.mac.now().day) {
                 self.mac.log(&format!("can't save the data use: {error}"));
             }
+            self.save_log(false);
             if last_save.elapsed() >= SAVE_INTERVAL {
                 self.save_data_use();
                 last_save = Instant::now();
@@ -158,10 +189,23 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
-    /// Also happens every minute.
-    pub fn save_data_use(&self) {
+    /// Writes down what isn't in a file yet, before the firewall stops.
+    pub fn save(&self) {
+        self.save_data_use();
+        self.save_log(true);
+    }
+
+    fn save_data_use(&self) {
         if let Err(error) = self.meter.lock().unwrap().save() {
             self.mac.log(&format!("can't save the data use: {error}"));
+        }
+    }
+
+    fn save_log(&self, with_open_connections: bool) {
+        let today = self.mac.now().day;
+        let mut log = self.log.lock().unwrap();
+        if let Err(error) = if with_open_connections { log.save_all(today) } else { log.save(today) } {
+            self.mac.log(&format!("can't save the log of connections: {error}"));
         }
     }
 
@@ -185,21 +229,40 @@ impl<M: Mac> Firewall<M> {
             None => self.ask(&connection).await,
         };
         self.report(action, &connection);
+        let logged = LoggedConnection {
+            start: self.mac.now(),
+            seconds: Some(0),
+            action,
+            program: connection.app.clone(),
+            started_by: origin.started_by,
+            host: connection.host.clone(),
+            address: connection.address,
+            path: http_path(&first_bytes),
+            sent: 0,
+            received: 0,
+        };
         if action == Action::Block {
+            self.log.lock().unwrap().add(&logged);
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let count = if connection.is_local() {
+        let blocked = LoggedConnection { action: Action::Block, ..logged.clone() };
+        let open = self.log.lock().unwrap().open(LoggedConnection { seconds: None, ..logged });
+        let total = if connection.is_local() {
             Arc::default() // that costs no mobile data
         } else {
             self.meter.lock().unwrap().counter(connection.app.bundle())
         };
-        tokio::select! {
-            result = relay(app, app_end, &first_bytes, connection.address, &count) => result,
+        let count = Count { total: &total, sent: &open.sent, received: &open.received };
+        let result = tokio::select! {
+            result = relay(app, app_end, &first_bytes, connection.address, count) => result,
             () = self.becomes_blocked(&connection, rule_changes) => {
                 self.report(Action::Block, &connection);
+                self.log.lock().unwrap().add(&LoggedConnection { start: self.mac.now(), ..blocked });
                 Err(io::ErrorKind::PermissionDenied.into())
             }
-        }
+        };
+        self.log.lock().unwrap().end(&open);
+        result
     }
 
     fn report(&self, action: Action, connection: &Connection) {
@@ -266,12 +329,19 @@ async fn first_bytes(app: &mut TcpStream) -> io::Result<(Vec<u8>, Option<Hostnam
     host.map(|host| (bytes, host))
 }
 
+/// Where the bytes of a connection are added up.
+struct Count<'a> {
+    total: &'a AtomicU64,
+    sent: &'a AtomicU64,
+    received: &'a AtomicU64,
+}
+
 async fn relay(
     app: &mut TcpStream,
     app_end: SocketAddr,
     first_bytes: &[u8],
     address: SocketAddr,
-    count: &AtomicU64,
+    count: Count<'_>,
 ) -> io::Result<()> {
     let socket = if address.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
     // The app's own address, so the traffic leaves through the network the app chose, such as a VPN.
@@ -281,9 +351,12 @@ async fn relay(
     server.set_nodelay(true)?;
     let relayed = async {
         server.write_all(first_bytes).await?;
-        count.fetch_add(first_bytes.len() as u64, Ordering::Relaxed);
+        for sum in [count.total, count.sent] {
+            sum.fetch_add(first_bytes.len() as u64, Ordering::Relaxed);
+        }
         let ((from_app, to_app), (from_server, to_server)) = (app.split(), server.split());
-        tokio::try_join!(pass(from_app, to_server, count), pass(from_server, to_app, count))
+        let sending = pass(from_app, to_server, [count.total, count.sent]);
+        tokio::try_join!(sending, pass(from_server, to_app, [count.total, count.received]))
     };
     if let Err(error) = relayed.await {
         let _ = server.set_zero_linger();
@@ -292,8 +365,12 @@ async fn relay(
     Ok(())
 }
 
-/// Passes data on until its end, and counts the bytes.
-async fn pass(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin, count: &AtomicU64) -> io::Result<()> {
+/// Passes data on until its end, and adds the bytes to both sums.
+async fn pass(
+    mut from: impl AsyncRead + Unpin,
+    mut to: impl AsyncWrite + Unpin,
+    sums: [&AtomicU64; 2],
+) -> io::Result<()> {
     let mut buffer = vec![0; 16 * 1024];
     loop {
         let length = from.read(&mut buffer).await?;
@@ -301,6 +378,8 @@ async fn pass(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin,
             return to.shutdown().await;
         }
         to.write_all(&buffer[..length]).await?;
-        count.fetch_add(length as u64, Ordering::Relaxed);
+        for sum in sums {
+            sum.fetch_add(length as u64, Ordering::Relaxed);
+        }
     }
 }

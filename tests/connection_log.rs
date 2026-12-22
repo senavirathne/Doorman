@@ -1,0 +1,121 @@
+//! The log of connections, and what becomes of it for an AI or a spreadsheet.
+
+use doorman::{
+    Day, LoggedConnection, Moment, Summary, csv, http_path, is_browser, question_for_ai, script_of, summarize,
+};
+
+fn logged(line: &str) -> LoggedConnection {
+    line.replace(" | ", "\t").parse().unwrap()
+}
+
+const CURL: &str = "2026-12-22 09:05:07 | 12 | allow | /usr/bin/curl | /Users/me/router.sh (/bin/bash) < /usr/sbin/cron \
+    | - | 192.168.8.1:80 | /api/status | 90 | 1200";
+const CHROME: &str = "2026-12-22 09:06:00 | - | allow | /Applications/Google Chrome.app/Contents/MacOS/Google Chrome | - \
+    | www.google.com | 142.250.1.1:443 | - | 5 | 7";
+
+#[test]
+fn a_connection_is_one_line_with_tabs() {
+    for line in [CURL, CHROME] {
+        assert_eq!(logged(line).to_string(), line.replace(" | ", "\t"));
+    }
+    let connection = logged(CURL);
+    let day = Day { year: 2026, month: 12, day: 22 };
+    assert_eq!(connection.start, Moment { day, hour: 9, minute: 5, second: 7 });
+    assert_eq!(
+        (connection.seconds, connection.host, connection.path.as_deref()),
+        (Some(12), None, Some("/api/status"))
+    );
+    assert_eq!(logged(CHROME).seconds, None, "it is still open");
+    assert!("2026-12-22 09:05:07\t12\tallow".parse::<LoggedConnection>().is_err());
+}
+
+/// HTTPS encrypts everything but the host.
+#[test]
+fn the_address_of_a_page_is_as_complete_as_it_can_be() {
+    let url = |line: &str| logged(line).url();
+    assert_eq!(url(CURL).as_deref(), Some("http://192.168.8.1/api/status"));
+    assert_eq!(
+        url(&CURL.replace(":80", ":8080").replace("| -", "| nas.local")).as_deref(),
+        Some("http://nas.local:8080/api/status")
+    );
+    assert_eq!(url(CHROME).as_deref(), Some("https://www.google.com/"));
+    assert_eq!(url(&CHROME.replace(":443", ":993")), None);
+}
+
+/// What follows the question mark can hold passwords, and the log may end up in someone else's hands.
+#[test]
+fn a_request_shows_its_path_without_the_query() {
+    let path = |request: &str| http_path(format!("{request}\r\nHost: example.com\r\n\r\n").as_bytes());
+    assert_eq!(path("GET /api/status?token=secret HTTP/1.1").as_deref(), Some("/api/status"));
+    assert_eq!(path("POST http://example.com/form HTTP/1.1").as_deref(), Some("/form"));
+    assert_eq!(path("GET / HTTP/1.1").as_deref(), Some("/"));
+    assert_eq!(path("CONNECT example.com:443 HTTP/1.1"), None);
+    assert_eq!(path("GET /a\tb HTTP/1.1"), None);
+    assert_eq!(path(&format!("GET /{} HTTP/1.1", "x".repeat(500))).unwrap().len(), 200);
+    assert_eq!(http_path(b"\x16\x03\x01"), None);
+}
+
+/// "bash" alone would say little about a connection.
+#[test]
+fn finds_the_script_that_a_shell_runs() {
+    // As the kernel hands it out: the number of arguments, the program, zeros, the arguments and the environment.
+    let script = |program: &str, arguments: &[&str]| {
+        let mut bytes = (arguments.len() as i32).to_ne_bytes().to_vec();
+        bytes.extend([program.as_bytes(), &[0; 5]].concat());
+        arguments.iter().chain(&["SECRET=1"]).for_each(|argument| bytes.extend([argument.as_bytes(), &[0]].concat()));
+        script_of(&bytes)
+    };
+    assert_eq!(script("/bin/bash", &["bash", "/Users/me/router.sh", "now"]).as_deref(), Some("/Users/me/router.sh"));
+    assert_eq!(script("/bin/bash", &["/bin/bash", "-e", "-x", "run.sh"]).as_deref(), Some("run.sh"));
+    assert_eq!(script("/usr/local/bin/python3.13", &["python3", "-u", "sync.py"]).as_deref(), Some("sync.py"));
+    assert_eq!(script("/usr/local/bin/node", &["node", "server.js"]).as_deref(), Some("server.js"));
+    assert_eq!(script("/bin/zsh", &["-zsh"]), None, "a shell for typing");
+    assert_eq!(script("/bin/sh", &["sh", "-c", "curl -u me:secret example.com"]), None);
+    assert_eq!(script("/usr/bin/ssh", &["ssh", "example.com"]), None, "that isn't a script");
+    assert_eq!(script_of(b"\x01"), None);
+}
+
+#[test]
+fn sums_up_what_a_program_does_at_a_destination() {
+    let second =
+        CURL.replace("09:05:07 | 12", "10:00:00 | -").replace("/api/status", "/api/other").replace("| 90 |", "| 10 |");
+    let blocked = CURL.replace("allow", "block").replace("09:05:07", "11:00:00");
+    let by_hand = CURL.replace("/Users/me/router.sh (/bin/bash) < /usr/sbin/cron", "/bin/zsh");
+    let log = [CURL, &second, &blocked, &by_hand, CHROME].map(logged);
+    let summaries = summarize(&log);
+    assert_eq!(summaries.len(), 4);
+    let Summary { count, first, last, sent, received, is_open, latest } = &summaries[1];
+    assert_eq!((*count, *sent, *received, *is_open), (2, 100, 2400, true));
+    assert_eq!((first.to_string().as_str(), last.to_string().as_str()), ("2026-12-22 09:05:07", "2026-12-22 10:00:00"));
+    assert_eq!(latest.path.as_deref(), Some("/api/other"));
+    assert_eq!(summaries[0].latest.action, doorman::Action::Block, "the latest comes first");
+}
+
+#[test]
+fn a_spreadsheet_can_read_it() {
+    let odd = CHROME.replace("Google Chrome.app", "It's \"Odd\", really.app").replace(" | - | allow", " | 3 | allow");
+    let text = csv(&summarize(&[logged(CURL), logged(&odd)]));
+    let expected = "\
+program,started by,decision,domain,address,port,URL,connections,first,last,sent bytes,received bytes,still open
+\"/Applications/It's \"\"Odd\"\", really.app/Contents/MacOS/Google Chrome\",,allow,www.google.com,142.250.1.1,443,https://www.google.com/,1,2026-12-22 09:06:00,2026-12-22 09:06:00,5,7,no
+/usr/bin/curl,/Users/me/router.sh (/bin/bash) < /usr/sbin/cron,allow,,192.168.8.1,80,http://192.168.8.1/api/status,1,2026-12-22 09:05:07,2026-12-22 09:05:07,90,1200,no
+";
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn the_question_comes_with_the_connections() {
+    let summaries = summarize(&[logged(CURL)]);
+    let question = question_for_ai(&summaries);
+    assert!(question.contains("unusual") && question.ends_with(&csv(&summaries)), "{question}");
+}
+
+#[test]
+fn knows_web_browsers() {
+    let is_browser = |path: &str| is_browser(&path.parse().unwrap());
+    assert!(is_browser("/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari"));
+    assert!(is_browser(
+        "/Applications/Google Chrome.app/Contents/Helpers/Google Chrome Helper.app/Contents/MacOS/Helper"
+    ));
+    assert!(!is_browser("/usr/bin/curl"));
+}

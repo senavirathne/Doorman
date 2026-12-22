@@ -9,7 +9,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use doorman::{Action, Activity, Answer, Connection, DataUse, Day, Firewall, Mac, Origin, RulesFile, Scope};
+use doorman::{
+    Action, Activity, Answer, Connection, DataUse, Day, Firewall, LoggedConnection, Mac, Moment, Origin, RulesFile,
+    Scope,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
 use tokio::task::spawn_blocking;
@@ -20,13 +23,13 @@ struct FakeMac {
     server: Option<SocketAddr>,
     answers: Arc<Mutex<VecDeque<Option<Answer>>>>,
     log: Arc<Mutex<Vec<String>>>,
-    today: Arc<Mutex<Day>>,
+    now: Arc<Mutex<Moment>>,
 }
 
 impl Mac for FakeMac {
     fn origin(&self, _client: SocketAddr) -> io::Result<Origin> {
         let address = self.server.ok_or_else(|| io::Error::other("no such process"))?;
-        Ok(Origin { app: "/usr/bin/curl".parse().unwrap(), address })
+        Ok(Origin { app: "/usr/bin/curl".parse().unwrap(), started_by: "/bin/zsh".into(), address })
     }
 
     fn ask(&self, connection: &Connection) -> Option<Answer> {
@@ -39,12 +42,16 @@ impl Mac for FakeMac {
         self.log.lock().unwrap().push(message.to_string());
     }
 
-    fn today(&self) -> Day {
-        *self.today.lock().unwrap()
+    fn now(&self) -> Moment {
+        *self.now.lock().unwrap()
     }
 }
 
 const LAST_OF_JANUARY: Day = Day { year: 2027, month: 1, day: 31 };
+
+fn on(day: Day) -> Moment {
+    Moment { day, hour: 12, minute: 0, second: 0 }
+}
 
 struct Setup {
     mac: FakeMac,
@@ -62,7 +69,7 @@ impl Setup {
         let path = std::env::temp_dir().join(name);
         fs::write(&path, rules).unwrap();
         let answers = Arc::new(Mutex::new(answers.iter().copied().collect()));
-        let mac = FakeMac { server, answers, log: Arc::default(), today: Arc::new(Mutex::new(LAST_OF_JANUARY)) };
+        let mac = FakeMac { server, answers, log: Arc::default(), now: Arc::new(Mutex::new(on(LAST_OF_JANUARY))) };
         Self::start(mac, path).await
     }
 
@@ -73,7 +80,7 @@ impl Setup {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let firewall = Arc::new(Firewall::new(mac.clone(), RulesFile::new(&rules), &usage));
-        tokio::spawn(firewall.clone().show_activity(activity_listener));
+        tokio::spawn(firewall.clone().answer_requests(activity_listener));
         tokio::spawn(firewall.clone().watch());
         tokio::spawn(firewall.clone().guard(listener));
         Self { mac, rules, socket, usage, address, firewall }
@@ -99,6 +106,11 @@ impl Setup {
 
     async fn recent(&self) -> Vec<String> {
         self.activity().await.recent.iter().map(ToString::to_string).collect()
+    }
+
+    async fn log(&self, days: u16) -> Vec<LoggedConnection> {
+        let socket = self.socket.clone();
+        spawn_blocking(move || LoggedConnection::read(socket, days)).await.unwrap().unwrap()
     }
 
     /// Curl's data, today and this month, once the firewall has counted this much.
@@ -341,7 +353,7 @@ async fn the_count_survives_a_restart() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
     exchange(setup.connect().await, &[7; 1_000]).await.unwrap();
     setup.wait_for_usage(2_000, 2_000).await;
-    setup.firewall.save_data_use();
+    setup.firewall.save();
     let setup = setup.restart().await;
     setup.wait_for_usage(2_000, 2_000).await;
     exchange(setup.connect().await, &[7; 1_000]).await.unwrap();
@@ -349,9 +361,55 @@ async fn the_count_survives_a_restart() {
 }
 
 #[tokio::test]
+async fn logs_each_connection_with_its_details() {
+    let setup = Setup::new("allow * *\nblock * *.ads.com\n", Some(echo_server().await), &[]).await;
+    let address = setup.mac.server.unwrap();
+    exchange(setup.connect().await, b"GET /api?secret HTTP/1.1\r\nHost: example.com\r\n\r\n").await.unwrap(); // 47 bytes
+    assert!(exchange(setup.connect().await, b"GET / HTTP/1.1\r\nHost: x.ads.com\r\n\r\n").await.is_err());
+    let mut open = setup.connect().await;
+    open.write_all(b"hello").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let lines: Vec<String> = setup.log(1).await.iter().map(|line| line.to_string().replace('\t', " ")).collect();
+    let expected = [
+        format!("2027-01-31 12:00:00 0 allow /usr/bin/curl /bin/zsh example.com {address} /api 47 47"),
+        format!("2027-01-31 12:00:00 0 block /usr/bin/curl /bin/zsh x.ads.com {address} / 0 0"),
+        format!("2027-01-31 12:00:00 - allow /usr/bin/curl /bin/zsh - {address} - 5 0"),
+    ];
+    assert_eq!(lines, expected);
+}
+
+/// A program that keeps one connection open for weeks is worth knowing about.
+#[tokio::test]
+async fn the_log_survives_a_restart_with_the_open_connections() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    exchange(setup.connect().await, b"hello").await.unwrap();
+    let mut open = setup.connect().await;
+    open.write_all(b"hi").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    setup.firewall.save();
+    let log = setup.restart().await.log(1).await;
+    assert_eq!(log.iter().map(|line| (line.seconds.is_some(), line.sent)).collect::<Vec<_>>(), [(true, 5), (true, 2)]);
+}
+
+#[tokio::test]
+async fn the_log_goes_back_thirty_days() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    for (month, day) in [(1, 2), (1, 3), (1, 31), (2, 1)] {
+        *setup.mac.now.lock().unwrap() = on(Day { year: 2027, month, day });
+        exchange(setup.connect().await, b"hello").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1_100)).await; // until it is in the file
+    }
+    let days = |log: Vec<LoggedConnection>| -> Vec<u8> { log.iter().map(|line| line.start.day.day).collect() };
+    assert_eq!(days(setup.log(1).await), [1]);
+    assert_eq!(days(setup.log(2).await), [31, 1]);
+    assert_eq!(days(setup.log(100).await), [3, 31, 1], "older ones are gone");
+}
+
+#[tokio::test]
 async fn each_day_and_each_month_starts_at_zero() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
-    let set_day = |day| *setup.mac.today.lock().unwrap() = Day { day, ..LAST_OF_JANUARY };
+    let set_day = |day| *setup.mac.now.lock().unwrap() = on(Day { day, ..LAST_OF_JANUARY });
     set_day(30);
     let mut app = setup.connect().await; // stays open all the time
     app.write_all(&[7; 1_000]).await.unwrap();
@@ -360,12 +418,12 @@ async fn each_day_and_each_month_starts_at_zero() {
     setup.wait_for_usage(0, 1_000).await;
     app.write_all(&[7; 500]).await.unwrap();
     setup.wait_for_usage(500, 1_500).await;
-    *setup.mac.today.lock().unwrap() = Day { year: 2027, month: 2, day: 1 };
+    *setup.mac.now.lock().unwrap() = on(Day { year: 2027, month: 2, day: 1 });
     app.write_all(&[7; 20]).await.unwrap();
     setup.wait_for_usage(20, 20).await;
 
     // The date goes back when someone travels west. That day goes on where it ended.
-    *setup.mac.today.lock().unwrap() = LAST_OF_JANUARY;
+    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY);
     setup.wait_for_usage(500, 1_500).await;
 }
 

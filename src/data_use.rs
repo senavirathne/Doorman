@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{AppPath, Invalid};
+use crate::{AppPath, Day, Invalid};
 
 /// An app's data in bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,14 +18,6 @@ pub struct DataUse {
     pub last_second: u64,
     pub today: u64,
     pub this_month: u64,
-}
-
-/// A day on this Mac's calendar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Day {
-    pub year: u16,
-    pub month: u8,
-    pub day: u8,
 }
 
 /// Adds up what the firewall relays. A file for each day, such as `2026-12-22`, keeps the sums.
@@ -137,25 +129,5 @@ impl FromStr for DataUse {
 impl fmt::Display for DataUse {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         write!(formatter, "{} {} {} {}", self.last_second, self.today, self.this_month, self.app)
-    }
-}
-
-impl FromStr for Day {
-    type Err = Invalid;
-
-    fn from_str(text: &str) -> Result<Self, Invalid> {
-        let mut parts = text.splitn(3, '-').map(|part| part.parse::<u16>().map_err(|_| Invalid));
-        let mut part = || parts.next().ok_or(Invalid)?;
-        let (year, month, day) = (part()?, part()?, part()?);
-        if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-            return Err(Invalid);
-        }
-        Ok(Self { year, month: month as u8, day: day as u8 })
-    }
-}
-
-impl fmt::Display for Day {
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
 }

@@ -1,0 +1,69 @@
+use std::fmt;
+use std::str::FromStr;
+
+use crate::Invalid;
+
+/// A day on this Mac's calendar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Day {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+}
+
+/// A time on this Mac's clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Moment {
+    pub day: Day,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+impl Day {
+    /// Days since the first of January 1970, for finding out how far two days are apart.
+    pub(crate) fn number(self) -> i64 {
+        // Counts from March, so that the day that leap years add comes last. 400 years have 146,097 days.
+        let (year, month) = (i64::from(self.year), i64::from(self.month));
+        let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+        let day_of_year = (153 * month + 2) / 5 + i64::from(self.day) - 1;
+        year * 365 + year / 4 - year / 100 + year / 400 + day_of_year - 719_468
+    }
+}
+
+impl FromStr for Day {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let mut parts = text.splitn(3, '-').map(|part| part.parse::<u16>().map_err(|_| Invalid));
+        let mut part = || parts.next().ok_or(Invalid)?;
+        let (year, month, day) = (part()?, part()?, part()?);
+        if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+            return Err(Invalid);
+        }
+        Ok(Self { year, month: month as u8, day: day as u8 })
+    }
+}
+
+impl fmt::Display for Day {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+impl FromStr for Moment {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let (day, time) = text.split_once(' ').ok_or(Invalid)?;
+        let mut parts = time.splitn(3, ':').map(|part| part.parse().map_err(|_| Invalid));
+        let mut part = || parts.next().ok_or(Invalid)?;
+        Ok(Self { day: day.parse()?, hour: part()?, minute: part()?, second: part()? })
+    }
+}
+
+impl fmt::Display for Moment {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "{} {:02}:{:02}:{:02}", self.day, self.hour, self.minute, self.second)
+    }
+}

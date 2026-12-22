@@ -1,9 +1,9 @@
-//! What the apps have done: their latest connections, and how much data they used. The firewall writes it to
-//! whoever connects to a local socket, one item on each line, and the menu bar app reads it there.
+//! What the apps have done: their latest connections, and how much data they used. The menu bar app asks the
+//! firewall over a local socket, and gets one item on each line.
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::str::FromStr;
@@ -28,13 +28,19 @@ pub struct Activity {
 impl Activity {
     /// Asks a running firewall.
     pub fn read(socket: impl AsRef<Path>) -> io::Result<Self> {
-        let mut firewall = UnixStream::connect(socket)?;
-        // macOS refuses this once the firewall has answered and hung up, but then there is nothing to wait for.
-        let _ = firewall.set_read_timeout(Some(Duration::from_secs(1)));
-        let mut text = String::new();
-        firewall.read_to_string(&mut text)?;
+        let text = ask(socket.as_ref(), "activity")?;
         text.parse().map_err(|error: Invalid| io::Error::new(io::ErrorKind::InvalidData, error))
     }
+}
+
+/// Sends a request of one line to a running firewall, and returns its answer.
+pub(crate) fn ask(socket: &Path, request: &str) -> io::Result<String> {
+    let mut firewall = UnixStream::connect(socket)?;
+    firewall.set_read_timeout(Some(Duration::from_secs(5)))?;
+    writeln!(firewall, "{request}")?;
+    let mut answer = String::new();
+    firewall.read_to_string(&mut answer)?;
+    Ok(answer)
 }
 
 impl FromStr for Activity {

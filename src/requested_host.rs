@@ -22,6 +22,24 @@ pub fn requested_host(bytes: &[u8]) -> Result<Option<Hostname>, Incomplete> {
     }
 }
 
+/// The path of the page that a request in plain HTTP is for. What follows a question mark is left out, because
+/// it can hold passwords.
+pub fn http_path(bytes: &[u8]) -> Option<String> {
+    const LIMIT: usize = 200;
+    let line = str::from_utf8(bytes.split(|&byte| byte == b'\r').next()?).ok()?;
+    let mut words = line.split(' ');
+    let (method, target, version) = (words.next()?, words.next()?, words.next()?);
+    if !METHODS.contains(&format!("{method} ").as_bytes()) || !version.starts_with("HTTP/") {
+        return None;
+    }
+    // Through a proxy, an app asks for the whole address.
+    let target =
+        target.strip_prefix("http://").map_or(target, |rest| rest.find('/').map_or("/", |slash| &rest[slash..]));
+    let path = target.split(['?', '#']).next()?;
+    let is_path = path.starts_with('/') && path.bytes().all(|byte| byte.is_ascii_graphic());
+    is_path.then(|| path[..path.len().min(LIMIT)].to_string())
+}
+
 /// Joins the TLS records that carry the ClientHello. None if they carry something else.
 fn client_hello(mut bytes: &[u8]) -> Result<Option<Vec<u8>>, Incomplete> {
     let mut message = Vec::new();

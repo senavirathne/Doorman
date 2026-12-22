@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use doorman::{ACTIVITY_SOCKET, Activity};
+use doorman::{ACTIVITY_SOCKET, Activity, LoggedConnection};
 
 const RULES: &str = "/var/run/doorman-test.rules";
 
@@ -142,12 +142,29 @@ fn blocks_one_app_and_leaves_the_others_alone() {
 fn shows_the_latest_connections_to_administrators_only() {
     let _doorman = Doorman::start("block /usr/bin/curl *");
     assert!(!loads_with_curl("https://example.com"));
-    let list_for = |user: &str| run("/usr/bin/sudo", &["-u", user, "/usr/bin/nc", "-U", ACTIVITY_SOCKET]);
+    let list_for =
+        |user: &str| run("/bin/sh", &["-c", &format!("echo activity | sudo -u {user} nc -U {ACTIVITY_SOCKET}")]);
     assert!(list_for("root").contains("block /usr/bin/curl example.com:443\n"));
     assert_eq!(list_for("nobody"), "");
     for _ in 0..300 {
         Activity::read(ACTIVITY_SOCKET).unwrap(); // however soon the firewall answers
     }
+}
+
+/// This explains a connection that nobody expects.
+#[test]
+#[ignore = "takes over the network"]
+fn logs_the_script_behind_a_connection() {
+    let _doorman = Doorman::start("");
+    let script = "/var/run/doorman-test.sh";
+    fs::write(script, "/usr/bin/curl --silent --output /dev/null 'http://example.com/page?secret'\nexit 0\n").unwrap();
+    run("/bin/bash", &[script]);
+    fs::remove_file(script).unwrap();
+    let log = LoggedConnection::read(ACTIVITY_SOCKET, 1).unwrap();
+    let last = log.iter().rfind(|connection| connection.program.as_str() == "/usr/bin/curl").unwrap();
+    assert!(last.started_by.starts_with(&format!("{script} (/bin/bash) < {}", this_program())), "{last}");
+    assert_eq!(last.url().as_deref(), Some("http://example.com/page"));
+    assert!(last.sent > 50 && last.received > 100, "{last}");
 }
 
 fn data_used_by_curl() -> u64 {

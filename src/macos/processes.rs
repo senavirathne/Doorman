@@ -1,10 +1,11 @@
 use std::ffi::{CStr, c_int, c_void};
 use std::io;
+use std::mem;
 use std::net::SocketAddr;
 use std::ptr;
 use std::str;
 
-use doorman::{AppPath, Origin, Socket, sockets};
+use doorman::{AppPath, Origin, Socket, script_of, sockets};
 
 use super::check;
 
@@ -25,13 +26,51 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
     if remote.ip().is_loopback() || process == std::process::id().cast_signed() {
         return Err(io::Error::other("the packet filter didn't redirect it"));
     }
-    let app = match acting_for.map(program) {
-        Some(Ok(app)) => app,
+    let (process, app) = match acting_for.map(|app| (app, program(app))) {
+        Some((app_process, Ok(app))) => (app_process, app),
         _ => {
-            program(process).map_err(|error| io::Error::other(format!("process {process} wants {remote}: {error}")))?
+            let app = program(process);
+            (process, app.map_err(|error| io::Error::other(format!("process {process} wants {remote}: {error}")))?)
         }
     };
-    Ok(Origin { app, address: remote })
+    Ok(Origin { app, started_by: started_by(process), address: remote })
+}
+
+/// The scripts and programs that led to a process, the nearest first. Ends at launchd, with which macOS starts
+/// everything else.
+fn started_by(process: i32) -> String {
+    const LIMIT: usize = 8;
+    let mut names = Vec::from_iter(script(process));
+    let mut next = parent(process);
+    while let Some(process) = next.filter(|&process| process > 1 && names.len() < LIMIT) {
+        let Ok(program) = program(process) else { break };
+        names.push(script(process).map_or(program.to_string(), |script| format!("{script} ({program})")));
+        next = parent(process);
+    }
+    names.join(" < ")
+}
+
+fn parent(process: i32) -> Option<i32> {
+    const SIZE: c_int = size_of::<libc::proc_bsdinfo>() as c_int;
+    // SAFETY: the buffer has the stated size, and all zeros are valid in it.
+    let (info, length) = unsafe {
+        let mut info: libc::proc_bsdinfo = mem::zeroed();
+        let length = libc::proc_pidinfo(process, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), SIZE);
+        (info, length)
+    };
+    (length == SIZE).then_some(info.pbi_ppid.cast_signed())
+}
+
+/// The script that the process runs, if it is a shell or another interpreter.
+fn script(process: i32) -> Option<String> {
+    const ARG_MAX: usize = 1 << 20; // from <sys/syslimits.h>. With less room, the kernel gives the wrong end.
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, process];
+    let mut arguments = vec![0u8; ARG_MAX];
+    let mut length = arguments.len();
+    let buffer = arguments.as_mut_ptr().cast();
+    // SAFETY: the name and the buffer have the stated lengths.
+    check(unsafe { libc::sysctl(name.as_mut_ptr(), 3, buffer, &mut length, ptr::null_mut(), 0) }).ok()?;
+    script_of(&arguments[..length])
 }
 
 fn socket_table() -> io::Result<Vec<u8>> {

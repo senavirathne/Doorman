@@ -5,7 +5,7 @@ use std::str::FromStr;
 use crate::{AppPath, Hostname, Invalid};
 
 /// What happens to a connection. Between equally specific rules, the greater action wins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Action {
     Allow,
     Block,
