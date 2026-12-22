@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use maud::{Html, html};
 
-use super::Selection;
+use super::connections::Selection;
 use crate::countries::world;
 use crate::{Countries, Country, Summary, size};
 
@@ -40,14 +40,13 @@ pub(super) fn map(summaries: &[Summary], countries: &Countries, selection: &Sele
     }
     let mut ranking: Vec<(&Country, &Place)> = places.iter().collect();
     ranking.sort_by_key(|(_, place)| Reverse(place.connections));
-    let link = |country| Selection { country: Some(country), is_map: false, ..selection.clone() }.address(None);
     html! {
         figure.map {
             svg viewBox="0 0 1000 440" role="group" aria-label="Connections by country" {
                 @for (country, name, outline) in world().filter(|(.., outline)| !outline.is_empty()) {
                     @match country.and_then(|country| Some((country, places.get(&country)?))) {
                         Some((country, place)) => {
-                            a href=(link(country)) aria-label={ (name) ": " (place.connections()) } {
+                            a href=(selection.list_of(country)) aria-label={ (name) ": " (place.connections()) } {
                                 path.{ "level-" (place.level()) } d=(outline) {}
                             }
                         }
@@ -67,7 +66,7 @@ pub(super) fn map(summaries: &[Summary], countries: &Countries, selection: &Sele
             tr { th { "Country" } th { "Programs" } th.number { "Times" } th.number { "Data" } }
             @for (country, place) in ranking {
                 tr {
-                    td { a.quiet href=(link(*country)) { (country.name()) } }
+                    td { a.quiet href=(selection.list_of(*country)) { (country.name()) } }
                     td { (programs(&place.programs)) }
                     td.number { (place.connections) }
                     td.number { (size(place.bytes)) }
