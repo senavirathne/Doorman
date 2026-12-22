@@ -2,7 +2,8 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{Action, App, Connection, Destination, Host, Kind, Limit, Network, Rule, Schedule};
+use crate::rule::specificity;
+use crate::{Action, App, Connection, Destination, Host, Kind, Limit, Network, Rule, Schedule, SpeedLimit};
 
 /// The text of a rules file, with its comments. The order of the rules doesn't matter.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -17,6 +18,7 @@ enum Line {
     Network(Network),
     /// How much data may be used under these rules.
     Limit(Limit),
+    Speed(SpeedLimit),
     /// A comment or a blank line.
     Note(String),
 }
@@ -49,7 +51,7 @@ impl Rules {
     pub fn iter(&self) -> impl Iterator<Item = &Rule> {
         self.0.iter().filter_map(|line| match line {
             Line::Rule(rule) => Some(rule),
-            Line::Times(_) | Line::Network(_) | Line::Limit(_) | Line::Note(_) => None,
+            Line::Times(_) | Line::Network(_) | Line::Limit(_) | Line::Speed(_) | Line::Note(_) => None,
         })
     }
 
@@ -71,6 +73,32 @@ impl Rules {
     pub fn set_limit(&mut self, limit: Option<Limit>) {
         self.0.retain(|line| !matches!(line, Line::Limit(_)));
         self.0.extend(limit.map(Line::Limit));
+    }
+
+    pub fn speed_limits(&self) -> impl Iterator<Item = &SpeedLimit> {
+        self.0.iter().filter_map(|line| if let Line::Speed(limit) = line { Some(limit) } else { None })
+    }
+
+    /// The most specific speed limit that covers the connection. It says nothing about whether that is allowed.
+    pub fn speed_limit_for(&self, connection: &Connection) -> Option<&SpeedLimit> {
+        let covers =
+            |limit: &&SpeedLimit| limit.app.includes(&connection.app) && limit.destination.includes(connection);
+        self.speed_limits().filter(covers).max_by_key(|limit| specificity(&limit.app, &limit.destination))
+    }
+
+    /// Adds a speed limit, in place of any other for the same app and destination.
+    pub fn add_speed_limit(&mut self, new: SpeedLimit) {
+        self.remove_speed_limit(&new.app, &new.destination);
+        self.0.push(Line::Speed(new));
+    }
+
+    /// Says whether there was one.
+    pub fn remove_speed_limit(&mut self, app: &App, destination: &Destination) -> bool {
+        let before = self.0.len();
+        self.0.retain(
+            |line| !matches!(line, Line::Speed(limit) if limit.app == *app && limit.destination == *destination),
+        );
+        self.0.len() < before
     }
 
     /// Where Doorman uses these rules by itself.
@@ -144,6 +172,7 @@ impl FromStr for Rules {
                     _ => occasion.parse().map(Line::Times),
                 },
                 Some(("limit", limit)) => limit.parse().map(Line::Limit),
+                Some(("slow", limit)) => limit.parse().map(Line::Speed),
                 _ => text.parse().map(Line::Rule),
             };
             line.map_err(|_| InvalidLine { number: index + 1, text: text.to_string() })
@@ -159,6 +188,7 @@ impl fmt::Display for Rules {
             Line::Times(schedule) => writeln!(formatter, "use {schedule}"),
             Line::Network(network) => writeln!(formatter, "use network {network}"),
             Line::Limit(limit) => writeln!(formatter, "limit {limit}"),
+            Line::Speed(limit) => writeln!(formatter, "slow {limit}"),
             Line::Note(text) => writeln!(formatter, "{text}"),
         })
     }

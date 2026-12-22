@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{App, Destination, End, Kind, Limit, ListAddress, Moment, ProfileName, Router, Rule, Schedule};
+use crate::{App, Destination, End, Kind, Limit, ListAddress, Moment, ProfileName, Router, Rule, Schedule, SpeedLimit};
 
 /// Only root may change it, so an app can't allow itself.
 pub const RULES: &str = "/etc/doorman.rules";
@@ -27,6 +27,9 @@ pub enum Command {
     RemoveProfile(ProfileName),
     Schedule(ProfileName, Option<Schedule>),
     Limit(ProfileName, Option<Limit>),
+    Slow(Vec<SpeedLimit>),
+    /// Remove the speed limit.
+    FullSpeed(App, Destination),
     /// Use the profile on the network with this name and router. Without a router, that is the network that this
     /// Mac is on.
     AddNetwork(ProfileName, String, Option<Router>),
@@ -62,6 +65,13 @@ impl Options {
             ["schedule", name, times @ ..] => {
                 let schedule = times.join(" ").parse().map_err(|_| Usage)?;
                 Command::Schedule(name.parse().map_err(|_| Usage)?, Some(schedule))
+            }
+            ["slow", app, destination, "never"] => {
+                Command::FullSpeed(app.parse().map_err(|_| Usage)?, destination.parse().map_err(|_| Usage)?)
+            }
+            ["slow", app, destinations @ .., "to", number, unit] if !destinations.is_empty() => {
+                let limit = |destination| format!("{app} {destination} to {number} {unit}").parse().map_err(|_| Usage);
+                Command::Slow(destinations.iter().map(limit).collect::<Result<_, _>>()?)
             }
             ["limit", name, "none"] => Command::Limit(name.parse().map_err(|_| Usage)?, None),
             ["limit", name, limit @ ..] => {
@@ -138,6 +148,7 @@ usage:
   doorman allow <app> [<destination>]      let an app connect
   doorman block <app> [<destination>]      stop an app from connecting
   doorman remove <app> [<destination>]     remove a rule
+  doorman slow <app> <destination> to <speed>  such as 1.1 Mbit/s; <destination> never ends that
   doorman profiles                         show the profiles, with a star at the one in use
   doorman profile <name>                   use another profile
   doorman add-profile <name> <kind>        add a profile
@@ -154,8 +165,8 @@ usage:
   doorman run                              run the firewall (the installer sets this up)
 
 <app> is the full path of a program, an app or a folder, or \"*\" for every app.
-<destination> is example.com, \"*.example.com\" or an IP address, with or without a port such as
-example.com:443. Leave it out for every destination.
+<destination> is example.com, \"*.example.com\", \"video*.example.com\" or an IP address, with or
+without a port such as example.com:443. Leave it out for every destination.
 A rule can end: add \"until 18:00\", \"until quit\" (when the app quits) or \"until restart\" (of the Mac).
 <kind> is allow-list (only what you allow may connect), block-list (everything but what you block may
 connect) or ask (Doorman asks about each new app).

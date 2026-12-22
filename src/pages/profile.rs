@@ -7,7 +7,7 @@ use maud::{Html, html};
 
 use super::{
     DAYS, Desktop, EVERYTHING, KINDS, Page, Pages, Query, brief, explanation, navigation, opposite, problem_note,
-    state, title,
+    speed, state, title,
 };
 use crate::{
     Action, Activity, App, DataUse, Destination, Hostname, Kind, LimitUse, Moment, Network, Period, Profile,
@@ -71,6 +71,7 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 p { a.quiet href=(shown.link(&[("rules", "")])) { "All rules" } " of this profile, and how often they were used" }
+                (speed::section(shown, &rules))
                 (limit_form(shown))
                 @if let Some(usage) = activity.limit.filter(|_| shown.is_in_use) { (limit_use(&usage)) }
                 @if profiles.len() > 1 { (self.automatic_use(shown, &profiles)) }

@@ -21,6 +21,7 @@ use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::limit::Stage;
 use crate::signer::{KnownSigners, Verdict};
+use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
     Action, Activity, App, AppPath, Automatic, BlockedApps, Connection, Day, Destination, Download, End, Host,
     Hostname, Limit, LimitUse, ListAddress, LoggedConnection, Moment, Profiles, RecentConnection, Router, Rule, Rules,
@@ -136,6 +137,7 @@ pub struct Firewall<M> {
     subscriptions: Subscriptions,
     blocklists: Mutex<Blocklists>,
     signers: Mutex<KnownSigners>,
+    throttles: Mutex<Throttles>,
     news: broadcast::Sender<AppPath>,
     /// The apps that the news of this day were about.
     told: Mutex<(Day, HashSet<AppPath>)>,
@@ -192,6 +194,7 @@ impl<M: Mac> Firewall<M> {
             subscriptions,
             blocklists,
             signers,
+            throttles: Mutex::default(),
             news: broadcast::Sender::new(MAX_NEWS),
             told,
             signer_questions: Questions::default(),
@@ -467,9 +470,11 @@ impl<M: Mac> Firewall<M> {
             self.meter.lock().unwrap().counter(connection.app.bundle())
         };
         let count = Count { total: &total, sent: &open.sent, received: &open.received };
+        let pace = Pace::default();
+        pace.set(self.throttle_for(&connection));
         let result = tokio::select! {
-            result = relay(app, app_end, &first_bytes, connection.address, count) => result,
-            () = self.becomes_blocked(&connection, rule_changes) => {
+            result = relay(app, app_end, &first_bytes, connection.address, count, &pace) => result,
+            () = self.follow_rules(&connection, rule_changes, &pace) => {
                 self.report(Action::Block, &connection, &blocked.started_by);
                 self.log.lock().unwrap().add(&LoggedConnection { start: self.mac.now(), ..blocked });
                 Err(io::ErrorKind::PermissionDenied.into())
@@ -513,8 +518,18 @@ impl<M: Mac> Firewall<M> {
         self.recent.lock().unwrap().add(RecentConnection { rule, started_by: started_by.to_string() });
     }
 
-    async fn becomes_blocked(&self, connection: &Connection, mut rule_changes: watch::Receiver<()>) {
-        while rule_changes.changed().await.is_ok() && self.rule_for(connection) != Some(Action::Block) {}
+    /// Keeps an open connection's speed up to date. Returns once the rules block the connection.
+    async fn follow_rules(&self, connection: &Connection, mut rule_changes: watch::Receiver<()>, pace: &Pace) {
+        while rule_changes.changed().await.is_ok() && self.rule_for(connection) != Some(Action::Block) {
+            pace.set(self.throttle_for(connection));
+        }
+    }
+
+    /// None if the connection may be as fast as it can. That's always so within the local network.
+    fn throttle_for(&self, connection: &Connection) -> Option<Arc<Throttle>> {
+        let rules = self.last_good.lock().unwrap();
+        let limit = rules.speed_limit_for(connection).filter(|_| !connection.is_local())?;
+        Some(self.throttles.lock().unwrap().get(limit))
     }
 
     /// Reads the file each time, so an edit applies at once. A mistake in it leaves the last good rules in force.
@@ -622,6 +637,7 @@ async fn relay(
     first_bytes: &[u8],
     address: SocketAddr,
     count: Count<'_>,
+    pace: &Pace,
 ) -> io::Result<()> {
     let socket = if address.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
     // The app's own address, so the traffic leaves through the network the app chose, such as a VPN.
@@ -635,8 +651,8 @@ async fn relay(
             sum.fetch_add(first_bytes.len() as u64, Ordering::Relaxed);
         }
         let ((from_app, to_app), (from_server, to_server)) = (app.split(), server.split());
-        let sending = pass(from_app, to_server, [count.total, count.sent]);
-        tokio::try_join!(sending, pass(from_server, to_app, [count.total, count.received]))
+        let sending = pass(from_app, to_server, [count.total, count.sent], pace);
+        tokio::try_join!(sending, pass(from_server, to_app, [count.total, count.received], pace))
     };
     if let Err(error) = relayed.await {
         let _ = server.set_zero_linger();
@@ -645,18 +661,21 @@ async fn relay(
     Ok(())
 }
 
-/// Passes data on until its end, and adds the bytes to both sums.
+/// Passes data on until its end, no faster than it may be, and adds the bytes to both sums.
 async fn pass(
     mut from: impl AsyncRead + Unpin,
     mut to: impl AsyncWrite + Unpin,
     sums: [&AtomicU64; 2],
+    pace: &Pace,
 ) -> io::Result<()> {
     let mut buffer = vec![0; 16 * 1024];
     loop {
-        let length = from.read(&mut buffer).await?;
+        let portion = pace.portion().min(buffer.len());
+        let length = from.read(&mut buffer[..portion]).await?;
         if length == 0 {
             return to.shutdown().await;
         }
+        pace.pass(length).await;
         to.write_all(&buffer[..length]).await?;
         for sum in sums {
             sum.fetch_add(length as u64, Ordering::Relaxed);

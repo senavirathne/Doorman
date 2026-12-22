@@ -26,6 +26,8 @@ fn reads_and_writes_one_line() {
         "block /Applications/Wait until dark.app *",
         "block /Applications/Wait until dark.app * until 2026-12-22 18:00",
         "allow /usr/bin/curl * until quit",
+        "block * video*.fbcdn.net",
+        "block * ads*.example.com:443",
         "allow /usr/bin/curl *.example.com until restart",
         "block /Applications/Wait until quit *",
     ] {
@@ -48,7 +50,10 @@ fn rejects_lines_it_does_not_understand() {
         "allow curl *",
         "allow /usr/bin/curl example.com:http",
         "allow /usr/bin/curl example.com:99999",
-        "allow /usr/bin/curl exa*mple.com",
+        "allow /usr/bin/curl a*b*.example.com",
+        "allow /usr/bin/curl *example",
+        "allow /usr/bin/curl video*",
+        "allow /usr/bin/curl video*fbcdn..net",
         "allow /usr/bin/curl http://example.com",
         "allow /usr/bin/curl * until 18:00",
         "allow * * until quit",
@@ -85,6 +90,22 @@ fn matches_the_host_name() {
     assert!(rule("block * *.example.com").matches(&cdn));
     assert!(!rule("block * example.com").matches(&cdn));
     assert!(!rule("block * *.ample.com").matches(&cdn));
+}
+
+/// Some sites have hosts for their videos, and others for everything else.
+#[test]
+fn a_star_can_stand_for_the_middle_of_a_host() {
+    let matches =
+        |host: &str| rule("block * video*.fbcdn.net").matches(&connection("/usr/bin/curl", Some(host), "1.2.3.4:443"));
+    for host in ["video.fmnl17-8.fna.fbcdn.net", "video-lhr8-1.xx.fbcdn.net", "video.fbcdn.net"] {
+        assert!(matches(host), "{host}");
+    }
+    for host in ["scontent.xx.fbcdn.net", "fbcdn.net", "myvideo.fbcdn.net", "video.fbcdn.net.example.com", "video"] {
+        assert!(!matches(host), "{host}");
+    }
+    let short =
+        |host: &str| rule("block * aa*aa.example").matches(&connection("/usr/bin/curl", Some(host), "1.2.3.4:443"));
+    assert!(short("aaaa.example") && !short("aaa.example"), "the two parts can't overlap");
 }
 
 #[test]

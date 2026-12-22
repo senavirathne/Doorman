@@ -32,6 +32,14 @@ fn the_most_specific_destination_wins_in_any_order() {
 }
 
 #[test]
+fn a_pattern_is_more_specific_than_its_domain() {
+    let rules = rules("allow * video*.example.com\nblock * *.example.com\nblock * video-ads.example.com\n");
+    assert_eq!(rules.decide(&curl_to("video-1.example.com")), Some(Action::Allow));
+    assert_eq!(rules.decide(&curl_to("www.example.com")), Some(Action::Block));
+    assert_eq!(rules.decide(&curl_to("video-ads.example.com")), Some(Action::Block));
+}
+
+#[test]
 fn then_the_most_specific_app_wins() {
     let connection = curl_to("example.com");
     assert_eq!(rules("block * *\nallow /usr/bin/curl *\n").decide(&connection), Some(Action::Allow));

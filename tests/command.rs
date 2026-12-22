@@ -85,6 +85,18 @@ fn reads_the_commands_for_profiles() {
 }
 
 #[test]
+fn reads_the_command_for_speed_limits() {
+    let limits = |hosts: &[&str]| {
+        let limit = |host: &&str| format!("* {host} to 1.1 Mbit/s").parse().unwrap();
+        Command::Slow(hosts.iter().map(limit).collect())
+    };
+    assert_eq!(command(&["slow", "*", "*.a.com", "to", "1.1", "Mbit/s"]), limits(&["*.a.com"]));
+    assert_eq!(command(&["slow", "*", "*.a.com", "b.com", "to", "1.1", "Mbit/s"]), limits(&["*.a.com", "b.com"]));
+    let full_speed = Command::FullSpeed("*".parse().unwrap(), "*.a.com".parse().unwrap());
+    assert_eq!(command(&["slow", "*", "*.a.com", "never"]), full_speed);
+}
+
+#[test]
 fn reads_the_commands_for_blocklists() {
     let address = "https://example.com/ads.txt";
     assert_eq!(command(&["blocklists"]), Command::Blocklists);
@@ -117,6 +129,10 @@ fn rejects_wrong_arguments() {
         &["log", "week"],
         &["schedule", "Travel"],
         &["add-blocklist", "ads.txt"],
+        &["slow", "*", "*.example.com"],
+        &["slow", "*", "to", "1.1", "Mbit/s"],
+        &["slow", "*", "*.example.com", "to", "1.1"],
+        &["slow", "*.example.com", "to", "1.1", "Mbit/s"],
         &["limit", "Travel"],
         &["limit", "Travel", "1.5", "GB"],
         &["add-network", "Travel"],

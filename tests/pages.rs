@@ -441,6 +441,44 @@ fn a_profile_can_have_a_data_limit() {
 }
 
 #[test]
+fn a_streaming_site_can_be_slower() {
+    let mac = FakeDesktop::new("slow", "allow * *\n", &[]);
+    let save = "doorman://window/?profile=Default&slow";
+    let page = mac.open(&format!("{save}&site=YouTube&domain=&speed=1.1+Mbit/s"));
+    assert_eq!(mac.current_rules(), "allow * *\nslow * *.googlevideo.com to 1.1 Mbit/s\n");
+    let purpose = "Doorman will change the profile Default:\nslow * *.googlevideo.com to 1.1 Mbit/s";
+    assert_eq!(mac.purposes.borrow()[0], purpose);
+    let words = texts(&page);
+    let expected = ["YouTube", "*.googlevideo.com", "1.1 Mbit/s", "at most 495.0 MB an hour"];
+    assert!(expected.iter().all(|text| words.contains(&text.to_string())), "{words:?}");
+
+    mac.open(&format!("{save}&site=Instagram&domain=&speed=0.7+Mbit/s"));
+    let page = mac.open(&format!("{save}&site=YouTube&domain=*.example.com&speed=5+Mbit/s"));
+    let expected = [
+        "allow * *",
+        "slow * *.googlevideo.com to 1.1 Mbit/s",
+        "slow * *.cdninstagram.com to 0.7 Mbit/s",
+        "slow * instagram*.fbcdn.net to 0.7 Mbit/s",
+        "slow * *.example.com to 5 Mbit/s",
+    ];
+    assert_eq!(mac.current_rules().lines().collect::<Vec<_>>(), expected, "a domain comes before the choice of a site");
+    let page = mac.click(&page, "Remove the limit for YouTube");
+    assert!(!mac.current_rules().contains("googlevideo") && !texts(&page).contains(&"*.googlevideo.com".to_string()));
+    let page = mac.open(&format!("{save}&site=YouTube&domain=https://example.com/&speed=5+Mbit/s"));
+    assert!(page.contains("“https://example.com/” isn’t a domain such as example.com or *.example.com."), "{page}");
+}
+
+/// A limit can be for one app only. The command makes those.
+#[test]
+fn a_speed_limit_of_an_app_shows_too() {
+    let mac = FakeDesktop::new("slow-app", "allow * *\nslow /Applications/Dropbox.app * to 2 Mbit/s\n", &[]);
+    let page = mac.open("doorman://window/");
+    assert!(texts(&page).contains(&"Dropbox".to_string()) && texts(&page).contains(&"2 Mbit/s".to_string()), "{page}");
+    mac.click(&page, "Remove the limit for Dropbox");
+    assert_eq!(mac.current_rules(), "allow * *\n");
+}
+
+#[test]
 fn a_profile_can_have_its_networks() {
     let mut mac = FakeDesktop::new("networks", "allow * *\n", &[]);
     mac.open("doorman://window/?add=Work&kind=block-list");

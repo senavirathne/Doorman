@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use doorman::{
     ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Countries, LoggedConnection, Options,
-    Profiles, Router, Rule, RulesFile, Subscriptions, csv, size, summarize,
+    Profiles, Router, Rule, RulesFile, SpeedLimit, Subscriptions, csv, size, summarize,
 };
 
 fn main() -> ExitCode {
@@ -61,6 +61,18 @@ fn perform(options: Options) -> io::Result<()> {
         Command::UseProfile(name) => profiles.switch_to(&name),
         Command::RemoveProfile(name) => profiles.remove(&name),
         Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
+        Command::Slow(limits) => file.change(|rules| {
+            for limit in limits {
+                rules.add_speed_limit(SpeedLimit { app: real(limit.app), ..limit });
+            }
+        }),
+        Command::FullSpeed(app, destination) => {
+            let app = real(app);
+            if file.change(|rules| rules.remove_speed_limit(&app, &destination))? {
+                return Ok(());
+            }
+            Err(io::Error::new(io::ErrorKind::NotFound, format!("there is no speed limit for {app} {destination}")))
+        }
         Command::Limit(name, limit) => profiles.rules(&name)?.change(|rules| rules.set_limit(limit)),
         Command::AddNetwork(name, network, router) => {
             let router = router.map_or_else(current_router, Ok)?;

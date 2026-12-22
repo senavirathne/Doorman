@@ -25,6 +25,8 @@ mod rules;
 mod rules_file;
 mod signer;
 mod sockets;
+mod speed;
+mod throttle;
 
 pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
 pub use automatic::{Automatic, Schedule};
@@ -49,3 +51,4 @@ pub use rules::{InvalidLine, Rules};
 pub use rules_file::RulesFile;
 pub use signer::Signer;
 pub use sockets::{Socket, sockets};
+pub use speed::{Speed, SpeedLimit};

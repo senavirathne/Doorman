@@ -9,6 +9,7 @@ mod data;
 mod map;
 mod profile;
 mod rules;
+mod speed;
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Display;
@@ -22,7 +23,7 @@ use maud::{DOCTYPE, Html, html};
 use self::connections::Selection;
 use crate::{
     Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, End, Host, Hostname,
-    Kind, Limit, ListAddress, LoggedConnection, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules,
+    Kind, Limit, ListAddress, LoggedConnection, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Speed,
     Subscriptions,
 };
 
@@ -181,6 +182,12 @@ impl<D: Desktop> Pages<D> {
         } else if query.has("unschedule") {
             let purpose = format!("no longer use the profile {profile} by itself");
             self.change_profiles(&purpose, &[&"schedule", &profile, &"never"])?;
+        } else if let (true, Some(speed)) = (query.has("slow"), query.get::<Speed>("speed")) {
+            let domain = query.text("domain").unwrap_or_default().trim();
+            let destinations = speed::chosen(query.text("site"), domain)?;
+            self.change_rules(&profile, speed::command(&destinations, speed))?;
+        } else if let (true, Some(app), Some(to)) = (query.has("fast"), query.get::<App>("app"), query.text("to")) {
+            self.change_rules(&profile, words(&[&"slow", &app, &to, &"never"]))?;
         } else if let (Some(amount), Some(unit), Some(period)) =
             (query.text("amount"), query.text("unit"), query.text("period"))
         {
@@ -207,14 +214,12 @@ impl<D: Desktop> Pages<D> {
             match query.get("set") {
                 Some(action) if query.has("hour") => {
                     let until = Some(End::At(self.desktop.now().in_an_hour()));
-                    let words = Rule { action, app, destination, until }.words();
-                    self.change_rules(&profile, &words.iter().map(|word| word as &dyn Display).collect::<Vec<_>>())?;
+                    self.change_rules(&profile, Rule { action, app, destination, until }.words())?;
                 }
                 action => self.set(&profile, &app, &destination, action)?,
             }
         } else if let Some(rule) = query.get::<Rule>("unrule") {
-            let words = [vec!["remove".to_string()], rule.words()].concat();
-            self.change_rules(&profile, &words.iter().map(|word| word as &dyn Display).collect::<Vec<_>>())?;
+            self.change_rules(&profile, [words(&[&"remove"]), rule.words()].concat())?;
         }
         Ok(if query.has("rules") { Page::Rules(profile) } else { Page::Profile(Some(profile)) })
     }
@@ -243,8 +248,8 @@ impl<D: Desktop> Pages<D> {
         let needed = wanted.filter(|_| state(&others, &listed, app, to) != wanted);
         match needed {
             _ if needed == rules.find(app, to).map(|rule| rule.action) => Ok(()),
-            Some(action) => self.change_rules(profile, &[&action, app, to]),
-            None => self.change_rules(profile, &[&"remove", app, to]),
+            Some(action) => self.change_rules(profile, words(&[&action, app, to])),
+            None => self.change_rules(profile, words(&[&"remove", app, to])),
         }
     }
 
@@ -255,15 +260,14 @@ impl<D: Desktop> Pages<D> {
         self.set(profile, app, &EVERYTHING, Some(opposite(state(&others, &[], app, &EVERYTHING))))
     }
 
-    fn change_rules(&self, profile: &ProfileName, words: &[&dyn Display]) -> Result<(), String> {
+    fn change_rules(&self, profile: &ProfileName, words: Vec<String>) -> Result<(), String> {
         let file = self.profiles.rules(profile).map_err(|error| error.to_string())?;
-        let words: Vec<String> = words.iter().map(ToString::to_string).collect();
         let purpose = format!("Doorman will change the profile {profile}:\n{}", words.join(" "));
         self.run(&purpose, &file.path().to_string_lossy(), &words)
     }
 
-    fn change_profiles(&self, purpose: &str, words: &[&dyn Display]) -> Result<(), String> {
-        let words: Vec<String> = words.iter().map(ToString::to_string).collect();
+    fn change_profiles(&self, purpose: &str, parts: &[&dyn Display]) -> Result<(), String> {
+        let words = words(parts);
         self.run(&format!("Doorman will {purpose}."), &self.profiles.file_in_use().to_string_lossy(), &words)
     }
 
@@ -343,6 +347,11 @@ fn explanation(kind: Kind) -> &'static str {
     }
 }
 
+/// Arguments for the `doorman` command.
+fn words(parts: &[&dyn Display]) -> Vec<String> {
+    parts.iter().map(ToString::to_string).collect()
+}
+
 fn action_of(kind: Kind) -> Option<Action> {
     match kind {
         Kind::BlockList => Some(Action::Allow),
@@ -373,6 +382,7 @@ fn state(rules: &Rules, listed: &[Hostname], app: &App, to: &Destination) -> Opt
         let (host, address) = match &to.host {
             Host::Any => (None, None),
             Host::Name(name) | Host::Domain(name) => (Some(name.clone()), None),
+            Host::Pattern(start, end) => (format!("{start}0{end}").parse().ok(), None), // stands for the others
             Host::Address(address) => (None, Some(*address)),
         };
         let address = address.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));

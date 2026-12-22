@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use doorman::{
     Action, Activity, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse, Download,
@@ -466,6 +466,38 @@ async fn a_change_ends_the_open_connections_that_it_blocks() {
     assert!(allowed.read(&mut [0; 8]).await.unwrap() > 0, "the other one goes on");
     let port = setup.mac.server.unwrap().port();
     assert_eq!(setup.recent().await[0], format!("block /usr/bin/curl x.ads.com:{port}"));
+}
+
+/// Players open several connections, so the limit is for all of them together.
+#[tokio::test]
+async fn a_speed_limit_is_for_a_site() {
+    let setup = Setup::new("allow * *\nslow * *.video.com to 1.6 Mbit/s\n", Some(echo_server().await), &[]).await;
+    let page = |host: &str| [format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n").into_bytes(), vec![7; 50_000]].concat();
+    let (page_a, page_b) = (page("a.video.com"), page("b.video.com"));
+    let start = Instant::now();
+    let (one, two) = (setup.connect().await, setup.connect().await);
+    let (one, two) = tokio::join!(exchange(one, &page_a), exchange(two, &page_b));
+    assert!(one.unwrap() == page_a && two.unwrap() == page_b, "nothing gets lost");
+    let elapsed = start.elapsed().as_secs_f64();
+    assert!((0.9..1.6).contains(&elapsed), "200 KB at 200 KB/s took {elapsed} s");
+
+    let start = Instant::now();
+    exchange(setup.connect().await, &page("example.com")).await.unwrap();
+    assert!(start.elapsed() < Duration::from_millis(300), "other sites are as fast as ever");
+}
+
+#[tokio::test]
+async fn a_change_of_the_speed_applies_to_open_connections() {
+    let rules = "allow * *\n";
+    let setup = Setup::new(&format!("{rules}slow * * to 0.1 Mbit/s\n"), Some(echo_server().await), &[]).await;
+    let start = Instant::now();
+    let app = setup.connect().await;
+    let sending = tokio::spawn(async move { exchange(app, &[7; 200_000]).await }); // would take half a minute
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!sending.is_finished());
+    fs::write(&setup.rules, rules).unwrap();
+    assert_eq!(sending.await.unwrap().unwrap().len(), 200_000);
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
 }
 
 const LIST: &str = "https://example.com/ads.txt";

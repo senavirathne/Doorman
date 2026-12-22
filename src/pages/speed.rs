@@ -1,0 +1,80 @@
+//! The part of a profile's page about its speed limits.
+
+use maud::{Html, html};
+
+use super::EVERYTHING;
+use crate::{App, Destination, Profile, Rules, Speed, SpeedLimit, size};
+
+/// The hosts that the videos of some sites come from. Instagram's pictures come from the same ones.
+const SITES: [(&str, &[&str]); 7] = [
+    ("YouTube", &["*.googlevideo.com"]),
+    ("Facebook", &["video*.fbcdn.net"]),
+    ("Instagram", &["*.cdninstagram.com", "instagram*.fbcdn.net"]),
+    ("TikTok", &["v*.tiktok.com"]),
+    ("X", &["video.twimg.com"]),
+    ("Netflix", &["*.nflxvideo.net"]),
+    ("Twitch", &["*.ttvnw.net"]),
+];
+
+/// What YouTube recommends for each quality: https://support.google.com/youtube/answer/78358
+const QUALITIES: [(&str, &str); 4] =
+    [("0.7 Mbit/s", "360p"), ("1.1 Mbit/s", "480p"), ("2.5 Mbit/s", "720p"), ("5 Mbit/s", "1080p")];
+
+/// The destinations that someone chose in the form. A domain comes before a site.
+pub(super) fn chosen(site: Option<&str>, domain: &str) -> Result<Vec<Destination>, String> {
+    let mistake = |_| format!("“{domain}” isn’t a domain such as example.com or *.example.com.");
+    if !domain.is_empty() {
+        return Ok(vec![domain.parse().map_err(mistake)?]);
+    }
+    let (_, hosts) = SITES.iter().find(|(name, _)| Some(*name) == site).ok_or("Choose a site.")?;
+    hosts.iter().map(|host| host.parse().map_err(mistake)).collect()
+}
+
+/// Lets every app reach these destinations at this speed.
+pub(super) fn command(destinations: &[Destination], speed: Speed) -> Vec<String> {
+    let mut words = vec!["slow".to_string(), App::Any.to_string()];
+    words.extend(destinations.iter().map(ToString::to_string));
+    words.extend(format!("to {speed}").split(' ').map(str::to_string));
+    words
+}
+
+pub(super) fn section(profile: &Profile, rules: &Rules) -> Html {
+    html! {
+        h2.section { "Speed limits" }
+        p { "Streaming sites choose the video quality by the speed they get. Slow their videos down, and they use less data. The rest of a site stays fast, except for the pictures on Instagram." }
+        p { "For other sites, play a video and look under Connections for the host with the most data." }
+        ul.networks { @for limit in rules.speed_limits() { (entry(profile, limit)) } }
+        form.settings {
+            input type="hidden" name="profile" value=(profile.name);
+            input type="hidden" name="slow" value="";
+            select name="site" aria-label="Site" { @for (name, _) in SITES { option { (name) } } }
+            input type="text" name="domain" placeholder="or *.example.com" aria-label="Another domain";
+            select name="speed" aria-label="Speed" {
+                @for (speed, quality) in QUALITIES { option value=(speed) { (speed) ", for about " (quality) } }
+            }
+            button.button { "Save this speed" }
+        }
+    }
+}
+
+fn entry(profile: &Profile, SpeedLimit { app, destination, speed }: &SpeedLimit) -> Html {
+    let host = destination.to_string();
+    let site = SITES.iter().find(|(_, hosts)| hosts.contains(&host.as_str())).map(|(name, _)| *name);
+    let place = if *destination == EVERYTHING { "every address" } else { &host };
+    let (name, place) = match app {
+        App::Any => (site.unwrap_or(place), site.map(|_| place)),
+        App::At(_) => (app.name(), Some(place)),
+    };
+    let remove = [("fast", ""), ("app", &app.to_string()), ("to", &host)];
+    html! {
+        li {
+            span.app { strong { (name) } @if let Some(place) = place { small { (place) } } }
+            span.amount { (speed) small { "at most " (an_hour(*speed)) } }
+            a.quiet aria-label={ "Remove the limit for " (name) } href=(profile.link(&remove)) { "Remove" }
+        }
+    }
+}
+
+fn an_hour(speed: Speed) -> String {
+    format!("{} an hour", size(speed.bits_per_second() / 8 * 3600))
+}
