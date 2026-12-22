@@ -168,17 +168,9 @@ sleep 1
 screencapture -x menu.png
 check "the menu lists the connections" is_shown "$(entry curl example.com)"
 check "it says what happened" is_shown "menu item \"Blocked: /usr/bin/curl to example.org:443\" of menu 1 of ($(entry curl example.org))"
-check "a rule can be chosen there" click "$always_block"
-check "macOS asks for the password" within 10 pgrep -qx SecurityAgent
-check "nothing changes without the password" refute grep example.org "$rules"
-menu_process=$(pgrep -x doorman-menu)
-kill "$menu_process"
-sudo pkill -x SecurityAgent  # closes the dialog
-is_restarted() { pgrep -x doorman-menu | grep -qvx "$menu_process"; }
-check "launchd brings the icon back" within 20 is_restarted
+sudo security authorizationdb read system.privilege.admin >admin.plist 2>/dev/null
 sudo security authorizationdb write system.privilege.admin allow  # as if someone entered the password
-click "$icon"
-click "$always_block"
+check "a rule can be chosen there" click "$always_block"
 check "the password adds the rule" within 10 grep -qx "block /usr/bin/curl example.org" "$rules"
 check "it applies without an alert" is_refused https://example.org
 
@@ -217,6 +209,10 @@ check "the menu leads to the data use" within 10 page "This month"
 sleep 2
 screencapture -x data.png
 check "so does the command" grep -Eq "[MK]B today .* /usr/bin/curl$" <(doorman data)
+page "This month" click
+check "the month has a chart" within 10 page "$(date "+%-d %B"): "
+sleep 1
+screencapture -x month.png
 check "the log says what started a program" \
     grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,www.iana.org," <(doorman log)
 check "the window has a page for it" page Connections click
@@ -231,10 +227,20 @@ saved_file() { find ~ -maxdepth 2 -name "Doorman connections.csv" 2>/dev/null | 
 check "the file is there" within 10 saved_file
 sudo doorman profile Default
 
+in_use() { doorman profiles | grep -q "^\* $1 "; }
+sudo doorman schedule Travel daily 00:00-24:00
+check "a profile is used when its time comes" within 10 in_use Travel
+sudo doorman schedule Travel never
+check "then the one before is back" within 10 in_use Default
+check "the window has the profile" within 10 page Default click
+check "it leads to its rules" within 10 page "All rules" click
+check "they can be removed there" within 10 page "Remove block /usr/bin/curl example.org"
+screencapture -x rules.png
+
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
-for image in window data connections; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
-for image in menu window data connections; do
+for image in window data month connections rules; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
+for image in menu window data month connections rules; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done
@@ -275,5 +281,17 @@ check "the menu says so" is_shown "menu item \"Doorman is off\" of menu 1 of $ic
 osascript -e 'tell application "System Events" to key code 53'  # Escape closes it
 check "it can be turned on again" sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
 check "the redirect is back" within 10 redirects
+
+# Last, because the dialog stays on the screen.
+sudo security authorizationdb write system.privilege.admin <admin.plist
+fetch https://example.com
+click "$icon"
+click "menu item \"Always block, for example.com\" of menu 1 of ($(entry curl example.com))"
+check "macOS asks for the password" within 10 pgrep -qx SecurityAgent
+check "nothing changes without the password" refute grep -qx "block /usr/bin/curl example.com" "$rules"
+menu_process=$(pgrep -x doorman-menu)
+kill "$menu_process"
+is_restarted() { pgrep -x doorman-menu | grep -qvx "$menu_process"; }
+check "launchd brings the icon back" within 20 is_restarted
 
 finish

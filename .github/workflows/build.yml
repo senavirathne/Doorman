@@ -81,37 +81,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          path: alert.png
-          archive: false
-          if-no-files-found: warn
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          path: menu.png
-          archive: false
-          if-no-files-found: warn
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          path: window.png
-          archive: false
-          if-no-files-found: warn
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          path: data.png
-          archive: false
-          if-no-files-found: warn
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          path: connections.png
-          archive: false
-          if-no-files-found: warn
+          name: Screenshots
+          path: |
+            *.png
+            !*-crop.png
 
       - uses: actions/upload-artifact@v7
         with:

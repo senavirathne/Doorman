@@ -51,6 +51,8 @@ In the menu, choose **Profile → Edit Profiles…** to add a profile or to chan
 - Apps appear in the list when they connect, and you can add others. Open an app's destinations to switch single hosts.
 - Another profile, or a changed one, applies at once. It also ends open connections that it blocks.
 - A new allow list already has the parts of macOS that check certificates and sign in to networks such as a hotel's.
+- **Times** on a profile's page makes Doorman use it by itself, such as Work on weekdays from 9:00 to 17:00. Then it goes back to the profile before. One that you choose in between stays until the next change.
+- **All rules** shows how often each rule was used in the last 30 days, so that you can remove those you no longer need.
 - When Doorman asks, you can allow or block an app always for this host, always for every address, or only this time. Without an answer, the connection is blocked after a minute.
 
 The same works in Terminal:
@@ -61,6 +63,10 @@ sudo doorman add-profile Travel allow-list
 
 ```bash
 sudo doorman profile Travel
+```
+
+```bash
+sudo doorman schedule Travel sat-sun 08:00-20:00
 ```
 
 ## Data use
