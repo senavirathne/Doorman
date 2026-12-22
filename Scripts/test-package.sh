@@ -38,7 +38,7 @@ fetch() { /usr/bin/curl --silent --show-error --max-time 40 --output page.html "
 is_refused() {  # whether an app hears at once that it's blocked, instead of waiting for an alert
     local result=0
     fetch --max-time 10 "$1" || result=$?
-    ((result != 0 && result != 28))  # 28: it gave up waiting
+    ((result != 0 && result != 28 && result != 60))  # 28: it gave up waiting, 60: the site has a bad certificate
 }
 
 redirects() { sudo pfctl -a com.apple/doorman -s rules 2>/dev/null | grep -q route-to; }
@@ -83,10 +83,11 @@ page() {  # page <label> [action]: finds something on the page in the window, an
             repeat with part in (get entire contents of $place)
                 try
                     if {name of part, description of part} contains "$1" then
-                        set seen to seen & role of part & " "
-                        if role of part is not in $ignored then
+                        set itsRole to role of part  -- it may be gone after a click
+                        set seen to seen & itsRole & " "
+                        if itsRole is not in $ignored then
                             $action
-                            return "$1: " & role of part
+                            return "$1: " & itsRole
                         end if
                     end if
                 end try
@@ -134,16 +135,18 @@ menu() {  # the same for what opens below the door, but with the mouse, because 
     local place
     place=$(container="$popover" page "$1" "$middle") && ./mouse $place
 }
-open_menu() {
-    is_shown "$popover" ||
-        ./mouse $(osascript -e 'tell application "System Events"' -e "set part to $icon" -e "$middle" -e "end tell")
+click_door() {
+    ./mouse $(osascript -e 'tell application "System Events"' -e "set part to $icon" -e "$middle" -e "end tell")
 }
+open_menu() { is_shown "$popover" || click_door; }
 
 finish() {
     sleep 1
-    kill $log_stream
+    kill $log_stream $notification_stream
     echo "--- log"
     cut -c1-300 doorman.log
+    echo "--- notifications"
+    head -200 notifications.log | cut -c1-300
 
     check "it identified every app" identifies_every_app
     check "it uninstalls" bash "$package/uninstall.sh"
@@ -153,7 +156,7 @@ finish() {
     check "the data use is gone" refute sudo test -e /var/db/doorman
     check "so is the memory of exports" refute test -e "$HOME/Library/Application Support/Doorman"
     check "the redirect is gone" refute redirects
-    check "apps connect directly again" fetch https://example.org
+    check "apps connect directly again" fetch https://www.iana.org
     exit $((failures > 0))
 }
 
@@ -170,6 +173,9 @@ can_be_changed() { find /Applications/Doorman.app \( ! -user root -o -perm +022 
 check "only root can change the installed app" refute can_be_changed
 check "the icon appears" within 10 pgrep -x Doorman
 log stream --style compact --predicate 'process == "doorman"' >doorman.log & log_stream=$!
+from_macos='(process == "Doorman" OR process == "usernoted" OR process == "NotificationCenter")'
+log stream --level debug --style compact \
+    --predicate "$from_macos AND eventMessage CONTAINS \"com.local.doorman.menu\"" >notifications.log & notification_stream=$!
 
 check "every app may connect at first" fetch https://www.iana.org
 check "it is the right page" grep -q "Internet Assigned Numbers Authority" page.html
@@ -259,16 +265,24 @@ check "a download runs" within 10 logs "allow /usr/bin/curl static.rust-lang.org
 open_menu
 check "the menu shows the profile" within 10 menu "Profile: Default" click
 check "it switches to another one" within 10 menu Travel click
+check "that closes the list" within 5 refute menu Default
 check "that ends the download" within 20 refute kill -0 $download  # it is slow, and only notices when it reads on
 check "apps that aren't on its list can't connect" is_refused https://www.iana.org
+click_door
+sleep 1
+check "another click on the door closes the menu" refute is_shown "$popover"
 launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist  # GitHub turns it off
 check "macOS asks whether Doorman may show notifications" within 20 notification "“Doorman” Notifications"
 screencapture -x permission.png
 check "Allow can be chosen" notification "“Doorman” Notifications" "Name:Allow"
 check "a notification tells about curl, and can be clicked" within 20 notification "can’t connect" AXPress
 check "that leads to the app" within 10 page curl
+/usr/bin/openssl s_client -connect www.iana.org:443 </dev/null >/dev/null 2>&1
+check "a notification comes while the window is in front" within 20 notification "openssl can’t connect"
 open_menu
-check "it leads to the window" within 10 menu "Open Doorman…" click
+echo | /usr/bin/nc -w 5 www.iana.org 80
+check "a notification comes while the menu is open" within 20 notification "nc can’t connect"
+check "the menu leads to the window" within 10 menu "Open Doorman…" click
 check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
 sleep 2
 check "a switch can be clicked there" page curl click
@@ -488,7 +502,8 @@ check "the redirect is gone meanwhile" within 10 refute redirects
 open_menu
 sleep 1
 screencapture -x off.png
-osascript -e 'tell application "System Events" to key code 53'  # Escape closes it
+osascript -e 'tell application "System Events" to key code 53'
+check "Escape closes the menu" within 3 refute is_shown "$popover"
 check "it can be turned on again" sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
 check "the redirect is back" within 10 redirects
 check "a rule can last until the Mac restarts" grep -qx "block /usr/bin/nc \* until restart" "$rules"
