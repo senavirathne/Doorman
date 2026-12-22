@@ -15,7 +15,7 @@ use maud::{DOCTYPE, Html, html};
 
 use crate::{
     Action, Activity, App, AppPath, Connection, DataUse, Day, DayUse, Destination, Host, Kind, LoggedConnection,
-    Moment, Profile, ProfileName, Profiles, Rules, Summary, csv, is_browser, question_for_ai, size, summarize,
+    Moment, Profile, ProfileName, Profiles, Rule, Rules, Summary, csv, is_browser, question_for_ai, size, summarize,
 };
 
 /// What the window needs from the Mac.
@@ -61,6 +61,7 @@ enum Page {
     New,
     Data,
     Connections,
+    Rules(ProfileName),
 }
 
 impl<D: Desktop> Pages<D> {
@@ -82,6 +83,9 @@ impl<D: Desktop> Pages<D> {
         let (page, problem) = match self.change(&query) {
             Ok(page) => (page, None),
             Err(problem) if query.has("add") => (Page::New, Some(problem)),
+            Err(problem) if query.has("rules") => {
+                (query.get("profile").map_or(Page::Profile(None), Page::Rules), Some(problem))
+            }
             Err(problem) => (Page::Profile(query.get("profile")), Some(problem)),
         };
         let content = match page {
@@ -89,6 +93,7 @@ impl<D: Desktop> Pages<D> {
             Page::New => self.new_page(problem),
             Page::Data => self.data_page(query.text("data").unwrap_or_default()),
             Page::Connections => self.connections_page(&Selection::of(&query), query.text("do")),
+            Page::Rules(profile) => self.rules_page(&profile, problem),
         };
         let content = content.unwrap_or_else(|error| html! { main { (problem_note(&error.to_string())) } });
         html! {
@@ -155,8 +160,10 @@ impl<D: Desktop> Pages<D> {
             }
         } else if let (Some(app), Some(destination)) = (query.get("app"), query.get("to")) {
             self.set(&profile, &app, &destination, query.get("set"))?;
+        } else if let Some(rule) = query.get::<Rule>("unrule") {
+            self.change_rules(&profile, &[&"remove", &rule.app, &rule.destination])?;
         }
-        Ok(Page::Profile(Some(profile)))
+        Ok(if query.has("rules") { Page::Rules(profile) } else { Page::Profile(Some(profile)) })
     }
 
     /// Allows or blocks an app's connections to a destination, or has Doorman ask about them again. A rule is
@@ -390,7 +397,50 @@ impl<D: Desktop> Pages<D> {
                         ul { @for entry in macos { (list.entry(entry)) } }
                     }
                 }
+                p { a.quiet href=(shown.link(&[("rules", "")])) { "All rules" } " of this profile, and how often they were used" }
                 @if profiles.len() > 1 { (schedule_form(shown)) }
+            }
+        })
+    }
+
+    fn rules_page(&self, profile: &ProfileName, problem: Option<String>) -> io::Result<Html> {
+        let rules = self.rules(profile)?;
+        let profiles = self.profiles.list()?;
+        let shown = profiles.iter().find(|other| other.name == *profile);
+        let shown = shown.ok_or_else(|| io::Error::other(format!("There is no profile {profile}.")))?;
+        let mut uses: Vec<(&Rule, u64, Option<Moment>)> = rules.iter().map(|rule| (rule, 0, None)).collect();
+        for logged in self.desktop.connections(DAYS_OF_LOG).unwrap_or_default() {
+            let connection = Connection { app: logged.program, host: logged.host, address: logged.address };
+            let Some(rule) = rules.deciding_rule(&connection) else { continue };
+            if let Some((_, count, last)) = uses.iter_mut().find(|(other, ..)| std::ptr::eq(*other, rule)) {
+                *count += 1;
+                *last = (*last).max(Some(logged.start));
+            }
+        }
+        uses.sort_by_key(|(_, count, _)| *count);
+        Ok(html! {
+            (navigation(&profiles, &Page::Rules(profile.clone())))
+            main {
+                h1 { "Rules of " (profile) }
+                @if let Some(problem) = &problem { (problem_note(problem)) }
+                p { "How many connections of the last " (DAYS_OF_LOG) " days each rule covers. One that covers none may no longer be needed." }
+                table.rules {
+                    tr { th { "App" } th { "Where to" } th { "What" } th.number { "Times" } th.number { "Last" } th {} }
+                    @for (rule, count, last) in &uses {
+                        tr {
+                            td { strong { (rule.app.name()) } @if let App::At(path) = &rule.app { small { (path) } } }
+                            td { @if rule.destination == EVERYTHING { "every address" } @else { (rule.destination) } }
+                            td { (rule.action) }
+                            td.number { @if *count == 0 { "never" } @else { (count) } }
+                            td.number { @if let Some(last) = last { (last.day) } }
+                            td.number {
+                                a.quiet aria-label={ "Remove " (rule) }
+                                    href=(shown.link(&[("rules", ""), ("unrule", &rule.to_string())])) { "Remove" }
+                            }
+                        }
+                    }
+                }
+                p { a.quiet href=(shown.link(&[])) { "Back to " (profile) } }
             }
         })
     }
@@ -400,6 +450,7 @@ const SCRIPT_NAME: &str = "pages.js";
 const SCRIPT: &str = include_str!("pages.js");
 const STYLE: Html = Html::from_already_escaped_const(include_str!("pages.css"));
 const DAYS_OF_HISTORY: u16 = 366;
+const DAYS_OF_LOG: u16 = 30;
 /// As in a schedule, and as on the page.
 const DAYS: [(&str, &str); 7] =
     [("mon", "Mon"), ("tue", "Tue"), ("wed", "Wed"), ("thu", "Thu"), ("fri", "Fri"), ("sat", "Sat"), ("sun", "Sun")];

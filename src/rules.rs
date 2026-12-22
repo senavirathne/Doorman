@@ -27,8 +27,13 @@ pub struct InvalidLine {
 impl Rules {
     /// What the most specific matching rule says, or None if no rule matches.
     pub fn decide(&self, connection: &Connection) -> Option<Action> {
+        self.deciding_rule(connection).map(|rule| rule.action)
+    }
+
+    /// The most specific rule that matches.
+    pub fn deciding_rule(&self, connection: &Connection) -> Option<&Rule> {
         let matching = self.iter().filter(|rule| rule.matches(connection));
-        matching.map(|rule| (rule.specificity(), rule.action)).max().map(|(_, action)| action)
+        matching.max_by_key(|rule| (rule.specificity(), rule.action))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Rule> {

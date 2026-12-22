@@ -401,6 +401,28 @@ fn a_profile_can_have_its_times() {
 }
 
 #[test]
+fn shows_how_often_each_rule_was_used() {
+    let mut mac = with_log("statistics");
+    let rules = "allow * *\nblock /usr/bin/curl *.ads.com\nblock /Applications/Old.app *\n";
+    fs::write(mac.folder.join("doorman.rules"), rules).unwrap();
+    mac.log.push((30, mac.log[1].1.clone()));
+    let page = mac.click(&mac.open("doorman://window/"), "All rules");
+    let rows = rows(&page);
+    let expected = [
+        ("Old", "every address", "never", "/Applications/Old.app"),
+        ("curl", "*.ads.com", "2", "2026-12-22"),
+        ("Every app", "every address", "3", "2026-12-22"),
+    ];
+    assert_eq!(rows.len(), expected.len());
+    for (row, (app, to, count, last)) in rows.iter().zip(expected) {
+        assert!([app, to, count, last].iter().all(|part| row.contains(part)), "{app} {to} {count} {last} in {row}");
+    }
+    let page = mac.click(&page, "Remove block /Applications/Old.app *");
+    assert_eq!(mac.current_rules(), "allow * *\nblock /usr/bin/curl *.ads.com\n");
+    assert!(page.contains("<h1>Rules of Default</h1>"), "it stays on this page: {page}");
+}
+
+#[test]
 fn says_what_went_wrong() {
     let mut mac = FakeDesktop::new("errors", "allow * *\n", &[]);
     mac.open("doorman://window/?add=Travel&kind=ask");
