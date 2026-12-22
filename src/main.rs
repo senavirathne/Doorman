@@ -10,7 +10,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use doorman::{ACTIVITY_SOCKET, Activity, App, Command, Options, Profiles, Rule, RulesFile, size};
+use doorman::{
+    ACTIVITY_SOCKET, Activity, App, Command, LoggedConnection, Options, Profiles, Rule, RulesFile, csv, size, summarize,
+};
 
 fn main() -> ExitCode {
     let options = match Options::parse(std::env::args().skip(1)) {
@@ -52,22 +54,28 @@ fn perform(options: Options) -> io::Result<()> {
         Command::UseProfile(name) => profiles.switch_to(&name),
         Command::RemoveProfile(name) => profiles.remove(&name),
         Command::Data => show_data(),
+        Command::Log(days) => {
+            let log = LoggedConnection::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)?;
+            io::stdout().write_all(csv(&summarize(&log)).as_bytes())
+        }
     }
 }
 
 /// The apps that have used the most today come first.
 fn show_data() -> io::Result<()> {
-    let mut data = Activity::read(ACTIVITY_SOCKET)
-        .map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => io::Error::other("the firewall is off"),
-            _ => error,
-        })?
-        .data;
+    let mut data = Activity::read(ACTIVITY_SOCKET).map_err(explain_if_off)?.data;
     data.sort_by_key(|data| std::cmp::Reverse((data.today, data.this_month)));
     data.iter().try_for_each(|data| {
         let (today, month) = (size(data.today), size(data.this_month));
         writeln!(io::stdout(), "{today:>10} today {month:>10} this month  {}", data.app)
     })
+}
+
+fn explain_if_off(error: io::Error) -> io::Error {
+    match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => io::Error::other("the firewall is off"),
+        _ => error,
+    }
 }
 
 /// Follows symbolic links, such as those in Homebrew's bin folder, because macOS reports the real path.

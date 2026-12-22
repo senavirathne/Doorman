@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use doorman::{Activity, AppPath, Desktop, Pages, Profiles};
+use doorman::{Activity, AppPath, Desktop, LoggedConnection, Pages, Profiles, csv, question_for_ai, summarize};
 
 /// A stand-in for the Mac. It changes files in a folder of its own, and never asks for a password.
 struct FakeDesktop {
@@ -13,6 +13,10 @@ struct FakeDesktop {
     activity: Option<Activity>,
     choice: Option<AppPath>,
     purposes: RefCell<Vec<String>>,
+    /// Lines of the log, each with the days that it takes to go back to it.
+    log: Vec<(u16, LoggedConnection)>,
+    copied: RefCell<String>,
+    saved: RefCell<Vec<(String, String)>>,
 }
 
 impl Desktop for &FakeDesktop {
@@ -29,6 +33,20 @@ impl Desktop for &FakeDesktop {
     fn choose_app(&self) -> Option<AppPath> {
         self.choice.clone()
     }
+
+    fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>> {
+        self.activity.as_ref()?;
+        Some(self.log.iter().filter(|(age, _)| *age <= days).map(|(_, line)| line.clone()).collect())
+    }
+
+    fn copy(&self, text: &str) {
+        *self.copied.borrow_mut() = text.to_string();
+    }
+
+    fn save(&self, name: &str, contents: &str) -> Result<bool, String> {
+        self.saved.borrow_mut().push((name.to_string(), contents.to_string()));
+        Ok(true)
+    }
 }
 
 impl FakeDesktop {
@@ -37,7 +55,8 @@ impl FakeDesktop {
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("doorman.rules"), rules).unwrap();
         let activity = Some(activity.join("\n").parse().unwrap());
-        Self { folder, activity, choice: None, purposes: RefCell::default() }
+        let (choice, purposes, log) = (None, RefCell::default(), Vec::new());
+        Self { folder, activity, choice, purposes, log, copied: RefCell::default(), saved: RefCell::default() }
     }
 
     fn open(&self, address: &str) -> String {
@@ -225,6 +244,89 @@ fn the_data_page_leads_to_an_apps_switch() {
     assert_eq!(state(&page, "Google Chrome"), "true");
     assert_eq!(state(&page, "Dropbox"), "true", "it has no connection or rule, but it used data this month");
     assert!(mac.purposes.borrow().is_empty());
+}
+
+/// With a script, a blocked upload, a browser, and one from last week.
+fn with_log(name: &str) -> FakeDesktop {
+    let mut mac = FakeDesktop::new(name, "allow * *\n", &[]);
+    let lines = [
+        (
+            1,
+            "2026-12-22 09:05:07|2|allow|/usr/bin/curl|/Users/me/router.sh (/bin/bash)|-|192.168.8.1:80|/api/status|90|1200",
+        ),
+        (1, "2026-12-22 09:06:00|0|block|/usr/bin/curl|/bin/zsh|x.ads.com|1.2.3.4:443|-|0|0"),
+        (
+            1,
+            "2026-12-22 10:00:00|-|allow|/Applications/Safari.app/Contents/MacOS/Safari|-|bank.example|1.1.1.1:443|-|5|7",
+        ),
+        (
+            6,
+            "2026-12-17 08:00:00|9|allow|/Applications/Mail.app/Contents/MacOS/Mail|-|imap.example|2.2.2.2:993|-|10|20",
+        ),
+    ];
+    mac.log = lines.map(|(age, line)| (age, line.replace('|', "\t").parse().unwrap())).to_vec();
+    mac
+}
+
+fn rows(page: &str) -> Vec<&str> {
+    page.split("<tr").skip(2).map(|row| row.split_once("</tr>").unwrap().0).collect()
+}
+
+#[test]
+fn the_connections_page_says_who_connects_where_and_why() {
+    let mac = with_log("log");
+    let page = mac.click(&mac.open("doorman://window/"), "Connections");
+    let rows = rows(&page);
+    assert_eq!(rows.len(), 3, "{page}");
+    assert!(rows[0].contains("Safari") && rows[0].contains("bank.example"), "the latest comes first");
+    assert!(rows[1].contains("x.ads.com") && rows[1].contains("Blocked"));
+    for part in ["curl", "started by router.sh", "http://192.168.8.1/api/status", "90 B", "1 KB"] {
+        assert!(rows[2].contains(part), "{part} in {}", rows[2]);
+    }
+}
+
+/// The full paths are in the export.
+#[test]
+fn what_started_a_program_is_short_on_the_page() {
+    let mut mac = FakeDesktop::new("short", "allow * *\n", &[]);
+    let terminal = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+    let line = format!(
+        "2026-12-22 09:06:00|0|allow|/usr/bin/curl|/Users/me/My Scripts/run it.sh (/bin/bash) < /bin/zsh < {terminal}|-|1.2.3.4:443|-|0|0"
+    );
+    mac.log = vec![(1, line.replace('|', "\t").parse().unwrap())];
+    let page = mac.open("doorman://window/?connections");
+    assert!(page.contains(">started by run it.sh, zsh, Terminal<"), "{page}");
+}
+
+#[test]
+fn the_connections_can_be_narrowed_down() {
+    let mac = with_log("search");
+    let count = |page: &str| rows(page).len();
+    let page = mac.click(&mac.open("doorman://window/?connections"), "7 days");
+    assert_eq!(count(&page), 4);
+    let without = mac.click(&page, "Leave out web browsers");
+    assert!(count(&without) == 3 && !without.contains("bank.example"), "{without}");
+    assert_eq!(count(&mac.click(&without, "Leave out web browsers")), 4);
+    for (search, expected) in [("CURL", 2), ("router.sh", 1), ("ads.com", 1), ("192.168", 1), ("nothing", 0)] {
+        assert_eq!(
+            count(&mac.open(&format!("doorman://window/?connections&days=7&search={search}"))),
+            expected,
+            "{search}"
+        );
+    }
+}
+
+#[test]
+fn exports_exactly_the_connections_on_the_page() {
+    let mac = with_log("export");
+    let page = mac.open("doorman://window/?connections&days=7&browsers=no&search=curl");
+    let curl: Vec<LoggedConnection> = mac.log[..2].iter().map(|(_, line)| line.clone()).collect();
+    let summaries = summarize(&curl);
+    let copied = mac.click(&page, "Copy for an AI");
+    assert_eq!(*mac.copied.borrow(), question_for_ai(&summaries));
+    assert!(copied.contains("Paste it into a chat with an AI") && rows(&copied).len() == 2, "{copied}");
+    mac.click(&page, "Save as a file…");
+    assert_eq!(*mac.saved.borrow(), [("Doorman connections.csv".to_string(), csv(&summaries))]);
 }
 
 #[test]

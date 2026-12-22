@@ -1,8 +1,13 @@
-use doorman::{ACTIVITY_SOCKET, Activity, AppPath, Desktop, PageAnswer, Pages, Profiles, RULES};
+use std::fs;
+
+use doorman::{ACTIVITY_SOCKET, Activity, AppPath, Desktop, LoggedConnection, PageAnswer, Pages, Profiles, RULES};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSApplication, NSBackingStoreType, NSModalResponseOK, NSOpenPanel, NSWindow, NSWindowStyleMask};
+use objc2_app_kit::{
+    NSApplication, NSBackingStoreType, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardTypeString,
+    NSSavePanel, NSWindow, NSWindowStyleMask,
+};
 use objc2_foundation::{
     NSData, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSURLResponse, ns_string,
 };
@@ -19,7 +24,7 @@ pub struct Window {
 
 impl Window {
     pub fn new(main_thread: MainThreadMarker) -> Self {
-        let frame = NSRect::new(NSPoint::ZERO, NSSize::new(680.0, 540.0));
+        let frame = NSRect::new(NSPoint::ZERO, NSSize::new(780.0, 580.0));
         let server = PageServer::new(main_thread);
         // SAFETY: this is the main thread, and WebKit has no scheme of this name.
         let web_view = unsafe {
@@ -120,5 +125,26 @@ impl Desktop for Mac {
             return None;
         }
         panel.URLs().firstObject()?.path()?.to_string().parse().ok()
+    }
+
+    fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>> {
+        LoggedConnection::read(ACTIVITY_SOCKET, days).ok()
+    }
+
+    fn copy(&self, text: &str) {
+        let clipboard = NSPasteboard::generalPasteboard();
+        clipboard.clearContents();
+        // SAFETY: this is a constant of AppKit.
+        clipboard.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
+    }
+
+    fn save(&self, name: &str, contents: &str) -> Result<bool, String> {
+        let panel = NSSavePanel::savePanel(self.0);
+        panel.setNameFieldStringValue(&NSString::from_str(name));
+        if panel.runModal() != NSModalResponseOK {
+            return Ok(false);
+        }
+        let path = panel.URL().and_then(|url| url.path()).ok_or("There is no such place.")?;
+        fs::write(path.to_string(), contents).map(|()| true).map_err(|error| error.to_string())
     }
 }

@@ -73,3 +73,19 @@ form .button { justify-self: start; margin-top: 6px; }
 .data .bar i { display: block; min-width: 3px; height: 8px; border-radius: 4px; background: var(--accent); }
 .data .amount { width: 68px; text-align: right; }
 .speed { width: 66px; color: var(--soft); font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; }
+
+table { width: 100%; margin-top: 12px; border-collapse: collapse; table-layout: fixed; }
+th:nth-child(1) { width: 33%; }
+th:nth-child(2) { width: 32%; }
+th:nth-child(4) { width: 15%; }
+th:nth-child(5) { width: 12%; }
+th { padding: 4px 8px 4px 0; color: var(--soft); font-size: 11px; font-weight: 500; text-align: left; }
+td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: top; }
+td strong { font-weight: 500; }
+.number { padding-right: 0; padding-left: 8px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.blocked { display: inline-block; padding: 0 6px; border-radius: 6px; color: #fff; background: #c93a2e; font-size: 11px; }
+.search { display: block; max-width: none; margin-top: 12px; }
+input[type="search"] { box-sizing: border-box; width: 100%; padding: 5px 8px; border: 1px solid var(--off); border-radius: 6px; color: inherit; background: transparent; font: inherit; }
+.option { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+p.note { padding: 8px 12px; border-radius: 8px; color: var(--text); background: var(--side); }
+header > p { flex: 1 1 260px; margin-top: 0; }

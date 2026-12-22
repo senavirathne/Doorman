@@ -24,6 +24,8 @@ pub enum Command {
     UseProfile(ProfileName),
     RemoveProfile(ProfileName),
     Data,
+    /// The connections of so many days, today included.
+    Log(u16),
 }
 
 /// The arguments were wrong. Displays the usage.
@@ -46,6 +48,8 @@ impl Options {
             ["run"] => Command::Run,
             ["rules"] => Command::Rules,
             ["data"] => Command::Data,
+            ["log"] => Command::Log(1),
+            ["log", days] => Command::Log(days.parse().map_err(|_| Usage)?),
             ["profiles"] => Command::Profiles,
             ["profile", name] => Command::UseProfile(name.parse().map_err(|_| Usage)?),
             ["add-profile", name, kind] => {
@@ -84,6 +88,7 @@ usage:
   doorman add-profile <name> <kind>     add a profile
   doorman remove-profile <name>         remove a profile
   doorman data                          show how much data each app has used
+  doorman log [<days>]                  show the connections of today, or of the last days, as a table
   doorman run                           run the firewall (the installer sets this up)
 
 <app> is the full path of a program, an app or a folder, or \"*\" for every app.
