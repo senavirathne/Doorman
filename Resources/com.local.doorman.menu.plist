@@ -6,7 +6,7 @@
     <string>com.local.doorman.menu</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Library/PrivilegedHelperTools/doorman-menu</string>
+        <string>/Applications/Doorman.app/Contents/MacOS/doorman-menu</string>
     </array>
     <key>RunAtLoad</key>
     <true/>

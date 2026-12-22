@@ -425,7 +425,8 @@ impl<D: Desktop> Pages<D> {
         let is_off = activity.is_none();
         let activity = activity.unwrap_or_default();
         let entries = entries(&rules, &activity);
-        let (macos, apps): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| is_part_of_macos(&entry.app));
+        let (macos, apps): (Vec<_>, Vec<_>) =
+            entries.iter().partition(|entry| matches!(&entry.app, App::At(app) if app.is_part_of_macos()));
         let now = self.desktop.now();
         let listed = self.listed(entries.iter().flat_map(|entry| &entry.destinations));
         let last_clicked = query.get("app");
@@ -636,14 +637,6 @@ fn state(rules: &Rules, listed: &[Hostname], app: &App, to: &Destination) -> Opt
         let connection = Connection { app: app.clone(), host, address };
         if is_listed { Some(rules.decide_listed(&connection)) } else { rules.decide(&connection) }
     })
-}
-
-/// Whether it is one of the many background programs that nobody has installed or opened.
-fn is_part_of_macos(app: &App) -> bool {
-    let App::At(path) = app else { return false };
-    let folders = ["/System", "/usr/libexec", "/usr/sbin", "/sbin"];
-    let is_inside = |folder: &str| folder.parse().is_ok_and(|folder: AppPath| folder.contains(path));
-    folders.into_iter().any(is_inside) && !path.as_str().contains("/Applications/")
 }
 
 /// An app, with the destinations that rules or its latest connections name.

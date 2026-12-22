@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::hash::Hash;
 use std::io;
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
-use tokio::sync::{OnceCell, watch};
+use tokio::sync::{OnceCell, broadcast, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep, timeout};
 
@@ -22,9 +22,9 @@ use crate::data_use::Meter;
 use crate::limit::Stage;
 use crate::signer::{KnownSigners, Verdict};
 use crate::{
-    Action, Activity, App, AppPath, Automatic, Connection, Day, Destination, Download, End, Host, Hostname, Limit,
-    LimitUse, ListAddress, LoggedConnection, Moment, Profiles, RecentConnection, Router, Rule, Rules, RulesFile,
-    Signer, Subscriptions, http_path, requested_host,
+    Action, Activity, App, AppPath, Automatic, BlockedApps, Connection, Day, Destination, Download, End, Host,
+    Hostname, Limit, LimitUse, ListAddress, LoggedConnection, Moment, Profiles, RecentConnection, Router, Rule, Rules,
+    RulesFile, Signer, Subscriptions, http_path, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -32,10 +32,14 @@ const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(1);
 const FIRST_BYTES_LIMIT: usize = 64 * 1024;
 /// Enough to ask about every host on a page of the window.
 const MAX_REQUEST: u64 = 128 * 1024;
+/// Apps rarely come alone, such as after a change of the profile. One message can be about all of them.
+const GATHERING_TIME: Duration = Duration::from_secs(2);
 /// The log of a whole month takes a while.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 /// How much of the data use a crash can lose.
 const SAVE_INTERVAL: Duration = Duration::from_secs(60);
+/// How many blocked apps can wait until someone hears of them.
+const MAX_NEWS: usize = 1_000;
 /// Accepting a connection most likely fails for lack of file descriptors, until other connections close.
 const RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -132,6 +136,9 @@ pub struct Firewall<M> {
     subscriptions: Subscriptions,
     blocklists: Mutex<Blocklists>,
     signers: Mutex<KnownSigners>,
+    news: broadcast::Sender<AppPath>,
+    /// The apps that the news of this day were about.
+    told: Mutex<(Day, HashSet<AppPath>)>,
     signer_questions: Questions<(AppPath, Signer), Action>,
     rule_changes: watch::Sender<()>,
 }
@@ -166,6 +173,7 @@ impl<M: Mac> Firewall<M> {
         let signers = Mutex::new(KnownSigners::new(records.clone()));
         let subscriptions = Subscriptions::new(file.path());
         let blocklists = Mutex::new(Blocklists::new(records.join("blocklists")));
+        let told = Mutex::new((mac.now().day, HashSet::new()));
         let meter = Mutex::new(Meter::new(records, mac.now().day));
         let profiles = Profiles::new(file.path());
         let automatic = Mutex::new(Automatic::new(Profiles::new(file.path())));
@@ -184,6 +192,8 @@ impl<M: Mac> Firewall<M> {
             subscriptions,
             blocklists,
             signers,
+            news: broadcast::Sender::new(MAX_NEWS),
+            told,
             signer_questions: Questions::default(),
             rule_changes: watch::Sender::default(),
         }
@@ -206,7 +216,7 @@ impl<M: Mac> Firewall<M> {
     pub async fn answer_requests(self: Arc<Self>, listener: UnixListener) {
         loop {
             match listener.accept().await {
-                Ok((client, _)) => drop(tokio::spawn(timeout(ANSWER_TIMEOUT, self.clone().answer(client)))),
+                Ok((client, _)) => drop(tokio::spawn(self.clone().answer(client))),
                 Err(_) => sleep(RETRY_INTERVAL).await,
             }
         }
@@ -215,7 +225,29 @@ impl<M: Mac> Firewall<M> {
     async fn answer(self: Arc<Self>, client: UnixStream) -> io::Result<()> {
         let mut client = BufReader::new(client);
         let mut request = String::new();
-        (&mut client).take(MAX_REQUEST).read_line(&mut request).await?;
+        timeout(ANSWER_TIMEOUT, (&mut client).take(MAX_REQUEST).read_line(&mut request)).await??;
+        if request.trim_end() == "news" {
+            return self.tell_news(client).await;
+        }
+        timeout(ANSWER_TIMEOUT, self.answer_request(&request, client)).await?
+    }
+
+    /// Goes on until the client leaves.
+    async fn tell_news(&self, mut client: BufReader<UnixStream>) -> io::Result<()> {
+        let mut news = self.news.subscribe();
+        loop {
+            let first = tokio::select! {
+                app = news.recv() => app.map_err(io::Error::other)?,
+                _ = client.read_u8() => return Ok(()),
+            };
+            sleep(GATHERING_TIME).await;
+            let others = std::iter::from_fn(|| news.try_recv().ok());
+            let apps = BlockedApps(std::iter::once(first).chain(others).collect());
+            client.write_all(format!("{apps}\n").as_bytes()).await?;
+        }
+    }
+
+    async fn answer_request(&self, request: &str, mut client: BufReader<UnixStream>) -> io::Result<()> {
         let today = self.mac.now().day;
         let (request, arguments) = request.trim_end().split_once(' ').unwrap_or((request.trim_end(), ""));
         let days = arguments.parse().unwrap_or(1);
@@ -424,6 +456,7 @@ impl<M: Mac> Firewall<M> {
         };
         if action == Action::Block {
             self.log.lock().unwrap().add(&logged);
+            self.tell_about(&connection);
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let blocked = LoggedConnection { action: Action::Block, ..logged.clone() };
@@ -444,6 +477,33 @@ impl<M: Mac> Firewall<M> {
         };
         self.log.lock().unwrap().end(&open);
         result
+    }
+
+    /// Tells that an app can't connect, unless someone has decided that. Once a day is enough for each app.
+    fn tell_about(&self, connection: &Connection) {
+        let app = connection.app.bundle();
+        if app.is_part_of_macos() || !self.is_only_missing_on_the_list(connection) {
+            return;
+        }
+        let today = self.mac.now().day;
+        let mut told = self.told.lock().unwrap();
+        if told.0 != today {
+            *told = (today, HashSet::new());
+        }
+        if told.1.insert(app.clone()) {
+            let _ = self.news.send(app); // it's fine if nobody listens
+        }
+    }
+
+    fn is_only_missing_on_the_list(&self, connection: &Connection) -> bool {
+        let is_limited = *self.limit_stage.lock().unwrap() == Stage::Reached;
+        let is_listed = |host| self.blocklists.lock().unwrap().contains(host);
+        let is_for_everything =
+            |rule: &Rule| rule.app == App::Any && rule.destination == Destination { host: Host::Any, port: None };
+        let rule = self.last_good.lock().unwrap().deciding_rule(connection).cloned();
+        !is_limited
+            && !connection.host.as_ref().is_some_and(is_listed)
+            && rule.is_some_and(|rule| rule.action == Action::Block && is_for_everything(&rule))
     }
 
     fn report(&self, action: Action, connection: &Connection, started_by: &str) {

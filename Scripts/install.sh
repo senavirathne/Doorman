@@ -8,9 +8,15 @@ set -eo pipefail
 firewall=com.local.doorman
 menu=com.local.doorman.menu
 here="$(cd "$(dirname "$0")" && pwd)"
-programs=/Library/PrivilegedHelperTools  # only root can write here, and root runs one of them
+programs=/Library/PrivilegedHelperTools  # only root can write here
+app=/Applications/Doorman.app
 rules=/etc/doorman.rules
 user=$(stat -f %u /dev/console)  # whoever is logged in
+
+if [ -e "$app" ] && [ "$(defaults read "$app/Contents/Info" CFBundleIdentifier 2>/dev/null)" != "$menu" ]; then
+    echo "There is another app at $app. Give it another name first."
+    exit 1
+fi
 
 stop() {  # stop <service>
     launchctl bootout "$1" 2>/dev/null || true
@@ -20,11 +26,14 @@ stop "system/$firewall"
 stop "gui/$user/$menu"
 
 mkdir -p "$programs" /usr/local/bin
-install -o root -g wheel -m 755 "$here/doorman" "$here/doorman-menu" "$programs/"
+install -o root -g wheel -m 755 "$here/doorman" "$programs/"
+rm -rf "$app" "$programs/doorman-menu"  # earlier versions had the menu there
+cp -R "$here/Doorman.app" "$app"
+chown -R root:wheel "$app"
 install -o root -g wheel -m 644 "$here/$firewall.plist" /Library/LaunchDaemons/
 install -o root -g wheel -m 644 "$here/$menu.plist" /Library/LaunchAgents/
 [ -e "$rules" ] || install -o root -g wheel -m 644 "$here/doorman.rules" "$rules"
-xattr -c "$programs"/doorman{,-menu} "/Library/LaunchDaemons/$firewall.plist" "/Library/LaunchAgents/$menu.plist"
+xattr -cr "$programs/doorman" "$app" "/Library/LaunchDaemons/$firewall.plist" "/Library/LaunchAgents/$menu.plist"
 ln -sf "$programs/doorman" /usr/local/bin/doorman
 "$programs/doorman" rules >/dev/null  # stops here if the rules have a mistake
 

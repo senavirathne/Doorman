@@ -1,6 +1,7 @@
 use std::cell::OnceCell;
 use std::io;
 
+use block2::DynBlock;
 use doorman::{
     ACTIVITY_SOCKET, Action, Activity, Answer, App, LimitUse, Moment, Period, Profile, Profiles, RULES,
     RecentConnection, Rule, Scope, short_names, size,
@@ -9,13 +10,14 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSApplication, NSApplicationActivationPolicy, NSControlStateValueOn, NSImage, NSMenu, NSMenuDelegate,
-    NSMenuItem, NSStatusBar, NSVariableStatusItemLength,
+    NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSControlStateValueOn, NSImage,
+    NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSObjectProtocol, NSString, ns_string};
+use objc2_foundation::{NSObjectNSThreadPerformAdditions, NSObjectProtocol, NSString, ns_string};
+use objc2_user_notifications::{UNNotificationResponse, UNUserNotificationCenter, UNUserNotificationCenterDelegate};
 
-use super::administrator;
 use super::window::Window;
+use super::{administrator, news};
 
 /// Shows the icon. Never returns.
 pub fn run() {
@@ -26,10 +28,15 @@ pub fn run() {
 
     let app = NSApplication::sharedApplication(main_thread);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory); // no icon in the Dock
+    app.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
     let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
     let button = status_item.button(main_thread).expect("a status item has a button");
     button.setImage(symbol("door.left.hand.open", "Doorman").as_deref());
     status_item.setMenu(Some(&menu));
+    if news::listen() {
+        let center = UNUserNotificationCenter::currentNotificationCenter();
+        center.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
+    }
     app.run();
 }
 
@@ -64,7 +71,33 @@ define_class!(
         }
     }
 
+    unsafe impl NSApplicationDelegate for Controller {
+        /// Someone has opened the app although it runs already.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopen(&self, _: &NSApplication, _: bool) -> bool {
+            self.show_window("");
+            false
+        }
+    }
+
+    unsafe impl UNUserNotificationCenterDelegate for Controller {
+        /// Someone has clicked a notification.
+        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+        fn open_notification(&self, _: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &DynBlock<dyn Fn()>) {
+            let app = response.notification().request().identifier();
+            // SAFETY: the method takes a string. macOS doesn't promise that this is the main thread.
+            unsafe { self.performSelectorOnMainThread_withObject_waitUntilDone(sel!(showApp:), Some(&app), false) };
+            done.call(());
+        }
+    }
+
     impl Controller {
+        #[unsafe(method(showApp:))]
+        fn show_app(&self, app: &NSString) {
+            let app = form_urlencoded::Serializer::new(String::new()).append_pair("app", &app.to_string()).finish();
+            self.show_window(&format!("?{app}#clicked"));
+        }
+
         #[unsafe(method(addRule:))]
         fn add_rule(&self, item: &NSMenuItem) {
             let rule = item.representedObject().and_then(|rule| rule.downcast::<NSString>().ok());

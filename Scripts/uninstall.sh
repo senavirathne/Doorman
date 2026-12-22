@@ -19,5 +19,6 @@ pfctl -q -a com.apple/doorman -F all 2>/dev/null || true  # Doorman does this it
 
 rm -f "/Library/LaunchDaemons/$firewall.plist" "/Library/LaunchAgents/$menu.plist" \
     "$programs"/doorman{,-menu} /usr/local/bin/doorman /var/run/doorman.sock
-rm -rf /var/db/doorman  # how much data each app used
+rm -rf /Applications/Doorman.app
+rm -rf /var/db/doorman  # the data use and the log
 echo "Removed. Your apps connect directly again."

@@ -38,6 +38,13 @@ impl AppPath {
         file.strip_suffix(".app").unwrap_or(file)
     }
 
+    /// Whether it is one of the many background programs that nobody has installed or opened.
+    pub(crate) fn is_part_of_macos(&self) -> bool {
+        let folders = ["/System", "/usr/libexec", "/usr/sbin", "/sbin"];
+        let is_inside = |folder: &str| self.0.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
+        folders.into_iter().any(is_inside) && !self.0.contains("/Applications/")
+    }
+
     fn bundle_path(&self) -> &str {
         let end = self.0.find(".app/").map_or(self.0.len(), |start| start + ".app".len());
         &self.0[..end]

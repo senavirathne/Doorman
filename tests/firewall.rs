@@ -10,12 +10,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use doorman::{
-    Action, Activity, Answer, AppPath, BlocklistStatus, Connection, DataUse, Day, DayUse, Download, Firewall, Kind,
-    ListAddress, LoggedConnection, Mac, Moment, Network, Origin, Profiles, Router, RulesFile, Scope, Signer,
-    Subscriptions,
+    Action, Activity, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse, Download,
+    Firewall, Kind, ListAddress, LoggedConnection, Mac, Moment, Network, Origin, Profiles, Router, RulesFile, Scope,
+    Signer, Subscriptions,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
+use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 
 /// Every connection comes from curl and wants to reach `server`.
@@ -176,6 +177,15 @@ impl Setup {
     async fn passes(&self, signer: &str) -> bool {
         *self.mac.signer.lock().unwrap() = signer.parse().unwrap();
         exchange(self.connect().await, b"hello").await.is_ok()
+    }
+
+    /// What the firewall tells from now on.
+    async fn news(&self) -> mpsc::UnboundedReceiver<BlockedApps> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let socket = self.socket.clone();
+        std::thread::spawn(move || BlockedApps::watch(socket, |news| drop(sender.send(news))));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        receiver
     }
 
     async fn blocklists(&self) -> Vec<BlocklistStatus> {
@@ -526,6 +536,46 @@ async fn a_list_stays_in_force_without_its_server() {
     assert!(!setup.reaches("ads.com").await);
     let status = &setup.blocklists().await[0];
     assert_eq!((status.hosts, status.updated), (1, Some(on(LAST_OF_JANUARY))));
+}
+
+/// Someone who hasn't decided about an app may wonder why it doesn't work.
+#[tokio::test]
+async fn tells_once_a_day_about_an_app_without_a_rule() {
+    let setup = Setup::new("block * *\n", Some(echo_server().await), &[]).await;
+    let mut news = setup.news().await;
+    for _ in 0..3 {
+        assert!(!setup.reaches("example.com").await);
+    }
+    let curl = BlockedApps(vec!["/usr/bin/curl".parse().unwrap()]);
+    assert_eq!(news.recv().await.unwrap(), curl);
+    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
+    assert!(!setup.reaches("example.com").await);
+    assert_eq!(news.recv().await.unwrap(), curl);
+    assert!(news.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn tells_nothing_about_what_someone_has_decided() {
+    let mut all_news = Vec::new();
+    for rules in [
+        "block * *\nblock /usr/bin/curl *\n",
+        "allow * *\nblock * example.com\n",
+        "block * *\nallow /usr/bin/curl *\nlimit 0.001 KB a day\n",
+        "allow * *\n",
+    ] {
+        let setup = Setup::new(rules, Some(echo_server().await), &[]).await;
+        let news = setup.news().await;
+        setup.reaches("example.com").await;
+        all_news.push((setup, news, rules));
+    }
+    tokio::time::sleep(Duration::from_millis(1_200)).await; // the limit is reached now
+    for (setup, ..) in &all_news {
+        setup.reaches("example.com").await;
+    }
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    for (_, news, rules) in &mut all_news {
+        assert!(news.try_recv().is_err(), "{rules}");
+    }
 }
 
 #[tokio::test]
