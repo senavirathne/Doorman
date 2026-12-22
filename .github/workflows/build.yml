@@ -30,10 +30,10 @@ jobs:
           Scripts/licenses.py >/dev/null  # stops if a library has no license text
 
   # The steps run even after one fails, so that each run on a Mac shows all there is to fix.
-  mac:
+  build:
     # GitHub retired its Ventura image. This is its oldest macOS for Intel.
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    timeout-minutes: 15
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"  # Ventura
     steps:
@@ -73,20 +73,41 @@ jobs:
           Scripts/package.sh Doorman
           tar -czf Doorman.tar.gz Doorman  # an artifact upload drops the execute bit, and a tarball keeps it
 
-      - name: Test the package
-        if: ${{ !cancelled() }}
-        timeout-minutes: 11
-        run: Scripts/test-package.sh Doorman
-
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
-        with:
-          name: Screenshots
-          path: |
-            *.png
-            !*-crop.png
-
-      - uses: actions/upload-artifact@v7
         with:
           path: Doorman.tar.gz
           archive: false
+
+  # The same file on every macOS that GitHub has for Intel. macOS 26 is the last one for these Macs.
+  package:
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Show the Mac
+        run: sw_vers
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Doorman.tar.gz
+
+      - name: Test the package
+        run: |
+          tar -xzf Doorman.tar.gz
+          Scripts/test-package.sh Doorman
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: Screenshots of ${{ matrix.mac }}
+          path: |
+            *.png
+            !*-crop.png
