@@ -68,7 +68,7 @@ alert() {  # runs AppleScript on the alert, once it is on screen
 EOS
 }
 
-icon='menu bar item 1 of last menu bar of process "doorman-menu"'
+icon='menu bar item 1 of last menu bar of process "Doorman"'
 
 is_shown() { osascript -e "tell application \"System Events\" to exists ($1)" | grep -q true; }
 
@@ -89,7 +89,7 @@ EOS
 page() {  # page <label> [click]: finds something on the page in the window
     perl -e 'alarm 30; exec @ARGV' osascript >/dev/null <<EOS
         tell application "System Events"
-            repeat with part in (get entire contents of window "Doorman" of process "doorman-menu")
+            repeat with part in (get entire contents of window "Doorman" of process "Doorman")
                 try
                     if {name of part, description of part} contains "$1" then
                         ${2:-get} part
@@ -123,7 +123,7 @@ finish() {
     exit $((failures > 0))
 }
 
-xattr -w com.apple.quarantine "0081;00000000;Safari;" "$package"/*  # as a browser does
+xattr -r -w com.apple.quarantine "0081;00000000;Safari;" "$package"  # as a browser does
 check "it installs" bash "$package/install.sh"
 check "launchd starts it" within 10 redirects
 check "the icon appears" within 10 pgrep -x doorman-menu
@@ -200,9 +200,13 @@ click "$icon"
 check "the menu switches to another profile" click "menu item \"Travel\" of menu 1 of $profiles"
 check "that ends the download" within 20 refute kill -0 $download  # it is slow, and only notices when it reads on
 check "apps that aren't on its list can't connect" is_refused https://www.iana.org
+"$app/Contents/MacOS/curl" --silent --max-time 10 --output /dev/null https://example.net
+sleep 6
+screencapture -x permission.png  # macOS asks whether Doorman may show notifications
+osascript -e 'tell application "System Events" to get entire contents of window 1 of process "NotificationCenter"'
 click "$icon"
 click "first menu item of menu 1 of $profiles whose name contains \"Edit\""
-check "the window opens" within 10 is_shown 'window "Doorman" of process "doorman-menu"'
+check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
 sleep 2
 check "a switch can be clicked there" page curl click
 check "it puts the app on the list" within 10 grep -qx "allow /usr/bin/curl \*" "$travel"
@@ -226,8 +230,8 @@ is_copied() { pbpaste | grep -q "Which connections are unusual" && pbpaste | gre
 check "the clipboard has it, with a question" within 10 is_copied
 screencapture -x connections.png
 check "it can be saved as a file" page "Save as a file…" click
-check "macOS asks for the place" within 15 is_shown 'window "Save" of process "doorman-menu"'
-osascript -e 'tell application "System Events" to get name of windows of process "doorman-menu"'
+check "macOS asks for the place" within 15 is_shown 'window "Save" of process "Doorman"'
+osascript -e 'tell application "System Events" to get name of windows of process "Doorman"'
 sleep 1
 osascript -e 'tell application "System Events" to key code 36'  # Return confirms the place that macOS suggests
 saved_file() { find ~ -maxdepth 2 -name "Doorman connections.csv" 2>/dev/null | grep .; }
@@ -290,8 +294,9 @@ screencapture -x rules.png
 
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
-for image in window data month connections blocklists rules; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
-for image in menu window data month connections blocklists rules; do
+sips -c 420 960 --cropOffset 0 960 permission.png --out permission-crop.png >/dev/null
+for image in window data month connections blocklists rules limit signer; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
+for image in menu permission window data month connections blocklists rules limit signer; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done

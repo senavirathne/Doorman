@@ -3,9 +3,10 @@
 Doorman decides which apps on your Mac may connect to the internet. It is a small, open alternative to Little Snitch for Intel Macs with macOS 13 Ventura or later.
 
 - **Everything may connect at first.** Switch off what shouldn't. Or turn it around, so that nothing may connect except what you switch on.
-- **Profiles** hold such lists for different occasions, such as home, or a journey with little mobile data.
-- **Data use** shows how much each app has sent and received, today and this month, and how fast it is right now.
-- **A log of all connections** says which program contacted whom, and what started it. You can copy it with a question for an AI, or save it as a file.
+- **Profiles** hold such lists for different occasions, such as home, or a journey with little mobile data. They can switch by themselves, at set times and on chosen networks.
+- **Data use** shows how much each app has sent and received, and how fast it is right now. A profile can have a limit, such as 500 MB a day.
+- **A log of all connections** says which program contacted whom, who signed it, and what started it. You can copy it with a question for an AI, or save it as a file.
+- **Blocklists** stop ads, trackers and malware for every app, and update themselves.
 - **The door in the menu bar** switches between profiles and lists the latest connections: which app, where to, and whether it was allowed or blocked.
 - **Doorman can also ask** when an app first connects, and remember your answer.
 - Nothing to approve in System Settings, no kernel extension and no account.
@@ -31,6 +32,7 @@ Doorman now runs in the background and starts with your Mac. To install a newer 
 Click the door to see the latest connections, with the newest at the top. A check mark means allowed, a stop sign blocked. Point at one to change what happens from now on, such as *Always block, for example.com*. macOS then asks for an administrator's password, so that an app can't allow itself.
 
 - The list is as it was when you opened the menu. Open it again to see what's new.
+- The menu leads to the window. So does opening Doorman in the Applications folder.
 - Only administrators can see it, because it says which sites you visit.
 - This hides the door until you next log in. Doorman keeps working without it.
 
@@ -53,6 +55,7 @@ In the menu, choose **Profile → Edit Profiles…** to add a profile or to chan
 - A new allow list already has the parts of macOS that check certificates and sign in to networks such as a hotel's.
 - A profile can be used **by itself**: at set times, such as Work on weekdays from 9:00 to 17:00, and on chosen networks, such as a hotel's. Then Doorman goes back to the profile before. One that you choose in between stays until the next change. Doorman recognizes a network by its router.
 - **All rules** shows how often each rule was used in the last 30 days, so that you can remove those you no longer need.
+- When an allow list keeps an app from connecting, a notification says so, once a day for each app. Click it to put the app on the list. The first time, macOS asks whether Doorman may show notifications.
 - When Doorman asks, you can allow or block an app always for this host, always for every address, for an hour, until it quits, until the Mac restarts, or only this time. Without an answer, the connection is blocked after a minute.
 
 The same works in Terminal:
@@ -170,7 +173,7 @@ log stream --predicate 'process == "doorman"'
 
 - **TCP only.** Doorman refuses QUIC (UDP on port 443), so that apps use TCP instead. Other UDP traffic, such as DNS, calls and games, isn't filtered.
 - **An app can lie about the host.** If you don't trust an app, block it for every address.
-- **Apps are known by their path,** not by their signature. A program that can overwrite an app can use its rules.
+- **Programs that nobody signed can be replaced.** Doorman knows an app by its path, and only notices when its signature is another developer's.
 - **Not filtered:** connections that were open before Doorman started, devices nearby over link-local IPv6, and virtual machines and other devices that share this Mac's internet connection.
 - **Other programs can switch the packet filter off,** such as some VPN apps. Doorman checks every five seconds and takes over again. What connects in between isn't filtered.
 - **iCloud Private Relay** doesn't work while Doorman runs. [macOS turns it off](https://support.apple.com/en-us/102022) when an app adds rules to the packet filter.
@@ -195,7 +198,7 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
 bash ~/Downloads/Doorman/uninstall.sh
 ```
 
-Your rules stay in `/etc/doorman.rules` and `/etc/doorman.profiles`.
+Your rules stay in `/etc/doorman.rules` and `/etc/doorman.profiles`, and the addresses of your blocklists in `/etc/doorman.blocklists`.
 
 ## Development
 
