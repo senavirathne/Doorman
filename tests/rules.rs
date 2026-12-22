@@ -1,4 +1,4 @@
-use doorman::{Action, Connection, Rules};
+use doorman::{Action, Connection, Kind, Rules};
 
 fn rules(text: &str) -> Rules {
     text.parse().unwrap()
@@ -78,6 +78,15 @@ fn names_the_line_with_the_mistake() {
         error.to_string(),
         "line 3: expected \"allow|block <app> <destination>\", found \"deny /usr/bin/curl *\""
     );
+}
+
+#[test]
+fn the_kind_follows_the_rule_for_everything() {
+    let block_curl = "block /usr/bin/curl *\nblock * example.com\nblock * *:80\n";
+    assert_eq!(rules(block_curl).kind(), Kind::Ask);
+    assert_eq!(rules(&format!("allow * *\n{block_curl}")).kind(), Kind::BlockList);
+    assert_eq!(rules("block * *\nallow /usr/bin/curl *\n").kind(), Kind::AllowList);
+    assert_eq!(rules("block * *\nallow * *\n").kind(), Kind::AllowList); // block wins a tie
 }
 
 #[test]

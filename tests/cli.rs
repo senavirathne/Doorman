@@ -60,6 +60,26 @@ fn a_rule_for_a_link_applies_to_the_program_behind_it() {
 }
 
 #[test]
+fn adds_uses_and_removes_profiles() {
+    let folder = Folder::new("profiles");
+    let doorman = |arguments: &[&str]| {
+        let output = folder.doorman(arguments);
+        assert!(output.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    doorman(&["allow", "*"]);
+    doorman(&["add-profile", "Travel", "allow-list"]);
+    doorman(&["profile", "Travel"]);
+    doorman(&["allow", "/usr/bin/curl"]);
+    assert_eq!(doorman(&["profiles"]), "  Default (block-list)\n* Travel (allow-list)\n");
+    assert!(doorman(&["rules"]).ends_with("allow /usr/bin/curl *\n"));
+    doorman(&["profile", "Default"]);
+    assert_eq!(doorman(&["rules"]), "allow * *\n");
+    doorman(&["remove-profile", "Travel"]);
+    assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n");
+}
+
+#[test]
 fn shows_the_usage_when_the_arguments_are_wrong() {
     let output = Folder::new("usage").doorman(&["allow", "curl"]);
     assert!(!output.status.success());

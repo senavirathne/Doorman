@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{App, Destination, Rule};
+use crate::{App, Destination, Kind, ProfileName, Rule};
 
 /// Only root may change it, so an app can't allow itself.
 const RULES: &str = "/etc/doorman.rules";
@@ -19,6 +19,10 @@ pub enum Command {
     Rules,
     Add(Rule),
     Remove(App, Destination),
+    Profiles,
+    AddProfile(ProfileName, Kind),
+    UseProfile(ProfileName),
+    RemoveProfile(ProfileName),
 }
 
 /// The arguments were wrong. Displays the usage.
@@ -40,6 +44,12 @@ impl Options {
         let command = match words {
             ["run"] => Command::Run,
             ["rules"] => Command::Rules,
+            ["profiles"] => Command::Profiles,
+            ["profile", name] => Command::UseProfile(name.parse().map_err(|_| Usage)?),
+            ["add-profile", name, kind] => {
+                Command::AddProfile(name.parse().map_err(|_| Usage)?, kind.parse().map_err(|_| Usage)?)
+            }
+            ["remove-profile", name] => Command::RemoveProfile(name.parse().map_err(|_| Usage)?),
             [verb, app] => about(verb, app, "*")?,
             [verb, app, destination] => about(verb, app, destination)?,
             _ => return Err(Usage),
@@ -66,12 +76,18 @@ usage:
   doorman rules                         show the rules
   doorman allow <app> [<destination>]   let an app connect
   doorman block <app> [<destination>]   stop an app from connecting
-  doorman remove <app> [<destination>]  remove a rule, so Doorman asks again
+  doorman remove <app> [<destination>]  remove a rule
+  doorman profiles                      show the profiles, with a star at the one in use
+  doorman profile <name>                use another profile
+  doorman add-profile <name> <kind>     add a profile
+  doorman remove-profile <name>         remove a profile
   doorman run                           run the firewall (the installer sets this up)
 
 <app> is the full path of a program, an app or a folder, or \"*\" for every app.
 <destination> is example.com, \"*.example.com\" or an IP address, with or without a port such as
 example.com:443. Leave it out for every destination.
+<kind> is allow-list (only what you allow may connect), block-list (everything but what you block may
+connect) or ask (Doorman asks about each new app).
 
 example: sudo doorman block \"/Applications/Google Chrome.app\" \"*.doubleclick.net\"",
         )

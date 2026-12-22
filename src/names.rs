@@ -67,6 +67,30 @@ impl fmt::Display for AppPath {
     }
 }
 
+/// The name of a profile. It is also the name of a file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ProfileName(String);
+
+impl FromStr for ProfileName {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let name = text.trim();
+        let is_file_name = !name.is_empty() && !name.starts_with('.') && name.chars().count() <= 64;
+        if is_file_name && !name.contains(|letter: char| letter.is_control() || matches!(letter, '/' | ':')) {
+            Ok(Self(name.to_string()))
+        } else {
+            Err(Invalid)
+        }
+    }
+}
+
+impl fmt::Display for ProfileName {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
 /// A host name in lower case, such as `example.com`. An IP address isn't one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Hostname(String);

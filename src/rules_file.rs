@@ -27,9 +27,10 @@ impl RulesFile {
     pub fn change<T>(&self, change: impl FnOnce(&mut Rules) -> T) -> io::Result<T> {
         let mut rules = self.load()?;
         let result = change(&mut rules);
-        let new = self.path.with_extension(format!("new-{}", std::process::id()));
+        let path = fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone()); // a link stays a link
+        let new = path.with_extension(format!("new-{}", std::process::id()));
         fs::write(&new, rules.to_string())
-            .and_then(|()| fs::rename(&new, &self.path))
+            .and_then(|()| fs::rename(&new, &path))
             .map_err(|error| self.named(error.kind(), error))?;
         Ok(result)
     }

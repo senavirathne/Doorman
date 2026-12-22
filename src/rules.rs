@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{Action, App, Connection, Destination, Rule};
+use crate::{Action, App, Connection, Destination, Host, Kind, Rule};
 
 /// The text of a rules file, with its comments. The order of the rules doesn't matter.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -30,6 +30,20 @@ impl Rules {
             _ => None,
         });
         matching.max().map(|(_, action)| action)
+    }
+
+    /// What the rule for every app and every destination makes of these rules.
+    pub fn kind(&self) -> Kind {
+        let everything = Destination { host: Host::Any, port: None };
+        let actions = self.0.iter().filter_map(|line| match line {
+            Line::Rule(rule) if rule.app == App::Any && rule.destination == everything => Some(rule.action),
+            _ => None,
+        });
+        match actions.max() {
+            Some(Action::Allow) => Kind::BlockList,
+            Some(Action::Block) => Kind::AllowList,
+            None => Kind::Ask,
+        }
     }
 
     /// Adds a rule, in place of any other for the same app and destination.

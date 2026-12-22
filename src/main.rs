@@ -10,7 +10,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use doorman::{App, Command, Options, Rule, RulesFile};
+use doorman::{App, Command, Options, Profiles, Rule, RulesFile};
 
 fn main() -> ExitCode {
     let options = match Options::parse(std::env::args().skip(1)) {
@@ -34,6 +34,7 @@ fn main() -> ExitCode {
 }
 
 fn perform(options: Options) -> io::Result<()> {
+    let profiles = Profiles::new(&options.rules);
     let file = RulesFile::new(options.rules);
     match options.command {
         Command::Run => run(file),
@@ -46,6 +47,10 @@ fn perform(options: Options) -> io::Result<()> {
             }
             Err(io::Error::new(io::ErrorKind::NotFound, format!("there is no rule for {app} {destination}")))
         }
+        Command::Profiles => profiles.list()?.iter().try_for_each(|profile| writeln!(io::stdout(), "{profile}")),
+        Command::AddProfile(name, kind) => profiles.add(&name, kind),
+        Command::UseProfile(name) => profiles.switch_to(&name),
+        Command::RemoveProfile(name) => profiles.remove(&name),
     }
 }
 

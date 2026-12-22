@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use doorman::{Command, Options, Usage};
+use doorman::{Command, Kind, Options, Usage};
 
 fn command(arguments: &[&str]) -> Command {
     Options::parse(arguments).unwrap().command
@@ -26,6 +26,15 @@ fn removes_what_the_same_words_added() {
 }
 
 #[test]
+fn reads_the_commands_for_profiles() {
+    let travel = || "Travel light".parse().unwrap();
+    assert_eq!(command(&["profiles"]), Command::Profiles);
+    assert_eq!(command(&["profile", "Travel light"]), Command::UseProfile(travel()));
+    assert_eq!(command(&["add-profile", "Travel light", "allow-list"]), Command::AddProfile(travel(), Kind::AllowList));
+    assert_eq!(command(&["remove-profile", "Travel light"]), Command::RemoveProfile(travel()));
+}
+
+#[test]
 fn takes_another_rules_file() {
     assert_eq!(Options::parse(["rules"]).unwrap().rules, PathBuf::from("/etc/doorman.rules"));
     assert_eq!(Options::parse(["--rules", "/tmp/r", "run"]).unwrap().rules, PathBuf::from("/tmp/r"));
@@ -41,6 +50,10 @@ fn rejects_wrong_arguments() {
         &["allow", "curl"],
         &["allow", "/usr/bin/curl", "http://example.com"],
         &["allow", "/usr/bin/curl", "*", "more"],
+        &["profile"],
+        &["profile", "a/b"],
+        &["add-profile", "Travel"],
+        &["add-profile", "Travel", "allow"],
         &["--rules"],
         &["--rules", "/tmp/r"],
     ] {
@@ -51,7 +64,8 @@ fn rejects_wrong_arguments() {
 #[test]
 fn usage_shows_every_command() {
     let usage = Usage.to_string();
-    for command in ["run", "rules", "allow", "block", "remove"] {
+    let commands = ["run", "rules", "allow", "block", "remove", "profiles", "profile", "add-profile", "remove-profile"];
+    for command in commands {
         assert!(usage.contains(&format!("doorman {command}")), "{command}");
     }
 }
