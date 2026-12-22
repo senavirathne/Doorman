@@ -74,7 +74,7 @@ jobs:
 
       - name: Test the package
         if: ${{ !cancelled() }}
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: Scripts/test-package.sh Doorman
 
       - uses: actions/upload-artifact@v7

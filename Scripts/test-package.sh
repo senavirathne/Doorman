@@ -355,6 +355,33 @@ check "a rule can name Safari" sudo doorman block /Applications/Safari.app examp
 open -a Safari https://example.net
 check "the rule applies to Safari" within 30 logs "block .*/Safari.app/Contents/MacOS/Safari example.net:443"
 
+sudo doorman slow /usr/bin/curl static.rust-lang.org to 4 Mbit/s
+speed=$(/usr/bin/curl --silent --max-time 8 --output /dev/null --write-out '%{speed_download}' $large_file)
+echo "$speed bytes a second"
+is_half_a_megabyte() { awk "BEGIN { exit !(350000 < $speed && $speed < 560000) }"; }
+check "a site can be slower" is_half_a_megabyte
+sudo doorman slow /usr/bin/curl static.rust-lang.org never
+
+# Apple's example comes in many qualities. The title of the page says which one Safari plays.
+stream=https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8
+video_height() {  # video_height <name>: after a while of playing
+    cat >"$1.html" <<EOS
+        <video autoplay muted src="$stream"></video>
+        <script>setInterval(() => document.title = "height " + document.querySelector("video").videoHeight, 500)</script>
+EOS
+    open -a Safari "$1.html"
+    sleep 20
+    osascript -e 'tell application "System Events" to get name of window 1 of process "Safari"' | tr -dc '0-9'
+    screencapture -x "$1.png"
+    osascript -e 'tell application "System Events" to tell process "Safari" to keystroke "w" using command down' >&2
+}
+sudo doorman allow "*" devstreaming-cdn.apple.com
+fast=$(video_height fast)
+sudo doorman slow "*" devstreaming-cdn.apple.com to 1.1 Mbit/s
+slow=$(video_height slow)
+echo "Safari plays the video with ${fast:-no} lines, and with a speed limit ${slow:-no}"
+check "a streaming site then chooses a lower quality" test "${slow:-0}" -gt 0 -a "${slow:-0}" -lt "${fast:-0}"
+
 # The firewall in System Settings blocks incoming connections, and a redirected one is incoming to Doorman.
 # It can block the replies to name lookups too, so curl gets the address.
 sudo doorman block /usr/bin/curl blocked.test

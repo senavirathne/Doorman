@@ -5,6 +5,7 @@ Doorman decides which apps on your Mac may connect to the internet. It is a smal
 - **Everything may connect at first.** Switch off what shouldn't. Or turn it around, so that nothing may connect except what you switch on.
 - **Profiles** hold such lists for different occasions, such as home, or a journey with little mobile data. They can switch by themselves, at set times and on chosen networks.
 - **Data use** shows how much each app has sent and received, and how fast it is right now. A profile can have a limit, such as 500 MB a day.
+- **Speed limits** make streaming sites choose a lower video quality, which saves data.
 - **A log of all connections** says which program contacted whom, who signed it, and what started it. You can copy it with a question for an AI, or save it as a file.
 - **Blocklists** stop ads, trackers and malware for every app, and update themselves.
 - **The door in the menu bar** switches between profiles and lists the latest connections: which app, where to, and whether it was allowed or blocked.
@@ -96,6 +97,41 @@ A profile can have a **data limit**, such as 500 MB a day or 5 GB a month. Doorm
 
 ```bash
 sudo doorman limit Travel 500 MB a day
+```
+
+## Speed limits
+
+Streaming sites choose the video quality by the speed they get. If you slow their videos down on a profile's page, they use less data:
+
+| Speed | Quality | Data in an hour, at most |
+| --- | --- | --- |
+| 0.7 Mbit/s | about 360p | 315 MB |
+| 1.1 Mbit/s | about 480p | 495 MB |
+| 2.5 Mbit/s | about 720p | 1.1 GB |
+| 5 Mbit/s | about 1080p | 2.3 GB |
+
+The qualities are those that [YouTube recommends](https://support.google.com/youtube/answer/78358) these speeds for. Other sites differ a little.
+
+- The page knows the hosts that the videos on YouTube, Facebook, Instagram, TikTok, X, Netflix and Twitch come from. For another site, play a video and look under **Connections** for the host with the most data.
+- A limit is for a domain, not for a single web address, because HTTPS hides everything but the host.
+- All connections to a site share its limit. It counts data in both directions.
+- What is already loaded still plays in the old quality.
+- A video that has only one quality stops and loads instead, if the limit is too low for it.
+
+In Terminal, a limit can also be for one app:
+
+```bash
+sudo doorman slow "*" "*.googlevideo.com" to 1.1 Mbit/s
+```
+
+```bash
+sudo doorman slow /Applications/Dropbox.app "*" to 2 Mbit/s
+```
+
+This ends a limit:
+
+```bash
+sudo doorman slow "*" "*.googlevideo.com" never
 ```
 
 ## Connections
