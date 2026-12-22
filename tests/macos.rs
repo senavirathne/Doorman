@@ -5,10 +5,11 @@
 
 #![cfg(target_os = "macos")]
 
+use std::env;
 use std::fs;
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::iter;
-use std::net::{IpAddr, TcpListener, UdpSocket};
+use std::net::{IpAddr, TcpListener, TcpStream, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
@@ -84,6 +85,18 @@ fn loads_with_urlsession(url: &str) -> bool {
     run("/usr/bin/nscurl", &[url]).contains("<html")
 }
 
+/// Asks for a page from this test's own process.
+fn request(address: &str) -> io::Result<usize> {
+    let mut server = TcpStream::connect(address)?;
+    server.write_all(b"GET / HTTP/1.0\r\n\r\n")?;
+    server.read(&mut [0; 100])
+}
+
+/// The path of this test's own process.
+fn this_program() -> String {
+    env::current_exe().unwrap().canonicalize().unwrap().into_os_string().into_string().unwrap()
+}
+
 /// Whether a packet to QUIC's port comes back at once.
 fn refuses_quic(address: &str) -> bool {
     let socket = UdpSocket::bind(if address.starts_with('[') { "[::]:0" } else { "0.0.0.0:0" }).unwrap();
@@ -133,6 +146,31 @@ fn blocks_apps_that_use_apples_networking() {
         assert!(wait < Duration::from_secs(5), "nscurl took {wait:?} to give up:\n{}", system_log("nscurl"));
     }
     assert!(loads_with_curl("https://example.com"));
+}
+
+/// Programs on .NET and Java connect this way.
+#[test]
+#[ignore = "takes over the network"]
+fn identifies_an_app_that_reaches_ipv4_through_an_ipv6_socket() {
+    let app = this_program();
+    let doorman = Doorman::start(&format!("block {app} *"));
+    assert!(request("[::ffff:1.1.1.1]:80").is_err());
+    doorman.expect(&format!("block {app} 1.1.1.1:80"));
+}
+
+/// An update can delete a program that is still running.
+#[test]
+#[ignore = "takes over the network"]
+fn identifies_an_app_whose_file_is_gone() {
+    let app = this_program();
+    let copy = format!("{app}.copy");
+    let doorman = Doorman::start(&format!("block {app} *"));
+    fs::copy(&app, &copy).unwrap();
+    fs::remove_file(&app).unwrap();
+    let result = request("1.1.1.1:80");
+    fs::rename(&copy, &app).unwrap();
+    assert!(result.is_err());
+    doorman.expect(&format!("block {app} 1.1.1.1:80"));
 }
 
 /// What a program wrote to the system log in the last minute.

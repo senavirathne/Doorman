@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -22,8 +22,9 @@ struct FakeMac {
 }
 
 impl Mac for FakeMac {
-    fn origin(&self, _client: SocketAddr) -> Option<Origin> {
-        Some(Origin { app: "/usr/bin/curl".parse().unwrap(), address: self.server? })
+    fn origin(&self, _client: SocketAddr) -> io::Result<Origin> {
+        let address = self.server.ok_or_else(|| io::Error::other("no such process"))?;
+        Ok(Origin { app: "/usr/bin/curl".parse().unwrap(), address })
     }
 
     fn ask(&self, connection: &Connection) -> Option<Answer> {
@@ -93,7 +94,7 @@ async fn echo_server() -> SocketAddr {
     address
 }
 
-async fn exchange(mut stream: TcpStream, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+async fn exchange(mut stream: TcpStream, bytes: &[u8]) -> io::Result<Vec<u8>> {
     let mut received = Vec::new();
     stream.write_all(bytes).await?;
     stream.shutdown().await?;
@@ -246,7 +247,9 @@ async fn connects_from_the_address_the_app_chose() {
 }
 
 #[tokio::test]
-async fn an_app_that_cannot_be_identified_is_refused() {
+async fn an_app_that_cannot_be_identified_is_refused_and_the_log_says_why() {
     let setup = Setup::new("allow * *\n", None, &[]).await;
     assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+    let log = setup.mac.log.lock().unwrap();
+    assert!(log[0].contains("no such process"), "{log:?}");
 }

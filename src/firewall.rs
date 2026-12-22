@@ -18,8 +18,8 @@ const FIRST_BYTES_LIMIT: usize = 64 * 1024;
 
 /// What the firewall needs from macOS.
 pub trait Mac: Send + Sync + 'static {
-    /// The app that has this end of a connection, and the address it wants. None if that can't be told.
-    fn origin(&self, app_end: SocketAddr) -> Option<Origin>;
+    /// The app that has this end of a connection, and the address it wants.
+    fn origin(&self, app_end: SocketAddr) -> io::Result<Origin>;
 
     /// Shows an alert and waits for the answer. None if nobody answers.
     fn ask(&self, connection: &Connection) -> Option<Answer>;
@@ -108,10 +108,9 @@ impl<M: Mac> Firewall<M> {
 
     async fn serve(self: &Arc<Self>, app: &mut TcpStream) -> io::Result<()> {
         let app_end = app.peer_addr()?;
-        let Some(origin) = self.mac.origin(app_end) else {
-            self.mac.log(&format!("block: can't tell which app is at {app_end}"));
-            return Err(io::ErrorKind::PermissionDenied.into());
-        };
+        let origin = self.mac.origin(app_end).inspect_err(|error| {
+            self.mac.log(&format!("block: can't tell which app is at {app_end}: {error}"));
+        })?;
         let (first_bytes, host) = first_bytes(app).await?;
         let connection = Connection { app: origin.app, host, address: origin.address };
         let action = match self.rule_for(&connection) {

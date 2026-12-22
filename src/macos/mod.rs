@@ -21,7 +21,7 @@ use tokio::signal::unix::{SignalKind, signal};
 struct ThisMac;
 
 impl Mac for ThisMac {
-    fn origin(&self, app_end: SocketAddr) -> Option<Origin> {
+    fn origin(&self, app_end: SocketAddr) -> io::Result<Origin> {
         processes::origin(app_end)
     }
 
