@@ -76,13 +76,29 @@ fn curl(arguments: &[&str]) -> String {
 }
 
 fn loads_with_curl(url: &str) -> bool {
-    let page = curl(&[url]);
-    page.contains("<html") || page.contains("<HTML")
+    !curl(&[url]).contains("curl: (") // how its error messages start
 }
 
 /// nscurl uses URLSession, as most Mac apps do.
 fn loads_with_urlsession(url: &str) -> bool {
     run("/usr/bin/nscurl", &[url]).contains("<html")
+}
+
+/// Whether a packet to QUIC's port comes back at once.
+fn refuses_quic(address: &str) -> bool {
+    let socket = UdpSocket::bind(if address.starts_with('[') { "[::]:0" } else { "0.0.0.0:0" }).unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    socket.connect(address).unwrap();
+    let error = socket.send(b"hello").and_then(|_| socket.recv(&mut [0; 8])).unwrap_err();
+    matches!(error.kind(), ErrorKind::ConnectionRefused | ErrorKind::HostUnreachable)
+}
+
+fn wait_until(condition: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(Instant::now() < deadline, "still waiting after 10 seconds");
+        thread::sleep(Duration::from_millis(200));
+    }
 }
 
 /// This Mac's address on the local network.
@@ -108,9 +124,21 @@ fn blocks_one_app_and_leaves_the_others_alone() {
 #[ignore = "takes over the network"]
 fn blocks_apps_that_use_apples_networking() {
     let doorman = Doorman::start("block /usr/bin/nscurl *");
-    assert!(!loads_with_urlsession("https://example.com"));
-    doorman.expect("block /usr/bin/nscurl example.com:443");
+    // The second site also offers HTTP/3, so the app tries QUIC as well.
+    for host in ["www.iana.org", "example.com"] {
+        let start = Instant::now();
+        assert!(!loads_with_urlsession(&format!("https://{host}")));
+        let wait = start.elapsed();
+        doorman.expect(&format!("block /usr/bin/nscurl {host}:443"));
+        assert!(wait < Duration::from_secs(5), "nscurl took {wait:?} to give up:\n{}", system_log("nscurl"));
+    }
     assert!(loads_with_curl("https://example.com"));
+}
+
+/// What a program wrote to the system log in the last minute.
+fn system_log(process: &str) -> String {
+    let filter = format!("process == \"{process}\"");
+    run("/usr/bin/log", &["show", "--last", "1m", "--info", "--debug", "--style", "compact", "--predicate", &filter])
 }
 
 #[test]
@@ -139,11 +167,7 @@ fn a_change_applies_to_the_next_connection() {
 #[ignore = "takes over the network"]
 fn refuses_quic_and_no_other_udp() {
     let _doorman = Doorman::start("");
-    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
-    socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    socket.connect("1.1.1.1:443").unwrap();
-    let refused = socket.send(b"hello").and_then(|_| socket.recv(&mut [0; 8])).unwrap_err();
-    assert!(matches!(refused.kind(), ErrorKind::ConnectionRefused | ErrorKind::HostUnreachable), "{refused}");
+    assert!(refuses_quic("1.1.1.1:443"));
     assert!(run("/usr/bin/dig", &["@1.1.1.1", "+short", "example.com"]).contains('.'));
 }
 
@@ -180,12 +204,16 @@ fn leaves_connections_within_this_mac_alone() {
 fn covers_ipv6() {
     run("/sbin/ifconfig", &["en0", "inet6", "2001:db8::5", "prefixlen", "64", "alias"]);
     run("/sbin/route", &["-n", "add", "-inet6", "2001:db8:1::", "-prefixlen", "48", "2001:db8::1"]);
+    // The kernel doesn't use the address until it knows that no other device has it.
+    wait_until(|| !run("/sbin/ifconfig", &["en0", "inet6"]).contains("tentative"));
     let doorman = Doorman::start("block /usr/bin/curl 2001:db8:1::1");
     let result = curl(&["http://[2001:db8:1::1]/"]);
+    let refuses_quic = refuses_quic("[2001:db8:1::1]:443");
     run("/sbin/route", &["-n", "delete", "-inet6", "2001:db8:1::", "-prefixlen", "48"]);
     run("/sbin/ifconfig", &["en0", "inet6", "2001:db8::5", "-alias"]);
     doorman.expect("block /usr/bin/curl [2001:db8:1::1]:80");
     assert!(result.contains("reset"), "{result}");
+    assert!(refuses_quic);
 }
 
 #[test]
@@ -244,6 +272,17 @@ fn anchor() -> String {
 fn network_settings() -> (bool, String) {
     let filter_is_on = run("/sbin/pfctl", &["-s", "info"]).contains("Status: Enabled");
     (filter_is_on, run("/usr/sbin/sysctl", &["net.inet.tcp.tso"]))
+}
+
+/// VPN apps and the firewall in System Settings use pf too.
+#[test]
+#[ignore = "takes over the network"]
+fn takes_over_again_after_another_program_resets_pf() {
+    let doorman = Doorman::start("block /usr/bin/curl *");
+    run("/sbin/pfctl", &["-d"]);
+    run("/sbin/pfctl", &["-F", "all"]);
+    doorman.expect("another program has reset the packet filter");
+    wait_until(|| !loads_with_curl("https://example.com"));
 }
 
 #[test]
