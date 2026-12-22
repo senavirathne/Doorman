@@ -64,6 +64,7 @@ impl Window {
         #[allow(deprecated)] // its successor needs macOS 14
         NSApplication::sharedApplication(self.main_thread).activateIgnoringOtherApps(true);
         self.window.makeKeyAndOrderFront(None);
+        self.window.makeFirstResponder(Some(&self.web_view)); // so that the keyboard works before the first click
     }
 }
 
