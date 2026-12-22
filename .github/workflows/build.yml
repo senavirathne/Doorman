@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # In a private repository a Mac's minutes count tenfold, and Linux can lint code for macOS.
+  # Linux starts at once, and can lint code for macOS.
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -23,19 +23,25 @@ jobs:
 
       - name: Lint
         run: |
-          rustup target add x86_64-apple-darwin
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
-          cargo clippy --all-targets --target x86_64-apple-darwin -- -D warnings
+          cargo clippy --all-targets --target x86_64-apple-darwin --target aarch64-apple-darwin -- -D warnings
           Scripts/licenses.py >/dev/null  # stops if a library has no license text
 
-  # The steps run even after one fails, so that each run on a Mac shows all there is to fix.
+  # Each version comes from its own kind of Mac. The steps run even after one fails, so that a run shows all there is
+  # to fix.
   build:
-    # GitHub retired its Ventura image. This is its oldest macOS for Intel.
-    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { chip: Intel, mac: macos-15-intel }
+          - { chip: Apple-silicon, mac: macos-15 }
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 15
     env:
-      MACOSX_DEPLOYMENT_TARGET: "13.0"  # Ventura
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - uses: actions/checkout@v6
 
@@ -51,10 +57,9 @@ jobs:
       - name: Test the firewall
         if: ${{ !cancelled() }}
         timeout-minutes: 5
-        env:
-          CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: sudo
         run: |
-          firewall_tests() { cargo test --test macos -- --ignored --test-threads 1 --nocapture "$@"; }
+          as_root='target."cfg(unix)".runner = "sudo"'
+          firewall_tests() { cargo test --config "$as_root" --test macos -- --ignored --test-threads 1 --nocapture "$@"; }
           firewall_tests a_change_applies  # if this fails, the runner is about to lose GitHub too
           firewall_tests
 
@@ -71,37 +76,43 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           Scripts/package.sh Doorman
-          tar -czf Doorman.tar.gz Doorman  # an artifact upload drops the execute bit, and a tarball keeps it
+          tar -czf Doorman-${{ matrix.chip }}.tar.gz Doorman  # it keeps the execute bit, which an upload drops
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          path: Doorman.tar.gz
+          path: Doorman-${{ matrix.chip }}.tar.gz
           archive: false
 
-  # The same file on every macOS that GitHub has for Intel. macOS 26 is the last one for these Macs.
+  # The files that people download, on every macOS that GitHub has. macOS 26 is the last one for Intel Macs.
   package:
     needs: build
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15-intel, macos-26-intel]
+        include:
+          - { chip: Intel, mac: macos-15-intel }
+          - { chip: Intel, mac: macos-26-intel }
+          - { chip: Apple-silicon, mac: macos-15 }
+          - { chip: Apple-silicon, mac: macos-26 }
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
 
       - name: Show the Mac
-        run: sw_vers
+        run: |
+          sw_vers
+          sysctl machdep.cpu.brand_string
 
       - uses: actions/download-artifact@v8
         with:
-          name: Doorman.tar.gz
+          name: Doorman-${{ matrix.chip }}.tar.gz
 
       - name: Test the package
         run: |
-          tar -xzf Doorman.tar.gz
+          tar -xzf Doorman-*.tar.gz
           Scripts/test-package.sh Doorman
 
       - uses: actions/upload-artifact@v7

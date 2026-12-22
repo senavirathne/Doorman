@@ -336,7 +336,7 @@ cargo test
 The tests with real apps, real sites and the real packet filter. They take over the Mac's network while they run:
 
 ```bash
-CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER=sudo cargo test --test macos -- --ignored --test-threads 1
+cargo test --config 'target."cfg(unix)".runner = "sudo"' --test macos -- --ignored --test-threads 1
 ```
 
-GitHub runs both on each push, on an Intel Mac with macOS 15. It also installs the finished package, answers its alerts and removes it again.
+GitHub runs both on each push, on a Mac with Intel and one with Apple silicon. Then it installs the finished packages on macOS 15 and 26, answers their alerts and removes them again.

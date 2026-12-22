@@ -1,7 +1,7 @@
 //! Real apps, real sites and the real packet filter. These tests need root and the internet, and they
 //! take over the Mac's network while they run, so they only run when asked for:
 //!
-//!   CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER=sudo cargo test --test macos -- --ignored --test-threads 1
+//!   cargo test --config 'target."cfg(unix)".runner = "sudo"' --test macos -- --ignored --test-threads 1
 
 #![cfg(target_os = "macos")]
 

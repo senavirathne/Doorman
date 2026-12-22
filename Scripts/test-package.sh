@@ -159,6 +159,14 @@ finish() {
 }
 
 swiftc -o mouse Scripts/mouse.swift
+other="$HOME/Doorman for another Mac"
+other_chip=x86_64
+if [ "$(uname -m)" = x86_64 ]; then other_chip=arm64e; fi
+cp -R "$package" "$other"
+lipo /bin/ls -thin $other_chip -output "$other/doorman"
+check "the installer says which file this Mac needs" \
+    grep -Fq "Yours needs the file $(echo Doorman-*.tar.gz)." <(bash "$other/install.sh")
+
 xattr -r -w com.apple.quarantine "0081;00000000;Safari;" "$package"  # as a browser does
 check "it installs" bash "$package/install.sh"
 check "launchd starts it" within 10 redirects
@@ -409,9 +417,8 @@ cp "$(find "$RUNNER_TOOL_CACHE/node" -path "*/bin/node" | sort | head -1)" "$upd
 sleep 1
 mv "$update" "$genuine"  # at once, as updaters do
 check "an app can update itself while it runs" wait $request
-rm "$genuine"
-cp /usr/local/opt/curl/bin/curl "$genuine"  # signed by nobody
-"$genuine" --silent --max-time 40 --output /dev/null https://www.iana.org & request=$!
+codesign --force --sign - "$genuine"  # now by nobody
+"$genuine" -e 'require("https").get("https://www.iana.org", () => process.exit(0))' & request=$!
 check "an alert says that another program has its place" \
     alert 'get name of first static text of window 1 whose name contains "“Genuine” is from somebody else now"'
 screencapture -x signer.png

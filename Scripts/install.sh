@@ -3,11 +3,18 @@
 # user logs in. It restarts both if they stop. Running this again replaces the programs and keeps the rules.
 set -eo pipefail
 
+here="$(cd "$(dirname "$0")" && pwd)"
+chip=x86_64 version=Intel
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then chip=arm64 version=Apple-silicon; fi
+if ! file -b "$here/doorman" | grep -qw "$chip"; then
+    echo "This Doorman is for another kind of Mac. Yours needs the file Doorman-$version.tar.gz."
+    exit 1
+fi
+
 [ "$(id -u)" = 0 ] || exec sudo bash "$0" "$@"
 
 firewall=com.local.doorman
 menu=com.local.doorman.menu
-here="$(cd "$(dirname "$0")" && pwd)"
 programs=/Library/PrivilegedHelperTools  # only root can write here
 app=/Applications/Doorman.app
 rules=/etc/doorman.rules

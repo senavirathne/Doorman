@@ -10,7 +10,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-TARGET = "x86_64-apple-darwin"
+TARGETS = ["--target", "x86_64-apple-darwin", "--target", "aarch64-apple-darwin"]
 # These libraries don't bring the text along, so it comes from their repositories.
 MISSING = {
     "https://github.com/madsmtm/objc2": "objc2.txt",
@@ -38,9 +38,9 @@ def license_texts(package):
     return mit or texts
 
 
-tree = cargo("tree", "--edges", "normal,no-proc-macro", "--target", TARGET, "--prefix", "none", "--format", "{p}")
+tree = cargo("tree", "--edges", "normal,no-proc-macro", *TARGETS, "--prefix", "none", "--format", "{p}")
 built_in = {tuple(line.split()[:2]) for line in tree.splitlines() if line}
-packages = json.loads(cargo("metadata", "--format-version", "1", "--filter-platform", TARGET))["packages"]
+packages = json.loads(cargo("metadata", "--format-version", "1"))["packages"]
 users = defaultdict(list)
 for package in sorted(packages, key=lambda package: package["name"]):
     if package["name"] == "doorman" or (package["name"], "v" + package["version"]) not in built_in:
