@@ -102,6 +102,31 @@ page() {  # page <label> [click]: finds something on the page in the window
 EOS
 }
 
+notification() {  # notification <label> [action]: finds a notification, and does something with it
+    perl -e 'alarm 30; exec @ARGV' osascript <<EOS
+        set seen to ""
+        tell application "System Events" to tell process "NotificationCenter"
+            repeat with part in (get entire contents of window 1)
+                try
+                    set label to (name of part as text) & " / " & (description of part as text) & " / " & (value of part as text)
+                    set verbs to name of actions of part
+                    set seen to seen & label & " " & (verbs as text) & linefeed
+                    if label contains "$1" then
+                        if "$2" is "" then return label
+                        repeat with verb in verbs
+                            if verb contains "$2" then
+                                perform (first action of part whose name is verb)
+                                return label
+                            end if
+                        end repeat
+                    end if
+                end try
+            end repeat
+        end tell
+        error "there is no $1 with $2 among: " & seen
+EOS
+}
+
 entry() {  # entry <app> <host>: what the menu says about a connection
     echo "first menu item of menu 1 of $icon whose name contains \"$1\" and name contains \"$2\""
 }
@@ -200,10 +225,18 @@ click "$icon"
 check "the menu switches to another profile" click "menu item \"Travel\" of menu 1 of $profiles"
 check "that ends the download" within 20 refute kill -0 $download  # it is slow, and only notices when it reads on
 check "apps that aren't on its list can't connect" is_refused https://www.iana.org
-"$app/Contents/MacOS/curl" --silent --max-time 10 --output /dev/null https://example.net
-sleep 6
-screencapture -x permission.png  # macOS asks whether Doorman may show notifications
-osascript -e 'tell application "System Events" to get entire contents of window 1 of process "NotificationCenter"'
+launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist  # GitHub turns it off
+chatty="$HOME/Chatty.app/Contents/MacOS/chatty"
+mkdir -p "$(dirname "$chatty")"
+cp /usr/local/opt/curl/bin/curl "$chatty"
+"$chatty" --silent --max-time 10 --output /dev/null https://example.net
+check "macOS asks whether Doorman may show notifications" within 20 notification "Doorman"
+screencapture -x permission.png
+check "Allow can be chosen" notification "Doorman" "Name:Allow"
+check "a notification tells about the app" within 20 notification "Chatty can’t connect"
+screencapture -x notification.png
+check "it can be clicked" notification "Chatty can’t connect" AXPress
+check "that leads to the app" within 10 page "Chatty"
 click "$icon"
 click "first menu item of menu 1 of $profiles whose name contains \"Edit\""
 check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
@@ -299,9 +332,9 @@ screencapture -x rules.png
 
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
-sips -c 420 960 --cropOffset 0 960 permission.png --out permission-crop.png >/dev/null
+for image in permission notification; do sips -c 420 960 --cropOffset 0 960 $image.png --out $image-crop.png >/dev/null; done
 for image in window data month connections map blocklists rules limit signer; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
-for image in menu permission window data month connections map blocklists rules limit signer; do
+for image in menu permission notification window data month connections map blocklists rules limit signer; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done
