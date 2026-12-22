@@ -1,14 +1,12 @@
 name: Release
 
-# Publishes the build of a version that has passed every test, as it is. It builds nothing.
-# To release a commit, push a tag such as v0.2.0 on it, with its notes in docs/releases.
+# Publishes the latest build of main that has passed every test, as it is. It builds nothing.
+# The notes have to be in docs/releases first, such as v0.2.0.md.
 on:
-  push:
-    tags: ["v*"]
-  workflow_dispatch:  # for a tag that is older than this file
+  workflow_dispatch:
     inputs:
       version:
-        description: A tag such as v0.1.0
+        description: Such as v0.2.0
         required: true
 
 permissions:
@@ -21,17 +19,15 @@ jobs:
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ inputs.version || github.ref_name }}
+      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v6
 
       - name: Find the tested build
         id: build
         run: |
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq .sha)
-          run=$(gh run list --workflow build.yml --commit "$commit" --status success --limit 1 --json databaseId --jq '.[].databaseId')
-          if [ -z "$run" ]; then echo "::error::No build of $VERSION has passed every test"; exit 1; fi
-          echo "run=$run" >>"$GITHUB_OUTPUT"
+          gh run list --workflow build.yml --branch main --status success --limit 1 --json databaseId,headSha \
+            --jq '.[] | "run=\(.databaseId)\ncommit=\(.headSha)"' | tee -a "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v8
         with:
@@ -40,6 +36,9 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Publish it
+        env:
+          COMMIT: ${{ steps.build.outputs.commit }}
         run: |
           sha256sum Doorman.tar.gz
-          gh release create "$VERSION" Doorman.tar.gz --verify-tag --title "Doorman ${VERSION#v}" --notes-file "docs/releases/$VERSION.md"
+          gh release create "$VERSION" Doorman.tar.gz --target "$COMMIT" --title "Doorman ${VERSION#v}" \
+            --notes-file "docs/releases/$VERSION.md"
