@@ -5,12 +5,17 @@
 #   block * *.doubleclick.net                                 a domain, for every app
 #
 # The rule with the most specific destination wins, then the one with the most specific app. Between
-# equals, block wins. Doorman asks about a connection that no rule covers. Changes apply at once.
+# equals, block wins. Changes apply at once.
 #
 # An app needs its real path here. Safari and Homebrew's programs have links in the usual places, and the
 # command follows them for you: sudo doorman block /Applications/Safari.app
 
-# macOS itself. While System Integrity Protection is on, nothing can change the programs in these folders.
+# Everything may connect, except what another rule blocks. With "block" instead, only what another rule
+# allows may connect. Without this rule, Doorman asks about each app.
+allow * *
+
+# So that it doesn't ask about each part of macOS. While System Integrity Protection is on, nothing can
+# change the programs in these folders.
 allow /System *
 allow /usr/libexec *
 allow /usr/sbin *

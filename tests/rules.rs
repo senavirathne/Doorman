@@ -1,4 +1,4 @@
-use doorman::{Action, Connection, Kind, Rules};
+use doorman::{Action, App, Connection, Kind, Rules};
 
 fn rules(text: &str) -> Rules {
     text.parse().unwrap()
@@ -90,8 +90,17 @@ fn the_kind_follows_the_rule_for_everything() {
 }
 
 #[test]
-fn the_installed_rules_allow_macos_and_ask_about_the_rest() {
+fn the_installed_rules_allow_everything() {
     let rules = rules(include_str!("../Resources/doorman.rules"));
+    assert_eq!(rules.kind(), Kind::BlockList);
+    assert_eq!(rules.decide(&curl_to("example.com")), Some(Action::Allow));
+}
+
+/// Someone who removes that rule wants to be asked, but not about each part of macOS.
+#[test]
+fn without_that_rule_they_ask_about_all_but_macos() {
+    let mut rules = rules(include_str!("../Resources/doorman.rules"));
+    assert!(rules.remove(&App::Any, &"*".parse().unwrap()));
     let app = |path: &str| Connection { app: path.parse().unwrap(), ..curl_to("example.com") };
     assert_eq!(rules.decide(&app("/usr/libexec/trustd")), Some(Action::Allow));
     assert_eq!(rules.decide(&app("/usr/bin/curl")), None);
