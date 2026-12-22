@@ -7,6 +7,7 @@ mod blocklists;
 mod connections;
 mod data;
 mod map;
+mod menu;
 mod profile;
 mod rules;
 mod speed;
@@ -36,6 +37,9 @@ pub trait Desktop {
 
     /// Runs the `doorman` command. The purpose is for whoever enters the password, and an error for the user.
     fn run_as_administrator(&self, purpose: &str, arguments: &[&str]) -> Result<(), String>;
+
+    /// Changes the profile in use, or uses another one, without a password.
+    fn change(&self, words: &[String]) -> Result<(), String>;
 
     /// Has the user pick an app. None if they cancel.
     fn choose_app(&self) -> Option<AppPath>;
@@ -119,6 +123,9 @@ impl<D: Desktop> Pages<D> {
 
     fn page(&self, address: &str) -> Html {
         let query = Query::of(address);
+        if query.has("menu") {
+            return document(&self.menu_page(&query));
+        }
         let (page, problem) = match self.change(&query) {
             Ok(page) => (page, None),
             Err(problem) if query.has("add") => (Page::New, Some(problem)),
@@ -140,20 +147,7 @@ impl<D: Desktop> Pages<D> {
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
         let content = content.unwrap_or_else(|error| html! { main { (problem_note(&error.to_string())) } });
-        html! {
-            (DOCTYPE)
-            html lang="en" {
-                head {
-                    meta charset="utf-8";
-                    title { "Doorman" }
-                    meta http-equiv="Content-Security-Policy"
-                        content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'";
-                    style { (STYLE) }
-                    script defer src=(SCRIPT_NAME) {}
-                }
-                body { (content) }
-            }
-        }
+        document(&content)
     }
 
     /// Without a change to make, this only says which page the address is for.
@@ -250,16 +244,27 @@ impl<D: Desktop> Pages<D> {
     /// Allows or blocks an app's connections to a destination, or has Doorman ask about them again. A rule is
     /// only there if it makes a difference.
     fn set(&self, profile: &ProfileName, app: &App, to: &Destination, wanted: Option<Action>) -> Result<(), String> {
+        self.setting(profile, app, to, wanted)?.map_or(Ok(()), |words| self.change_rules(profile, words))
+    }
+
+    /// The command that does what `set` promises. None if nothing has to change.
+    fn setting(
+        &self,
+        profile: &ProfileName,
+        app: &App,
+        to: &Destination,
+        wanted: Option<Action>,
+    ) -> Result<Option<Vec<String>>, String> {
         let rules = self.rules(profile).map_err(|error| error.to_string())?;
         let mut others = rules.clone();
         others.remove(app, to);
         let listed = self.listed([(app, to)]);
         let needed = wanted.filter(|_| state(&others, &listed, app, to) != wanted);
-        match needed {
-            _ if needed == rules.find(app, to).map(|rule| rule.action) => Ok(()),
-            Some(action) => self.change_rules(profile, words(&[&action, app, to])),
-            None => self.change_rules(profile, words(&[&"remove", app, to])),
-        }
+        Ok(match needed {
+            _ if needed == rules.find(app, to).map(|rule| rule.action) => None,
+            Some(action) => Some(words(&[&action, app, to])),
+            None => Some(words(&[&"remove", app, to])),
+        })
     }
 
     /// The list holds the apps that differ from the rest.
@@ -349,6 +354,23 @@ fn guide_for_ai() -> String {
         command for Terminal. When I say what I want, answer with the commands for it, so that I can paste them into \
         Terminal. Explain in a sentence what they do.\n\n{HELP}"
     )
+}
+
+fn document(content: &Html) -> Html {
+    html! {
+        (DOCTYPE)
+        html lang="en" {
+            head {
+                meta charset="utf-8";
+                title { "Doorman" }
+                meta http-equiv="Content-Security-Policy"
+                    content="default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'";
+                style { (STYLE) }
+                script defer src=(SCRIPT_NAME) {}
+            }
+            body { (content) }
+        }
+    }
 }
 
 const SCRIPT_NAME: &str = "pages.js";

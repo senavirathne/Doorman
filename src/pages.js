@@ -23,11 +23,21 @@ if ("live" in main.dataset) setInterval(async () => {
     update(main, new DOMParser().parseFromString(text, "text/html").querySelector("main"))
 }, 1000)
 
+// In the menu, a click changes one thing, and everything else stays as it is.
+if (main.matches(".menu")) addEventListener("click", async event => {
+    const address = event.target.closest("a")?.getAttribute("href")
+    if (!address?.startsWith("?")) return
+    event.preventDefault()
+    const text = await (await fetch(address)).text()
+    update(main, new DOMParser().parseFromString(text, "text/html").querySelector("main"))
+})
+
 // Changes only what differs. A click or the focus would get lost with an element that is replaced.
 function update(old, wanted) {
     if (old.isEqualNode(wanted)) return
     if (old.nodeName !== wanted.nodeName || !old.firstChild || !wanted.firstChild) return old.replaceWith(wanted)
     for (const { name, value } of wanted.attributes) old.setAttribute(name, value)
+    if ("list" in wanted.dataset) return updateList(old, wanted)
     const parts = [...wanted.childNodes]
     while (old.childNodes.length > parts.length) old.lastChild.remove()
     parts.forEach((part, index) => {
@@ -35,4 +45,16 @@ function update(old, wanted) {
         if (present) update(present, part)
         else old.append(part)
     })
+}
+
+// Entries stay where they are while someone looks, so that nothing moves under the pointer.
+function updateList(old, wanted) {
+    const present = new Map([...old.children].map(entry => [entry.dataset.key, entry]))
+    for (const entry of [...wanted.children]) {
+        const same = present.get(entry.dataset.key)
+        present.delete(entry.dataset.key)
+        if (same) update(same, entry)
+        else old.append(entry)
+    }
+    present.forEach(entry => entry.remove())
 }

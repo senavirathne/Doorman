@@ -151,3 +151,47 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .countries th:nth-child(2) { width: 45%; }
 .countries th:nth-child(3) { width: 12%; }
 .countries th:nth-child(4) { width: 16%; }
+
+.menu { padding: 10px 8px 0; display: flex; flex-direction: column; }
+.menu header { position: relative; padding: 2px 8px 10px; flex-wrap: nowrap; }
+.menu .total { text-align: right; font-weight: 600; font-size: 13px; }
+.menu .total small { font-weight: 400; }
+.menu summary { display: flex; align-items: center; gap: 10px; color: inherit; font-size: 13px; list-style: none; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu .profile > summary { padding: 4px 10px; border-radius: 7px; background: var(--button); font-weight: 600; gap: 6px; }
+.menu .profile > summary::after { content: "▾"; color: var(--soft); }
+.menu .profile > div { position: absolute; z-index: 2; min-width: 150px; margin-top: 4px; padding: 5px; border-radius: 9px; background: var(--page); box-shadow: 0 4px 18px #0005; }
+.menu .profile a { display: block; padding: 5px 10px; border-radius: 6px; }
+.menu .profile a:hover { background: var(--button); }
+.menu .profile a[aria-current]::after { content: "✓"; float: right; }
+.menu > details { margin: 0; }
+.menu details details { margin: 0; }
+.menu .apps > details { border-radius: 10px; }
+.menu .apps > details[open] { margin-bottom: 6px; background: var(--side); }
+.menu .apps > details > summary { padding: 6px 8px; border-radius: 10px; }
+.menu .apps > details > summary:hover { background: var(--side); }
+.menu .apps img { flex: none; }
+.menu .app strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .app small { font-variant-numeric: tabular-nums; }
+.menu .apps p { padding: 0 8px 10px 46px; margin: 0; }
+.menu .place { padding: 0 8px 0 46px; }
+.menu .place:last-child { padding-bottom: 8px; }
+.menu .place > summary { gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
+.menu .place > summary:hover, .menu .place[open] > summary { background: var(--button); }
+.menu .place > summary small { margin-left: auto; white-space: nowrap; }
+.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--on); }
+.blocked-dot { background: #d8483b; }
+.choices { padding: 6px 6px 10px 21px; }
+.choices div { display: flex; flex-wrap: wrap; gap: 5px; margin: 3px 0 8px; }
+.choices a { padding: 3px 9px; border-radius: 99px; background: var(--button); font-size: 11px; }
+.choices a:hover, .choices a[aria-pressed="true"] { color: #fff; background: var(--accent); }
+.menu .system { padding-top: 4px; }
+.menu .system > summary { padding: 8px; color: var(--soft); font-size: 11px; }
+.menu .system > summary::before { content: "▸"; }
+.menu .system[open] > summary::before { content: "▾"; }
+.limit { padding: 0 8px 10px; }
+.limit .bar { display: block; margin-bottom: 4px; border-radius: 3px; background: var(--button); }
+.limit .bar i { display: block; height: 5px; border-radius: 3px; background: var(--bar); }
+.menu footer { position: sticky; bottom: 0; margin-top: auto; padding: 6px 0; border-top: 1px solid var(--line); background: var(--page); }
+.menu footer a { display: block; padding: 6px 8px; border-radius: 7px; }
+.menu footer a:hover { background: var(--side); }

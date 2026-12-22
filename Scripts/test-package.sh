@@ -91,7 +91,7 @@ page() {  # page <label> [action]: finds something on the page in the window, an
     if [[ "$2" == *" part "* ]]; then action="$2"; fi
     perl -e 'alarm 60; exec @ARGV' osascript >/dev/null <<EOS  # a long page takes half a minute
         tell application "System Events"
-            repeat with part in (get entire contents of window "Doorman" of process "Doorman")
+            repeat with part in (get entire contents of ${container:-window \"Doorman\" of process \"Doorman\"})
                 try
                     if {name of part, description of part} contains "$1" then
                         $action
@@ -130,9 +130,11 @@ notification() {  # notification <label> [action]: finds a notification, takes a
 EOS
 }
 
-entry() {  # entry <app> <host>: what the menu says about a connection
-    echo "first menu item of menu 1 of $icon whose name contains \"$1\" and name contains \"$2\""
+doorman_change() {  # asks for a change as another program would
+    perl -MIO::Socket::UNIX -e '$s = IO::Socket::UNIX->new("/var/run/doorman.sock"); print $s "change block /usr/bin/true\n"; $s->flush; ($c) = <$s> =~ /repeat (.*)/; print $s "$c\n"; $s->flush; print <$s>'
 }
+
+menu() { container="pop over 1 of $icon" page "$@"; }  # the same for what opens below the door
 
 finish() {
     sleep 1
@@ -202,28 +204,24 @@ check "Block can be clicked, only for this time" alert 'click pop up button 1 of
 check "the app gets no page" refute wait $request
 check "this answer isn't remembered" refute grep example.org "$rules"
 
-always_block="menu item \"Always block, for example.org\" of menu 1 of ($(entry curl example.org))"
 click "$icon"
-osascript -e 'tell application "System Events" to key code {125, 125, 125, 124}'  # to the first connection, and into its submenu
+check "the menu lists the apps" within 10 menu curl
+check "an app opens to show its connections" within 10 menu "example.org"
 sleep 1
 screencapture -x menu.png
-check "the menu lists the connections" is_shown "$(entry curl example.com)"
-check "it says what happened" is_shown "menu item \"Blocked: /usr/bin/curl to example.org:443\" of menu 1 of ($(entry curl example.org))"
 sudo security authorizationdb read system.privilege.admin >admin.plist 2>/dev/null
-sudo security authorizationdb write system.privilege.admin allow  # as if someone entered the password
-check "and what started the app" is_shown "first menu item of menu 1 of ($(entry curl example.org)) whose name starts with \"Started by test-package.sh\""
-check "a rule can be chosen there" click "$always_block"
-check "the password adds the rule" within 10 grep -qx "block /usr/bin/curl example.org" "$rules"
+check "a switch there needs no password" menu curl click
+check "it blocks the app" within 10 grep -qx "block /usr/bin/curl \*" "$rules"
 check "it applies without an alert" is_refused https://example.org
-
+check "it can be switched on again" menu curl click
+check "that takes effect" within 10 refute grep -qx "block /usr/bin/curl \*" "$rules"
+check "another program can't do that" grep -q "Only Doorman" <(doorman_change)
+check "nothing has changed" refute grep -q /usr/bin/true "$rules"
+sudo security authorizationdb write system.privilege.admin allow  # as if someone entered the password
+sudo doorman block /usr/bin/curl example.org
 app="$HOME/It's \"Crème\" \\.app"  # its name could trip up a shell or AppleScript
-mkdir -p "$app/Contents/MacOS"
-cp /usr/local/opt/curl/bin/curl "$app/Contents/MacOS/"
-"$app/Contents/MacOS/curl" --silent --max-time 10 --output /dev/null https://example.net
-app_entry=$(entry "It's" example.net)
-click "$icon"
-click "menu item \"Always block, for example.net\" of menu 1 of ($app_entry)"
-check "an app can have any name" within 10 grep -Fqx "block $app example.net" "$rules"
+check "an app can have any name" doorman block "$app" example.net
+check "its rule is there" grep -Fqx "block $app example.net" "$rules"
 
 check "the command says what is in use" grep -q "^Doorman is on, with the profile Default" <(doorman status)
 check "it needs no sudo, because macOS asks for the password" doorman block /opt/tool "*.example.net"
@@ -236,14 +234,13 @@ doorman remove-profile "It's \"odd\""
 
 travel=/etc/doorman.profiles/Travel.rules
 large_file=https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-apple-darwin.tar.xz
-profiles="menu item 1 of menu 1 of $icon"
 check "a profile can be added" sudo doorman add-profile Travel allow-list
 allow_runner "$travel"
 sudo doorman allow /usr/bin/curl static.rust-lang.org
 fetch --limit-rate 20k $large_file & download=$!
 check "a download runs" within 10 logs "allow /usr/bin/curl static.rust-lang.org:443"
 click "$icon"
-check "the menu switches to another profile" click "menu item \"Travel\" of menu 1 of $profiles"
+check "the menu switches to another profile" within 10 menu Travel click
 check "that ends the download" within 20 refute kill -0 $download  # it is slow, and only notices when it reads on
 check "apps that aren't on its list can't connect" is_refused https://www.iana.org
 launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist  # GitHub turns it off
@@ -253,16 +250,15 @@ check "Allow can be chosen" notification "“Doorman” Notifications" "Name:All
 check "a notification tells about curl, and can be clicked" within 20 notification "can’t connect" AXPress
 check "that leads to the app" within 10 page curl
 click "$icon"
-click "first menu item of menu 1 of $profiles whose name contains \"Edit\""
+menu "Open Doorman…" click
 check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
 sleep 2
 check "a switch can be clicked there" page curl click
 check "it puts the app on the list" within 10 grep -qx "allow /usr/bin/curl \*" "$travel"
 check "the app can connect now" fetch https://www.iana.org
 screencapture -x window.png
-click "$icon"
-click "first menu item of menu 1 of $icon whose name contains \"Used Today\""
-check "the menu leads to the data use" within 10 page "This month"
+check "the window shows the data use" within 10 page "Data use" click
+check "by month too" within 10 page "This month"
 sleep 2
 screencapture -x data.png
 check "so does the command" grep -Eq "[MK]B today .* /usr/bin/curl$" <(doorman data)
@@ -472,7 +468,7 @@ sudo doorman block /usr/bin/nc until restart
 check "it can be turned off" sudo launchctl bootout system/com.local.doorman
 check "the redirect is gone meanwhile" within 10 refute redirects
 click "$icon"
-check "the menu says so" is_shown "menu item \"Doorman is off\" of menu 1 of $icon"
+screencapture -x off.png
 osascript -e 'tell application "System Events" to key code 53'  # Escape closes it
 check "it can be turned on again" sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
 check "the redirect is back" within 10 redirects
@@ -492,8 +488,9 @@ check "it ends when the app quits" within 10 refute grep -q "until quit" "$rules
 sudo security authorizationdb write system.privilege.admin <admin.plist
 fetch https://example.com
 click "$icon"
-click "menu item \"Always block, for example.com\" of menu 1 of ($(entry curl example.com))"
+doorman block /usr/bin/curl example.com & asking=$!
 check "macOS asks for the password" within 10 pgrep -qx SecurityAgent
+kill $asking
 check "nothing changes without the password" refute grep -qx "block /usr/bin/curl example.com" "$rules"
 menu_process=$(pgrep -x Doorman)
 kill "$menu_process"

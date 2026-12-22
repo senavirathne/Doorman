@@ -49,7 +49,7 @@ impl fmt::Display for Status<'_> {
                 .try_for_each(|rule| writeln!(formatter, "  doorman {}", shell_words::join(rule.words())))?;
         }
         writeln!(formatter, "\nThe latest connections, the newest first:")?;
-        recent.iter().try_for_each(|connection| {
+        recent.iter().take(30).try_for_each(|connection| {
             write!(formatter, "  {}", connection.rule)?;
             let started_by = short_names(&connection.started_by);
             if started_by.is_empty() { writeln!(formatter) } else { writeln!(formatter, " (started by {started_by})") }

@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::hash::Hash;
-use std::io;
+use std::io::{self, Read};
 use std::mem;
 use std::net::SocketAddr;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,9 +24,9 @@ use crate::limit::Stage;
 use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
-    Action, Activity, App, AppPath, Automatic, BlockedApps, Connection, Day, Destination, Download, End, Host,
+    Action, Activity, App, AppPath, Automatic, BlockedApps, Command, Connection, Day, Destination, Download, End, Host,
     Hostname, Limit, LimitUse, ListAddress, ListsInUse, LoggedConnection, Moment, OwnLists, Profiles, RecentConnection,
-    Router, Rule, Rules, RulesFile, Signer, http_path, http_request, requested_host,
+    Router, Rule, Rules, RulesFile, Signer, Step, http_path, http_request, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -48,6 +49,9 @@ const RETRY_INTERVAL: Duration = Duration::from_millis(100);
 pub trait Mac: Send + Sync + 'static {
     /// The app that has this end of a connection, and the address it wants.
     fn origin(&self, app_end: SocketAddr) -> io::Result<Origin>;
+
+    /// Identifies the process that has last used the other end of this socket, if it is Doorman's own app.
+    fn own_app(&self, client: BorrowedFd) -> Option<[u32; 8]>;
 
     /// Shows an alert and waits for the answer. None if nobody answers, or once a rule has settled the question.
     fn ask(&self, connection: &Connection, origin: &Origin, is_settled: &dyn Fn() -> bool) -> Option<Answer>;
@@ -245,7 +249,45 @@ impl<M: Mac> Firewall<M> {
         if request.trim_end() == "news" {
             return self.tell_news(client).await;
         }
+        if let Some(step) = request.strip_prefix("change ") {
+            return timeout(ANSWER_TIMEOUT, self.answer_change(step.trim_end(), client)).await?;
+        }
         timeout(ANSWER_TIMEOUT, self.answer_request(&request, client)).await?
+    }
+
+    /// Makes a change without a password, but only for Doorman's own app.
+    async fn answer_change(&self, step: &str, mut client: BufReader<UnixStream>) -> io::Result<()> {
+        // A program could send its request and then turn into Doorman's app. It couldn't repeat a code as that app.
+        let sender = self.mac.own_app(client.get_ref().as_fd());
+        let code = random_code()?;
+        client.write_all(format!("repeat {code}\n").as_bytes()).await?;
+        let mut repeated = String::new();
+        (&mut client).take(code.len() as u64 + 1).read_line(&mut repeated).await?;
+        let is_same = sender.is_some() && sender == self.mac.own_app(client.get_ref().as_fd());
+        let answer = if is_same && repeated.trim_end() == code {
+            self.change(step).map_or_else(|problem| problem, |()| "done".to_string())
+        } else {
+            "Only Doorman’s app can do this without a password.".to_string()
+        };
+        client.write_all(format!("{}\n", answer.replace('\n', " ")).as_bytes()).await
+    }
+
+    /// What the menu can change.
+    fn change(&self, step: &str) -> Result<(), String> {
+        let Step { command, .. } = Step::parse_text(step).map_err(|error| error.to_string())?;
+        let result = match command {
+            Command::Add(rule) => self.file.change(|rules| rules.add(rule)),
+            Command::Remove(app, to) => self.file.change(|rules| drop_result(rules.remove(&app, &to))),
+            Command::Slow(limits) => {
+                self.file.change(|rules| limits.into_iter().for_each(|limit| rules.add_speed_limit(limit)))
+            }
+            Command::FullSpeed(app, places) => self.file.change(|rules| {
+                places.iter().for_each(|to| drop_result(rules.remove_speed_limit(&app, to)));
+            }),
+            Command::UseProfile(name) => self.profiles.switch_to(&name),
+            _ => return Err("This needs a password.".to_string()),
+        };
+        result.map_err(|error| error.to_string())
     }
 
     /// Goes on until the client leaves.
@@ -671,6 +713,15 @@ impl<M: Mac> Firewall<M> {
         answer.action
     }
 }
+
+fn random_code() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// It's fine if there was nothing to remove.
+fn drop_result(_: bool) {}
 
 /// Reads until the app has named its host, or has had its chance to.
 async fn first_bytes(app: &mut TcpStream) -> io::Result<(Vec<u8>, Option<Hostname>)> {

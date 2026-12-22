@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -15,7 +15,7 @@ use crate::{DataUse, Invalid, LimitUse, Rule};
 /// Where the menu bar app finds the firewall.
 pub const ACTIVITY_SOCKET: &str = "/var/run/doorman.sock";
 
-const LIMIT: usize = 30;
+const LIMIT: usize = 200;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Activity {
@@ -54,6 +54,29 @@ pub(crate) fn ask(socket: &Path, request: &str) -> io::Result<String> {
     let mut answer = String::new();
     firewall.read_to_string(&mut answer)?;
     Ok(answer)
+}
+
+/// Has a running firewall change something without a password. It only does that for Doorman's own app, so the
+/// app proves with a second message that it is still the one that sent the first.
+pub fn change(socket: impl AsRef<Path>, words: &[String]) -> Result<(), String> {
+    let send = || -> io::Result<String> {
+        let mut firewall = BufReader::new(UnixStream::connect(socket.as_ref())?);
+        firewall.get_ref().set_read_timeout(Some(Duration::from_secs(5)))?;
+        firewall.get_mut().write_all(format!("change {}\n", shell_words::join(words)).as_bytes())?;
+        let mut answer = String::new();
+        firewall.read_line(&mut answer)?;
+        if let Some(code) = answer.strip_prefix("repeat ") {
+            firewall.get_mut().write_all(code.as_bytes())?;
+            answer = String::new();
+            firewall.read_line(&mut answer)?;
+        }
+        Ok(answer.trim_end().to_string())
+    };
+    match send() {
+        Ok(answer) if answer == "done" => Ok(()),
+        Ok(problem) => Err(problem),
+        Err(_) => Err("Doorman is off.".to_string()),
+    }
 }
 
 impl FromStr for Activity {

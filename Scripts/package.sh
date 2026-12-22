@@ -20,5 +20,7 @@ for list in server-country-ipv{4,6}.csv; do
 done
 Scripts/countries.py target/server-country-ipv{4,6}.csv "$app/Contents/Resources/countries"
 
-codesign --force --sign - "$app"  # without a signature, macOS shows no notifications
+# Without a signature, macOS shows no notifications. The hardened runtime keeps other programs from running code in the
+# app, which may change rules without a password.
+codesign --force --options runtime --sign - "$app"
 cp target/release/doorman Resources/* Scripts/{install,uninstall}.sh "$folder/"

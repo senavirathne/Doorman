@@ -130,7 +130,7 @@ struct Entry {
 /// Everything that the rules or the latest activity name, sorted by the apps' names.
 fn entries(rules: &Rules, activity: &Activity) -> Vec<Entry> {
     let ruled = rules.iter().map(|rule| (rule.app.clone(), rule.destination.clone()));
-    let recent = activity.recent.iter().map(|RecentConnection { rule, .. }| {
+    let recent = activity.recent.iter().take(30).map(|RecentConnection { rule, .. }| {
         let host = rule.destination.host.clone();
         (rule.app.clone(), Destination { host, port: None })
     });

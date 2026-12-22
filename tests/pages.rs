@@ -42,6 +42,13 @@ impl Desktop for &FakeDesktop {
         if output.status.success() { Ok(()) } else { Err(String::from_utf8(output.stderr).unwrap()) }
     }
 
+    fn change(&self, words: &[String]) -> Result<(), String> {
+        let rules = self.folder.join("doorman.rules");
+        let output =
+            Command::new(env!("CARGO_BIN_EXE_doorman")).arg("--rules").arg(rules).args(words).output().unwrap();
+        if output.status.success() { Ok(()) } else { Err(String::from_utf8(output.stderr).unwrap()) }
+    }
+
     fn choose_app(&self) -> Option<AppPath> {
         self.choice.clone()
     }
@@ -833,4 +840,28 @@ fn an_app_cannot_put_anything_else_on_the_page() {
     let page = mac.click(&page, "&lt;script&gt;&quot;&amp;'");
     assert_eq!(mac.current_rules(), "allow * *\nblock /tmp/<script>\"&'.app *\n");
     assert_eq!(state(&page, "&lt;script&gt;&quot;&amp;'"), "false");
+}
+
+#[test]
+fn the_menu_switches_apps_and_connections_at_once() {
+    let recent = [DATA[1], DATA[0], "allow /usr/bin/curl example.com:443", "allow /usr/bin/curl example.com:80"];
+    let mac = FakeDesktop::new("menu", "allow * *\n", &recent);
+    let menu = mac.open("doorman://window/?menu");
+    let words = texts(&menu);
+    let chrome = words.iter().position(|text| text == "Google Chrome").unwrap();
+    assert!(chrome < words.iter().position(|text| text == "curl").unwrap(), "it has used the most: {words:?}");
+    assert!(
+        menu.contains("210.3 MB · 1.1 MB/s") && menu.contains("icon?app=%2FApplications%2FGoogle+Chrome.app"),
+        "{menu}"
+    );
+    assert_eq!(words.iter().filter(|text| *text == "example.com").count(), 1, "whatever the port");
+    let menu = mac.click(&menu, "curl");
+    assert_eq!((state(&menu, "curl"), mac.current_rules().as_str()), ("false", "allow * *\nblock /usr/bin/curl *\n"));
+    let menu = mac.click(&menu, "curl");
+    assert_eq!(mac.current_rules(), "allow * *\n");
+    mac.click(&menu, "1.1");
+    let menu = mac.click(&menu, "For an hour");
+    let rules = "allow * *\nslow /usr/bin/curl example.com to 1.1 Mbit/s\nblock /usr/bin/curl example.com until 2026-12-22 17:00\n";
+    assert_eq!(mac.current_rules(), rules);
+    assert!(texts(&menu).contains(&"blocked".to_string()) && mac.purposes.borrow().is_empty(), "{menu}");
 }

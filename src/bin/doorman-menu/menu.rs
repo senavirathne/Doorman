@@ -1,47 +1,49 @@
 use std::cell::OnceCell;
-use std::io;
 
 use block2::DynBlock;
-use doorman::{
-    ACTIVITY_SOCKET, Action, Activity, Answer, App, LimitUse, Moment, Period, Profile, Profiles, RULES,
-    RecentConnection, Rule, Scope, short_names, size,
-};
 use objc2::rc::Retained;
-use objc2::runtime::{NSObject, ProtocolObject, Sel};
+use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSControlStateValueOn, NSImage,
-    NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSVariableStatusItemLength,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSImage, NSMenu, NSMenuItem, NSPopover,
+    NSPopoverBehavior, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSViewController,
 };
-use objc2_foundation::{NSObjectNSThreadPerformAdditions, NSObjectProtocol, NSString, ns_string};
+use objc2_foundation::{
+    NSObjectNSThreadPerformAdditions, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
+};
 use objc2_user_notifications::{
     UNNotification, UNNotificationPresentationOptions, UNNotificationResponse, UNUserNotificationCenter,
     UNUserNotificationCenterDelegate,
 };
+use objc2_web_kit::WKWebView;
 
-use super::window::Window;
-use super::{administrator, news};
+use super::news;
+use super::window::{Window, load, web_view};
+
+/// Wide enough for a name, a switch and the options of a connection.
+const SIZE: NSSize = NSSize::new(360.0, 500.0);
 
 /// Shows the icon. Never returns.
 pub fn run() {
     let main_thread = MainThreadMarker::new().expect("main runs on the main thread");
-    let controller = Controller::new(main_thread);
-    let menu = NSMenu::new(main_thread);
-    menu.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
-
     let app = NSApplication::sharedApplication(main_thread);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory); // no icon in the Dock
+    let controller = Controller::new(main_thread);
     app.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
     app.setMainMenu(Some(&shortcuts(main_thread)));
-    let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-    let button = status_item.button(main_thread).expect("a status item has a button");
-    button.setImage(symbol("door.left.hand.open", "Doorman").as_deref());
-    status_item.setMenu(Some(&menu));
     if news::listen() {
         let center = UNUserNotificationCenter::currentNotificationCenter();
         center.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
     }
     app.run();
+}
+
+/// What belongs to the icon.
+struct Menu {
+    status_item: Retained<NSStatusItem>,
+    popover: Retained<NSPopover>,
+    web_view: Retained<WKWebView>,
+    window: OnceCell<Window>,
 }
 
 /// A menu that nobody sees, because the app has no icon in the Dock. The window's shortcuts come from it.
@@ -75,32 +77,10 @@ define_class!(
     // SAFETY: NSObject has no requirements for a subclass, and Controller doesn't implement Drop.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = OnceCell<Window>]
+    #[ivars = Menu]
     struct Controller;
 
     unsafe impl NSObjectProtocol for Controller {}
-
-    unsafe impl NSMenuDelegate for Controller {
-        /// Runs each time the menu opens. The list then stays as it is, so that nothing moves under the pointer.
-        #[unsafe(method(menuNeedsUpdate:))]
-        fn menu_needs_update(&self, menu: &NSMenu) {
-            menu.removeAllItems();
-            menu.addItem(&self.profiles());
-            let activity = match Activity::read(ACTIVITY_SOCKET) {
-                Ok(activity) => activity,
-                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                    return menu.addItem(&self.note("Only administrators can see the connections"));
-                }
-                Err(_) => return menu.addItem(&self.note("Doorman is off")),
-            };
-            menu.addItem(&self.item(&data_use(&activity), sel!(showDataUse:)));
-            menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-            if activity.recent.is_empty() {
-                menu.addItem(&self.note("No connections yet"));
-            }
-            activity.recent.iter().for_each(|connection| menu.addItem(&self.connection(connection)));
-        }
-    }
 
     unsafe impl NSApplicationDelegate for Controller {
         /// Someone has opened the app although it runs already.
@@ -140,146 +120,55 @@ define_class!(
             self.show_window(&format!("?{app}#clicked"));
         }
 
-        #[unsafe(method(addRule:))]
-        fn add_rule(&self, item: &NSMenuItem) {
-            let rule = item.representedObject().and_then(|rule| rule.downcast::<NSString>().ok());
-            if let Some(Ok(rule)) = rule.map(|rule| rule.to_string().parse::<Rule>()) {
-                let words = rule.words();
-                let words: Vec<&str> = words.iter().map(String::as_str).collect();
-                self.change(&format!("Doorman will add this rule:\n{rule}"), &words);
+        /// Someone has clicked the door.
+        #[unsafe(method(toggleMenu:))]
+        fn toggle_menu(&self, _: Option<&AnyObject>) {
+            let Menu { status_item, popover, web_view, .. } = self.ivars();
+            if popover.isShown() {
+                return popover.close();
             }
+            let Some(button) = status_item.button(self.mtm()) else { return };
+            load(web_view, "?menu");
+            #[allow(deprecated)] // its successor needs macOS 14
+            NSApplication::sharedApplication(self.mtm()).activateIgnoringOtherApps(true); // so that a click elsewhere closes it
+            popover.showRelativeToRect_ofView_preferredEdge(button.bounds(), &button, NSRectEdge::MinY);
         }
 
-        /// The item's title is the profile's name.
-        #[unsafe(method(useProfile:))]
-        fn use_profile(&self, item: &NSMenuItem) {
-            let name = item.title().to_string();
-            self.change(&format!("Doorman will use the profile {name}."), &["profile", &name]);
-        }
-
-        #[unsafe(method(editProfiles:))]
-        fn edit_profiles(&self, _: &NSMenuItem) {
+        #[unsafe(method(openWindow:))]
+        fn open_window(&self, _: Option<&AnyObject>) {
             self.show_window("");
-        }
-
-        #[unsafe(method(showDataUse:))]
-        fn show_data_use(&self, _: &NSMenuItem) {
-            self.show_window("?data");
         }
     }
 );
 
 impl Controller {
     fn new(main_thread: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(main_thread).set_ivars(OnceCell::new());
+        let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+        let web_view = web_view(NSRect::new(NSPoint::ZERO, SIZE), main_thread);
+        let content = NSViewController::new(main_thread);
+        content.setView(&web_view);
+        let popover = NSPopover::new(main_thread);
+        popover.setContentViewController(Some(&content));
+        popover.setContentSize(SIZE);
+        popover.setBehavior(NSPopoverBehavior::Transient); // a click elsewhere closes it
+        let menu = Menu { status_item, popover, web_view, window: OnceCell::new() };
+        let this = Self::alloc(main_thread).set_ivars(menu);
         // SAFETY: this is how an NSObject is created.
-        unsafe { msg_send![super(this), init] }
+        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+        let button = this.ivars().status_item.button(main_thread).expect("a status item has a button");
+        button.setImage(symbol("door.left.hand.open", "Doorman").as_deref());
+        // SAFETY: this object lives as long as the app, and the method takes the button that calls it.
+        unsafe {
+            button.setTarget(Some(&this));
+            button.setAction(Some(sel!(toggleMenu:)));
+        }
+        this
     }
 
     fn show_window(&self, address: &str) {
-        self.ivars().get_or_init(|| Window::new(self.mtm())).show(address);
+        self.ivars().popover.close();
+        self.ivars().window.get_or_init(|| Window::new(self.mtm())).show(address);
     }
-
-    fn change(&self, purpose: &str, arguments: &[&str]) {
-        if let Err(problem) = administrator::run(purpose, arguments, self.mtm()) {
-            let alert = NSAlert::new(self.mtm());
-            alert.setMessageText(ns_string!("Doorman couldn’t make this change."));
-            alert.setInformativeText(&NSString::from_str(&problem));
-            alert.runModal();
-        }
-    }
-
-    /// The profile in use, with the others in its submenu.
-    fn profiles(&self) -> Retained<NSMenuItem> {
-        let profiles = match Profiles::new(RULES).list() {
-            Ok(profiles) => profiles,
-            Err(problem) => return self.note(&problem.to_string()),
-        };
-        let submenu = NSMenu::new(self.mtm());
-        let entry = self.note("Profile");
-        for Profile { name, is_in_use, .. } in profiles {
-            let item = self.item(&name.to_string(), sel!(useProfile:));
-            if is_in_use {
-                item.setState(NSControlStateValueOn);
-                entry.setTitle(&NSString::from_str(&format!("Profile: {name}")));
-            }
-            submenu.addItem(&item);
-        }
-        submenu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-        submenu.addItem(&self.item("Edit Profiles…", sel!(editProfiles:)));
-        entry.setSubmenu(Some(&submenu));
-        entry
-    }
-
-    /// An entry for a connection. Its submenu offers the answers that an alert would.
-    fn connection(&self, connection: &RecentConnection) -> Retained<NSMenuItem> {
-        let RecentConnection { rule: Rule { action, app: App::At(app), destination, .. }, started_by } = connection
-        else {
-            return self.note(&connection.to_string());
-        };
-        let (icon, happened) = match action {
-            Action::Allow => ("checkmark.circle", "Allowed"),
-            Action::Block => ("xmark.octagon.fill", "Blocked"),
-        };
-        let host = &destination.host;
-        let submenu = NSMenu::new(self.mtm());
-        submenu.addItem(&self.note(&format!("{happened}: {app} to {destination}")));
-        if !started_by.is_empty() {
-            submenu.addItem(&self.note(&format!("Started by {}", short_names(started_by))));
-        }
-        for action in [Action::Allow, Action::Block] {
-            submenu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-            let answer = |title: &str, scope| {
-                let item = self.item(title, sel!(addRule:));
-                let rule = Answer { action, scope }.rule(app, host, Moment::now()).map(|rule| rule.to_string());
-                // SAFETY: `addRule:` expects a string.
-                unsafe {
-                    item.setRepresentedObject(rule.map(|rule| NSString::from_str(&rule)).as_deref().map(AsRef::as_ref))
-                };
-                item
-            };
-            submenu.addItem(&answer(&format!("Always {action}, for {host}"), Scope::Host));
-            submenu.addItem(&answer(&format!("Always {action}, for every address"), Scope::Everything));
-            let for_a_while = NSMenu::new(self.mtm());
-            for_a_while.addItem(&answer("An Hour", Scope::Hour));
-            for_a_while.addItem(&answer("Until It Quits", Scope::Quit));
-            for_a_while.addItem(&answer("Until the Mac Restarts", Scope::Restart));
-            let verb = if action == Action::Allow { "Allow" } else { "Block" };
-            let entry = self.note(&format!("{verb} for a While"));
-            entry.setSubmenu(Some(&for_a_while));
-            submenu.addItem(&entry);
-        }
-        let entry = self.note(&format!("{} – {host}", app.name()));
-        entry.setImage(symbol(icon, happened).as_deref());
-        entry.setSubmenu(Some(&submenu));
-        entry
-    }
-
-    /// An item that does nothing. macOS greys it out, unless it has a submenu.
-    fn note(&self, text: &str) -> Retained<NSMenuItem> {
-        let item = NSMenuItem::new(self.mtm());
-        item.setTitle(&NSString::from_str(text));
-        item
-    }
-
-    /// An item that calls one of this object's methods.
-    fn item(&self, title: &str, method: Sel) -> Retained<NSMenuItem> {
-        let item = self.note(title);
-        // SAFETY: this object outlives the menu, and each of its methods takes the item that calls it.
-        unsafe {
-            item.setTarget(Some(self));
-            item.setAction(Some(method));
-        }
-        item
-    }
-}
-
-fn data_use(activity: &Activity) -> String {
-    let Some(LimitUse { used, limit }) = &activity.limit else {
-        return format!("{} Used Today", size(activity.data.iter().map(|data| data.today).sum()));
-    };
-    let period = if limit.period == Period::Day { "Today" } else { "This Month" };
-    format!("{} of {} Used {period}", size(*used), size(limit.bytes))
 }
 
 /// One of the symbols that come with macOS.

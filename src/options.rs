@@ -151,7 +151,7 @@ impl Step {
     }
 
     /// One of several, as someone would type it in Terminal.
-    fn parse_text(text: &str) -> Result<Self> {
+    pub(crate) fn parse_text(text: &str) -> Result<Self> {
         let wrong = |mistake: &str| WrongArguments(format!("{text}: {mistake}"));
         let mut words = shell_words::split(text).map_err(|_| wrong("A quote has no end."))?;
         let start = words.iter().take_while(|word| ["sudo", "doorman"].contains(&word.as_str())).count();

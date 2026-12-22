@@ -8,13 +8,14 @@ use doorman::{
 };
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardTypeString,
-    NSSavePanel, NSWindow, NSWindowStyleMask,
+    NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSModalResponseOK, NSOpenPanel,
+    NSPasteboard, NSPasteboardTypeString, NSSavePanel, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
-    NSData, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSURLResponse, ns_string,
+    NSData, NSDictionary, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSURLResponse,
+    ns_string,
 };
 use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask, WKWebView, WKWebViewConfiguration};
 
@@ -30,14 +31,7 @@ pub struct Window {
 impl Window {
     pub fn new(main_thread: MainThreadMarker) -> Self {
         let frame = NSRect::new(NSPoint::ZERO, NSSize::new(780.0, 580.0));
-        let server = PageServer::new(main_thread);
-        // SAFETY: this is the main thread, and WebKit has no scheme of this name.
-        let web_view = unsafe {
-            let configuration = WKWebViewConfiguration::new(main_thread);
-            let handler = ProtocolObject::from_ref(&*server);
-            configuration.setURLSchemeHandler_forURLScheme(Some(handler), ns_string!("doorman"));
-            WKWebView::initWithFrame_configuration(main_thread.alloc(), frame, &configuration)
-        };
+        let web_view = web_view(frame, main_thread);
         let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable;
         // SAFETY: the window isn't released when it closes, so this can keep it.
         let window = unsafe {
@@ -57,14 +51,45 @@ impl Window {
     /// Opens the window at an address, or brings it to the front. `?data` is the page about data use, and an
     /// empty address the profile in use.
     pub fn show(&self, address: &str) {
-        let address = NSString::from_str(&format!("doorman://window/{address}"));
-        let address = NSURL::URLWithString(&address).expect("a valid address");
-        // SAFETY: this is the main thread.
-        unsafe { self.web_view.loadRequest(&NSURLRequest::requestWithURL(&address)) };
+        load(&self.web_view, address);
         #[allow(deprecated)] // its successor needs macOS 14
         NSApplication::sharedApplication(self.main_thread).activateIgnoringOtherApps(true);
         self.window.makeKeyAndOrderFront(None);
         self.window.makeFirstResponder(Some(&self.web_view)); // so that the keyboard works before the first click
+    }
+}
+
+/// Shows Doorman's pages. They come from this program, not from the internet.
+pub fn web_view(frame: NSRect, main_thread: MainThreadMarker) -> Retained<WKWebView> {
+    let server = PageServer::new(main_thread);
+    // SAFETY: this is the main thread, and WebKit has no scheme of this name.
+    unsafe {
+        let configuration = WKWebViewConfiguration::new(main_thread);
+        let handler = ProtocolObject::from_ref(&*server);
+        configuration.setURLSchemeHandler_forURLScheme(Some(handler), ns_string!("doorman"));
+        WKWebView::initWithFrame_configuration(main_thread.alloc(), frame, &configuration)
+    }
+}
+
+pub fn load(web_view: &WKWebView, address: &str) {
+    let address = NSString::from_str(&format!("doorman://window/{address}"));
+    let address = NSURL::URLWithString(&address).expect("a valid address");
+    // SAFETY: this is the main thread.
+    unsafe { web_view.loadRequest(&NSURLRequest::requestWithURL(&address)) };
+}
+
+/// The icon of the app in an address such as `doorman://window/icon?app=/Applications/Mail.app`, as a PNG.
+fn icon(address: &str) -> Option<Retained<NSData>> {
+    const POINTS: f64 = 64.0; // twice the size on the page, for sharp screens
+    let (_, query) = address.split_once("/icon?")?;
+    let (_, app) = form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key == "app")?;
+    let image = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(&app));
+    let mut frame = NSRect::new(NSPoint::ZERO, NSSize::new(POINTS, POINTS));
+    // SAFETY: the frame outlives the call, and there are no hints or properties of a wrong type.
+    unsafe {
+        let image = image.CGImageForProposedRect_context_hints(&mut frame, None, None)?;
+        let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &image);
+        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
     }
 }
 
@@ -85,16 +110,27 @@ define_class!(
             unsafe {
                 let Some(url) = task.request().URL() else { return };
                 let address = url.absoluteString().map(|address| address.to_string()).unwrap_or_default();
-                let PageAnswer { content_type, body } = self.ivars().open(&address);
+                if address.ends_with("/open") {
+                    // The link in the menu. The app's delegate opens the window.
+                    let app = NSApplication::sharedApplication(self.mtm());
+                    app.sendAction_to_from(sel!(openWindow:), None, None);
+                }
+                let (content_type, body) = match icon(&address) {
+                    Some(icon) => ("image/png", icon),
+                    None => {
+                        let PageAnswer { content_type, body } = self.ivars().open(&address);
+                        (content_type, NSData::with_bytes(body.as_bytes()))
+                    }
+                };
                 let response = NSURLResponse::initWithURL_MIMEType_expectedContentLength_textEncodingName(
                     NSURLResponse::alloc(),
                     &url,
                     Some(&NSString::from_str(content_type)),
-                    body.len().cast_signed(),
+                    body.length().cast_signed(),
                     Some(ns_string!("utf-8")),
                 );
                 task.didReceiveResponse(&response);
-                task.didReceiveData(&NSData::with_bytes(body.as_bytes()));
+                task.didReceiveData(&body);
                 task.didFinish();
             }
         }
@@ -125,6 +161,10 @@ impl Desktop for Mac {
 
     fn run_as_administrator(&self, purpose: &str, arguments: &[&str]) -> Result<(), String> {
         administrator::run(purpose, arguments, self.0)
+    }
+
+    fn change(&self, words: &[String]) -> Result<(), String> {
+        doorman::change(ACTIVITY_SOCKET, words)
     }
 
     fn choose_app(&self) -> Option<AppPath> {

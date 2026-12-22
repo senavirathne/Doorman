@@ -7,7 +7,7 @@ use crate::speed::{SITES, hosts_of};
 use crate::{App, Destination, Profile, Rules, Speed, SpeedLimit, size};
 
 /// What YouTube recommends for each quality: https://support.google.com/youtube/answer/78358
-const QUALITIES: [(&str, &str); 4] =
+pub(super) const QUALITIES: [(&str, &str); 4] =
     [("0.7 Mbit/s", "360p"), ("1.1 Mbit/s", "480p"), ("2.5 Mbit/s", "720p"), ("5 Mbit/s", "1080p")];
 
 /// The destinations that someone chose in the form. A domain comes before a site.

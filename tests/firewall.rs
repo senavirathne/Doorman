@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::net::SocketAddr;
+use std::os::fd::BorrowedFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,6 +33,8 @@ struct FakeMac {
     /// The text of the only blocklist, and its version.
     blocklist: Arc<Mutex<Option<(String, u32)>>>,
     signer: Arc<Mutex<Signer>>,
+    /// Who sends each message to the firewall's socket, if it is Doorman's app.
+    senders: Arc<Mutex<VecDeque<[u32; 8]>>>,
 }
 
 impl Mac for FakeMac {
@@ -83,6 +86,10 @@ impl Mac for FakeMac {
         *self.now.lock().unwrap()
     }
 
+    fn own_app(&self, _: BorrowedFd) -> Option<[u32; 8]> {
+        self.senders.lock().unwrap().pop_front()
+    }
+
     fn is_running(&self, app: &AppPath) -> bool {
         assert_eq!(app.as_str(), "/usr/bin/curl");
         self.is_running.load(Ordering::Relaxed)
@@ -118,7 +125,18 @@ impl Setup {
         let now = Arc::new(Mutex::new(on(LAST_OF_JANUARY)));
         let (log, routers, is_running, notices, blocklist) = Default::default();
         let signer = Arc::new(Mutex::new(Signer::Apple));
-        let mac = FakeMac { server, answers, log, now, routers, is_running, notices, blocklist, signer };
+        let mac = FakeMac {
+            server,
+            answers,
+            log,
+            now,
+            routers,
+            is_running,
+            notices,
+            blocklist,
+            signer,
+            senders: Arc::default(),
+        };
         Self::start(mac, path).await
     }
 
@@ -309,13 +327,13 @@ async fn lists_the_latest_connections_and_what_happened_to_them() {
 #[tokio::test]
 async fn the_list_of_connections_stays_short() {
     let setup = Setup::new("block * *\n", Some(echo_server().await), &[]).await;
-    for number in 1..=40 {
+    for number in 1..=210 {
         let request = format!("GET / HTTP/1.1\r\nHost: {number}.example.com\r\n\r\n");
         assert!(exchange(setup.connect().await, request.as_bytes()).await.is_err());
     }
     let recent = setup.recent().await;
-    assert_eq!(recent.len(), 30);
-    assert!(recent[0].contains(" 40.example.com:") && recent[29].contains(" 11.example.com:"), "{recent:?}");
+    assert_eq!(recent.len(), 200);
+    assert!(recent[0].contains(" 210.example.com:") && recent[199].contains(" 11.example.com:"), "{recent:?}");
 }
 
 #[tokio::test]
@@ -955,4 +973,23 @@ async fn an_app_that_cannot_be_identified_is_refused_and_the_log_says_why() {
     assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap_err().kind(), ErrorKind::ConnectionReset);
     let log = setup.mac.log.lock().unwrap();
     assert!(log[0].contains("no such process"), "{log:?}");
+}
+
+#[tokio::test]
+async fn only_doormans_app_changes_rules_without_a_password() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let change = async |senders: &[[u32; 8]], words: &str| {
+        *setup.mac.senders.lock().unwrap() = senders.iter().copied().collect();
+        let (socket, words) = (setup.socket.clone(), words.split(' ').map(str::to_string).collect::<Vec<_>>());
+        spawn_blocking(move || doorman::change(socket, &words)).await.unwrap()
+    };
+    let (app, other) = ([1; 8], [2; 8]);
+    for senders in [&[][..], &[app], &[app, other]] {
+        assert!(change(senders, "block /usr/bin/curl").await.is_err(), "{senders:?}");
+    }
+    assert!(change(&[app, app], "delete-blocklist Mine").await.is_err(), "the menu has no such thing");
+    assert_eq!(setup.rules(), "allow * *\n");
+    assert_eq!(change(&[app, app], "block /usr/bin/curl").await, Ok(()));
+    assert_eq!(setup.rules(), "allow * *\nblock /usr/bin/curl *\n");
+    assert!(!setup.reaches("example.com").await);
 }

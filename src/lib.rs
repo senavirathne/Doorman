@@ -32,7 +32,7 @@ mod speed;
 mod terminal;
 mod throttle;
 
-pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
+pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection, change};
 pub use administrator::{administrator_answer, administrator_script};
 pub use automatic::{Automatic, Schedule};
 pub use blocklists::{

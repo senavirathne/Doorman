@@ -19,11 +19,16 @@ Doorman now runs in the background and starts with your Mac. To install a newer 
 
 ## Menu bar
 
-Click the door to see the latest connections, with the newest at the top. A check mark means allowed, a stop sign blocked. Point at one to change what happens from now on, such as *Always block, for example.com*. macOS then asks for an administrator's password, so that an app can't allow itself.
+Click the door to see your apps, with the ones that use the most data today first. Their use and speed count on while you watch.
 
-- The list is as it was when you opened the menu. Open it again to see what's new.
-- Only administrators can see it, because it says which sites you visit.
-- **Profile → Edit Profiles…** and the data use lead to Doorman's window. So does opening Doorman in the Applications folder.
+- **The switch** turns all of an app's connections on or off, at once and without a password.
+- **Click an app** to see its latest connections. A green dot means allowed, a red one blocked.
+- **Click a connection** to block or allow it: always, for an hour, until the app quits, until the Mac restarts, or for every app. You can also limit its speed.
+- **The name at the top left** is the profile in use. Click it to choose another one.
+- Only administrators can see the apps, because they say which sites you visit.
+
+The firewall takes such changes only from Doorman's own app. The window and the command `doorman` still ask for a password. A program that you let control your Mac, in System Settings under Accessibility, could click the switches too.
+
 - This hides the door until you next log in. Doorman keeps working without it.
 
 ```bash
@@ -32,7 +37,7 @@ launchctl bootout gui/$(id -u)/com.local.doorman.menu
 
 ## Profiles
 
-In the menu, choose **Profile → Edit Profiles…** to add a profile or to change one. There are three kinds:
+Open Doorman from its menu or the Applications folder to add a profile or to change one. There are three kinds:
 
 | Kind | What may connect |
 | --- | --- |

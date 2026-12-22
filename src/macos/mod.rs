@@ -6,6 +6,7 @@ mod administrator;
 mod alert;
 mod blocklists;
 mod networks;
+mod own_app;
 mod packet_filter;
 mod processes;
 mod signature;
@@ -16,6 +17,7 @@ use std::ffi::{CString, c_int, c_void};
 use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::os::fd::BorrowedFd;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
 use std::ptr;
@@ -62,6 +64,10 @@ impl Mac for ThisMac {
 
     fn routers(&self) -> Vec<Router> {
         networks::routers()
+    }
+
+    fn own_app(&self, client: BorrowedFd) -> Option<[u32; 8]> {
+        own_app::token(client)
     }
 
     fn is_running(&self, app: &AppPath) -> bool {
