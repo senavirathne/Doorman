@@ -25,6 +25,7 @@ if ("live" in main.dataset) setInterval(async () => {
 
 // In the menu, a click changes one thing, and everything else stays as it is.
 if (main.matches(".menu")) addEventListener("click", async event => {
+    if (!event.target.closest(".profile summary")) main.querySelector(".profile")?.removeAttribute("open")
     const address = event.target.closest("a")?.getAttribute("href")
     if (!address?.startsWith("?")) return
     event.preventDefault()
@@ -36,6 +37,10 @@ if (main.matches(".menu")) addEventListener("click", async event => {
 function update(old, wanted) {
     if (old.isEqualNode(wanted)) return
     if (old.nodeName !== wanted.nodeName || !old.firstChild || !wanted.firstChild) return old.replaceWith(wanted)
+    for (const { name } of [...old.attributes]) {
+        const isOpened = name === "open"  // by whoever looks at it
+        if (!isOpened && !wanted.hasAttribute(name)) old.removeAttribute(name)
+    }
     for (const { name, value } of wanted.attributes) old.setAttribute(name, value)
     if ("list" in wanted.dataset) return updateList(old, wanted)
     const parts = [...wanted.childNodes]
