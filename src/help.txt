@@ -1,0 +1,87 @@
+Doorman is a firewall. It decides which apps on this Mac may connect to the internet.
+
+SEE WHAT HAPPENS
+  doorman status                            what is in use, and the latest connections
+  doorman log [<days>] [<filter>...]        the connections of today, or of the last days, as a table (CSV)
+  doorman data                              how much data each app has used today and this month
+  doorman data <days>                       how much on each of the last days, as a table (CSV)
+
+ALLOW, BLOCK AND SLOW DOWN
+In the profile in use, or in another one with --profile <name>.
+  doorman rules                             show the rules
+  doorman rules --uses                      show how often each was used in the last 30 days
+  doorman allow <app> [<destination>]       let an app connect
+  doorman block <app> [<destination>]       stop an app from connecting
+  doorman remove <app> [<destination>]      remove a rule
+  doorman slow <app> <destination> to <speed>
+                                            limit the speed, so that videos use less data
+  doorman slow <app> <destination> never    remove the speed limit
+
+PROFILES
+  doorman profiles                          show them, with a star at the one in use
+  doorman profile <name>                    use another one
+  doorman add-profile <name> <kind>         add one
+  doorman remove-profile <name>             remove one
+  doorman kind <name> <kind>                change what happens to apps without a rule
+  doorman limit <name> <amount>             limit its data, such as 500 MB a day, 5 GB a month or none
+  doorman schedule <name> <times>           use it at times such as mon-fri 09:00-17:00, or never
+  doorman add-network <name> <network>      use it on the network that this Mac is on now, which you name
+  doorman remove-network <name> <network>   no longer use it there
+
+BLOCKLISTS
+They are for every app and every profile.
+  doorman blocklists                        show them, with a star at those in use
+  doorman add-blocklist <list>              use a public list by its https address, or your own by its name
+  doorman remove-blocklist <list>           no longer use it
+  doorman blocklist-format                  explain how to write a list
+  doorman check-blocklist <file>            show what a list would have blocked in the last 30 days
+  doorman import-blocklist <name> <file>    add a list of your own, or replace it, and use it
+  doorman show-blocklist <name>             show a list of your own, and what it would have blocked
+  doorman delete-blocklist <name>           delete a list of your own
+
+OTHERS
+  doorman do "<command>" ["<command>"...]   do several things, so that macOS asks for the password only once
+  doorman run                               run the firewall (macOS does this by itself)
+  doorman help                              show this
+
+WHAT THE WORDS MEAN
+  <app>          The full path of a program, an app or a folder, or "*" for every app.
+  <destination>  example.com, or "*.example.com" for every name below it too, an address such as 203.0.113.7,
+                 or a range such as "203.0.113.*". A port can follow, such as example.com:443. Without a
+                 destination, the rule is for all of them. In "slow", it can be a site that Doorman knows:
+                 YouTube, Facebook, Instagram, TikTok, X, Netflix or Twitch.
+  "*"            Stands for any characters, such as in "/Applications/Adobe*" or "ads*.example.com". Put it in
+                 quotes, because the shell would replace it.
+  <kind>         block-list: every app may connect, except those that the rules block.
+                 allow-list: no app may connect, except those that the rules allow.
+                 ask: Doorman asks about each app without a rule.
+  <speed>        Such as 1.1 Mbit/s. Streaming sites choose about 360p at 0.7 Mbit/s, 480p at 1.1, 720p at 2.5
+                 and 1080p at 5.
+  <filter>       --search <text>    programs and destinations with this text
+                 --country <code>   connections to a country, by its two letters
+                 --no-browsers      without web browsers
+                 --no-blocked       without what is blocked
+                 --by-domain        one line for each app and domain
+                 --new              without what an export or an earlier --new had
+                 --for-ai           with a question for an AI about unusual connections
+
+HOW DOORMAN DECIDES
+  The rule with the most specific destination counts, then the one with the most specific app. Between equals,
+  "block" counts. A blocklist comes before the rules, except for those that name the host or its domain.
+  A rule can end: add "until 18:00", "until quit" (when the app quits) or "until restart" (of the Mac).
+  Changes apply at once, also to open connections.
+
+WHO CAN CHANGE THIS
+  Only an administrator. Without sudo, macOS shows the change and asks for the password. An AI can run the
+  commands this way, but only a person can approve them.
+
+EXAMPLES
+  doorman block "/Applications/Google Chrome.app" "*.doubleclick.net"
+  doorman allow /Applications/Dropbox.app until 18:00
+  doorman slow "*" YouTube to 1.1 Mbit/s
+  doorman log 7 --by-domain --no-blocked --new
+  doorman rules --profile Travel
+  doorman limit Travel 500 MB a day
+  doorman schedule Travel sat-sun 08:00-20:00
+  doorman import-blocklist "Ads and trackers" list.txt
+  doorman do "add-profile Travel ask" "allow /Applications/Mail.app --profile Travel" "profile Travel"

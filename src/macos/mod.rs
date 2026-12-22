@@ -2,12 +2,15 @@
 //! an alert asks about the ones no rule covers.
 
 mod address_changes;
+mod administrator;
 mod alert;
 mod blocklists;
 mod networks;
 mod packet_filter;
 mod processes;
 mod signature;
+
+pub use administrator::ask_administrator;
 
 use std::ffi::{CString, c_int, c_void};
 use std::fs::{self, File, Permissions};

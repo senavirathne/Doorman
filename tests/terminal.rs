@@ -1,0 +1,101 @@
+//! What the `doorman` command shows.
+
+use doorman::{
+    Activity, BlocklistStatus, DayUse, ListSource, LoggedConnection, OwnList, Profiles, Router, Rules, Status,
+    blocklists_text, coverage_text, data_of_days_csv, data_text, rule_uses, rule_uses_text,
+};
+
+const ACTIVITY: &str = "\
+block /Applications/Google Chrome.app ad.doubleclick.net:443
+allow /usr/bin/curl 192.168.8.1:80\t/Users/me/router.sh (/bin/bash) < /usr/sbin/cron
+used 1100000 210300000 1254000000 /Applications/Google Chrome.app
+used 0 5000 5000 /usr/bin/curl
+limit 210305000 500 MB a day
+";
+
+#[test]
+fn the_status_says_what_is_in_use() {
+    let file = std::env::temp_dir().join(format!("doorman-status-{}", std::process::id()));
+    std::fs::write(&file, "allow * *\nlimit 500 MB a day\n").unwrap();
+    let profile = &Profiles::new(&file).list().unwrap()[0];
+    std::fs::remove_file(file).unwrap();
+    let blocklists = ["My ads", "https://example.com/ads.txt"].map(|source| source.parse::<ListSource>().unwrap());
+    let (activity, router) = (ACTIVITY.parse::<Activity>().unwrap(), "a4:91:b1:00:11:22".parse::<Router>().unwrap());
+    let status = Status { profile, activity: Some(&activity), blocklists: &blocklists, routers: &[router] };
+    let expected = "\
+Doorman is on, with the profile Default (block-list, 500 MB a day).
+Data: 210.3 MB today, 1.1 MB/s now
+Limit: 210.3 MB of 500.0 MB used today
+Blocklists: My ads, https://example.com/ads.txt
+Network: a4:91:b1:00:11:22
+
+The latest connections, the newest first:
+  block /Applications/Google Chrome.app ad.doubleclick.net:443
+  allow /usr/bin/curl 192.168.8.1:80 (started by router.sh, cron)
+";
+    assert_eq!(status.to_string(), expected);
+    let off = Status { activity: None, ..status }.to_string();
+    assert!(off.starts_with("Doorman is off, so every app can connect."), "{off}");
+}
+
+#[test]
+fn shows_the_data_of_each_app() {
+    let expected = "  210.3 MB today    1.25 GB this month  /Applications/Google Chrome.app
+      5 KB today       5 KB this month  /usr/bin/curl
+";
+    assert_eq!(data_text(&ACTIVITY.parse().unwrap()), expected);
+    let days = ["2026-12-20 44000000 /Applications/A, B.app", "2026-12-21 5000 /usr/bin/curl"];
+    let days: Vec<DayUse> = days.iter().map(|day| day.parse().unwrap()).collect();
+    let expected = "day,app,bytes\n2026-12-20,\"/Applications/A, B.app\",44000000\n2026-12-21,/usr/bin/curl,5000\n";
+    assert_eq!(data_of_days_csv(&days), expected);
+}
+
+fn log() -> Vec<LoggedConnection> {
+    let lines = [
+        "2026-12-21 09:00:00|1|allow|/usr/bin/curl|-|x.ads.com|1.2.3.4:443|-|0|0",
+        "2026-12-22 09:00:00|1|allow|/usr/bin/curl|-|x.ads.com|1.2.3.4:443|-|0|0",
+        "2026-12-22 10:00:00|1|allow|/usr/libexec/nsurlsessiond|-|y.ads.com|1.2.3.5:443|-|0|0",
+        "2026-12-22 11:00:00|1|allow|/Applications/Mail.app/Contents/MacOS/Mail|-|example.com|1.2.3.6:443|-|0|0",
+    ];
+    lines.iter().map(|line| line.replace('|', "\t").parse().unwrap()).collect()
+}
+
+#[test]
+fn shows_how_often_each_rule_was_used() {
+    let rules: Rules = "allow * *\nblock /usr/bin/curl *.ads.com\nblock /Applications/Old.app *\n".parse().unwrap();
+    let expected = "\
+connections  last        rule
+      never  -           block /Applications/Old.app *
+          2  2026-12-22  allow * *
+          2  2026-12-22  block /usr/bin/curl *.ads.com
+";
+    assert_eq!(rule_uses_text(&rule_uses(&rules, &log())), expected);
+}
+
+#[test]
+fn shows_what_a_list_would_have_blocked() {
+    let list = OwnList::from("ads.com  # ads\nexample.org\nhttps://example.com/ads\n");
+    let expected = "\
+It covers 3 of the 4 connections of the last 30 days.
+
+connections  entry
+          3  ads.com  # ads
+             by curl
+             by parts of macOS: nsurlsessiond
+      never  example.org
+Line 3 can't be used: https://example.com/ads
+  HTTPS hides everything after the host. To block the whole site, write example.com.
+";
+    assert_eq!(coverage_text(&list, Some(&list.coverage(&log())), 30), expected);
+}
+
+#[test]
+fn shows_the_lists() {
+    let ads = "https://example.com/ads.txt";
+    let in_use = ["Mine", ads].map(|source| source.parse::<ListSource>().unwrap());
+    let status = ["Mine\t1\t-\t-".to_string(), format!("{ads}\t9000\t2026-12-22 14:03:11\t-")];
+    let status = status.map(|line| line.parse::<BlocklistStatus>().unwrap());
+    let text = blocklists_text(&in_use, &["Mine".parse().unwrap(), "Old".parse().unwrap()], &status);
+    let expected = format!("* Mine: 1 entry\n* {ads}: 9000 entries, updated 2026-12-22 14:03:11\n  Old\n");
+    assert!(text.starts_with(&expected), "{text}");
+}

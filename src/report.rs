@@ -3,7 +3,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::{
-    Action, AppPath, Connection, Countries, Country, Exported, Host, LoggedConnection, Moment, Range, format_for_ai,
+    Action, AppPath, Connection, Countries, Country, Exported, Host, LoggedConnection, Moment, Range, Rule, Rules,
+    format_for_ai,
 };
 
 /// All connections of a program to one destination, unless something else started the program, or Doorman
@@ -72,6 +73,20 @@ impl Filter {
             && !(self.without_browsers && is_browser(program))
             && (self.country.is_none() || self.country == countries.find(address.ip()))
     }
+}
+
+/// How many connections each rule decided, and when the last of them was. The least used come first.
+pub fn rule_uses<'a>(rules: &'a Rules, log: &[LoggedConnection]) -> Vec<(&'a Rule, u64, Option<Moment>)> {
+    let mut uses: Vec<(&Rule, u64, Option<Moment>)> = rules.iter().map(|rule| (rule, 0, None)).collect();
+    for logged in log {
+        let Some(rule) = rules.deciding_rule(&logged.connection()) else { continue };
+        if let Some((_, count, last)) = uses.iter_mut().find(|(other, ..)| std::ptr::eq(*other, rule)) {
+            *count += 1;
+            *last = (*last).max(Some(logged.start));
+        }
+    }
+    uses.sort_by_key(|(_, count, _)| *count);
+    uses
 }
 
 /// The latest comes first.
@@ -170,7 +185,7 @@ impl Summary {
 /// A table for a spreadsheet, with commas between its columns.
 pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
     let mut table =
-        "program,started by,signed by,decision,domain,address,country,port,URL,connections,first,last,sent bytes,\
+        "program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,sent bytes,\
         received bytes,still open\n"
             .to_string();
     for Summary { latest, place, ports, count, first, last, sent, received, is_open } in summaries {
@@ -185,6 +200,7 @@ pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
             latest.started_by.clone(),
             latest.signer.as_ref().map(ToString::to_string).unwrap_or_default(),
             latest.action.to_string(),
+            latest.list.clone().unwrap_or_default(),
             domain,
             address,
             countries.find(latest.address.ip()).map_or("", Country::name).to_string(),
@@ -203,7 +219,7 @@ pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
     table
 }
 
-fn cell(text: String) -> String {
+pub(crate) fn cell(text: String) -> String {
     if text.contains([',', '"']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
 }
 

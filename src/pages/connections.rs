@@ -5,9 +5,9 @@ use std::io;
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
-use super::blocklists::title;
 use super::map;
 use super::{Desktop, Page, Pages, Query, navigation, problem_note};
+use crate::blocklists::title;
 use crate::{
     Action, Connection, Country, Destination, Exported, Filter, Host, RulesFile, Signer, Summary, csv, question_for_ai,
     short_names, size,

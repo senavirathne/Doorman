@@ -65,4 +65,5 @@ fn the_format_describes_itself() {
     let list = OwnList::from(LIST_FORMAT);
     assert!(list.mistakes.is_empty(), "{:?}", list.mistakes);
     assert_eq!((list.name.as_ref().unwrap().to_string().as_str(), list.lines().count()), ("Ads and trackers", 8));
+    assert!(include_str!("../README.md").contains(LIST_FORMAT), "the README shows the same example");
 }

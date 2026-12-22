@@ -7,7 +7,8 @@ Doorman decides which apps on your Mac may connect to the internet. It is a smal
 - **Data use** shows how much each app has sent and received, and how fast it is right now. A profile can have a limit, such as 500 MB a day.
 - **Speed limits** make streaming sites choose a lower video quality, which saves data.
 - **A log of all connections** says which program contacted whom, who signed it, and what started it. You can copy it with a question for an AI, or save it as a file.
-- **Blocklists** stop ads, trackers and malware for every app, and update themselves.
+- **Blocklists** stop ads, trackers and malware for every app. Use public ones, which update themselves, or import your own, such as one that an AI wrote after it read your log.
+- **Everything also works in Terminal**, so an AI can set up Doorman for you.
 - **The door in the menu bar** switches between profiles and lists the latest connections: which app, where to, and whether it was allowed or blocked.
 - **Doorman can also ask** when an app first connects, and remember your answer.
 - Nothing to approve in System Settings, no kernel extension and no account.
@@ -59,22 +60,22 @@ In the menu, choose **Profile → Edit Profiles…** to add a profile or to chan
 - When an allow list keeps an app from connecting, a notification says so, once a day for each app. Click it to put the app on the list. The first time, macOS asks whether Doorman may show notifications.
 - When Doorman asks, you can allow or block an app always for this host, always for every address, for an hour, until it quits, until the Mac restarts, or only this time. Without an answer, the connection is blocked after a minute.
 
-The same works in Terminal:
+The same works [in Terminal](#terminal-and-ai):
 
 ```bash
-sudo doorman add-profile Travel allow-list
+doorman add-profile Travel allow-list
 ```
 
 ```bash
-sudo doorman profile Travel
+doorman profile Travel
 ```
 
 ```bash
-sudo doorman schedule Travel sat-sun 08:00-20:00
+doorman schedule Travel sat-sun 08:00-20:00
 ```
 
 ```bash
-sudo doorman add-network Travel "Hotel Zur Post"
+doorman add-network Travel "Hotel Zur Post"
 ```
 
 ## Data use
@@ -96,7 +97,7 @@ The sums are in `/var/db/doorman`, in a file for each day of the last year.
 A profile can have a **data limit**, such as 500 MB a day or 5 GB a month. Doorman warns you at four fifths of it. At the limit, apps can't connect to the internet any more, only to your own network. What you use under another profile doesn't count.
 
 ```bash
-sudo doorman limit Travel 500 MB a day
+doorman limit Travel 500 MB a day
 ```
 
 ## Speed limits
@@ -121,32 +122,41 @@ The qualities are those that [YouTube recommends](https://support.google.com/you
 In Terminal, a limit can also be for one app:
 
 ```bash
-sudo doorman slow "*" "*.googlevideo.com" to 1.1 Mbit/s
+doorman slow "*" "*.googlevideo.com" to 1.1 Mbit/s
 ```
 
 ```bash
-sudo doorman slow /Applications/Dropbox.app "*" to 2 Mbit/s
+doorman slow /Applications/Dropbox.app "*" to 2 Mbit/s
 ```
 
 This ends a limit:
 
 ```bash
-sudo doorman slow "*" "*.googlevideo.com" never
+doorman slow "*" "*.googlevideo.com" never
 ```
 
 ## Connections
 
-**Connections** in the window lists every program and destination of the last 30 days: how often, when and how much data, whether it was blocked, the country, who signed the program, and which script or program started it. Search it, leave out web browsers, and then:
+**Connections** in the window lists every program and destination of the last 30 days: how often, when and how much data, whether it was blocked, the country, who signed the program, and which script or program started it. Search it, or narrow it down with switches:
 
-- **Copy for an AI** puts the list on the clipboard, with a question about unusual connections. Paste it into a chat.
+| Switch | What it does |
+| --- | --- |
+| Leave out web browsers | Leaves out the sites that you visit |
+| Leave out what is blocked | Leaves out what Doorman blocked, or would block now |
+| Leave out what you exported before | Leaves out the lines that you have copied or saved already |
+| One line for each app and domain | Puts `a.example.com` and `b.example.com` on one line, `*.example.com`, and an app's helpers too |
+
+Then export what is left:
+
+- **Copy for an AI** puts the list on the clipboard, with a question about unusual connections, and asks for a [block list](#your-own-lists). Paste it into a chat.
 - **Save as a file…** makes a table for a spreadsheet, or to attach to a chat.
 
 **Map** shows the same connections by country. Click a country for its list. The country comes from public records about an address. For large services such as Google's, it can be the company's country rather than the server's.
 
-The table in Terminal, here for the last 7 days:
+The same in Terminal, here for the last 7 days:
 
 ```bash
-doorman log 7
+doorman log 7 --by-domain --no-blocked --new
 ```
 
 - HTTPS encrypts everything but the host, so there are full web addresses only for plain HTTP. What follows a question mark is left out, because it can hold passwords.
@@ -157,14 +167,48 @@ doorman log 7
 
 **Blocklists** in the window has switches for public lists of hosts that serve ads, track people or spread malware. You can add any other list by its address. Doorman blocks the hosts on them for every app and in every profile, and looks for a new version once a day. That takes less than 1 MB for each of the suggested lists, and nothing if a list hasn't changed.
 
-If a page stops working, look for **Blocked by a list** under **Connections**. To make an exception, switch the host on in the app's list, or in Terminal:
+If a page stops working, look under **Connections** for what was blocked, and by which list. To make an exception, switch the host on in the app's list, or in Terminal:
 
 ```bash
-sudo doorman allow "*" "*.example.com"
+doorman allow "*" "*.example.com"
 ```
 
 - Doorman reads hosts files, lists of domains, and the rules of ad blockers that are about whole domains.
 - An ad that comes from the same host as the page stays.
+
+### Your own lists
+
+1. Under **Connections**, choose **Copy for an AI**, and paste it into a chat. The AI explains your connections and answers with a block list.
+2. Copy its whole answer.
+3. Under **Blocklists**, choose **Import from the clipboard**.
+
+Doorman first shows each line with the connections of the last 30 days that it would have blocked, and by which programs. Leave out what you want to keep, then add the list. Each list has a switch, so if something stops working, you can turn off the last one.
+
+For a chat that doesn't know the format, choose **Copy the format for an AI**. You can also write a list yourself:
+
+```text
+# Name: Ads and trackers
+
+# Ads
+doubleclick.net                        # a domain, and every name below it
+ads*.example.com                       # * stands for any characters
+
+# Addresses
+203.0.113.7
+203.0.113.*                            # a range, also as 203.0.113.0/24
+example.com:8080                       # only this port
+
+# Web addresses, only for http
+http://example.com/ads/*
+
+# Programs
+/usr/local/bin/updater *               # everything it does
+/Applications/Example.app example.com  # only this destination
+```
+
+- HTTPS hides everything after the host. So for an `https://` address, a list can only name the whole site. Doorman says so when a line can't work.
+- A rule that names a host or its domain comes before a list. For a line about everything a program does, a rule that names the program does too.
+- The lists are in `/etc/doorman.lists`. You can edit them there, and Doorman notices.
 
 ## Rules
 
@@ -177,10 +221,10 @@ block /Applications/Dropbox.app *
 block * 203.0.113.7
 ```
 
-The rule with the most specific destination wins, then the one with the most specific app. Between equals, `block` wins. You can edit the file, or use the command. Both apply at once. The file needs an app's real path. Safari and Homebrew's programs have links in the usual places, and only the command follows those.
+The rule with the most specific destination wins, then the one with the most specific app. Between equals, `block` wins. A `*` stands for any characters, such as in `/Applications/Adobe*`, `ads*.example.com` or `203.0.113.*`. You can edit the file, or use the command. Both apply at once. The file needs an app's real path. Safari and Homebrew's programs have links in the usual places, and only the command follows those.
 
 ```bash
-sudo doorman block "/Applications/Google Chrome.app" "*.doubleclick.net"
+doorman block "/Applications/Google Chrome.app" "*.doubleclick.net"
 ```
 
 A rule for an app stays with its developer. If somebody else has signed the program at that place, Doorman asks before the rule applies, because another program may have taken the app's place. It can't tell for programs without a signature, such as most of Homebrew's.
@@ -188,16 +232,37 @@ A rule for an app stays with its developer. If somebody else has signed the prog
 A rule can end. Then the one without an end for the same app and destination applies again, if there is one:
 
 ```bash
-sudo doorman allow /Applications/Dropbox.app until 18:00
+doorman allow /Applications/Dropbox.app until 18:00
 ```
 
 It can also last `until quit`, which is when the app quits, or `until restart` of the Mac.
 
-`doorman` alone lists the commands. To watch the connections as they happen:
+To watch the connections as they happen:
 
 ```bash
 log stream --predicate 'process == "doorman"'
 ```
+
+## Terminal and AI
+
+Whatever the window can do or show, the command `doorman` can too. This explains all of it:
+
+```bash
+doorman help
+```
+
+It is written for AIs as well as for people:
+
+- **An AI that runs commands,** such as Claude Code: tell it to read `doorman help`, and then what you want.
+- **An AI in a chat:** open **Terminal and AI** in the window and copy the guide into the chat. The AI answers with commands, which you paste into Terminal.
+
+When a command changes something, macOS shows the change and asks for an administrator's password. So an AI can prepare a change, but only you can approve it. For several changes with one question:
+
+```bash
+doorman do "add-profile Travel ask" "limit Travel 500 MB a day" "profile Travel"
+```
+
+With `sudo` in front, Terminal asks for the password instead. That also works over SSH.
 
 ## How it works
 
@@ -235,7 +300,7 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
 bash ~/Downloads/Doorman/uninstall.sh
 ```
 
-Your rules stay in `/etc/doorman.rules` and `/etc/doorman.profiles`, and the addresses of your blocklists in `/etc/doorman.blocklists`.
+Your rules stay in `/etc/doorman.rules` and `/etc/doorman.profiles`, and your blocklists in `/etc/doorman.blocklists` and `/etc/doorman.lists`.
 
 ## Credits
 

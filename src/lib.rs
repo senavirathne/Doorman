@@ -2,6 +2,7 @@
 //! apps and the kernel say. They build and test on Linux too.
 
 mod activity;
+mod administrator;
 mod automatic;
 mod blocklists;
 mod calendar;
@@ -28,13 +29,15 @@ mod rules_file;
 mod signer;
 mod sockets;
 mod speed;
+mod terminal;
 mod throttle;
 
 pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
+pub use administrator::{administrator_answer, administrator_script};
 pub use automatic::{Automatic, Schedule};
 pub use blocklists::{
-    Blocklist, BlocklistStatus, Download, Entry, LIST_FORMAT, Line, ListAddress, ListSource, ListsInUse, Mistake,
-    OwnList, OwnLists, Subject, format_for_ai, listed,
+    Blocklist, BlocklistStatus, Coverage, Download, Entry, LIST_FORMAT, Line, LineCoverage, ListAddress, ListSource,
+    ListsInUse, Mistake, OwnList, OwnLists, Subject, format_for_ai, listed,
 };
 pub use calendar::{Day, Moment};
 pub use connection_log::{LoggedConnection, script_of, short_names};
@@ -46,12 +49,12 @@ pub use limit::{Limit, LimitUse, Period};
 pub use names::{AppPath, Hostname, Invalid, ListName, ProfileName};
 pub use networks::{Network, Router, routers};
 pub use news::BlockedApps;
-pub use options::{Command, Options, RULES, Usage};
+pub use options::{Command, HELP, LogRequest, Options, RULES, Step, WrongArguments};
 pub use pages::{Desktop, PageAnswer, Pages};
 pub use pattern::Pattern;
 pub use profiles::{Kind, Profile, Profiles, UnknownKind};
 pub use quic::refuse_quic;
-pub use report::{Filter, Summary, csv, is_browser, question_for_ai, summarize};
+pub use report::{Filter, Summary, csv, is_browser, question_for_ai, rule_uses, summarize};
 pub use requested_host::{Incomplete, http_path, http_request, requested_host};
 pub use rule::{Action, App, Connection, Destination, End, Host, Range, Rule};
 pub use rules::{InvalidLine, Rules};
@@ -59,3 +62,4 @@ pub use rules_file::RulesFile;
 pub use signer::Signer;
 pub use sockets::{Socket, sockets};
 pub use speed::{Speed, SpeedLimit};
+pub use terminal::{Status, blocklists_text, coverage_text, data_of_days_csv, data_text, rule_uses_text};

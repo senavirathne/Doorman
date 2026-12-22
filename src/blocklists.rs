@@ -1,6 +1,7 @@
 //! Public lists of hosts that serve ads, track people or spread malware. Doorman blocks their hosts for every
 //! app and in every profile.
 
+mod coverage;
 mod entry;
 mod files;
 mod in_use;
@@ -13,6 +14,7 @@ use std::io;
 use std::path::Path;
 use std::str::FromStr;
 
+pub use coverage::{Coverage, LineCoverage};
 pub use entry::{Entry, Mistake, Subject};
 pub use files::{ListsInUse, OwnLists};
 pub(crate) use in_use::{Blocklists, Listed};
@@ -20,6 +22,20 @@ pub use own::{LIST_FORMAT, Line, OwnList, format_for_ai};
 
 use crate::{App, Connection, Destination, Host, Hostname, Invalid, ListName, Moment, activity};
 use entry::{entries, split_comment};
+
+/// Public lists to choose from, with what is on them: https://github.com/StevenBlack/hosts
+pub(crate) const SUGGESTIONS: [(&str, &str); 5] = [
+    ("Ads, trackers and malware", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"),
+    ("Gambling", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts"),
+    ("Adult sites", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts"),
+    ("Social networks", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/social-only/hosts"),
+    ("Fake news", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews-only/hosts"),
+];
+
+/// What people call a list, given its address or name.
+pub(crate) fn title(source: &str) -> &str {
+    SUGGESTIONS.iter().find(|(_, address)| *address == source).map_or(source, |(title, _)| title)
+}
 
 /// Where a list comes from. The connection has to be encrypted, so that nobody can change the list on its way.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

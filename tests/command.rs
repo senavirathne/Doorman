@@ -1,22 +1,53 @@
 use std::path::PathBuf;
 
-use doorman::{Command, End, Kind, Moment, Options, Usage};
+use doorman::{Command, End, Filter, HELP, Kind, LogRequest, Moment, Options, Step};
 
 fn command(arguments: &[&str]) -> Command {
-    Options::parse(arguments).unwrap().command
+    Options::parse(arguments).unwrap().step.command
+}
+
+/// What Doorman says about wrong arguments.
+fn mistake(arguments: &[&str]) -> String {
+    match Options::parse(arguments) {
+        Ok(options) => panic!("{arguments:?} is {options:?}"),
+        Err(mistake) => mistake.to_string(),
+    }
 }
 
 #[test]
 fn reads_each_command() {
     assert_eq!(command(&["run"]), Command::Run);
     assert_eq!(command(&["rules"]), Command::Rules);
-    assert_eq!(command(&["data"]), Command::Data);
-    assert_eq!((command(&["log"]), command(&["log", "7"])), (Command::Log(1), Command::Log(7)));
+    assert_eq!(command(&["status"]), Command::Status);
+    assert_eq!((command(&["data"]), command(&["data", "30"])), (Command::Data, Command::DataOfDays(30)));
+    for help in [&[][..], &["help"], &["--help"], &["-h"]] {
+        assert_eq!(command(help), Command::Help);
+    }
     assert_eq!(
         command(&["allow", "/usr/bin/curl", "example.com:443"]),
         Command::Add("allow /usr/bin/curl example.com:443".parse().unwrap())
     );
     assert_eq!(command(&["block", "/usr/bin/curl"]), Command::Add("block /usr/bin/curl *".parse().unwrap()));
+}
+
+#[test]
+fn reads_the_filters_of_the_log() {
+    let log = |days, filter| Command::Log(LogRequest { days, filter, for_ai: false });
+    assert_eq!(command(&["log"]), log(1, Filter::default()));
+    assert_eq!(command(&["log", "7"]), log(7, Filter::default()));
+    let search = Filter { search: "google".into(), country: Some("LK".parse().unwrap()), ..Filter::default() };
+    assert_eq!(command(&["log", "--search", "google", "7", "--country", "LK"]), log(7, search));
+    let filter = Filter {
+        without_browsers: true,
+        without_blocked: true,
+        without_exported: true,
+        by_domain: true,
+        ..Filter::default()
+    };
+    let words = ["log", "30", "--no-browsers", "--no-blocked", "--new", "--by-domain"];
+    assert_eq!(command(&words), log(30, filter));
+    let for_ai = LogRequest { days: 1, filter: Filter::default(), for_ai: true };
+    assert_eq!(command(&["log", "--for-ai"]), Command::Log(for_ai));
 }
 
 #[test]
@@ -62,6 +93,7 @@ fn reads_the_commands_for_profiles() {
     assert_eq!(command(&["profile", "Travel light"]), Command::UseProfile(travel()));
     assert_eq!(command(&["add-profile", "Travel light", "allow-list"]), Command::AddProfile(travel(), Kind::AllowList));
     assert_eq!(command(&["remove-profile", "Travel light"]), Command::RemoveProfile(travel()));
+    assert_eq!(command(&["kind", "Travel light", "ask"]), Command::ChangeKind(travel(), Kind::Ask));
     let weekdays = Some("mon-fri 09:00-17:00".parse().unwrap());
     assert_eq!(command(&["schedule", "Travel light", "mon-fri", "9:00-17:00"]), Command::Schedule(travel(), weekdays));
     assert_eq!(command(&["schedule", "Travel light", "never"]), Command::Schedule(travel(), None));
@@ -92,8 +124,13 @@ fn reads_the_command_for_speed_limits() {
     };
     assert_eq!(command(&["slow", "*", "*.a.com", "to", "1.1", "Mbit/s"]), limits(&["*.a.com"]));
     assert_eq!(command(&["slow", "*", "*.a.com", "b.com", "to", "1.1", "Mbit/s"]), limits(&["*.a.com", "b.com"]));
-    let full_speed = Command::FullSpeed("*".parse().unwrap(), "*.a.com".parse().unwrap());
-    assert_eq!(command(&["slow", "*", "*.a.com", "never"]), full_speed);
+    let full_speed = |hosts: &[&str]| {
+        Command::FullSpeed("*".parse().unwrap(), hosts.iter().map(|host| host.parse().unwrap()).collect())
+    };
+    assert_eq!(command(&["slow", "*", "*.a.com", "never"]), full_speed(&["*.a.com"]));
+    let instagram = ["*.cdninstagram.com", "instagram*.fbcdn.net"];
+    assert_eq!(command(&["slow", "*", "Instagram", "to", "1.1", "Mbit/s"]), limits(&instagram));
+    assert_eq!(command(&["slow", "*", "instagram", "never"]), full_speed(&instagram));
 }
 
 #[test]
@@ -106,6 +143,9 @@ fn reads_the_commands_for_blocklists() {
     let name = "My ads".parse().unwrap();
     assert_eq!(command(&["import-blocklist", "My ads", "a.txt"]), Command::ImportBlocklist(name, "a.txt".into()));
     assert_eq!(command(&["delete-blocklist", "My ads"]), Command::DeleteBlocklist("My ads".parse().unwrap()));
+    assert_eq!(command(&["show-blocklist", "My ads"]), Command::ShowBlocklist("My ads".parse().unwrap()));
+    assert_eq!(command(&["check-blocklist", "a.txt"]), Command::CheckBlocklist("a.txt".into()));
+    assert_eq!(command(&["blocklist-format"]), Command::BlocklistFormat);
 }
 
 #[test]
@@ -115,24 +155,66 @@ fn takes_another_rules_file() {
 }
 
 #[test]
+fn rules_can_be_for_another_profile() {
+    let travel = Some("Travel".parse().unwrap());
+    let step = Options::parse(["--profile", "Travel", "block", "/usr/bin/curl"]).unwrap().step;
+    assert_eq!((step.profile, &step.command), (travel.clone(), &command(&["block", "/usr/bin/curl"])));
+    let step = Options::parse(["rules", "--uses", "--profile", "Travel"]).unwrap().step;
+    assert_eq!((step.profile, step.command), (travel, Command::RuleUses));
+}
+
+#[test]
+fn can_do_several_things() {
+    let steps =
+        ["add-profile \"Travel light\" allow-list", "sudo doorman allow /usr/bin/curl --profile 'Travel light'"];
+    let expected = [
+        Step { profile: None, command: command(&["add-profile", "Travel light", "allow-list"]) },
+        Step { profile: Some("Travel light".parse().unwrap()), command: command(&["allow", "/usr/bin/curl"]) },
+    ];
+    assert_eq!(command(&["do", steps[0], steps[1]]), Command::Do(expected.to_vec()));
+    assert!(mistake(&["do", steps[0], "profile a/b"]).starts_with("profile a/b: “a/b” isn’t"));
+    assert!(mistake(&["do", "block \"/Applications"]).contains("quote"));
+    for step in ["run", "do rules", "", "--rules /tmp/r rules", "--profile Travel status"] {
+        mistake(&["do", step]);
+    }
+}
+
+/// Whoever wrote the command, such as an AI, can correct it without looking anything up.
+#[test]
+fn says_what_is_wrong() {
+    for (arguments, part) in [
+        (&["start"][..], "There is no command “start”."),
+        (&["allow", "curl"], "“curl” isn’t an app."),
+        (&["allow", "/usr/bin/curl", "http://example.com"], "“http://example.com” isn’t a destination such as"),
+        (&["allow", "/usr/bin/curl", "until", "soon"], "“soon” isn’t a time such as 18:00"),
+        (&["add-profile", "Travel", "allow"], "“allow” isn’t a kind of profile: allow-list, block-list or ask."),
+        (&["profile", "a/b"], "“a/b” isn’t a name for a profile."),
+        (&["log", "week"], "“week” isn’t a number of days or a filter such as --by-domain."),
+        (&["schedule", "Travel", "now"], "“now” isn’t a schedule such as mon-fri 09:00-17:00."),
+        (&["limit", "Travel", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 500 MB a day."),
+        (&["slow", "*", "example.com", "to", "1.1", "MB"], "“1.1 MB” isn’t a speed such as 1.1 Mbit/s."),
+        (&["add-blocklist", "http://example.com/ads.txt"], "isn’t the https address or the name of a list."),
+        (&["add-network", "Travel", "Hotel", "192.168.1.1"], "“192.168.1.1” isn’t the hardware address of a router"),
+        (&["log", "--country", "Sri Lanka"], "“Sri Lanka” isn’t a country’s two letters such as LK."),
+        (&["schedule", "Travel"], "\n  doorman schedule <name> <times>"),
+        (&["log", "--search"], "--search needs a value."),
+        (&["--rules"], "--rules needs a value."),
+    ] {
+        assert!(mistake(arguments).contains(part), "{arguments:?}: {}", mistake(arguments));
+        assert!(mistake(arguments).ends_with("doorman help"), "{}", mistake(arguments));
+    }
+}
+
+#[test]
 fn rejects_wrong_arguments() {
     for arguments in [
-        &[][..],
-        &["start"],
-        &["run", "now"],
+        &["run", "now"][..],
         &["allow"],
-        &["allow", "curl"],
-        &["allow", "/usr/bin/curl", "http://example.com"],
         &["allow", "/usr/bin/curl", "*", "more"],
         &["allow", "/usr/bin/curl", "until"],
-        &["allow", "/usr/bin/curl", "until", "soon"],
         &["allow", "*", "until", "quit"],
         &["remove", "/usr/bin/curl", "until", "18:00"],
         &["profile"],
-        &["profile", "a/b"],
-        &["log", "week"],
-        &["schedule", "Travel"],
-        &["add-blocklist", "http://example.com/ads.txt"],
         &["import-blocklist", "ads.txt"],
         &["import-blocklist", "a/b", "ads.txt"],
         &["slow", "*", "*.example.com"],
@@ -140,37 +222,65 @@ fn rejects_wrong_arguments() {
         &["slow", "*", "*.example.com", "to", "1.1"],
         &["slow", "*.example.com", "to", "1.1", "Mbit/s"],
         &["limit", "Travel"],
-        &["limit", "Travel", "1.5", "GB"],
         &["add-network", "Travel"],
-        &["add-network", "Travel", "Hotel", "192.168.1.1"],
-        &["schedule", "Travel", "now"],
         &["add-profile", "Travel"],
-        &["add-profile", "Travel", "allow"],
-        &["--rules"],
-        &["--rules", "/tmp/r"],
+        &["status", "--new"],
+        &["--profile", "Travel"],
+        &["--profile", "Travel", "status"],
+        &["do"],
     ] {
-        assert_eq!(Options::parse(arguments), Err(Usage), "{arguments:?}");
+        mistake(arguments);
     }
 }
 
+/// Everything in the help works as it says.
 #[test]
-fn usage_shows_every_command() {
-    let usage = Usage.to_string();
-    let commands = [
+fn the_help_shows_every_command() {
+    let words = [
         "run",
+        "status",
+        "log",
+        "data",
         "rules",
         "allow",
         "block",
         "remove",
+        "slow",
         "profiles",
         "profile",
         "add-profile",
         "remove-profile",
-        "data",
-        "log",
+        "kind",
+        "limit",
         "schedule",
+        "add-network",
+        "remove-network",
+        "blocklists",
+        "add-blocklist",
+        "remove-blocklist",
+        "blocklist-format",
+        "check-blocklist",
+        "import-blocklist",
+        "show-blocklist",
+        "delete-blocklist",
+        "do",
+        "help",
     ];
-    for command in commands {
-        assert!(usage.contains(&format!("doorman {command}")), "{command}");
+    for word in words {
+        let is_shown =
+            |line: &str| line.trim().strip_prefix("doorman ").and_then(|rest| rest.split(' ').next()) == Some(word);
+        assert!(HELP.lines().any(is_shown), "{word}");
     }
+    let examples = HELP.split_once("EXAMPLES\n").unwrap().1;
+    let examples: Vec<&str> = examples.lines().filter_map(|line| line.trim().strip_prefix("doorman ")).collect();
+    assert!(examples.len() >= 8);
+    for example in examples {
+        let words = shell_words::split(example).unwrap();
+        assert!(
+            Options::parse(&words).is_ok(),
+            "{example}: {}",
+            mistake(&words.iter().map(String::as_str).collect::<Vec<_>>())
+        );
+    }
+    assert!(HELP.lines().all(|line| line.chars().count() <= 110), "fits into a window");
 }

@@ -6,6 +6,22 @@ use std::str::FromStr;
 
 use crate::{App, Destination, Invalid};
 
+/// The hosts that the videos of some sites come from. Instagram's pictures come from the same ones.
+pub(crate) const SITES: [(&str, &[&str]); 7] = [
+    ("YouTube", &["*.googlevideo.com"]),
+    ("Facebook", &["video*.fbcdn.net"]),
+    ("Instagram", &["*.cdninstagram.com", "instagram*.fbcdn.net"]),
+    ("TikTok", &["v*.tiktok.com"]),
+    ("X", &["video.twimg.com"]),
+    ("Netflix", &["*.nflxvideo.net"]),
+    ("Twitch", &["*.ttvnw.net"]),
+];
+
+/// The hosts of a site such as YouTube.
+pub(crate) fn hosts_of(site: &str) -> Option<&'static [&'static str]> {
+    SITES.iter().find(|(name, _)| name.eq_ignore_ascii_case(site)).map(|(_, hosts)| *hosts)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Speed(u64);
 

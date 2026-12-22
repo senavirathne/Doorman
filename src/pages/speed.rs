@@ -3,18 +3,8 @@
 use maud::{Html, html};
 
 use super::EVERYTHING;
+use crate::speed::{SITES, hosts_of};
 use crate::{App, Destination, Profile, Rules, Speed, SpeedLimit, size};
-
-/// The hosts that the videos of some sites come from. Instagram's pictures come from the same ones.
-const SITES: [(&str, &[&str]); 7] = [
-    ("YouTube", &["*.googlevideo.com"]),
-    ("Facebook", &["video*.fbcdn.net"]),
-    ("Instagram", &["*.cdninstagram.com", "instagram*.fbcdn.net"]),
-    ("TikTok", &["v*.tiktok.com"]),
-    ("X", &["video.twimg.com"]),
-    ("Netflix", &["*.nflxvideo.net"]),
-    ("Twitch", &["*.ttvnw.net"]),
-];
 
 /// What YouTube recommends for each quality: https://support.google.com/youtube/answer/78358
 const QUALITIES: [(&str, &str); 4] =
@@ -26,7 +16,7 @@ pub(super) fn chosen(site: Option<&str>, domain: &str) -> Result<Vec<Destination
     if !domain.is_empty() {
         return Ok(vec![domain.parse().map_err(mistake)?]);
     }
-    let (_, hosts) = SITES.iter().find(|(name, _)| Some(*name) == site).ok_or("Choose a site.")?;
+    let hosts = site.and_then(hosts_of).ok_or("Choose a site.")?;
     hosts.iter().map(|host| host.parse().map_err(mistake)).collect()
 }
 

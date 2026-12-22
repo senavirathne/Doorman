@@ -1,6 +1,5 @@
 //! The page with the switches for blocklists, and the page of a list that someone imports.
 
-use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io;
 
@@ -8,33 +7,19 @@ use form_urlencoded::byte_serialize;
 use maud::{Html, html};
 
 use super::{Desktop, Page, Pages, Query, brief, navigation, problem_note};
+use crate::blocklists::{SUGGESTIONS, title};
 use crate::{
-    AppPath, BlocklistStatus, Connection, End, LIST_FORMAT, Line, ListName, ListSource, ListsInUse, OwnList, OwnLists,
+    BlocklistStatus, Coverage, End, LIST_FORMAT, LineCoverage, ListName, ListSource, ListsInUse, OwnList, OwnLists,
     format_for_ai,
 };
 
-/// Lists to choose from: https://github.com/StevenBlack/hosts
-const SUGGESTIONS: [(&str, &str); 5] = [
-    ("Ads, trackers and malware", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"),
-    ("Gambling", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts"),
-    ("Adult sites", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts"),
-    ("Social networks", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/social-only/hosts"),
-    ("Fake news", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews-only/hosts"),
-];
 const DAYS_OF_LOG: u16 = 30;
-/// More lines would make the page slow.
-const LINES_SHOWN: usize = 500;
 
 /// A list on its page, before someone saves it.
 pub(super) struct Draft {
     list: OwnList,
     /// None if it is a new one.
     saved_as: Option<ListName>,
-}
-
-/// What people call a list, given the text that stands for it.
-pub(super) fn title(source: &str) -> &str {
-    SUGGESTIONS.iter().find(|(_, address)| *address == source).map_or(source, |(title, _)| title)
 }
 
 impl<D: Desktop> Pages<D> {
@@ -97,7 +82,7 @@ impl<D: Desktop> Pages<D> {
             }
             draft.list.clone()
         };
-        let shown: Vec<usize> = list.lines().take(LINES_SHOWN).map(|line| line.number).collect();
+        let shown: Vec<usize> = list.coverage(&[]).lines.iter().map(|shown| shown.line.number).collect();
         shown.into_iter().filter(|number| !query.has(&key(*number))).for_each(|number| list.remove_line(number));
         if list.lines().next().is_none() {
             return Err("Choose at least one line.".to_string());
@@ -186,27 +171,20 @@ impl<D: Desktop> Pages<D> {
         let draft = self.draft.borrow();
         let Some(Draft { list, saved_as }) = draft.as_ref() else { return self.blocklists_page(None, problem) };
         let own = OwnLists::new(self.profiles.file_in_use());
-        let log = self.desktop.connections(DAYS_OF_LOG).map(|log| {
-            let mut counts = HashMap::<(Connection, Option<String>), usize>::new();
-            log.into_iter().for_each(|line| *counts.entry((line.connection(), line.path)).or_default() += 1);
-            counts
-        });
-        let all = log.iter().flatten().map(|(_, count)| count).sum();
-        let entries = list.entries();
-        let covered =
-            log.iter().flatten().filter(|((connection, path), _)| entries.find(connection, path.as_deref()).is_some());
-        let covered: usize = covered.map(|(_, count)| count).sum();
-        let lines = list.lines().count();
+        let log = self.desktop.connections(DAYS_OF_LOG);
+        let is_off = log.is_none();
+        let Coverage { connections, covered, lines } = list.coverage(&log.unwrap_or_default());
+        let count_of_lines = list.lines().count();
         Ok(html! {
             (navigation(&self.profiles.list()?, &Page::List))
             main {
                 h1 { @if let Some(name) = saved_as { (name) } @else { "Import a block list" } }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 p {
-                    @if log.is_some() {
-                        "It covers " (covered) " of the " (count(all, "connection", "connections")) " of the last " (DAYS_OF_LOG) " days."
-                    } @else {
+                    @if is_off {
                         "Doorman is off, so it can’t say what this would have blocked."
+                    } @else {
+                        "It covers " (grouped(covered)) " of the " (count(connections, "connection", "connections")) " of the last " (DAYS_OF_LOG) " days."
                     }
                 }
                 form.list {
@@ -223,14 +201,14 @@ impl<D: Desktop> Pages<D> {
                     }
                     table.lines {
                         tr { th {} th { "What to block" } th.number { "Last " (DAYS_OF_LOG) " days" } }
-                        @for line in list.lines().take(LINES_SHOWN) { (row(line, log.iter().flatten())) }
+                        @for line in &lines { (row(line)) }
                     }
                 }
-                @if lines > LINES_SHOWN { p { "The page shows the first " (LINES_SHOWN) " of " (count(lines, "line", "lines")) "." } }
+                @if count_of_lines > lines.len() { p { "The page shows the first " (lines.len()) " of " (count(count_of_lines, "line", "lines")) "." } }
                 @if !list.mistakes.is_empty() {
                     h2.section { "Lines that Doorman can’t use" }
                     ul {
-                        @for (number, text, mistake) in list.mistakes.iter().take(LINES_SHOWN) {
+                        @for (number, text, mistake) in &list.mistakes {
                             li { span.app { strong { (text) } small { "Line " (number) ". " (mistake) } } }
                         }
                     }
@@ -241,28 +219,15 @@ impl<D: Desktop> Pages<D> {
 }
 
 /// A line of the draft, with the programs that it would have stopped.
-fn row<'a>(line: &Line, log: impl Iterator<Item = (&'a (Connection, Option<String>), &'a usize)>) -> Html {
-    let covers = |connection: &Connection, path: &Option<String>| {
-        line.entries.iter().any(|entry| entry.covers(connection, path.as_deref()))
-    };
-    let (mut times, mut programs) = (0, BTreeSet::new());
-    for ((connection, _), count) in log.filter(|((connection, path), _)| covers(connection, path)) {
-        times += count;
-        programs.insert(&connection.app);
-    }
-    let names = |are_macos: bool| -> Vec<&str> {
-        let is_wanted = |app: &&&AppPath| app.is_part_of_macos() == are_macos;
-        let names: BTreeSet<&str> = programs.iter().filter(is_wanted).map(|app| app.name()).collect();
-        names.into_iter().collect()
-    };
+fn row(coverage: &LineCoverage) -> Html {
+    let LineCoverage { line, connections, .. } = coverage;
     html! {
         tr {
             td { input type="checkbox" name=(key(line.number)) aria-label=(line.text) checked; }
             td { strong { (line.text) } @if !line.comment.is_empty() { small { (line.comment) } } }
             td.number {
-                @if times == 0 { "never" } @else { (grouped(times)) }
-                @if !names(false).is_empty() { small { (names(false).join(", ")) } }
-                @if !names(true).is_empty() { small { "parts of macOS: " (names(true).join(", ")) } }
+                @if *connections == 0 { "never" } @else { (grouped(*connections)) }
+                @for names in coverage.names() { small { (names) } }
             }
         }
     }

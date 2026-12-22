@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use doorman::{
-    Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Desktop, LIST_FORMAT,
+    Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Desktop, HELP, LIST_FORMAT,
     LoggedConnection, Moment, OwnList, Pages, Profiles, Router, Subject, csv, question_for_ai, summarize,
 };
 
@@ -701,6 +701,15 @@ fn the_format_can_be_copied() {
 }
 
 #[test]
+fn an_ai_can_learn_the_commands() {
+    let mac = FakeDesktop::new("terminal", "allow * *\n", &[]);
+    let page = mac.click(&mac.open("doorman://window/"), "Terminal and AI");
+    assert!(page.contains("doorman add-profile &lt;name&gt; &lt;kind&gt;"), "{page}");
+    let page = mac.click(&page, "Copy the guide for an AI");
+    assert!(mac.copied.borrow().ends_with(HELP) && page.contains("Copied."), "{page}");
+}
+
+#[test]
 fn an_export_can_leave_out_what_repeats() {
     let mut mac = FakeDesktop::new("repeats", "allow * *\nblock * *.ads.com\n", &[]);
     let helper = "/Applications/Chat.app/Contents/Helpers/Chat Helper.app/Contents/MacOS/Chat Helper";
@@ -734,7 +743,7 @@ fn an_export_can_leave_out_what_repeats() {
     assert_eq!(rows(&new).len(), 4, "there was no export yet");
     let copied = mac.click(&new, "Copy for an AI");
     assert_eq!(rows(&copied).len(), 4, "still there: {copied}");
-    let line = "\n/Applications/Chat.app,,,allow,*.example.co.uk,1.2.3.5,Sri Lanka,80 443,";
+    let line = "\n/Applications/Chat.app,,,allow,,*.example.co.uk,1.2.3.5,Sri Lanka,80 443,";
     assert!(mac.copied.borrow().contains(line), "{}", mac.copied.borrow());
 
     let file = mac.folder.join("exported");

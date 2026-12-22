@@ -131,9 +131,9 @@ fn a_spreadsheet_can_read_it() {
     let odd = CHROME.replace("Google Chrome.app", "It's \"Odd\", really.app").replace(" | - | allow", " | 3 | allow");
     let text = csv(&summarize(&[logged(CURL), logged(&odd)]), &countries());
     let expected = "\
-program,started by,signed by,decision,domain,address,country,port,URL,connections,first,last,sent bytes,received bytes,still open
-\"/Applications/It's \"\"Odd\"\", really.app/Contents/MacOS/Google Chrome\",,Google LLC (EQHXZ8M8AV),allow,www.google.com,142.250.1.1,United States,443,https://www.google.com/,1,2026-12-22 09:06:00,2026-12-22 09:06:00,5,7,no
-/usr/bin/curl,/Users/me/router.sh (/bin/bash) < /usr/sbin/cron,Apple,allow,,192.168.8.1,,80,http://192.168.8.1/api/status,1,2026-12-22 09:05:07,2026-12-22 09:05:07,90,1200,no
+program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,sent bytes,received bytes,still open
+\"/Applications/It's \"\"Odd\"\", really.app/Contents/MacOS/Google Chrome\",,Google LLC (EQHXZ8M8AV),allow,,www.google.com,142.250.1.1,United States,443,https://www.google.com/,1,2026-12-22 09:06:00,2026-12-22 09:06:00,5,7,no
+/usr/bin/curl,/Users/me/router.sh (/bin/bash) < /usr/sbin/cron,Apple,allow,,,192.168.8.1,,80,http://192.168.8.1/api/status,1,2026-12-22 09:05:07,2026-12-22 09:05:07,90,1200,no
 ";
     assert_eq!(text, expected);
 }

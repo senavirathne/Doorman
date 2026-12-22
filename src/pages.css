@@ -93,6 +93,8 @@ input[type="search"] { box-sizing: border-box; width: 100%; padding: 5px 8px; bo
 .option { display: flex; align-items: center; gap: 10px; }
 .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 12px; }
 form.list { display: block; max-width: none; }
+pre { margin: 8px 0 0; padding: 10px 12px; overflow-x: auto; border-radius: 8px; background: var(--side); font: 11px/1.5 ui-monospace, Menlo, monospace; user-select: text; }
+code { font: 12px ui-monospace, Menlo, monospace; }
 .lines th:nth-child(1) { width: 30px; }
 .lines th:nth-child(2) { width: auto; }
 .lines th:nth-child(3) { width: 38%; }

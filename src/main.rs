@@ -1,79 +1,111 @@
 //! Doorman decides which Mac apps may connect to the internet.
 //!
-//! `doorman run` is the firewall. launchd keeps it running as root. The other commands read or change
-//! the rules file, which the firewall reads for each connection. `doorman` alone shows the usage.
+//! `doorman run` is the firewall. launchd keeps it running as root. The other commands show what it does, and change
+//! its rules, profiles and blocklists, which it reads again whenever they change.
 
 #[cfg(target_os = "macos")]
 mod macos;
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Countries, ListName, ListSource, ListsInUse,
-    LoggedConnection, Options, OwnList, OwnLists, Profiles, Router, Rule, RulesFile, SpeedLimit, csv, size, summarize,
+    ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Connection, Countries, DayUse, Exported, HELP,
+    ListName, ListSource, ListsInUse, LogRequest, LoggedConnection, Options, OwnList, OwnLists, Profiles, Router, Rule,
+    RulesFile, SpeedLimit, Status, Step, blocklists_text, coverage_text, csv, data_of_days_csv, data_text,
+    format_for_ai, listed, question_for_ai, rule_uses, rule_uses_text, user_folder,
 };
 
+/// How far back it looks to say what a rule or a list is good for.
+const DAYS_OF_LOG: u16 = 30;
+
 fn main() -> ExitCode {
-    let options = match Options::parse(std::env::args().skip(1)) {
-        Ok(options) => options,
-        Err(usage) => {
-            eprintln!("{usage}");
-            return ExitCode::FAILURE;
-        }
-    };
-    match perform(options) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-            eprintln!("doorman: {error}\nOnly root may do this: put sudo in front of the command.");
-            ExitCode::FAILURE
-        }
-        Err(error) => {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let result = Options::parse(&arguments).map_err(io::Error::other).and_then(|options| run(options, &arguments));
+    match result {
+        Err(error) if error.kind() != ErrorKind::BrokenPipe => {
             eprintln!("doorman: {error}");
             ExitCode::FAILURE
         }
+        _ => ExitCode::SUCCESS, // also if a program such as `head` has read enough
     }
 }
 
-fn perform(options: Options) -> io::Result<()> {
-    let profiles = Profiles::new(&options.rules);
-    let file = RulesFile::new(options.rules);
-    match options.command {
-        Command::Run => run(file),
-        Command::Rules => io::stdout().write_all(file.load()?.to_string().as_bytes()),
+/// Performs a command. If only root may do it, has macOS ask for an administrator's password.
+fn run(options: Options, arguments: &[String]) -> io::Result<()> {
+    let Options { rules, step } = options;
+    let is_change = step.command.is_change();
+    match perform(step, &rules) {
+        Err(error) if error.kind() != ErrorKind::PermissionDenied => Err(error),
+        Err(error) if is_change => {
+            let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+            let answer = ask_administrator(&purpose(&words), &words);
+            let answer = answer.map_err(|problem| match problem.kind() {
+                ErrorKind::Unsupported => io::Error::other(format!("{error}\nPut sudo in front of the command.")),
+                _ => problem,
+            });
+            show(&answer?)
+        }
+        Err(error) => Err(io::Error::other(format!("{error}\nOnly an administrator may see this."))),
+        done => done,
+    }
+}
+
+/// What macOS shows above the field for the password.
+fn purpose(words: &[&str]) -> String {
+    const LINES: usize = 12;
+    let mut steps = match words {
+        ["do", steps @ ..] => steps.iter().map(ToString::to_string).collect(),
+        words => vec![words.join(" ")],
+    };
+    if steps.len() > LINES {
+        let others = steps.len() - LINES;
+        steps.truncate(LINES);
+        steps.push(format!("and {others} other changes"));
+    }
+    format!("The command “doorman” will do this:\n{}", steps.join("\n"))
+}
+
+fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
+    let profiles = Profiles::new(rules);
+    let file = profile.map_or_else(|| Ok(RulesFile::new(rules)), |name| profiles.rules(&name))?;
+    let (lists, own_lists) = (ListsInUse::new(rules), OwnLists::new(rules));
+    match command {
+        Command::Help => show(HELP),
+        Command::Run => run_firewall(file),
+        Command::Status => show_status(&profiles, &lists),
+        Command::Rules => show(&file.load()?.to_string()),
+        Command::RuleUses => show(&rule_uses_text(&rule_uses(&file.load()?, &read_log(DAYS_OF_LOG)?))),
         Command::Add(rule) => file.change(|rules| rules.add(Rule { app: real(rule.app), ..rule })),
         Command::Remove(app, destination) => {
             let app = real(app);
-            if file.change(|rules| rules.remove(&app, &destination))? {
-                return Ok(());
-            }
-            Err(io::Error::new(io::ErrorKind::NotFound, format!("there is no rule for {app} {destination}")))
+            let is_removed = file.change(|rules| rules.remove(&app, &destination))?;
+            expect(is_removed, || format!("there is no rule for {app} {destination}"))
         }
         Command::RemoveRule(rule) => {
-            if file.change(|rules| rules.remove_rule(&rule))? {
-                return Ok(());
-            }
-            Err(io::Error::new(io::ErrorKind::NotFound, format!("there is no rule {rule}")))
+            let is_removed = file.change(|rules| rules.remove_rule(&rule))?;
+            expect(is_removed, || format!("there is no rule {rule}"))
         }
-        Command::Profiles => profiles.list()?.iter().try_for_each(|profile| writeln!(io::stdout(), "{profile}")),
-        Command::AddProfile(name, kind) => profiles.add(&name, kind),
-        Command::UseProfile(name) => profiles.switch_to(&name),
-        Command::RemoveProfile(name) => profiles.remove(&name),
-        Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
         Command::Slow(limits) => file.change(|rules| {
             for limit in limits {
                 rules.add_speed_limit(SpeedLimit { app: real(limit.app), ..limit });
             }
         }),
-        Command::FullSpeed(app, destination) => {
+        Command::FullSpeed(app, destinations) => {
             let app = real(app);
-            if file.change(|rules| rules.remove_speed_limit(&app, &destination))? {
-                return Ok(());
-            }
-            Err(io::Error::new(io::ErrorKind::NotFound, format!("there is no speed limit for {app} {destination}")))
+            let is_removed = file.change(|rules| {
+                destinations.iter().filter(|destination| rules.remove_speed_limit(&app, destination)).count() > 0
+            })?;
+            expect(is_removed, || format!("there is no such speed limit for {app}"))
         }
+        Command::Profiles => show(&profiles.list()?.iter().map(|profile| format!("{profile}\n")).collect::<String>()),
+        Command::AddProfile(name, kind) => profiles.add(&name, kind),
+        Command::UseProfile(name) => profiles.switch_to(&name),
+        Command::RemoveProfile(name) => profiles.remove(&name),
+        Command::ChangeKind(name, kind) => profiles.rules(&name)?.change(|rules| rules.set_kind(kind)),
+        Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
         Command::Limit(name, limit) => profiles.rules(&name)?.change(|rules| rules.set_limit(limit)),
         Command::AddNetwork(name, network, router) => {
             let router = router.map_or_else(current_router, Ok)?;
@@ -81,64 +113,118 @@ fn perform(options: Options) -> io::Result<()> {
             profiles.add_network(&name, network)
         }
         Command::RemoveNetwork(name, network) => {
-            if profiles.remove_network(&name, &network)? {
-                return Ok(());
-            }
-            Err(io::Error::new(io::ErrorKind::NotFound, format!("{name} has no network {network}")))
+            expect(profiles.remove_network(&name, &network)?, || format!("{name} has no network {network}"))
         }
-        Command::Blocklists => show_blocklists(),
+        Command::Blocklists => {
+            let status = BlocklistStatus::read(ACTIVITY_SOCKET).unwrap_or_default();
+            show(&blocklists_text(&lists.list()?, &own_lists.names()?, &status))
+        }
         Command::AddBlocklist(source) => {
             if let ListSource::Own(name) = &source {
-                OwnLists::new(file.path()).read(name)?;
+                own_lists.read(name)?;
             }
-            ListsInUse::new(file.path()).add(&source)
+            lists.add(&source)
         }
         Command::RemoveBlocklist(source) => {
-            if ListsInUse::new(file.path()).remove(&source)? {
-                return Ok(());
-            }
-            Err(io::Error::new(io::ErrorKind::NotFound, format!("the blocklist {source} isn't in use")))
+            expect(lists.remove(&source)?, || format!("the blocklist {source} isn't in use"))
         }
-        Command::ImportBlocklist(name, list) => import_blocklist(name, &list, file.path()),
+        Command::BlocklistFormat => show(&format!("{}\n", format_for_ai())),
+        Command::CheckBlocklist(list) => show_coverage(&read_list(&list)?),
+        Command::ImportBlocklist(name, list) => {
+            let list = read_list(&list)?;
+            let text = import_text(&name, &list);
+            own_lists.save(&name, list)?;
+            lists.add(&ListSource::Own(name))?;
+            show(&text)
+        }
+        Command::ShowBlocklist(name) => show_coverage(&own_lists.read(&name)?),
         Command::DeleteBlocklist(name) => {
-            OwnLists::new(file.path()).delete(&name)?;
-            ListsInUse::new(file.path()).remove(&ListSource::Own(name)).map(|_| ())
+            own_lists.delete(&name)?;
+            lists.remove(&ListSource::Own(name)).map(|_| ())
         }
-        Command::Data => show_data(),
-        Command::Log(days) => {
-            let log = LoggedConnection::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)?;
-            let countries = Countries::load(COUNTRIES).unwrap_or_default();
-            io::stdout().write_all(csv(&summarize(&log), &countries).as_bytes())
+        Command::Data => show(&data_text(&Activity::read(ACTIVITY_SOCKET).map_err(explain_if_off)?)),
+        Command::DataOfDays(days) => {
+            show(&data_of_days_csv(&DayUse::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)?))
+        }
+        Command::Log(request) => show_log(&request, &file),
+        Command::Do(steps) => {
+            for (index, step) in steps.into_iter().enumerate() {
+                perform(step, rules).map_err(|error| in_step(index + 1, &error))?;
+            }
+            Ok(())
         }
     }
 }
 
-fn show_blocklists() -> io::Result<()> {
-    let lists = BlocklistStatus::read(ACTIVITY_SOCKET).map_err(explain_if_off)?;
-    lists.iter().try_for_each(|BlocklistStatus { source, entries, updated, problem }| {
-        let updated = match (source, updated) {
-            (ListSource::Own(_), _) => String::new(),
-            (_, None) => ", never updated".to_string(),
-            (_, Some(updated)) => format!(", updated {updated}"),
-        };
-        let problem = problem.as_ref().map_or(String::new(), |problem| format!(" ({problem})"));
-        writeln!(io::stdout(), "{source}: {entries} entries{updated}{problem}")
-    })
+fn show(text: &str) -> io::Result<()> {
+    io::stdout().write_all(text.as_bytes())
 }
 
-/// Says which lines it leaves out.
-fn import_blocklist(name: ListName, list: &Path, rules: &Path) -> io::Result<()> {
-    let list = OwnList::from(fs::read_to_string(list)?.as_str());
-    for (number, line, mistake) in &list.mistakes {
-        eprintln!("line {number}: {line}\n  {mistake}");
+/// An error if what someone wants to remove isn't there.
+fn expect(is_there: bool, mistake: impl FnOnce() -> String) -> io::Result<()> {
+    if is_there { Ok(()) } else { Err(io::Error::new(ErrorKind::NotFound, mistake())) }
+}
+
+fn in_step(number: usize, error: &io::Error) -> io::Error {
+    let others = if number == 1 { "Nothing has changed." } else { "The steps before it are done." };
+    io::Error::new(error.kind(), format!("step {number}: {error}\n{others}"))
+}
+
+fn show_status(profiles: &Profiles, lists: &ListsInUse) -> io::Result<()> {
+    let list = profiles.list()?;
+    let profile = list.iter().find(|profile| profile.is_in_use);
+    let profile = profile.ok_or_else(|| io::Error::other("the profile in use is missing"))?;
+    let activity = match Activity::read(ACTIVITY_SOCKET) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => return Err(error),
+        activity => activity.ok(),
+    };
+    let routers = Router::read(ACTIVITY_SOCKET).unwrap_or_default();
+    let status = Status { profile, activity: activity.as_ref(), blocklists: &lists.list()?, routers: &routers };
+    show(&status.to_string())
+}
+
+fn show_log(LogRequest { days, filter, for_ai }: &LogRequest, rules: &RulesFile) -> io::Result<()> {
+    // SAFETY: this only returns a number.
+    if filter.without_exported && unsafe { libc::geteuid() } == 0 {
+        return Err(io::Error::other("leave out sudo, because --new remembers for each user what they have seen"));
     }
+    let (log, rules) = (read_log(*days)?, rules.load()?);
+    let countries = Countries::load(COUNTRIES).unwrap_or_default();
+    let exported = Exported::new(user_folder());
+    let are_blocked = |connections: &[Connection]| {
+        rules.block(connections, &listed(ACTIVITY_SOCKET, connections).unwrap_or_default())
+    };
+    let summaries = filter.summarize(&log, &countries, &exported, are_blocked);
+    show(&if *for_ai { question_for_ai(&summaries, &countries) } else { csv(&summaries, &countries) })?;
+    if filter.without_exported { exported.add(&summaries) } else { Ok(()) }
+}
+
+fn read_log(days: u16) -> io::Result<Vec<LoggedConnection>> {
+    LoggedConnection::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)
+}
+
+/// An error if there is nothing in it to block.
+fn read_list(file: &Path) -> io::Result<OwnList> {
+    let text = fs::read_to_string(file)
+        .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", file.display())))?;
+    let list = OwnList::from(text.as_str());
+    let has_lines = list.lines().next().is_some();
+    if has_lines { Ok(list) } else { Err(io::Error::other(format!("{}: there is nothing to block", file.display()))) }
+}
+
+fn show_coverage(list: &OwnList) -> io::Result<()> {
+    let log = LoggedConnection::read(ACTIVITY_SOCKET, DAYS_OF_LOG).ok();
+    let coverage = log.as_ref().map(|log| list.coverage(log));
+    show(&coverage_text(list, coverage.as_ref(), DAYS_OF_LOG))
+}
+
+/// Says which lines are left out.
+fn import_text(name: &ListName, list: &OwnList) -> String {
     let count = list.lines().count();
-    if count == 0 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "there is nothing to block in this file"));
-    }
-    OwnLists::new(rules).save(&name, list)?;
-    ListsInUse::new(rules).add(&ListSource::Own(name.clone()))?;
-    writeln!(io::stdout(), "{name}: {count} {}", if count == 1 { "entry" } else { "entries" })
+    let mistakes = list.mistakes.iter();
+    let mistakes =
+        mistakes.map(|(number, line, mistake)| format!("Line {number} can't be used: {line}\n  {mistake}\n"));
+    format!("{name}: {count} {}\n{}", if count == 1 { "entry" } else { "entries" }, mistakes.collect::<String>())
 }
 
 fn current_router() -> io::Result<Router> {
@@ -146,19 +232,9 @@ fn current_router() -> io::Result<Router> {
     routers.first().copied().ok_or_else(|| io::Error::other("this Mac isn't on a network"))
 }
 
-/// The apps that have used the most today come first.
-fn show_data() -> io::Result<()> {
-    let mut data = Activity::read(ACTIVITY_SOCKET).map_err(explain_if_off)?.data;
-    data.sort_by_key(|data| std::cmp::Reverse((data.today, data.this_month)));
-    data.iter().try_for_each(|data| {
-        let (today, month) = (size(data.today), size(data.this_month));
-        writeln!(io::stdout(), "{today:>10} today {month:>10} this month  {}", data.app)
-    })
-}
-
 fn explain_if_off(error: io::Error) -> io::Error {
     match error.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => io::Error::other("the firewall is off"),
+        ErrorKind::NotFound | ErrorKind::ConnectionRefused => io::Error::other("the firewall is off"),
         _ => error,
     }
 }
@@ -171,11 +247,14 @@ fn real(app: App) -> App {
 }
 
 #[cfg(target_os = "macos")]
-fn run(file: RulesFile) -> io::Result<()> {
-    macos::run(file)
+use macos::{ask_administrator, run as run_firewall};
+
+#[cfg(not(target_os = "macos"))]
+fn run_firewall(_: RulesFile) -> io::Result<()> {
+    Err(io::Error::new(ErrorKind::Unsupported, "the firewall runs only on macOS"))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn run(_: RulesFile) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "the firewall runs only on macOS"))
+fn ask_administrator(_: &str, _: &[&str]) -> io::Result<String> {
+    Err(ErrorKind::Unsupported.into())
 }

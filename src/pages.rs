@@ -25,7 +25,7 @@ use maud::{DOCTYPE, Html, html};
 use self::blocklists::Draft;
 use self::connections::Selection;
 use crate::{
-    Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, End, Host, Kind,
+    Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, End, HELP, Host, Kind,
     Limit, LoggedConnection, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Speed, Subject,
 };
 
@@ -99,6 +99,7 @@ enum Page {
     Blocklists(Option<&'static str>),
     /// The blocklist in the draft.
     List,
+    Terminal,
     Rules(ProfileName),
 }
 
@@ -135,6 +136,7 @@ impl<D: Desktop> Pages<D> {
             Page::Connections => self.connections_page(&Selection::of(&query), query.text("do")),
             Page::Blocklists(note) => self.blocklists_page(note, problem),
             Page::List => self.list_page(problem),
+            Page::Terminal => self.terminal_page(query.has("copy")),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
         let content = content.unwrap_or_else(|error| html! { main { (problem_note(&error.to_string())) } });
@@ -168,6 +170,9 @@ impl<D: Desktop> Pages<D> {
         if query.has("blocklists") {
             return self.change_blocklists(query);
         }
+        if query.has("terminal") {
+            return Ok(Page::Terminal);
+        }
         if let Some(name) = query.text("add") {
             let name: ProfileName = name.parse().map_err(|_| format!("“{name}” can’t be the name of a profile."))?;
             let kind: Kind = query.get("kind").ok_or("Choose what kind of profile it is.")?;
@@ -181,7 +186,8 @@ impl<D: Desktop> Pages<D> {
             self.change_profiles(&format!("remove the profile {profile}"), &[&"remove-profile", &profile])?;
             return Ok(Page::Profile(None));
         } else if let Some(kind) = query.get("kind") {
-            self.set(&profile, &App::Any, &EVERYTHING, action_of(kind))?;
+            let purpose = format!("make the profile {profile} this kind: {}", title(kind));
+            self.change_profiles(&purpose, &[&"kind", &profile, &kind])?;
         } else if query.has("schedule") {
             let days = DAYS.map(|(key, _)| query.has(key).then_some(key)).into_iter().flatten().collect::<Vec<_>>();
             let hours = format!("{}-{}", query.text("from").unwrap_or_default(), query.text("to").unwrap_or_default());
@@ -305,6 +311,28 @@ impl<D: Desktop> Pages<D> {
         })
     }
 
+    /// Says how an AI can do what this window does.
+    fn terminal_page(&self, wants_copy: bool) -> io::Result<Html> {
+        if wants_copy {
+            self.desktop.copy(&guide_for_ai());
+        }
+        Ok(html! {
+            (navigation(&self.profiles.list()?, &Page::Terminal))
+            main {
+                h1 { "Terminal and AI" }
+                @if wants_copy { p.note role="status" { "Copied. Paste it into a chat with an AI, and say what you want." } }
+                p { "Everything in this window also works in Terminal, with the command " code { "doorman" } ". So an AI can set up Doorman for you:" }
+                ul {
+                    li { span.app { strong { "In a chat" } small { "Copy the guide into the chat, and say what you want. The AI answers with commands, which you paste into Terminal." } } }
+                    li { span.app { strong { "In Terminal" } small { "Tell an AI that runs commands, such as Claude Code, to read “doorman help” first. When it changes something, macOS shows you the change and asks for your password." } } }
+                }
+                div.buttons { a.button href="?terminal&copy" { "Copy the guide for an AI" } }
+                h2.section { "All commands" }
+                pre { (HELP) }
+            }
+        })
+    }
+
     /// What blocklists have against connections of these apps to these destinations.
     fn listed<'a>(&self, places: impl IntoIterator<Item = (&'a App, &'a Destination)>) -> Listed {
         let connections: HashSet<Connection> = places.into_iter().filter_map(|(app, to)| example(app, to)).collect();
@@ -312,6 +340,15 @@ impl<D: Desktop> Pages<D> {
         let listed = if connections.is_empty() { Vec::new() } else { self.desktop.listed(&connections) };
         connections.into_iter().zip(listed).filter_map(|(connection, subject)| Some((connection, subject?))).collect()
     }
+}
+
+/// For an AI in a chat, which can't run commands itself.
+fn guide_for_ai() -> String {
+    format!(
+        "On my Mac, the firewall Doorman decides which apps may connect to the internet. This is the help of its \
+        command for Terminal. When I say what I want, answer with the commands for it, so that I can paste them into \
+        Terminal. Explain in a sentence what they do.\n\n{HELP}"
+    )
 }
 
 const SCRIPT_NAME: &str = "pages.js";
@@ -343,14 +380,6 @@ fn explanation(kind: Kind) -> &'static str {
 /// Arguments for the `doorman` command.
 fn words(parts: &[&dyn Display]) -> Vec<String> {
     parts.iter().map(ToString::to_string).collect()
-}
-
-fn action_of(kind: Kind) -> Option<Action> {
-    match kind {
-        Kind::BlockList => Some(Action::Allow),
-        Kind::AllowList => Some(Action::Block),
-        Kind::Ask => None,
-    }
 }
 
 /// Without the day if that is today.
@@ -414,6 +443,7 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
             a aria-current=[matches!(page, Page::Data).then_some("page")] href="?data" { "Data use" }
             a aria-current=[matches!(page, Page::Connections).then_some("page")] href="?connections" { "Connections" }
             a aria-current=[matches!(page, Page::Blocklists(_) | Page::List).then_some("page")] href="?blocklists" { "Blocklists" }
+            a aria-current=[matches!(page, Page::Terminal).then_some("page")] href="?terminal" { "Terminal and AI" }
             h2 { "Profiles" }
             @for profile in profiles {
                 a.in-use[profile.is_in_use] aria-current=[(shown == Some(&profile.name)).then_some("page")] href=(profile.link(&[])) {

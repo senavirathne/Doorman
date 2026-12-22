@@ -101,9 +101,12 @@ fn imports_uses_and_deletes_a_list() {
     let file = folder.0.join("answer.txt");
     fs::write(&file, "ads.com  # ads\nhttps://example.com/ads\n203.0.113.*\n").unwrap();
     let output = folder.doorman(&["import-blocklist", "My ads", file.to_str().unwrap()]);
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "My ads: 2 entries\n");
-    let mistake = "line 2: https://example.com/ads\n  HTTPS hides everything after the host. To block the whole site, write example.com.\n";
-    assert_eq!(String::from_utf8(output.stderr).unwrap(), mistake);
+    let expected = "\
+My ads: 2 entries
+Line 2 can't be used: https://example.com/ads
+  HTTPS hides everything after the host. To block the whole site, write example.com.
+";
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
     let list = folder.0.join("rules.lists/My ads.txt");
     assert_eq!(fs::read_to_string(&list).unwrap(), "# Name: My ads\nads.com  # ads\n203.0.113.*\n");
     let in_use = || fs::read_to_string(folder.0.join("rules.blocklists")).unwrap();
@@ -120,8 +123,73 @@ fn imports_uses_and_deletes_a_list() {
 }
 
 #[test]
-fn shows_the_usage_when_the_arguments_are_wrong() {
-    let output = Folder::new("usage").doorman(&["allow", "curl"]);
+fn says_which_argument_is_wrong() {
+    let output = Folder::new("wrong").doorman(&["allow", "curl"]);
     assert!(!output.status.success());
-    assert!(String::from_utf8(output.stderr).unwrap().starts_with("usage:"));
+    let mistake = String::from_utf8(output.stderr).unwrap();
+    assert!(mistake.starts_with("doorman: “curl” isn’t an app. Write its full path"), "{mistake}");
+}
+
+#[test]
+fn explains_everything() {
+    for arguments in [&[][..], &["help"]] {
+        let output = Folder::new("help").doorman(arguments);
+        assert!(output.status.success() && output.stdout.starts_with(b"Doorman is a firewall."));
+    }
+}
+
+/// Whatever the window can do. It uses these commands itself.
+#[test]
+fn sets_up_another_profile_in_one_go() {
+    let folder = Folder::new("do");
+    let doorman = |arguments: &[&str]| {
+        let output = folder.doorman(arguments);
+        (output.status.success(), String::from_utf8([output.stdout, output.stderr].concat()).unwrap())
+    };
+    doorman(&["allow", "*"]);
+    let steps = [
+        "add-profile Travel ask",
+        "kind Travel allow-list",
+        "allow \"/Applications/Google Chrome.app\" --profile Travel",
+        "--profile Travel slow * YouTube to 1.1 Mbit/s",
+        "limit Travel 500 MB a day",
+    ];
+    assert_eq!(doorman(&[&["do"][..], &steps].concat()), (true, String::new()));
+    let (_, travel) = doorman(&["--profile", "Travel", "rules"]);
+    let expected = "\
+block * *
+allow /Applications/Google Chrome.app *
+slow * *.googlevideo.com to 1.1 Mbit/s
+limit 500 MB a day
+";
+    assert!(travel.ends_with(expected), "{travel}");
+    assert_eq!(doorman(&["rules"]), (true, "allow * *\n".to_string()), "the profile in use stays as it is");
+    doorman(&["slow", "*", "youtube", "never", "--profile", "Travel"]);
+    assert!(!doorman(&["rules", "--profile", "Travel"]).1.contains("slow"));
+
+    let mistake = "doorman: step 2: there is no profile Nowhere\nThe steps before it are done.\n";
+    assert_eq!(doorman(&["do", "block /opt/tool", "profile Nowhere", "profile Travel"]), (false, mistake.to_string()));
+    assert_eq!(doorman(&["rules"]).1, "allow * *\nblock /opt/tool *\n");
+    let (is_done, mistake) = doorman(&["do", "block /usr/bin/curl", "profil Travel"]);
+    assert!(!is_done && mistake.starts_with("doorman: profil Travel: There is no command “profil”."), "{mistake}");
+    assert!(!doorman(&["rules"]).1.contains("curl"), "it reads all steps before the first one");
+}
+
+#[test]
+fn shows_all_lists_with_a_star_at_those_in_use() {
+    let folder = Folder::new("lists");
+    let doorman = |arguments: &[&str]| String::from_utf8(folder.doorman(arguments).stdout).unwrap();
+    let file = folder.0.join("answer.txt");
+    fs::write(&file, "ads.com  # ads\nhttps://example.com/ads\n").unwrap();
+    for name in ["Mine", "Old"] {
+        doorman(&["import-blocklist", name, file.to_str().unwrap()]);
+    }
+    doorman(&["remove-blocklist", "Old"]);
+    let lists = doorman(&["blocklists"]);
+    assert!(lists.starts_with("* Mine\n  Old\n  https://raw.githubusercontent.com/"), "{lists}");
+    assert!(lists.contains("/gambling-only/hosts (Gambling)\n"), "{lists}");
+    assert!(doorman(&["blocklist-format"]).contains("doubleclick.net"));
+    for list in [doorman(&["check-blocklist", file.to_str().unwrap()]), doorman(&["show-blocklist", "Mine"])] {
+        assert!(list.starts_with("Doorman is off, so it can't say what this would have blocked.\n"), "{list}");
+    }
 }

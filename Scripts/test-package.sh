@@ -86,13 +86,15 @@ click() {
 EOS
 }
 
-page() {  # page <label> [click]: finds something on the page in the window
+page() {  # page <label> [action]: finds something on the page in the window, and does something with it
+    local action="${2:-get} part"
+    if [[ "$2" == *" part "* ]]; then action="$2"; fi
     perl -e 'alarm 30; exec @ARGV' osascript >/dev/null <<EOS
         tell application "System Events"
             repeat with part in (get entire contents of window "Doorman" of process "Doorman")
                 try
                     if {name of part, description of part} contains "$1" then
-                        ${2:-get} part
+                        $action
                         return
                     end if
                 end try
@@ -143,6 +145,7 @@ finish() {
     check "the icon is gone" refute pgrep -x Doorman
     check "the rules stay" test -e "$rules"
     check "the data use is gone" refute sudo test -e /var/db/doorman
+    check "so is the memory of exports" refute test -e "$HOME/Library/Application Support/Doorman"
     check "the redirect is gone" refute redirects
     check "apps connect directly again" fetch https://example.org
     exit $((failures > 0))
@@ -213,6 +216,15 @@ click "$icon"
 click "menu item \"Always block, for example.net\" of menu 1 of ($app_entry)"
 check "an app can have any name" within 10 grep -Fqx "block $app example.net" "$rules"
 
+check "the command says what is in use" grep -q "^Doorman is on, with the profile Default" <(doorman status)
+check "it needs no sudo, because macOS asks for the password" doorman block /opt/tool "*.example.net"
+check "the rule is there" grep -qx "block /opt/tool \*.example.net" "$rules"
+check "it does several things at once" \
+    doorman do "remove /opt/tool *.example.net" "add-profile \"It's \\\"odd\\\"\" ask" "limit \"It's \\\"odd\\\"\" 1 GB a day"
+check "a profile can have any name too" grep -Fqx "  It's \"odd\" (ask, 1 GB a day)" <(doorman profiles)
+check "it says what went wrong" grep -q "there is no profile Nowhere" <(doorman profile Nowhere 2>&1)
+doorman remove-profile "It's \"odd\""
+
 travel=/etc/doorman.profiles/Travel.rules
 large_file=https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-apple-darwin.tar.xz
 profiles="menu item 1 of menu 1 of $icon"
@@ -256,13 +268,13 @@ check "it has a chart" within 10 page "Data use over time"
 sleep 1
 screencapture -x month.png
 check "the log says what started a program" \
-    grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,www.iana.org," <(doorman log)
+    grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,,www.iana.org," <(doorman log)
 check "the window has a page for it" page Connections click
 check "it has a map" within 10 page Map click
 sleep 1
 screencapture -x map.png
 check "it leads back to the list" within 10 page List click
-check "the log names countries" grep -Eq "^/usr/bin/curl,.*,allow,www.iana.org,[0-9a-f.:]+,[A-Z][A-Za-z ]+,443," <(doorman log)
+check "the log names countries" grep -Eq "^/usr/bin/curl,.*,allow,,www.iana.org,[0-9a-f.:]+,[A-Z][A-Za-z ]+,443," <(doorman log)
 check "it can be copied for an AI" within 10 page "Copy for an AI" click
 is_copied() { pbpaste | grep -q "Which connections are unusual" && pbpaste | grep -q "^/usr/bin/curl,"; }
 check "the clipboard has it, with a question" within 10 is_copied
@@ -298,7 +310,7 @@ address=$(/usr/bin/curl --silent --output /dev/null --write-out '%{remote_ip}' h
 visit_listed() { fetch --max-time 5 --resolve "$listed:80:$address" "http://$listed"; }  # at another server
 check "the window has a page for blocklists" within 10 page Blocklists click
 check "a list can be switched on there" within 10 page Gambling click
-is_downloaded() { doorman blocklists | grep -Eq "gambling-only/hosts: [0-9]{4,} hosts, updated"; }
+is_downloaded() { doorman blocklists | grep -Eq "gambling-only/hosts: [0-9]{4,} entries, updated"; }
 check "Doorman downloads it" within 30 is_downloaded
 page Blocklists click
 sleep 1
@@ -307,13 +319,57 @@ check "nothing reaches the hosts on it" refute visit_listed
 sudo doorman allow /usr/bin/curl "$listed"
 check "a rule that names a host comes first" visit_listed
 check "a list can be removed" sudo doorman remove-blocklist $gambling
+
+printf https://example.com/pasted.txt | pbcopy
+check "a field can have the focus" within 10 page "Another list" "set focused of part to true"
+osascript -e 'tell application "System Events" to keystroke "v" using command down'
+check "an address can be pasted" page "Add this list" click
+check "that adds the list" within 10 grep -qx https://example.com/pasted.txt /etc/doorman.blocklists
+sudo doorman remove-blocklist https://example.com/pasted.txt
+
+pbcopy <<'EOS'
+You can block these:
+
+```text
+# Name: From an AI
+ex*ple.edu                 # any site
+http://example.net/ads/*   # a part of a site
+https://example.net/ads/*  # HTTPS hides this
+/usr/bin/openssl *         # a program
+```
+EOS
+check "a list can be imported from the clipboard" within 10 page "Import from the clipboard" click
+check "its lines are shown first" within 10 page "ex*ple.edu"
+check "nothing has changed yet" refute test -e "/etc/doorman.lists/From an AI.txt"
+sleep 1
+screencapture -x import.png
+check "it can be added" page "Add this list" click
+is_imported() { doorman blocklists | grep -qx "\* From an AI: 3 entries"; }
+check "Doorman uses it" within 10 is_imported
+sudo doorman allow /usr/bin/curl
+check "a star stands for any characters" is_refused https://example.edu
+check "a part of a site can be blocked" is_refused http://example.net/ads/1.js
+check "the rest of the site stays" fetch http://example.net/
+/usr/bin/curl --silent --max-time 20 http://example.net/ --output rest.html http://example.net/ads/1.js --output ads.html
+check "both can come over one connection" test -s rest.html -a ! -s ads.html
+/usr/bin/openssl s_client -connect example.com:443 </dev/null >/dev/null 2>&1 &
+is_blocked_by_list() { doorman log --search "$1" | grep -q ",block,From an AI,"; }
+check "a program can be on a list" within 10 is_blocked_by_list openssl
+check "the log names the list" is_blocked_by_list example.edu
+check "the command says what a list blocks" grep -Eq "^ +[0-9]+  ex\*ple.edu  # any site$" <(doorman show-blocklist "From an AI")
+sudo doorman remove /usr/bin/curl
+check "an own list can be deleted" sudo doorman delete-blocklist "From an AI"
+check "the log can have one line for each domain" \
+    grep -Eq "^/usr/bin/curl,.*,allow,,[*a-z.]*iana.org," <(doorman log --by-domain --no-blocked --search curl)
+check "the log leaves out what an earlier one had" test "$(doorman log --new | wc -l)" -gt "$(doorman log --new | wc -l)"
+check "it has a question for an AI" grep -q "# Name: Ads and trackers" <(doorman log --for-ai)
 genuine="$HOME/Genuine.app/Contents/MacOS/genuine"
 mkdir -p "$(dirname "$genuine")"
 cp "$(find "$RUNNER_TOOL_CACHE/node" -path "*/bin/node" | sort | tail -1)" "$genuine"  # signed by its developer
 sudo doorman allow "$HOME/Genuine.app"
 check "a signed app can connect" \
     "$genuine" -e 'require("https").get("https://www.iana.org", () => process.exit(0)).on("error", () => process.exit(1))'
-check "the log says who signed it" grep -Eq "Genuine.app.*Node.js Foundation \(HX7739G8FX\),allow,www.iana.org" <(doorman log)
+check "the log says who signed it" grep -Eq "Genuine.app.*Node.js Foundation \(HX7739G8FX\),allow,,www.iana.org" <(doorman log)
 sudo launchctl kickstart -k system/com.local.doorman  # forgets which code it has seen
 within 10 redirects
 "$genuine" -e 'setTimeout(() => require("https").get("https://www.iana.org", () => process.exit(0)), 3000)' & request=$!
@@ -344,8 +400,8 @@ screencapture -x rules.png
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
 for image in permission notification; do sips -c 420 960 --cropOffset 0 960 $image.png --out $image-crop.png >/dev/null; done
-for image in window data month connections map blocklists settings rules limit signer; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
-for image in menu permission notification window data month connections map blocklists settings rules limit signer; do
+for image in window data month connections map blocklists import settings rules limit signer; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
+for image in menu permission notification window data month connections map blocklists import settings rules limit signer; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done

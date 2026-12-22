@@ -5,7 +5,7 @@ use std::io;
 use maud::{Html, html};
 
 use super::{Desktop, EVERYTHING, Page, Pages, brief, navigation, problem_note};
-use crate::{App, Moment, ProfileName, Rule};
+use crate::{App, ProfileName, rule_uses};
 
 const DAYS_OF_LOG: u16 = 30;
 
@@ -15,15 +15,7 @@ impl<D: Desktop> Pages<D> {
         let profiles = self.profiles.list()?;
         let shown = profiles.iter().find(|other| other.name == *profile);
         let shown = shown.ok_or_else(|| io::Error::other(format!("There is no profile {profile}.")))?;
-        let mut uses: Vec<(&Rule, u64, Option<Moment>)> = rules.iter().map(|rule| (rule, 0, None)).collect();
-        for logged in self.desktop.connections(DAYS_OF_LOG).unwrap_or_default() {
-            let Some(rule) = rules.deciding_rule(&logged.connection()) else { continue };
-            if let Some((_, count, last)) = uses.iter_mut().find(|(other, ..)| std::ptr::eq(*other, rule)) {
-                *count += 1;
-                *last = (*last).max(Some(logged.start));
-            }
-        }
-        uses.sort_by_key(|(_, count, _)| *count);
+        let log = self.desktop.connections(DAYS_OF_LOG).unwrap_or_default();
         let now = self.desktop.now();
         Ok(html! {
             (navigation(&profiles, &Page::Rules(profile.clone())))
@@ -33,12 +25,12 @@ impl<D: Desktop> Pages<D> {
                 p { "How many connections of the last " (DAYS_OF_LOG) " days each rule covers. One that covers none may no longer be needed." }
                 table.rules {
                     tr { th { "App" } th { "Where to" } th { "What" } th.number { "Times" } th.number { "Last" } th {} }
-                    @for (rule, count, last) in &uses {
+                    @for (rule, count, last) in rule_uses(&rules, &log) {
                         tr {
                             td { strong { (rule.app.name()) } @if let App::At(path) = &rule.app { small { (path) } } }
                             td { @if rule.destination == EVERYTHING { "every address" } @else { (rule.destination) } }
                             td { (rule.action) @if let Some(until) = rule.until { small { "until " (brief(until, now)) } } }
-                            td.number { @if *count == 0 { "never" } @else { (count) } }
+                            td.number { @if count == 0 { "never" } @else { (count) } }
                             td.number { @if let Some(last) = last { (last.day) } }
                             td.number {
                                 a.quiet aria-label={ "Remove " (rule) }

@@ -1,37 +1,58 @@
+//! The command line: `doorman [--rules <file>] [--profile <name>] <command>`.
+
+use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
+use std::str::FromStr;
 
+use crate::speed::hosts_of;
 use crate::{
-    App, Destination, End, Kind, Limit, ListName, ListSource, Moment, ProfileName, Router, Rule, Schedule, SpeedLimit,
+    App, Destination, End, Filter, Kind, Limit, ListName, ListSource, Moment, ProfileName, Router, Rule, Schedule,
+    SpeedLimit,
 };
 
 /// Only root may change it, so an app can't allow itself.
 pub const RULES: &str = "/etc/doorman.rules";
 
-/// The command line: `doorman [--rules <file>] <command>`.
+/// Explains every command, to people and to AIs.
+pub const HELP: &str = include_str!("help.txt");
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
     pub rules: PathBuf,
+    pub step: Step,
+}
+
+/// A command, and whose rules it is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// None for the profile in use.
+    pub profile: Option<ProfileName>,
     pub command: Command,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
+    Help,
     Run,
+    Status,
     Rules,
+    /// How often each rule was used.
+    RuleUses,
     Add(Rule),
     Remove(App, Destination),
     /// Only this one, as `Rules` shows it.
     RemoveRule(Rule),
+    Slow(Vec<SpeedLimit>),
+    /// Remove the speed limits.
+    FullSpeed(App, Vec<Destination>),
     Profiles,
     AddProfile(ProfileName, Kind),
     UseProfile(ProfileName),
     RemoveProfile(ProfileName),
+    ChangeKind(ProfileName, Kind),
     Schedule(ProfileName, Option<Schedule>),
     Limit(ProfileName, Option<Limit>),
-    Slow(Vec<SpeedLimit>),
-    /// Remove the speed limit.
-    FullSpeed(App, Destination),
     /// Use the profile on the network with this name and router. Without a router, that is the network that this
     /// Mac is on.
     AddNetwork(ProfileName, String, Option<Router>),
@@ -40,153 +61,273 @@ pub enum Command {
     /// Use a public list, or one that was imported before.
     AddBlocklist(ListSource),
     RemoveBlocklist(ListSource),
+    BlocklistFormat,
+    /// Show what the list in this file would have blocked.
+    CheckBlocklist(PathBuf),
     /// Add the list in this file, or replace the one with this name.
     ImportBlocklist(ListName, PathBuf),
+    ShowBlocklist(ListName),
     DeleteBlocklist(ListName),
     Data,
-    /// The connections of so many days, today included.
-    Log(u16),
+    /// On each of so many days, today included.
+    DataOfDays(u16),
+    Log(LogRequest),
+    /// One after the other.
+    Do(Vec<Step>),
 }
 
-/// The arguments were wrong. Displays the usage.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Usage;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogRequest {
+    /// Today included.
+    pub days: u16,
+    pub filter: Filter,
+    /// With a question, rather than as a table alone.
+    pub for_ai: bool,
+}
+
+/// Says what is wrong with the arguments, so that whoever wrote them can correct them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrongArguments(String);
+
+type Result<T> = std::result::Result<T, WrongArguments>;
+
+/// What each argument should have been.
+const APP: &str = "an app. Write its full path, such as /Applications/Slack.app, or \"*\" for every app";
+const DESTINATION: &str = "a destination such as example.com, \"*.example.com\", 203.0.113.7 or example.com:443";
+const TIME: &str = "a time such as 18:00 or 2026-12-24 18:00, quit or restart";
+const SPEED: &str = "a speed such as 1.1 Mbit/s";
+const PROFILE: &str = "a name for a profile";
+const KIND: &str = "a kind of profile: allow-list, block-list or ask";
+const SCHEDULE: &str = "a schedule such as mon-fri 09:00-17:00";
+const LIMIT: &str = "a limit such as 500 MB a day";
+const ROUTER: &str = "the hardware address of a router such as a4:91:b1:00:11:22";
+const LIST: &str = "the https address or the name of a list";
+const LIST_NAME: &str = "a name for a list";
+const DAYS: &str = "a number of days";
+const DAYS_OR_FILTER: &str = "a number of days or a filter such as --by-domain";
+const COUNTRY: &str = "a country’s two letters such as LK";
 
 impl Options {
-    pub fn parse<I, S>(arguments: I) -> Result<Self, Usage>
+    pub fn parse<I, S>(arguments: I) -> Result<Self>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let arguments: Vec<S> = arguments.into_iter().collect();
-        let arguments: Vec<&str> = arguments.iter().map(AsRef::as_ref).collect();
-        let (rules, words) = match arguments.as_slice() {
-            ["--rules", rules, words @ ..] => (*rules, words),
-            words => (RULES, words),
-        };
-        let command = match words {
-            ["run"] => Command::Run,
-            ["rules"] => Command::Rules,
-            ["schedule", name, "never"] => Command::Schedule(name.parse().map_err(|_| Usage)?, None),
-            ["schedule", name, times @ ..] => {
-                let schedule = times.join(" ").parse().map_err(|_| Usage)?;
-                Command::Schedule(name.parse().map_err(|_| Usage)?, Some(schedule))
+        let mut words: Vec<String> = arguments.into_iter().map(|argument| argument.as_ref().to_string()).collect();
+        let rules = take(&mut words, "--rules")?.map_or(RULES.into(), PathBuf::from);
+        Ok(Self { rules, step: Step::parse(words)? })
+    }
+}
+
+impl Step {
+    fn parse(mut words: Vec<String>) -> Result<Self> {
+        let profile = take(&mut words, "--profile")?.map(|name| read(&name, PROFILE)).transpose()?;
+        let command = Command::parse(&words)?;
+        let is_about_rules = matches!(
+            command,
+            Command::Rules
+                | Command::RuleUses
+                | Command::Add(_)
+                | Command::Remove(..)
+                | Command::RemoveRule(_)
+                | Command::Slow(_)
+                | Command::FullSpeed(..)
+        );
+        if profile.is_some() && !is_about_rules {
+            return Err(WrongArguments("--profile is only for the commands that show or change rules.".to_string()));
+        }
+        Ok(Self { profile, command })
+    }
+
+    /// One of several, as someone would type it in Terminal.
+    fn parse_text(text: &str) -> Result<Self> {
+        let wrong = |mistake: &str| WrongArguments(format!("{text}: {mistake}"));
+        let mut words = shell_words::split(text).map_err(|_| wrong("A quote has no end."))?;
+        let start = words.iter().take_while(|word| ["sudo", "doorman"].contains(&word.as_str())).count();
+        match Self::parse(words.split_off(start)) {
+            Ok(Self { command: Command::Help | Command::Run | Command::Do(_), .. }) => {
+                Err(wrong("This only works on its own."))
             }
-            ["slow", app, destination, "never"] => {
-                Command::FullSpeed(app.parse().map_err(|_| Usage)?, destination.parse().map_err(|_| Usage)?)
+            Ok(step) => Ok(step),
+            Err(WrongArguments(mistake)) => Err(wrong(&mistake)),
+        }
+    }
+}
+
+impl Command {
+    fn parse(words: &[String]) -> Result<Self> {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        Ok(match words[..] {
+            [] | ["help" | "--help" | "-h"] => Self::Help,
+            ["run"] => Self::Run,
+            ["status"] => Self::Status,
+            ["log", ref words @ ..] => Self::Log(LogRequest::parse(words)?),
+            ["data"] => Self::Data,
+            ["data", days] => Self::DataOfDays(read(days, DAYS)?),
+            ["rules"] => Self::Rules,
+            ["rules", "--uses"] => Self::RuleUses,
+            ["remove", ref rule @ ..] if matches!(rule, ["allow" | "block", ..]) => {
+                Self::RemoveRule(parse_rule(rule)?.ok_or_else(|| usage(&words))?)
             }
-            ["slow", app, destinations @ .., "to", number, unit] if !destinations.is_empty() => {
-                let limit = |destination| format!("{app} {destination} to {number} {unit}").parse().map_err(|_| Usage);
-                Command::Slow(destinations.iter().map(limit).collect::<Result<_, _>>()?)
+            ["remove", app] => Self::Remove(read(app, APP)?, EVERYTHING),
+            ["remove", app, destination] => Self::Remove(read(app, APP)?, read(destination, DESTINATION)?),
+            ["allow" | "block", ..] => Self::Add(parse_rule(&words)?.ok_or_else(|| usage(&words))?),
+            ["slow", app, ref places @ .., "never"] if !places.is_empty() => {
+                Self::FullSpeed(read(app, APP)?, read_places(places)?)
             }
-            ["limit", name, "none"] => Command::Limit(name.parse().map_err(|_| Usage)?, None),
-            ["limit", name, limit @ ..] => {
-                Command::Limit(name.parse().map_err(|_| Usage)?, Some(limit.join(" ").parse().map_err(|_| Usage)?))
+            ["slow", app, ref rest @ ..] => {
+                let to = rest.iter().position(|word| *word == "to").filter(|at| *at > 0 && at + 1 < rest.len());
+                let at = to.ok_or_else(|| usage(&words))?;
+                let (app, speed) = (read::<App>(app, APP)?, read(&rest[at + 1..].join(" "), SPEED)?);
+                let limit = |destination| SpeedLimit { app: app.clone(), destination, speed };
+                Self::Slow(read_places(&rest[..at])?.into_iter().map(limit).collect())
             }
-            ["add-network", name, network] => {
-                Command::AddNetwork(name.parse().map_err(|_| Usage)?, (*network).to_string(), None)
+            ["profiles"] => Self::Profiles,
+            ["profile", name] => Self::UseProfile(read(name, PROFILE)?),
+            ["add-profile", name, kind] => Self::AddProfile(read(name, PROFILE)?, read(kind, KIND)?),
+            ["remove-profile", name] => Self::RemoveProfile(read(name, PROFILE)?),
+            ["kind", name, kind] => Self::ChangeKind(read(name, PROFILE)?, read(kind, KIND)?),
+            ["limit", name, "none"] => Self::Limit(read(name, PROFILE)?, None),
+            ["limit", name, ref limit @ ..] if !limit.is_empty() => {
+                Self::Limit(read(name, PROFILE)?, Some(read(&limit.join(" "), LIMIT)?))
             }
+            ["schedule", name, "never"] => Self::Schedule(read(name, PROFILE)?, None),
+            ["schedule", name, ref times @ ..] if !times.is_empty() => {
+                Self::Schedule(read(name, PROFILE)?, Some(read(&times.join(" "), SCHEDULE)?))
+            }
+            ["add-network", name, network] => Self::AddNetwork(read(name, PROFILE)?, network.to_string(), None),
             ["add-network", name, network, router] => {
-                let router = router.parse().map_err(|_| Usage)?;
-                Command::AddNetwork(name.parse().map_err(|_| Usage)?, (*network).to_string(), Some(router))
+                Self::AddNetwork(read(name, PROFILE)?, network.to_string(), Some(read(router, ROUTER)?))
             }
-            ["remove-network", name, network] => {
-                Command::RemoveNetwork(name.parse().map_err(|_| Usage)?, (*network).to_string())
+            ["remove-network", name, network] => Self::RemoveNetwork(read(name, PROFILE)?, network.to_string()),
+            ["blocklists"] => Self::Blocklists,
+            ["add-blocklist", list] => Self::AddBlocklist(read(list, LIST)?),
+            ["remove-blocklist", list] => Self::RemoveBlocklist(read(list, LIST)?),
+            ["blocklist-format"] => Self::BlocklistFormat,
+            ["check-blocklist", file] => Self::CheckBlocklist(file.into()),
+            ["import-blocklist", name, file] => Self::ImportBlocklist(read(name, LIST_NAME)?, file.into()),
+            ["show-blocklist", name] => Self::ShowBlocklist(read(name, LIST_NAME)?),
+            ["delete-blocklist", name] => Self::DeleteBlocklist(read(name, LIST_NAME)?),
+            ["do", ref steps @ ..] if !steps.is_empty() => {
+                Self::Do(steps.iter().map(|step| Step::parse_text(step)).collect::<Result<_>>()?)
             }
-            ["blocklists"] => Command::Blocklists,
-            ["add-blocklist", list] => Command::AddBlocklist(list.parse().map_err(|_| Usage)?),
-            ["remove-blocklist", list] => Command::RemoveBlocklist(list.parse().map_err(|_| Usage)?),
-            ["import-blocklist", name, file] => {
-                Command::ImportBlocklist(name.parse().map_err(|_| Usage)?, PathBuf::from(file))
-            }
-            ["delete-blocklist", name] => Command::DeleteBlocklist(name.parse().map_err(|_| Usage)?),
-            ["data"] => Command::Data,
-            ["log"] => Command::Log(1),
-            ["log", days] => Command::Log(days.parse().map_err(|_| Usage)?),
-            ["profiles"] => Command::Profiles,
-            ["profile", name] => Command::UseProfile(name.parse().map_err(|_| Usage)?),
-            ["add-profile", name, kind] => {
-                Command::AddProfile(name.parse().map_err(|_| Usage)?, kind.parse().map_err(|_| Usage)?)
-            }
-            ["remove-profile", name] => Command::RemoveProfile(name.parse().map_err(|_| Usage)?),
-            ["remove", rule @ ..] if matches!(rule, ["allow" | "block", ..]) => Command::RemoveRule(parse_rule(rule)?),
-            ["remove", app] => remove(app, "*")?,
-            ["remove", app, destination] => remove(app, destination)?,
-            rule => Command::Add(parse_rule(rule)?),
-        };
-        Ok(Self { rules: rules.into(), command })
+            _ => return Err(usage(&words)),
+        })
+    }
+
+    /// Whether it needs an administrator.
+    pub fn is_change(&self) -> bool {
+        match self {
+            Self::Do(steps) => steps.iter().any(|step| step.command.is_change()),
+            Self::Help
+            | Self::Run
+            | Self::Status
+            | Self::Rules
+            | Self::RuleUses
+            | Self::Profiles
+            | Self::Blocklists
+            | Self::BlocklistFormat
+            | Self::CheckBlocklist(_)
+            | Self::ShowBlocklist(_)
+            | Self::Data
+            | Self::DataOfDays(_)
+            | Self::Log(_) => false,
+            _ => true,
+        }
     }
 }
 
-fn remove(app: &str, destination: &str) -> Result<Command, Usage> {
-    Ok(Command::Remove(app.parse().map_err(|_| Usage)?, destination.parse().map_err(|_| Usage)?))
+const EVERYTHING: Destination = Destination { host: crate::Host::Any, port: None };
+
+impl LogRequest {
+    fn parse(words: &[&str]) -> Result<Self> {
+        let (mut days, mut filter, mut for_ai) = (1, Filter::default(), false);
+        let mut words = words.iter();
+        while let Some(&word) = words.next() {
+            let mut value = || words.next().copied().ok_or_else(|| needs_value(word));
+            match word {
+                "--search" => filter.search = value()?.to_string(),
+                "--country" => filter.country = Some(read(value()?, COUNTRY)?),
+                "--no-browsers" => filter.without_browsers = true,
+                "--no-blocked" => filter.without_blocked = true,
+                "--new" => filter.without_exported = true,
+                "--by-domain" => filter.by_domain = true,
+                "--for-ai" => for_ai = true,
+                _ => days = read(word, DAYS_OR_FILTER)?,
+            }
+        }
+        Ok(Self { days, filter, for_ai })
+    }
 }
 
-fn parse_rule(words: &[&str]) -> Result<Rule, Usage> {
-    let (rule, until) = match words {
-        [.., "until"] => return Err(Usage),
-        [rule @ .., "until", end @ ("quit" | "restart")] => (rule, Some(end.parse().map_err(|_| Usage)?)),
-        [rule @ .., "until", time] => (rule, Some(End::At(next(time)?))),
-        [rule @ .., "until", day, time] => (rule, Some(format!("{day} {time}").parse().map_err(|_| Usage)?)),
-        rule => (rule, None),
+/// Takes an option with its value out of the arguments, wherever it is.
+fn take(words: &mut Vec<String>, option: &str) -> Result<Option<String>> {
+    let Some(at) = words.iter().position(|word| word == option) else { return Ok(None) };
+    words.remove(at);
+    if at < words.len() { Ok(Some(words.remove(at))) } else { Err(needs_value(option)) }
+}
+
+fn read<T: FromStr>(text: &str, expected: &str) -> Result<T> {
+    text.parse().map_err(|_| WrongArguments(format!("“{text}” isn’t {expected}.")))
+}
+
+/// Destinations, or sites whose hosts Doorman knows.
+fn read_places(places: &[&str]) -> Result<Vec<Destination>> {
+    let hosts = places.iter().flat_map(|place| hosts_of(place).map_or(vec![*place], <[_]>::to_vec));
+    hosts.map(|host| read(host, DESTINATION)).collect()
+}
+
+/// None if there are too few or too many words.
+fn parse_rule(words: &[&str]) -> Result<Option<Rule>> {
+    let at = words.iter().position(|word| *word == "until").unwrap_or(words.len());
+    let until = match words[at..] {
+        [] => None,
+        ["until", end @ ("quit" | "restart")] => Some(read(end, TIME)?),
+        ["until", time] if !time.contains(' ') => Some(End::At(next(time)?)),
+        ["until", ref moment @ ..] if !moment.is_empty() => Some(read(&moment.join(" "), TIME)?),
+        _ => return Ok(None),
     };
-    let (action, app, destination) = match rule {
-        [action, app] => (action, app, &"*"),
-        [action, app, destination] => (action, app, destination),
-        _ => return Err(Usage),
+    let (action, app, destination) = match words[..at] {
+        [action, app] => (action, app, EVERYTHING),
+        [action, app, destination] => (action, app, read(destination, DESTINATION)?),
+        _ => return Ok(None),
     };
-    let (action, app) = (action.parse().map_err(|_| Usage)?, app.parse().map_err(|_| Usage)?);
+    let app = read(app, APP)?;
     if app == App::Any && until == Some(End::Quit) {
-        return Err(Usage);
+        return Err(WrongArguments("Which app should quit? “*” stands for all of them.".to_string()));
     }
-    Ok(Rule { action, app, destination: destination.parse().map_err(|_| Usage)?, until })
+    Ok(Some(Rule { action: read(action, "allow or block")?, app, destination, until }))
 }
 
 /// The next time that clocks show this, today or tomorrow.
-fn next(time: &str) -> Result<Moment, Usage> {
+fn next(time: &str) -> Result<Moment> {
     let now = Moment::now();
-    let today: Moment = format!("{} {time}", now.day).parse().map_err(|_| Usage)?;
+    let today: Moment = format!("{} {time}", now.day).parse().map_err(|_| read::<End>(time, TIME).unwrap_err())?;
     Ok(if today > now { today } else { Moment { day: now.day.next(), ..today } })
 }
 
-impl fmt::Display for Usage {
+fn needs_value(option: &str) -> WrongArguments {
+    WrongArguments(format!("{option} needs a value."))
+}
+
+/// Shows how to use the command that the words begin with.
+fn usage(words: &[&str]) -> WrongArguments {
+    let command = words.first().copied().unwrap_or_default();
+    let is_about_it =
+        |line: &&str| line.trim().strip_prefix("doorman ").and_then(|rest| rest.split(' ').next()) == Some(command);
+    let (commands, _) = HELP.split_once("WHAT THE WORDS MEAN").unwrap_or((HELP, ""));
+    let lines: Vec<&str> = commands.lines().filter(is_about_it).collect();
+    WrongArguments(if lines.is_empty() {
+        format!("There is no command “{command}”.")
+    } else {
+        format!("This is how it works:\n{}", lines.join("\n"))
+    })
+}
+
+impl fmt::Display for WrongArguments {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str(
-            "\
-usage:
-  doorman rules                            show the rules
-  doorman allow <app> [<destination>]      let an app connect
-  doorman block <app> [<destination>]      stop an app from connecting
-  doorman remove <app> [<destination>]     remove a rule
-  doorman slow <app> <destination> to <speed>
-                                           slow them down, such as to 1.1 Mbit/s
-  doorman slow <app> <destination> never   let them be fast again
-  doorman profiles                         show the profiles, with a star at the one in use
-  doorman profile <name>                   use another profile
-  doorman add-profile <name> <kind>        add a profile
-  doorman remove-profile <name>            remove a profile
-  doorman limit <name> <amount>            limit its data, such as 500 MB a day, 5 GB a month or none
-  doorman schedule <name> <times>          use it at times such as mon-fri 09:00-17:00, or never
-  doorman add-network <name> <network>     use it on this network, which you give a name
-  doorman remove-network <name> <network>  no longer use it there
-  doorman blocklists                       show the blocklists in use
-  doorman add-blocklist <list>             use a public list by its https address, or an imported one by its name
-  doorman remove-blocklist <list>          no longer use it
-  doorman import-blocklist <name> <file>   add or replace a list of your own, such as from an AI, and use it
-  doorman delete-blocklist <name>          delete a list of your own
-  doorman data                             show how much data each app has used
-  doorman log [<days>]                     show the connections of today, or of the last days, as a table
-  doorman run                              run the firewall (the installer sets this up)
-
-<app> is the full path of a program, an app or a folder, or \"*\" for every app.
-<destination> is example.com, \"*.example.com\" for all names below it too, or an IP address, with or
-without a port such as example.com:443. Leave it out for every destination.
-In both, * stands for any characters, such as \"/Applications/Adobe*\", \"ads*.example.com\" or \"203.0.113.*\".
-A rule can end: add \"until 18:00\", \"until quit\" (when the app quits) or \"until restart\" (of the Mac).
-<kind> is allow-list (only what you allow may connect), block-list (everything but what you block may
-connect) or ask (Doorman asks about each new app).
-
-example: sudo doorman block \"/Applications/Google Chrome.app\" \"*.doubleclick.net\"",
-        )
+        write!(formatter, "{}\nTo see everything: doorman help", self.0)
     }
 }
+
+impl Error for WrongArguments {}

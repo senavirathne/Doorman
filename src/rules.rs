@@ -145,6 +145,20 @@ impl Rules {
         }
     }
 
+    /// Changes what happens to connections that no other rule covers.
+    pub fn set_kind(&mut self, kind: Kind) {
+        let everything = Destination { host: Host::Any, port: None };
+        let action = match kind {
+            Kind::BlockList => Action::Allow,
+            Kind::AllowList => Action::Block,
+            Kind::Ask => {
+                self.remove(&App::Any, &everything);
+                return;
+            }
+        };
+        self.add(Rule { action, app: App::Any, destination: everything, until: None });
+    }
+
     /// Adds a rule, in place of any other for the same app and destination. But one that ends leaves the one
     /// that doesn't, which then applies again.
     pub fn add(&mut self, new: Rule) {
