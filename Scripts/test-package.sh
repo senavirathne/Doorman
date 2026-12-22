@@ -142,11 +142,9 @@ open_menu() { is_shown "$popover" || click_door; }
 
 finish() {
     sleep 1
-    kill $log_stream $notification_stream
+    kill $log_stream
     echo "--- log"
     cut -c1-300 doorman.log
-    echo "--- notifications"
-    head -200 notifications.log | cut -c1-300
 
     check "it identified every app" identifies_every_app
     check "it uninstalls" bash "$package/uninstall.sh"
@@ -173,9 +171,6 @@ can_be_changed() { find /Applications/Doorman.app \( ! -user root -o -perm +022 
 check "only root can change the installed app" refute can_be_changed
 check "the icon appears" within 10 pgrep -x Doorman
 log stream --style compact --predicate 'process == "doorman"' >doorman.log & log_stream=$!
-from_macos='(subsystem == "com.apple.UserNotifications" OR subsystem == "com.apple.unc")'
-log stream --level debug --style compact \
-    --predicate "$from_macos AND eventMessage CONTAINS \"com.local.doorman.menu\"" >notifications.log & notification_stream=$!
 
 check "every app may connect at first" fetch https://www.iana.org
 check "it is the right page" grep -q "Internet Assigned Numbers Authority" page.html
@@ -337,7 +332,8 @@ gambling=https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/g
 sudo doorman allow /usr/bin/curl raw.githubusercontent.com
 fetch $gambling
 listed=$(awk '$1 == "0.0.0.0" && $2 != "0.0.0.0" {print $2; exit}' page.html)
-address=$(/usr/bin/curl --silent --output /dev/null --write-out '%{remote_ip}' http://www.iana.org)
+site_address() { /usr/bin/curl --silent --output /dev/null --write-out '%{remote_ip}' http://www.iana.org; }
+address=$(site_address)
 visit_listed() { fetch --max-time 5 --resolve "$listed:80:$address" "http://$listed"; }  # at another server
 check "the window has a page for blocklists" within 10 page Blocklists click
 check "a list can be switched on there" within 10 page Gambling click
@@ -477,9 +473,16 @@ check "a streaming site then chooses a lower quality" test "${slow:-0}" -gt 0 -a
 # The firewall in System Settings blocks incoming connections, and a redirected one is incoming to Doorman.
 # It can block the replies to name lookups too, so curl gets the address.
 sudo doorman block /usr/bin/curl blocked.test
+address=$(site_address)
+past_doorman() { sudo perl -e '$) = 28462; exec @ARGV' "$@"; }  # with the group that marks Doorman's own connections
 decides() {  # whether an allowed page loads and a blocked one doesn't
-    fetch --max-time 5 --resolve "www.iana.org:80:$address" http://www.iana.org &&
-        refute fetch --max-time 5 --resolve "blocked.test:80:$address" http://blocked.test
+    local allowed=(--max-time 5 --resolve "www.iana.org:80:$address" http://www.iana.org)
+    if ! fetch "${allowed[@]}"; then
+        echo "Past Doorman, the site at $address says:"
+        past_doorman /usr/bin/curl --silent --show-error --head "${allowed[@]}" 2>&1 | head -1
+        return 1
+    fi
+    refute fetch --max-time 5 --resolve "blocked.test:80:$address" http://blocked.test
 }
 system_firewall() { sudo /usr/libexec/ApplicationFirewall/socketfilterfw "$@"; show_filter; }
 check "it decides" decides
