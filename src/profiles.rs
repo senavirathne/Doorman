@@ -11,7 +11,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use crate::{End, Network, ProfileName, Rule, Rules, RulesFile, Schedule};
+use crate::{End, Limit, Network, ProfileName, Rule, Rules, RulesFile, Schedule};
 
 /// What the rules are before anyone adds a profile.
 const DEFAULT: &str = "Default";
@@ -36,12 +36,13 @@ pub struct Profile {
     pub schedule: Option<Schedule>,
     /// Where Doorman uses it by itself.
     pub networks: Vec<Network>,
+    pub limit: Option<Limit>,
 }
 
 impl Profile {
     fn new(name: ProfileName, rules: &Rules, is_in_use: bool) -> Self {
         let (schedule, networks) = (rules.schedule().cloned(), rules.networks().cloned().collect());
-        Self { name, kind: rules.kind(), is_in_use, schedule, networks }
+        Self { name, kind: rules.kind(), is_in_use, schedule, networks, limit: rules.limit() }
     }
 }
 
@@ -55,6 +56,11 @@ impl Profiles {
     pub fn new(rules: impl Into<PathBuf>) -> Self {
         let in_use = rules.into();
         Self { folder: in_use.with_extension("profiles"), in_use }
+    }
+
+    /// The name of the profile in use.
+    pub fn current(&self) -> io::Result<ProfileName> {
+        Ok(self.in_use()?.unwrap_or_else(default_name))
     }
 
     /// All profiles, sorted by name.
@@ -295,6 +301,9 @@ impl fmt::Display for Kind {
 impl fmt::Display for Profile {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         write!(formatter, "{} {} ({}", if self.is_in_use { '*' } else { ' ' }, self.name, self.kind)?;
+        if let Some(limit) = &self.limit {
+            write!(formatter, ", {limit}")?;
+        }
         if let Some(schedule) = &self.schedule {
             write!(formatter, ", {schedule}")?;
         }

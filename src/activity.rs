@@ -9,7 +9,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::{DataUse, Invalid, Rule};
+use crate::{DataUse, Invalid, LimitUse, Rule};
 
 /// Where the menu bar app finds the firewall.
 pub const ACTIVITY_SOCKET: &str = "/var/run/doorman.sock";
@@ -22,6 +22,8 @@ pub struct Activity {
     pub recent: Vec<RecentConnection>,
     /// The apps that have used data this month.
     pub data: Vec<DataUse>,
+    /// Of the profile in use, if it has one.
+    pub limit: Option<LimitUse>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,9 +58,10 @@ impl FromStr for Activity {
     fn from_str(text: &str) -> Result<Self, Invalid> {
         let mut activity = Self::default();
         for line in text.lines() {
-            match line.strip_prefix("used ") {
-                Some(data) => activity.data.push(data.parse()?),
-                None => activity.recent.push(line.parse()?),
+            match line.split_once(' ') {
+                Some(("used", data)) => activity.data.push(data.parse()?),
+                Some(("limit", limit)) => activity.limit = Some(limit.parse()?),
+                _ => activity.recent.push(line.parse()?),
             }
         }
         Ok(activity)
@@ -68,7 +71,8 @@ impl FromStr for Activity {
 impl fmt::Display for Activity {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         self.recent.iter().try_for_each(|recent| writeln!(formatter, "{recent}"))?;
-        self.data.iter().try_for_each(|data| writeln!(formatter, "used {data}"))
+        self.data.iter().try_for_each(|data| writeln!(formatter, "used {data}"))?;
+        self.limit.iter().try_for_each(|limit| writeln!(formatter, "limit {limit}"))
     }
 }
 

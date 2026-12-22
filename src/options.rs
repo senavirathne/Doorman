@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{App, Destination, End, Kind, Moment, ProfileName, Router, Rule, Schedule};
+use crate::{App, Destination, End, Kind, Limit, Moment, ProfileName, Router, Rule, Schedule};
 
 /// Only root may change it, so an app can't allow itself.
 pub const RULES: &str = "/etc/doorman.rules";
@@ -26,6 +26,7 @@ pub enum Command {
     UseProfile(ProfileName),
     RemoveProfile(ProfileName),
     Schedule(ProfileName, Option<Schedule>),
+    Limit(ProfileName, Option<Limit>),
     /// Use the profile on the network with this name and router. Without a router, that is the network that this
     /// Mac is on.
     AddNetwork(ProfileName, String, Option<Router>),
@@ -58,6 +59,10 @@ impl Options {
             ["schedule", name, times @ ..] => {
                 let schedule = times.join(" ").parse().map_err(|_| Usage)?;
                 Command::Schedule(name.parse().map_err(|_| Usage)?, Some(schedule))
+            }
+            ["limit", name, "none"] => Command::Limit(name.parse().map_err(|_| Usage)?, None),
+            ["limit", name, limit @ ..] => {
+                Command::Limit(name.parse().map_err(|_| Usage)?, Some(limit.join(" ").parse().map_err(|_| Usage)?))
             }
             ["add-network", name, network] => {
                 Command::AddNetwork(name.parse().map_err(|_| Usage)?, (*network).to_string(), None)
@@ -132,6 +137,7 @@ usage:
   doorman add-profile <name> <kind>     add a profile
   doorman remove-profile <name>         remove a profile
   doorman schedule <name> <times>       use a profile at set times, such as mon-fri 09:00-17:00, or never
+  doorman limit <name> <amount>         stop a profile at so much data, such as 500 MB a day, 5 GB a month or none
   doorman add-network <name> <network>  use a profile on the network that this Mac is on, and call that so
   doorman remove-network <name> <network>
   doorman data                          show how much data each app has used

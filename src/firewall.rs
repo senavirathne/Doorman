@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io;
+use std::mem;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,9 +17,10 @@ use tokio::time::{Instant, sleep, timeout};
 use crate::activity::Recent;
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
+use crate::limit::Stage;
 use crate::{
-    Action, Activity, App, AppPath, Automatic, Connection, Day, Destination, End, Host, Hostname, LoggedConnection,
-    Moment, Profiles, RecentConnection, Router, Rule, Rules, RulesFile, http_path, requested_host,
+    Action, Activity, App, AppPath, Automatic, Connection, Day, Destination, End, Host, Hostname, Limit, LimitUse,
+    LoggedConnection, Moment, Profiles, RecentConnection, Router, Rule, Rules, RulesFile, http_path, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -38,6 +40,9 @@ pub trait Mac: Send + Sync + 'static {
 
     /// Shows an alert and waits for the answer. None if nobody answers.
     fn ask(&self, connection: &Connection, started_by: &str) -> Option<Answer>;
+
+    /// Tells the person at the Mac something, without waiting.
+    fn tell(&self, title: &str, text: &str);
 
     fn log(&self, message: &str);
 
@@ -107,7 +112,9 @@ pub struct Firewall<M> {
     recent: Mutex<Recent>,
     meter: Mutex<Meter>,
     log: Mutex<ConnectionLog>,
+    profiles: Profiles,
     automatic: Mutex<Automatic>,
+    limit_stage: Mutex<Stage>,
     rule_changes: watch::Sender<()>,
 }
 
@@ -120,6 +127,7 @@ impl<M: Mac> Firewall<M> {
         let records = records.into();
         let log = Mutex::new(ConnectionLog::new(records.join("connections")));
         let meter = Mutex::new(Meter::new(records, mac.now().day));
+        let profiles = Profiles::new(file.path());
         let automatic = Mutex::new(Automatic::new(Profiles::new(file.path())));
         Self {
             mac,
@@ -130,7 +138,9 @@ impl<M: Mac> Firewall<M> {
             recent: Mutex::default(),
             meter,
             log,
+            profiles,
             automatic,
+            limit_stage: Mutex::default(),
             rule_changes: watch::Sender::default(),
         }
     }
@@ -179,7 +189,9 @@ impl<M: Mac> Firewall<M> {
             "routers" => (Vec::new(), self.mac.routers().iter().map(|router| format!("{router}\n")).collect()),
             _ => {
                 let recent = self.recent.lock().unwrap().list();
-                (Vec::new(), Activity { recent, data: self.meter.lock().unwrap().list() }.to_string())
+                let data = self.meter.lock().unwrap().list();
+                let limit = self.file.load().ok().and_then(|rules| self.use_of(rules.limit()?));
+                (Vec::new(), Activity { recent, data, limit }.to_string())
             }
         };
         for (day, file) in files {
@@ -192,38 +204,84 @@ impl<M: Mac> Firewall<M> {
         client.write_all(rest.as_bytes()).await
     }
 
-    /// Once a second, adds up the apps' data, uses the profile that belongs to the time or the network, and ends
-    /// the open connections that a change of the rules blocks. Never returns.
+    /// Once a second, adds up the apps' data, uses the profile that belongs to the time or the network, watches
+    /// its limit, and ends the open connections that have become blocked. Never returns.
     pub async fn watch(self: Arc<Self>) {
         let mut last = None;
         let mut last_save = Instant::now();
         loop {
-            if let Err(error) = self.meter.lock().unwrap().tick(self.mac.now().day) {
-                self.mac.log(&format!("can't save the data use: {error}"));
-            }
+            self.count_data();
             self.save_log(false);
-            // A mistake in a profile's file shows when someone opens the window.
-            if let Ok(Some(profile)) = self.automatic.lock().unwrap().check(self.mac.now(), &self.mac.routers()) {
-                self.mac.log(&format!("uses the profile {profile} from now on"));
-            }
             if last_save.elapsed() >= SAVE_INTERVAL {
                 self.save_data_use();
                 last_save = Instant::now();
             }
+            self.use_fitting_profile();
             // A mistake in the file changes nothing.
-            if let Ok(mut rules) = self.file.load() {
-                if rules.remove_where(|rule| self.has_ended(rule))
-                    && let Err(error) = self.file.change(|rules| rules.remove_where(|rule| self.has_ended(rule)))
-                {
-                    self.mac.log(&format!("can't remove a rule that has ended: {error}"));
-                }
-                if last.as_ref() != Some(&rules) {
-                    last = Some(rules);
+            if let Ok(rules) = self.file.load() {
+                let rules = self.without_ended(rules);
+                let in_force = Some((self.watch_limit(rules.limit()), rules));
+                if last != in_force {
+                    last = in_force;
                     self.rule_changes.send_replace(());
                 }
             }
             sleep(Duration::from_secs(1)).await;
         }
+    }
+
+    fn count_data(&self) {
+        let counted = self.profiles.current().and_then(|profile| {
+            let today = self.mac.now().day;
+            self.meter.lock().unwrap().tick(today, &profile)
+        });
+        if let Err(error) = counted {
+            self.mac.log(&format!("can't save the data use: {error}"));
+        }
+    }
+
+    fn use_fitting_profile(&self) {
+        // A mistake in a profile's file shows when someone opens the window.
+        if let Ok(Some(profile)) = self.automatic.lock().unwrap().check(self.mac.now(), &self.mac.routers()) {
+            self.mac.log(&format!("uses the profile {profile} from now on"));
+        }
+    }
+
+    /// Removes the rules that have ended, from the file too.
+    fn without_ended(&self, mut rules: Rules) -> Rules {
+        if rules.remove_where(|rule| self.has_ended(rule))
+            && let Err(error) = self.file.change(|rules| rules.remove_where(|rule| self.has_ended(rule)))
+        {
+            self.mac.log(&format!("can't remove a rule that has ended: {error}"));
+        }
+        rules
+    }
+
+    fn has_ended(&self, rule: &Rule) -> bool {
+        match (rule.until, &rule.app) {
+            (Some(End::At(end)), _) => end <= self.mac.now(),
+            (Some(End::Quit), App::At(app)) => !self.mac.is_running(app),
+            _ => false,
+        }
+    }
+
+    /// Tells the person at the Mac when the limit comes near, and when it is reached.
+    fn watch_limit(&self, limit: Option<Limit>) -> Stage {
+        let usage = limit.and_then(|limit| self.use_of(limit));
+        let stage = usage.as_ref().map(LimitUse::stage).unwrap_or_default();
+        let last = mem::replace(&mut *self.limit_stage.lock().unwrap(), stage);
+        if stage > last
+            && let Ok(profile) = self.profiles.current()
+            && let Some((title, text)) = usage.and_then(|usage| usage.notice(&profile))
+        {
+            self.mac.tell(&title, &text);
+        }
+        stage
+    }
+
+    fn use_of(&self, limit: Limit) -> Option<LimitUse> {
+        let profile = self.profiles.current().ok()?;
+        Some(LimitUse { used: self.meter.lock().unwrap().used_by(&profile, limit.period), limit })
     }
 
     /// Writes down what isn't in a file yet, before the firewall stops.
@@ -315,6 +373,9 @@ impl<M: Mac> Firewall<M> {
 
     /// Reads the file each time, so an edit applies at once. A mistake in it leaves the last good rules in force.
     fn rule_for(&self, connection: &Connection) -> Option<Action> {
+        if *self.limit_stage.lock().unwrap() == Stage::Reached && !connection.is_local() {
+            return Some(Action::Block);
+        }
         let mut rules = self.last_good.lock().unwrap();
         match self.file.load() {
             Ok(current) => *rules = current,
@@ -323,14 +384,6 @@ impl<M: Mac> Firewall<M> {
         let now = self.mac.now();
         rules.remove_where(|rule| matches!(rule.until, Some(End::At(end)) if end <= now));
         rules.decide(connection)
-    }
-
-    fn has_ended(&self, rule: &Rule) -> bool {
-        match (rule.until, &rule.app) {
-            (Some(End::At(end)), _) => end <= self.mac.now(),
-            (Some(End::Quit), App::At(app)) => !self.mac.is_running(app),
-            _ => false,
-        }
     }
 
     async fn ask(self: &Arc<Self>, connection: &Connection, started_by: &str) -> Action {

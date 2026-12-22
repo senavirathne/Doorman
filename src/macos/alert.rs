@@ -63,6 +63,27 @@ pub fn ask(connection: &Connection, started_by: &str) -> Option<Answer> {
     Some(Answer { action, scope: *scope })
 }
 
+/// Shows a notice that stays until someone closes it. Doesn't wait for that.
+pub fn tell(title: &str, text: &str) {
+    let (title, text, button) = (CFString::new(title), CFString::new(text), CFString::new("OK"));
+    // SAFETY: the strings outlive the call, and it accepts null for what is left out.
+    let error = unsafe {
+        CFUserNotificationDisplayNotice(
+            0.0,
+            kCFUserNotificationCautionAlertLevel,
+            ptr::null(),
+            ptr::null(),
+            ptr::null(),
+            title.as_concrete_TypeRef(),
+            text.as_concrete_TypeRef(),
+            button.as_concrete_TypeRef(),
+        )
+    };
+    if error != 0 {
+        super::log(&format!("can't show a notice: error {error}"));
+    }
+}
+
 fn show(contents: &CFDictionary<CFString, CFType>) -> Option<usize> {
     let mut error = 0;
     let mut response = 0;

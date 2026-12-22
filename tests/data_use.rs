@@ -1,4 +1,4 @@
-use doorman::{Activity, Connection, DataUse, Day, Moment, size};
+use doorman::{Activity, Connection, DataUse, Day, Limit, Moment, Period, Rules, size};
 
 #[test]
 fn sizes_read_as_in_the_finder() {
@@ -65,4 +65,43 @@ fn tells_the_local_network_from_the_internet() {
     for address in ["93.184.216.34:443", "172.32.0.1:443", "[2606:4700::1111]:443"] {
         assert!(!is_local(address), "{address}");
     }
+}
+
+#[test]
+fn a_limit_is_an_amount_for_a_day_or_a_month() {
+    let limit: Limit = "500 MB a day".parse().unwrap();
+    assert_eq!((limit.bytes, limit.period), (500_000_000, Period::Day));
+    for text in ["500 MB a day", "1.5 GB a month", "20 KB a day", "2 TB a month", "1.234567891 GB a day"] {
+        assert_eq!(text.parse::<Limit>().unwrap().to_string(), text);
+    }
+    assert_eq!("0.5 GB a day".parse::<Limit>().unwrap().to_string(), "500 MB a day");
+    for wrong in [
+        "",
+        "500 MB",
+        "500 a day",
+        "0 MB a day",
+        "-1 GB a day",
+        "nan GB a day",
+        "1e30 TB a day",
+        "5 GB a week",
+        "5GB a day",
+    ] {
+        assert!(wrong.parse::<Limit>().is_err(), "{wrong:?}");
+    }
+    let file = "allow * *\nlimit 5 GB a month\n";
+    let mut rules: Rules = file.parse().unwrap();
+    assert_eq!((rules.limit(), rules.to_string().as_str()), (Some("5 GB a month".parse().unwrap()), file));
+    rules.set_limit(Some(limit));
+    assert_eq!(rules.to_string(), "allow * *\nlimit 500 MB a day\n");
+    rules.set_limit(None);
+    assert_eq!(rules.to_string(), "allow * *\n");
+}
+
+#[test]
+fn activity_says_how_much_of_the_limit_is_used() {
+    let text = "limit 400000000 500 MB a day\n";
+    let activity: Activity = text.parse().unwrap();
+    let limit = activity.limit.as_ref().unwrap();
+    assert_eq!((limit.used, limit.limit.to_string().as_str()), (400_000_000, "500 MB a day"));
+    assert_eq!(activity.to_string(), text);
 }

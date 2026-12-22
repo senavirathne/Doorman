@@ -2,8 +2,8 @@ use std::cell::OnceCell;
 use std::io;
 
 use doorman::{
-    ACTIVITY_SOCKET, Action, Activity, Answer, App, Moment, Profile, Profiles, RULES, RecentConnection, Rule, Scope,
-    short_names, size,
+    ACTIVITY_SOCKET, Action, Activity, Answer, App, LimitUse, Moment, Period, Profile, Profiles, RULES,
+    RecentConnection, Rule, Scope, short_names, size,
 };
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject, Sel};
@@ -55,8 +55,7 @@ define_class!(
                 }
                 Err(_) => return menu.addItem(&self.note("Doorman is off")),
             };
-            let today = size(activity.data.iter().map(|data| data.today).sum());
-            menu.addItem(&self.item(&format!("{today} Used Today"), sel!(showDataUse:)));
+            menu.addItem(&self.item(&data_use(&activity), sel!(showDataUse:)));
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
             if activity.recent.is_empty() {
                 menu.addItem(&self.note("No connections yet"));
@@ -198,6 +197,14 @@ impl Controller {
         }
         item
     }
+}
+
+fn data_use(activity: &Activity) -> String {
+    let Some(LimitUse { used, limit }) = &activity.limit else {
+        return format!("{} Used Today", size(activity.data.iter().map(|data| data.today).sum()));
+    };
+    let period = if limit.period == Period::Day { "Today" } else { "This Month" };
+    format!("{} of {} Used {period}", size(*used), size(limit.bytes))
 }
 
 /// One of the symbols that come with macOS.

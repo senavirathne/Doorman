@@ -89,6 +89,12 @@ This counts what apps send and receive over the internet. It leaves out:
 
 The sums are in `/var/db/doorman`, in a file for each day of the last year.
 
+A profile can have a **data limit**, such as 500 MB a day or 5 GB a month. Doorman warns you at four fifths of it. At the limit, apps can't connect to the internet any more, only to your own network. What you use under another profile doesn't count.
+
+```bash
+sudo doorman limit Travel 500 MB a day
+```
+
 ## Connections
 
 **Connections** in the window lists every program and destination of the last 30 days: how often, when and how much data, whether it was blocked, and which script or program started it. Search it, leave out web browsers, and then:

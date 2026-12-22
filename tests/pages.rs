@@ -407,6 +407,20 @@ fn a_profile_can_have_its_times() {
 }
 
 #[test]
+fn a_profile_can_have_a_data_limit() {
+    let mac = FakeDesktop::new("limit", "allow * *\n", &["limit 400000000 500 MB a day"]);
+    let save = "doorman://window/?profile=Default&limit&unit=GB&period=month&amount";
+    let page = mac.open(&format!("{save}=1.5"));
+    assert_eq!(mac.current_rules(), "allow * *\nlimit 1.5 GB a month\n");
+    assert_eq!(mac.purposes.borrow()[0], "Doorman will limit the profile Default to 1.5 GB a month.");
+    assert!(page.contains("value=\"1.5\""), "{page}");
+    assert!(texts(&page).contains(&"400.0 MB of 500.0 MB used today".to_string()), "{page}");
+    assert!(mac.open(&format!("{save}=much")).contains("“much” isn’t an amount."));
+    mac.click(&page, "Remove this limit");
+    assert_eq!(mac.current_rules(), "allow * *\n");
+}
+
+#[test]
 fn a_profile_can_have_its_networks() {
     let mut mac = FakeDesktop::new("networks", "allow * *\n", &[]);
     mac.open("doorman://window/?add=Work&kind=block-list");

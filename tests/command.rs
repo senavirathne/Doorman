@@ -65,6 +65,9 @@ fn reads_the_commands_for_profiles() {
     let weekdays = Some("mon-fri 09:00-17:00".parse().unwrap());
     assert_eq!(command(&["schedule", "Travel light", "mon-fri", "9:00-17:00"]), Command::Schedule(travel(), weekdays));
     assert_eq!(command(&["schedule", "Travel light", "never"]), Command::Schedule(travel(), None));
+    let limit = Some("1.5 GB a month".parse().unwrap());
+    assert_eq!(command(&["limit", "Travel light", "1.5", "GB", "a", "month"]), Command::Limit(travel(), limit));
+    assert_eq!(command(&["limit", "Travel light", "none"]), Command::Limit(travel(), None));
     let hotel = || "Hotel Zur Post".to_string();
     assert_eq!(
         command(&["add-network", "Travel light", "Hotel Zur Post"]),
@@ -105,6 +108,8 @@ fn rejects_wrong_arguments() {
         &["profile", "a/b"],
         &["log", "week"],
         &["schedule", "Travel"],
+        &["limit", "Travel"],
+        &["limit", "Travel", "1.5", "GB"],
         &["add-network", "Travel"],
         &["add-network", "Travel", "Hotel", "192.168.1.1"],
         &["schedule", "Travel", "now"],

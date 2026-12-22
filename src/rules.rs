@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{Action, App, Connection, Destination, Host, Kind, Network, Rule, Schedule};
+use crate::{Action, App, Connection, Destination, Host, Kind, Limit, Network, Rule, Schedule};
 
 /// The text of a rules file, with its comments. The order of the rules doesn't matter.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -15,6 +15,8 @@ enum Line {
     Times(Schedule),
     /// Where Doorman uses these rules by itself.
     Network(Network),
+    /// How much data may be used under these rules.
+    Limit(Limit),
     /// A comment or a blank line.
     Note(String),
 }
@@ -41,7 +43,7 @@ impl Rules {
     pub fn iter(&self) -> impl Iterator<Item = &Rule> {
         self.0.iter().filter_map(|line| match line {
             Line::Rule(rule) => Some(rule),
-            Line::Times(_) | Line::Network(_) | Line::Note(_) => None,
+            Line::Times(_) | Line::Network(_) | Line::Limit(_) | Line::Note(_) => None,
         })
     }
 
@@ -53,6 +55,16 @@ impl Rules {
     pub fn set_schedule(&mut self, schedule: Option<Schedule>) {
         self.0.retain(|line| !matches!(line, Line::Times(_)));
         self.0.extend(schedule.map(Line::Times));
+    }
+
+    /// How much data may be used under these rules.
+    pub fn limit(&self) -> Option<Limit> {
+        self.0.iter().find_map(|line| if let Line::Limit(limit) = line { Some(*limit) } else { None })
+    }
+
+    pub fn set_limit(&mut self, limit: Option<Limit>) {
+        self.0.retain(|line| !matches!(line, Line::Limit(_)));
+        self.0.extend(limit.map(Line::Limit));
     }
 
     /// Where Doorman uses these rules by itself.
@@ -120,11 +132,12 @@ impl FromStr for Rules {
             if text.trim().is_empty() || text.trim_start().starts_with('#') {
                 return Ok(Line::Note(text.to_string()));
             }
-            let line = match text.trim().split_once("use ") {
-                Some(("", occasion)) => match occasion.split_once("network ") {
-                    Some(("", network)) => network.parse().map(Line::Network),
+            let line = match text.trim().split_once(' ') {
+                Some(("use", occasion)) => match occasion.split_once(' ') {
+                    Some(("network", network)) => network.parse().map(Line::Network),
                     _ => occasion.parse().map(Line::Times),
                 },
+                Some(("limit", limit)) => limit.parse().map(Line::Limit),
                 _ => text.parse().map(Line::Rule),
             };
             line.map_err(|_| InvalidLine { number: index + 1, text: text.to_string() })
@@ -139,6 +152,7 @@ impl fmt::Display for Rules {
             Line::Rule(rule) => writeln!(formatter, "{rule}"),
             Line::Times(schedule) => writeln!(formatter, "use {schedule}"),
             Line::Network(network) => writeln!(formatter, "use network {network}"),
+            Line::Limit(limit) => writeln!(formatter, "limit {limit}"),
             Line::Note(text) => writeln!(formatter, "{text}"),
         })
     }

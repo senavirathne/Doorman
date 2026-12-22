@@ -61,6 +61,7 @@ fn perform(options: Options) -> io::Result<()> {
         Command::UseProfile(name) => profiles.switch_to(&name),
         Command::RemoveProfile(name) => profiles.remove(&name),
         Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
+        Command::Limit(name, limit) => profiles.rules(&name)?.change(|rules| rules.set_limit(limit)),
         Command::AddNetwork(name, network, router) => {
             let router = router.map_or_else(current_router, Ok)?;
             let network = format!("{router} {network}").parse().map_err(io::Error::other)?;

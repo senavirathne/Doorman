@@ -14,9 +14,9 @@ use form_urlencoded::Serializer;
 use maud::{DOCTYPE, Html, html};
 
 use crate::{
-    Action, Activity, App, AppPath, Connection, DataUse, Day, DayUse, Destination, End, Host, Kind, LoggedConnection,
-    Moment, Network, Profile, ProfileName, Profiles, RecentConnection, Router, Rule, Rules, Summary, csv, is_browser,
-    question_for_ai, short_names, size, summarize,
+    Action, Activity, App, AppPath, Connection, DataUse, Day, DayUse, Destination, End, Host, Kind, Limit, LimitUse,
+    LoggedConnection, Moment, Network, Period, Profile, ProfileName, Profiles, RecentConnection, Router, Rule, Rules,
+    Summary, csv, is_browser, question_for_ai, short_names, size, summarize,
 };
 
 /// What the window needs from the Mac.
@@ -158,6 +158,18 @@ impl<D: Desktop> Pages<D> {
         } else if query.has("unschedule") {
             let purpose = format!("no longer use the profile {profile} by itself");
             self.change_profiles(&purpose, &[&"schedule", &profile, &"never"])?;
+        } else if let (Some(amount), Some(unit), Some(period)) =
+            (query.text("amount"), query.text("unit"), query.text("period"))
+        {
+            let limit = format!("{amount} {unit} a {period}");
+            limit.parse::<Limit>().map_err(|_| format!("“{amount}” isn’t an amount."))?;
+            let purpose = format!("limit the profile {profile} to {limit}");
+            self.change_profiles(&purpose, &[&"limit", &profile, &amount, &unit, &"a", &period])?;
+        } else if query.has("unlimit") {
+            self.change_profiles(
+                &format!("remove the limit of the profile {profile}"),
+                &[&"limit", &profile, &"none"],
+            )?;
         } else if let (Some(network), Some(router)) = (query.text("network"), query.get::<Router>("router")) {
             let purpose = format!("use the profile {profile} on the network {network}");
             self.change_profiles(&purpose, &[&"add-network", &profile, &network, &router])?;
@@ -248,10 +260,10 @@ impl<D: Desktop> Pages<D> {
         })
     }
 
-    fn data_page(&self, period: &str) -> io::Result<Html> {
+    fn data_page(&self, span: &str) -> io::Result<Html> {
         let today = self.desktop.now().day;
-        let period = Period::of(period, today);
-        let (is_off, apps, speed, chart) = if period == Period::Today {
+        let span = Span::of(span, today);
+        let (is_off, apps, speed, chart) = if span == Span::Today {
             let activity = self.desktop.activity();
             let is_off = activity.is_none();
             let data = activity.unwrap_or_default().data;
@@ -263,11 +275,11 @@ impl<D: Desktop> Pages<D> {
             let is_off = history.is_none();
             let history = history.unwrap_or_default();
             let mut sums = BTreeMap::<AppPath, u64>::new();
-            for DayUse { app, bytes, .. } in history.iter().filter(|data| period.includes(data.day, today)) {
+            for DayUse { app, bytes, .. } in history.iter().filter(|data| span.includes(data.day, today)) {
                 *sums.entry(app.clone()).or_default() += bytes;
             }
             let apps = sums.into_iter().map(|(app, bytes)| (app, bytes, 0)).collect();
-            (is_off, apps, None, Some(chart(&period.columns(&history, today))))
+            (is_off, apps, None, Some(chart(&span.columns(&history, today))))
         };
         let mut apps: Vec<(AppPath, u64, u64)> = apps;
         apps.retain(|(_, bytes, _)| *bytes > 0);
@@ -277,14 +289,14 @@ impl<D: Desktop> Pages<D> {
         let in_use = profiles.iter().find(|profile| profile.is_in_use);
         Ok(html! {
             (navigation(&profiles, &Page::Data))
-            main data-live[period == Period::Today] {
-                h1 { (period.title()) }
+            main data-live[span == Span::Today] {
+                h1 { (span.title()) }
                 @if is_off { (problem_note("Doorman is off, so it can’t count.")) }
                 div.kinds role="radiogroup" {
                     @for (choice, title) in [
-                        (Period::Today, "Today"), (Period::month(today), "This month"), (Period::Year, "12 months"),
+                        (Span::Today, "Today"), (Span::month(today), "This month"), (Span::Year, "12 months"),
                     ] {
-                        a role="radio" aria-checked=(choice == period) href={ "?data=" (choice.key()) } { (title) }
+                        a role="radio" aria-checked=(choice == span) href={ "?data=" (choice.key()) } { (title) }
                     }
                 }
                 p.total { (size(total)) " in total" @if let Some(speed) = speed { ", " (size(speed)) "/s now" } }
@@ -296,7 +308,7 @@ impl<D: Desktop> Pages<D> {
                             a.app href=[link] { (app.name()) }
                             span.bar { i style={ "width:" (percent(*bytes, most)) "%" } {} }
                             span.amount { (size(*bytes)) }
-                            @if period == Period::Today {
+                            @if span == Span::Today {
                                 span.speed { @if *speed > 0 { (size(*speed)) "/s" } }
                             }
                         }
@@ -417,6 +429,8 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 p { a.quiet href=(shown.link(&[("rules", "")])) { "All rules" } " of this profile, and how often they were used" }
+                (limit_form(shown))
+                @if let Some(usage) = activity.limit.filter(|_| shown.is_in_use) { (limit_use(&usage)) }
                 @if profiles.len() > 1 { (self.automatic_use(shown, &profiles)) }
             }
         })
@@ -446,7 +460,7 @@ impl<D: Desktop> Pages<D> {
                 (_, Some((other, _))) if other.name == profile.name => {}
                 (Some(router), here) => {
                     @if let Some((other, _)) = here { p { "This network uses " (other.name) "." } }
-                    form.automatic {
+                    form.settings {
                         input type="hidden" name="profile" value=(profile.name);
                         input type="hidden" name="router" value=(router);
                         input type="text" name="network" required placeholder="Name of this network" aria-label="Name of this network"
@@ -682,7 +696,7 @@ impl Profile {
 
 /// What the data page adds up.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Period {
+enum Span {
     Today,
     /// An earlier day.
     Day(Day),
@@ -692,7 +706,7 @@ enum Period {
     Year,
 }
 
-impl Period {
+impl Span {
     fn of(key: &str, today: Day) -> Self {
         match key {
             "month" => Self::month(today),
@@ -739,15 +753,9 @@ impl Period {
 
     /// A day has the columns of its month, so that the days around it stay in reach.
     fn columns(self, history: &[DayUse], today: Day) -> Vec<Column> {
-        let column = |period: Self, name: String, tick: String| {
-            let days = history.iter().filter(|data| period.includes(data.day, today));
-            Column {
-                address: period.key(),
-                name,
-                tick,
-                bytes: days.map(|data| data.bytes).sum(),
-                is_shown: period == self,
-            }
+        let column = |span: Self, name: String, tick: String| {
+            let days = history.iter().filter(|data| span.includes(data.day, today));
+            Column { address: span.key(), name, tick, bytes: days.map(|data| data.bytes).sum(), is_shown: span == self }
         };
         match self {
             Self::Today => Vec::new(),
@@ -759,8 +767,8 @@ impl Period {
                 let mut months: Vec<Day> = months.collect();
                 months.sort();
                 let column = |month: Day| {
-                    let period = Self::Month(month);
-                    column(period, period.title(), month.month_name()[..3].to_string())
+                    let span = Self::Month(month);
+                    column(span, span.title(), month.month_name()[..3].to_string())
                 };
                 months.into_iter().map(column).collect()
             }
@@ -905,11 +913,45 @@ fn percent(part: u64, whole: u64) -> u64 {
     (part as f64 / whole as f64 * 100.0).round() as u64
 }
 
+fn limit_form(profile: &Profile) -> Html {
+    let limit = profile.limit.map_or_else(|| "a day".to_string(), |limit| limit.to_string());
+    let mut words = limit.split(' ').rev(); // such as "500 MB a day"
+    let (period, unit, amount) = (words.next(), words.nth(1), words.next());
+    html! {
+        h2.section { "Data limit" }
+        p { "At the limit, apps can’t connect to the internet any more. Doorman warns you before." }
+        form.settings {
+            input type="hidden" name="profile" value=(profile.name);
+            input.quantity type="text" name="amount" required inputmode="decimal" placeholder="500" aria-label="Amount" value=[amount];
+            select name="unit" aria-label="Unit" {
+                @for name in ["MB", "GB"] { option selected[unit == Some(name)] { (name) } }
+            }
+            select name="period" aria-label="Time" {
+                @for (name, title) in [("day", "a day"), ("month", "a month")] {
+                    option value=(name) selected[period == Some(name)] { (title) }
+                }
+            }
+            button.button { "Save this limit" }
+            @if profile.limit.is_some() { a.quiet href=(profile.link(&[("unlimit", "")])) { "Remove this limit" } }
+        }
+    }
+}
+
+fn limit_use(LimitUse { used, limit }: &LimitUse) -> Html {
+    let period = if limit.period == Period::Day { "today" } else { "this month" };
+    html! {
+        p.usage {
+            meter value=(used) max=(limit.bytes) high=(limit.bytes / 5 * 4) {}
+            (size(*used)) " of " (size(limit.bytes)) " used " (period)
+        }
+    }
+}
+
 fn schedule_form(profile: &Profile) -> Html {
     let schedule = profile.schedule.as_ref();
     let time = |minutes: u16| format!("{:02}:{:02}", minutes / 60, minutes % 60);
     html! {
-        form.automatic {
+        form.settings {
             input type="hidden" name="profile" value=(profile.name);
             input type="hidden" name="schedule" value="";
             @for (index, (key, name)) in DAYS.iter().enumerate() {

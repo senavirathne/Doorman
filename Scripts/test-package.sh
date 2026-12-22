@@ -235,6 +235,15 @@ sudo doorman schedule Travel daily 00:00-24:00
 check "a profile is used when its time comes" within 10 in_use Travel
 sudo doorman schedule Travel never
 check "then the one before is back" within 10 in_use Default
+sudo doorman limit Travel 1 KB a day
+sudo doorman profile Travel
+check "a notice tells about the limit" alert 'get name of first static text of window 1 whose name contains "reached its limit of 1 KB a day"'
+screencapture -x limit.png
+check "it can be closed" alert 'click button "OK" of window 1'
+check "nothing can connect to the internet then" is_refused https://www.iana.org
+sudo doorman limit Travel none
+sudo doorman profile Default
+check "without the limit it works again" within 10 fetch https://www.iana.org
 check "a profile can have this network" sudo doorman add-network Travel "GitHub's network"
 check "it is used there" within 10 in_use Travel
 sudo doorman remove-network Travel "GitHub's network"

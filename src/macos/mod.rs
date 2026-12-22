@@ -39,6 +39,10 @@ impl Mac for ThisMac {
         alert::ask(connection, started_by)
     }
 
+    fn tell(&self, title: &str, text: &str) {
+        alert::tell(title, text);
+    }
+
     fn log(&self, message: &str) {
         log(message);
     }

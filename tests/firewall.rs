@@ -26,6 +26,7 @@ struct FakeMac {
     now: Arc<Mutex<Moment>>,
     routers: Arc<Mutex<Vec<Router>>>,
     is_running: Arc<AtomicBool>,
+    notices: Arc<Mutex<Vec<String>>>,
 }
 
 impl Mac for FakeMac {
@@ -38,6 +39,10 @@ impl Mac for FakeMac {
         self.log(&format!("asked about {}, started by {started_by}", connection.address.port()));
         std::thread::sleep(Duration::from_millis(200)); // long enough for others to queue up
         self.answers.lock().unwrap().pop_front().expect("one answer for each alert")
+    }
+
+    fn tell(&self, title: &str, _: &str) {
+        self.notices.lock().unwrap().push(title.to_string());
     }
 
     fn log(&self, message: &str) {
@@ -81,8 +86,8 @@ impl Setup {
         fs::write(&path, rules).unwrap();
         let answers = Arc::new(Mutex::new(answers.iter().copied().collect()));
         let now = Arc::new(Mutex::new(on(LAST_OF_JANUARY)));
-        let (log, routers, is_running) = Default::default();
-        let mac = FakeMac { server, answers, log, now, routers, is_running };
+        let (log, routers, is_running, notices) = Default::default();
+        let mac = FakeMac { server, answers, log, now, routers, is_running, notices };
         Self::start(mac, path).await
     }
 
@@ -434,6 +439,54 @@ async fn a_blocked_app_uses_no_data() {
     assert!(exchange(setup.connect().await, b"hello").await.is_err());
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert_eq!(setup.activity().await.data, []);
+}
+
+/// Each byte counts twice here, because the server sends everything back.
+#[tokio::test]
+async fn a_limit_warns_first_and_then_blocks() {
+    let setup = Setup::new("allow * *\nlimit 1 KB a day\n", Some(echo_server().await), &[]).await;
+    let mut open = setup.connect().await;
+    open.write_all(b"hello").await.unwrap();
+    for (bytes, expected) in [
+        (390, &[][..]),
+        (15, &["Doorman: The profile Default has used 815 B of 1 KB today"]),
+        (
+            100,
+            &[
+                "Doorman: The profile Default has used 815 B of 1 KB today",
+                "Doorman: The profile Default has reached its limit of 1 KB a day",
+            ],
+        ),
+    ] {
+        exchange(setup.connect().await, &vec![7; bytes]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        assert_eq!(*setup.mac.notices.lock().unwrap(), expected);
+    }
+    assert_eq!(open.read(&mut [0; 8]).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
+    let limit = setup.activity().await.limit.unwrap();
+    assert!((1_010..1_020).contains(&limit.used) && limit.limit.bytes == 1_000, "{limit:?}");
+
+    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    exchange(setup.connect().await, b"hello").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_profile_counts_only_its_own_data() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let (profiles, travel) = (Profiles::new(&setup.rules), "Travel".parse().unwrap());
+    exchange(setup.connect().await, &[7; 1_000]).await.unwrap();
+    setup.wait_for_usage(2_000, 2_000).await;
+    profiles.add(&travel, Kind::BlockList).unwrap();
+    profiles.rules(&travel).unwrap().change(|rules| rules.set_limit(Some("1 KB a month".parse().unwrap()))).unwrap();
+    profiles.switch_to(&travel).unwrap();
+    exchange(setup.connect().await, &[7; 100]).await.unwrap();
+    setup.wait_for_usage(2_200, 2_200).await;
+    assert_eq!(setup.activity().await.limit.unwrap().used, 200);
+    setup.firewall.save();
+    assert_eq!(setup.restart().await.activity().await.limit.unwrap().used, 200, "a restart changes nothing");
+    fs::remove_dir_all(setup.rules.with_extension("profiles")).unwrap();
 }
 
 #[tokio::test]

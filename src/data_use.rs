@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{AppPath, Day, Invalid, activity, records};
+use crate::{AppPath, Day, Invalid, Period, ProfileName, activity, records};
 
 /// A year, and the rest of the month in which it began.
 const DAYS_KEPT: u16 = 366;
@@ -39,60 +39,125 @@ impl DayUse {
     }
 }
 
-/// Adds up what the firewall relays. A file for each day, such as `2026-12-22`, keeps the sums.
+/// Adds up what the firewall relays, for each app and for each profile.
 pub(crate) struct Meter {
-    folder: PathBuf,
-    day: Day,
-    apps: BTreeMap<AppPath, Sums>,
+    counters: BTreeMap<AppPath, Counter>,
+    apps: DailySums<AppPath>,
+    profiles: DailySums<ProfileName>,
 }
 
 #[derive(Default)]
-struct Sums {
+struct Counter {
     /// What the app's connections have added since the last second.
     new: Arc<AtomicU64>,
     last_second: u64,
-    today: u64,
-    earlier_this_month: u64,
 }
 
 impl Meter {
-    /// Goes on from the sums in the folder's files. It does without those that it can't read.
+    /// Goes on from the sums in the folder.
     pub(crate) fn new(folder: PathBuf, day: Day) -> Self {
-        let mut meter = Self { folder, day, apps: BTreeMap::new() };
-        for earlier in 1..=day.day {
-            let text = fs::read_to_string(meter.folder.join(Day { day: earlier, ..day }.to_string()));
-            for (bytes, app) in text.unwrap_or_default().lines().filter_map(|line| line.split_once(' ')) {
-                let (Ok(bytes), Ok(app)) = (bytes.parse::<u64>(), app.parse()) else { continue };
-                let sums = meter.apps.entry(app).or_default();
-                *if earlier == day.day { &mut sums.today } else { &mut sums.earlier_this_month } += bytes;
-            }
-        }
-        meter
+        let profiles = DailySums::new(folder.join("profiles"), day);
+        Self { counters: BTreeMap::new(), apps: DailySums::new(folder, day), profiles }
     }
 
     /// The app's connections add their bytes to this.
     pub(crate) fn counter(&mut self, app: AppPath) -> Arc<AtomicU64> {
-        self.apps.entry(app).or_default().new.clone()
+        self.counters.entry(app).or_default().new.clone()
     }
 
-    /// Adds up the last second.
-    pub(crate) fn tick(&mut self, day: Day) -> io::Result<()> {
-        let is_new_day = day != self.day;
-        let saved = if is_new_day { self.save() } else { Ok(()) };
-        if is_new_day {
-            let open = std::mem::replace(self, Self::new(self.folder.clone(), day)).apps;
-            for (app, sums) in open {
-                self.apps.entry(app).or_default().new = sums.new;
-            }
-        }
-        for sums in self.apps.values_mut() {
-            sums.last_second = sums.new.swap(0, Ordering::Relaxed);
-            sums.today += sums.last_second;
+    /// Adds up the last second. The data counts for the profile in use.
+    pub(crate) fn tick(&mut self, day: Day, profile: &ProfileName) -> io::Result<()> {
+        let saved = self.apps.turn_to(day).and(self.profiles.turn_to(day));
+        for (app, counter) in &mut self.counters {
+            counter.last_second = counter.new.swap(0, Ordering::Relaxed);
+            self.apps.add(app, counter.last_second);
+            self.profiles.add(profile, counter.last_second);
         }
         saved
     }
 
     pub(crate) fn save(&self) -> io::Result<()> {
+        self.apps.save().and(self.profiles.save())
+    }
+
+    /// What today's file for the apps holds once it is saved.
+    pub(crate) fn today(&self) -> String {
+        self.apps.today()
+    }
+
+    /// The files for the apps from the days before today.
+    pub(crate) fn earlier_files(&self, days: u16) -> Vec<(Day, PathBuf)> {
+        self.apps.earlier_files(days)
+    }
+
+    /// The apps that have used data this month.
+    pub(crate) fn list(&self) -> Vec<DataUse> {
+        let data = self.apps.sums.iter().map(|(app, sum)| DataUse {
+            app: app.clone(),
+            last_second: self.counters.get(app).map_or(0, |counter| counter.last_second),
+            today: sum.today,
+            this_month: sum.this_month(),
+        });
+        data.collect()
+    }
+
+    pub(crate) fn used_by(&self, profile: &ProfileName, period: Period) -> u64 {
+        let sum = self.profiles.sums.get(profile).copied().unwrap_or_default();
+        if period == Period::Day { sum.today } else { sum.this_month() }
+    }
+}
+
+/// Bytes for each name. A file for each day, such as `2026-12-22`, keeps them.
+struct DailySums<Name> {
+    folder: PathBuf,
+    day: Day,
+    sums: BTreeMap<Name, Sum>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Sum {
+    today: u64,
+    earlier_this_month: u64,
+}
+
+impl Sum {
+    fn this_month(self) -> u64 {
+        self.earlier_this_month + self.today
+    }
+}
+
+impl<Name: Clone + Ord + fmt::Display + FromStr> DailySums<Name> {
+    /// Goes on from the sums in the folder's files. It does without those that it can't read.
+    fn new(folder: PathBuf, day: Day) -> Self {
+        let mut sums = BTreeMap::<Name, Sum>::new();
+        for earlier in 1..=day.day {
+            let text = fs::read_to_string(folder.join(Day { day: earlier, ..day }.to_string()));
+            for (bytes, name) in text.unwrap_or_default().lines().filter_map(|line| line.split_once(' ')) {
+                let (Ok(bytes), Ok(name)) = (bytes.parse::<u64>(), name.parse()) else { continue };
+                let sum = sums.entry(name).or_default();
+                *if earlier == day.day { &mut sum.today } else { &mut sum.earlier_this_month } += bytes;
+            }
+        }
+        Self { folder, day, sums }
+    }
+
+    fn add(&mut self, name: &Name, bytes: u64) {
+        if bytes > 0 {
+            self.sums.entry(name.clone()).or_default().today += bytes;
+        }
+    }
+
+    /// Starts the sums again if that is another day.
+    fn turn_to(&mut self, day: Day) -> io::Result<()> {
+        if day == self.day {
+            return Ok(());
+        }
+        let saved = self.save();
+        *self = Self::new(self.folder.clone(), day);
+        saved
+    }
+
+    fn save(&self) -> io::Result<()> {
         let text = self.today();
         if text.is_empty() {
             return Ok(());
@@ -106,31 +171,18 @@ impl Meter {
         fs::rename(new, file)
     }
 
-    /// What today's file holds once it is saved.
-    pub(crate) fn today(&self) -> String {
+    fn today(&self) -> String {
         let mut text = String::new();
-        for (app, sums) in self.apps.iter().filter(|(_, sums)| sums.today > 0) {
-            writeln!(text, "{} {app}", sums.today).expect("a string takes any text");
+        for (name, sum) in self.sums.iter().filter(|(_, sum)| sum.today > 0) {
+            writeln!(text, "{} {name}", sum.today).expect("a string takes any text");
         }
         text
     }
 
-    /// The files of the days before today.
-    pub(crate) fn earlier_files(&self, days: u16) -> Vec<(Day, PathBuf)> {
+    fn earlier_files(&self, days: u16) -> Vec<(Day, PathBuf)> {
         let mut files = records::recent(&self.folder, self.day, days);
         files.retain(|(day, _)| *day != self.day);
         files
-    }
-
-    /// The apps that have used data this month.
-    pub(crate) fn list(&self) -> Vec<DataUse> {
-        let data = self.apps.iter().map(|(app, sums)| DataUse {
-            app: app.clone(),
-            last_second: sums.last_second,
-            today: sums.today,
-            this_month: sums.earlier_this_month + sums.today,
-        });
-        data.filter(|data| data.this_month > 0).collect()
     }
 }
 
