@@ -12,9 +12,9 @@ use std::io::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
-use doorman::{Answer, Connection, Firewall, Mac, Origin, RulesFile};
-use packet_filter::PacketFilter;
-use tokio::net::TcpListener;
+use doorman::{Answer, Connection, Firewall, Mac, Origin, RulesFile, refuse_quic};
+use packet_filter::{PacketFilter, Ports};
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -48,19 +48,29 @@ pub fn run(rules: RulesFile) -> io::Result<()> {
 }
 
 async fn guard(rules: RulesFile) -> io::Result<()> {
-    let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-    let v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await?;
+    let tcp_v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let tcp_v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await?;
+    let quic_v4 = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let quic_v6 = UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).await?;
+    let ports = Ports {
+        tcp_v4: tcp_v4.local_addr()?.port(),
+        tcp_v6: tcp_v6.local_addr()?.port(),
+        quic_v4: quic_v4.local_addr()?.port(),
+        quic_v6: quic_v6.local_addr()?.port(),
+    };
     // Closing the Terminal window sends a hangup.
     let mut hangup = signal(SignalKind::hangup())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
 
-    let mut redirect = PacketFilter::redirect(v4.local_addr()?.port(), v6.local_addr()?.port())?;
+    let mut redirect = PacketFilter::redirect(&ports)?;
     let firewall = Arc::new(Firewall::new(ThisMac, rules));
     log("started");
     tokio::select! {
-        () = firewall.clone().guard(v4) => {}
-        () = firewall.guard(v6) => {}
+        () = firewall.clone().guard(tcp_v4) => {}
+        () = firewall.guard(tcp_v6) => {}
+        result = refuse_quic(quic_v4) => result?,
+        result = refuse_quic(quic_v6) => result?,
         () = redirect.maintain() => {}
         _ = hangup.recv() => {}
         _ = interrupt.recv() => {}

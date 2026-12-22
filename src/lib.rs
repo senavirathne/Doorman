@@ -4,6 +4,7 @@
 mod firewall;
 mod names;
 mod options;
+mod quic;
 mod requested_host;
 mod rule;
 mod rules;
@@ -13,6 +14,7 @@ mod sockets;
 pub use firewall::{Answer, Firewall, Mac, Origin, Scope};
 pub use names::{AppPath, Hostname, Invalid};
 pub use options::{Command, Options, Usage};
+pub use quic::refuse_quic;
 pub use requested_host::{Incomplete, requested_host};
 pub use rule::{Action, App, Connection, Destination, Host, Rule};
 pub use rules::{InvalidLine, Rules};

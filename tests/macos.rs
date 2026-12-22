@@ -7,7 +7,7 @@
 
 use std::env;
 use std::fs;
-use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::iter;
 use std::net::{IpAddr, TcpListener, TcpStream, UdpSocket};
 use std::process::{Child, Command, Stdio};
@@ -97,13 +97,15 @@ fn this_program() -> String {
     env::current_exe().unwrap().canonicalize().unwrap().into_os_string().into_string().unwrap()
 }
 
-/// Whether a packet to QUIC's port comes back at once.
+/// Whether an app that starts a QUIC connection hears that the server has none of its versions.
 fn refuses_quic(address: &str) -> bool {
     let socket = UdpSocket::bind(if address.starts_with('[') { "[::]:0" } else { "0.0.0.0:0" }).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     socket.connect(address).unwrap();
-    let error = socket.send(b"hello").and_then(|_| socket.recv(&mut [0; 8])).unwrap_err();
-    matches!(error.kind(), ErrorKind::ConnectionRefused | ErrorKind::HostUnreachable)
+    socket.send(b"\xc0\x00\x00\x00\x01\x00\x00").unwrap(); // version 1, without connection ids
+    let mut answer = [0; 100];
+    let length = socket.recv(&mut answer).unwrap_or(0);
+    answer[..length] == *b"\xc0\x00\x00\x00\x00\x00\x00\x0a\x0a\x0a\x0a"
 }
 
 fn wait_until(condition: impl Fn() -> bool) {
@@ -133,19 +135,16 @@ fn blocks_one_app_and_leaves_the_others_alone() {
     doorman.expect("allow /usr/bin/nscurl example.com:443");
 }
 
+/// The site offers HTTP/3, so the app tries QUIC as well, and gives up when both have failed.
 #[test]
 #[ignore = "takes over the network"]
-fn blocks_apps_that_use_apples_networking() {
+fn an_app_that_uses_apples_networking_gives_up_at_once() {
     let doorman = Doorman::start("block /usr/bin/nscurl *");
-    // The second site also offers HTTP/3, so the app tries QUIC as well.
-    for host in ["www.iana.org", "example.com"] {
-        let start = Instant::now();
-        assert!(!loads_with_urlsession(&format!("https://{host}")));
-        let wait = start.elapsed();
-        doorman.expect(&format!("block /usr/bin/nscurl {host}:443"));
-        assert!(wait < Duration::from_secs(5), "nscurl took {wait:?} to give up:\n{}", system_log("nscurl"));
-    }
-    assert!(loads_with_curl("https://example.com"));
+    let start = Instant::now();
+    assert!(!loads_with_urlsession("https://example.com"));
+    let wait = start.elapsed();
+    doorman.expect("block /usr/bin/nscurl example.com:443");
+    assert!(wait < Duration::from_secs(5), "nscurl took {wait:?} to give up:\n{}", system_log("nscurl"));
 }
 
 /// Programs on .NET and Java connect this way.

@@ -31,6 +31,14 @@ pub fn join_exempt_group() -> io::Result<()> {
     check(unsafe { libc::setegid(EXEMPT_GROUP) })
 }
 
+/// Doorman's ports on the loopback interface.
+pub struct Ports {
+    pub tcp_v4: u16,
+    pub tcp_v6: u16,
+    pub quic_v4: u16,
+    pub quic_v6: u16,
+}
+
 /// The redirect lasts as long as this value.
 pub struct PacketFilter {
     rules: String,
@@ -40,10 +48,10 @@ pub struct PacketFilter {
 }
 
 impl PacketFilter {
-    /// Sends new connections to Doorman's ports for IPv4 and IPv6. Open connections continue as they are.
-    pub fn redirect(v4: u16, v6: u16) -> io::Result<Self> {
+    /// Sends new connections to Doorman's ports. Open TCP connections continue as they are.
+    pub fn redirect(ports: &Ports) -> io::Result<Self> {
         let filter = Self {
-            rules: rules(v4, v6),
+            rules: rules(ports),
             address_changes: AddressChanges::new()?,
             _small_packets: SmallPackets::new()?,
             token: Token::new()?,
@@ -89,24 +97,27 @@ impl Drop for PacketFilter {
     }
 }
 
-/// The rules refuse QUIC at once, so silence means that a packet left this Mac.
+/// Doorman answers QUIC at once, so silence means that a packet left this Mac.
 async fn rules_apply() -> bool {
     for address in CHECK_ADDRESSES {
-        if timeout(Duration::from_secs(1), send_quic((address, 443).into())).await.is_err() {
+        let Ok(socket) = start_quic((address, 443).into()).await else { continue };
+        let answer = timeout(Duration::from_secs(1), socket.recv(&mut [0; 100])).await;
+        if !matches!(answer, Ok(Ok(_))) {
             return false;
         }
     }
     true
 }
 
-/// Fails if the packet is refused, or if this Mac has no route for it.
-async fn send_quic(address: SocketAddr) -> io::Result<()> {
+/// Fails if this Mac has no route to the address.
+async fn start_quic(address: SocketAddr) -> io::Result<UdpSocket> {
+    const VERSION_1_WITHOUT_IDS: [u8; 7] = [0xc0, 0, 0, 0, 1, 0, 0];
     let any_address: IpAddr =
         if address.is_ipv4() { Ipv4Addr::UNSPECIFIED.into() } else { Ipv6Addr::UNSPECIFIED.into() };
     let socket = UdpSocket::bind((any_address, 0)).await?;
     socket.connect(address).await?;
-    socket.send(&[0]).await?;
-    socket.recv(&mut [0]).await.map(drop)
+    socket.send(&VERSION_1_WITHOUT_IDS).await?;
+    Ok(socket)
 }
 
 /// pf stays on while anyone holds a token.
@@ -166,18 +177,24 @@ fn set_offload(mut offload: libc::c_int) -> io::Result<libc::c_int> {
 /// one of those.
 ///
 /// Forwarded packets, such as a virtual machine's, have no user on this Mac and pass. Link-local IPv6
-/// addresses only reach devices nearby. QUIC runs over UDP, so it is refused: apps then use TCP instead.
-fn rules(v4: u16, v6: u16) -> String {
+/// addresses only reach devices nearby. Port 443 of UDP is QUIC's.
+fn rules(ports: &Ports) -> String {
+    let Ports { tcp_v4, tcp_v6, quic_v4, quic_v6 } = ports;
     format!(
         "\
 table <own> {{ self, 127.0.0.0/8, fe80::/10 }}
-rdr pass on lo0 inet proto tcp from any to ! <own> -> 127.0.0.1 port {v4}
-rdr pass on lo0 inet6 proto tcp from any to ! <own> -> ::1 port {v6}
+rdr pass on lo0 inet proto tcp from any to ! <own> -> 127.0.0.1 port {tcp_v4}
+rdr pass on lo0 inet6 proto tcp from any to ! <own> -> ::1 port {tcp_v6}
+rdr pass on lo0 inet proto udp from any to ! <own> port 443 -> 127.0.0.1 port {quic_v4}
+rdr pass on lo0 inet6 proto udp from any to ! <own> port 443 -> ::1 port {quic_v6}
 pass out quick on ! lo0 route-to (lo0 127.0.0.1) inet proto tcp all \
 user != unknown group != {EXEMPT_GROUP} flags S/SA keep state
 pass out quick on ! lo0 route-to (lo0 ::1) inet6 proto tcp from any to ! fe80::/10 \
 user != unknown group != {EXEMPT_GROUP} flags S/SA keep state
-block return out quick on ! lo0 proto udp from any to any port 443 user != unknown
+pass out quick on ! lo0 route-to (lo0 127.0.0.1) inet proto udp from any to any port 443 \
+user != unknown keep state
+pass out quick on ! lo0 route-to (lo0 ::1) inet6 proto udp from any to ! fe80::/10 port 443 \
+user != unknown keep state
 "
     )
 }
