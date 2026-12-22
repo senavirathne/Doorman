@@ -49,6 +49,12 @@ fn perform(options: Options) -> io::Result<()> {
             }
             Err(io::Error::new(io::ErrorKind::NotFound, format!("there is no rule for {app} {destination}")))
         }
+        Command::RemoveRule(rule) => {
+            if file.change(|rules| rules.remove_rule(&rule))? {
+                return Ok(());
+            }
+            Err(io::Error::new(io::ErrorKind::NotFound, format!("there is no rule {rule}")))
+        }
         Command::Profiles => profiles.list()?.iter().try_for_each(|profile| writeln!(io::stdout(), "{profile}")),
         Command::AddProfile(name, kind) => profiles.add(&name, kind),
         Command::UseProfile(name) => profiles.switch_to(&name),

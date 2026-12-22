@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use doorman::{Command, Kind, Options, Usage};
+use doorman::{Command, Kind, Moment, Options, Usage};
 
 fn command(arguments: &[&str]) -> Command {
     Options::parse(arguments).unwrap().command
@@ -25,6 +25,26 @@ fn removes_what_the_same_words_added() {
     assert_eq!(command(&["remove", "/usr/bin/curl"]), any);
     let example = Command::Remove("/usr/bin/curl".parse().unwrap(), "example.com".parse().unwrap());
     assert_eq!(command(&["remove", "/usr/bin/curl", "example.com"]), example);
+}
+
+#[test]
+fn a_rule_can_end() {
+    let rule = "allow /usr/bin/curl * until 2026-12-22 18:00";
+    let words = ["allow", "/usr/bin/curl", "until", "2026-12-22", "18:00"];
+    assert_eq!(command(&words), Command::Add(rule.parse().unwrap()));
+    let Command::Add(rule) = command(&["block", "/usr/bin/curl", "*", "until", "18:00"]) else { panic!() };
+    let (now, until) = (Moment::now(), rule.until.unwrap());
+    assert!(
+        until > now && until.hour == 18 && until.day <= now.in_an_hour().day.next(),
+        "the next time it is that late"
+    );
+}
+
+#[test]
+fn removes_a_line_that_the_rules_show() {
+    let rule = "allow /usr/bin/curl * until 2026-12-22 18:00";
+    let words: Vec<&str> = ["remove"].into_iter().chain(rule.split(' ')).collect();
+    assert_eq!(command(&words), Command::RemoveRule(rule.parse().unwrap()));
 }
 
 #[test]
@@ -55,6 +75,9 @@ fn rejects_wrong_arguments() {
         &["allow", "curl"],
         &["allow", "/usr/bin/curl", "http://example.com"],
         &["allow", "/usr/bin/curl", "*", "more"],
+        &["allow", "/usr/bin/curl", "until"],
+        &["allow", "/usr/bin/curl", "until", "soon"],
+        &["remove", "/usr/bin/curl", "until", "18:00"],
         &["profile"],
         &["profile", "a/b"],
         &["log", "week"],

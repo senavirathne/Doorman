@@ -71,6 +71,37 @@ fn removes_the_rule_for_an_app_and_destination() {
     assert!(!rules.remove(&app, &any));
 }
 
+/// The one without an end applies again afterwards.
+#[test]
+fn a_rule_that_ends_comes_on_top() {
+    let now = "2026-12-22 17:59:59".parse().unwrap();
+    let text = "allow /usr/bin/curl *\nblock /usr/bin/curl * until 2026-12-22 18:00\n";
+    let mut rules = rules("allow /usr/bin/curl *\n");
+    rules.add("allow /usr/bin/curl * until 2026-12-22 17:00".parse().unwrap());
+    rules.add("block /usr/bin/curl * until 2026-12-22 18:00".parse().unwrap());
+    assert_eq!(rules.to_string(), text);
+    assert_eq!(rules.decide(&curl_to("example.com")), Some(Action::Block));
+    assert!(!rules.remove_ended(now) && rules.to_string() == text);
+    assert!(rules.remove_ended("2026-12-22 18:00".parse().unwrap()));
+    assert_eq!(rules.to_string(), "allow /usr/bin/curl *\n");
+}
+
+#[test]
+fn a_rule_without_an_end_replaces_one_that_ends() {
+    let mut rules = rules("block /usr/bin/curl * until 2026-12-22 18:00\n");
+    rules.add("allow /usr/bin/curl *".parse().unwrap());
+    assert_eq!(rules.to_string(), "allow /usr/bin/curl *\n");
+}
+
+#[test]
+fn removes_exactly_one_rule() {
+    let (always, today) = ("allow /usr/bin/curl *", "allow /usr/bin/curl * until 2026-12-22 18:00");
+    let mut rules = rules(&format!("{always}\n{today}\n"));
+    assert!(rules.remove_rule(&today.parse().unwrap()));
+    assert_eq!(rules.to_string(), format!("{always}\n"));
+    assert!(!rules.remove_rule(&"block /usr/bin/curl *".parse().unwrap()));
+}
+
 #[test]
 fn names_the_line_with_the_mistake() {
     let error = "allow /System *\n\ndeny /usr/bin/curl *\n".parse::<Rules>().unwrap_err();

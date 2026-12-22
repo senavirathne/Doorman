@@ -160,9 +160,17 @@ impl<D: Desktop> Pages<D> {
                 self.put_on_list(&profile, &App::At(app))?;
             }
         } else if let (Some(app), Some(destination)) = (query.get("app"), query.get("to")) {
-            self.set(&profile, &app, &destination, query.get("set"))?;
+            match query.get("set") {
+                Some(action) if query.has("hour") => {
+                    let until = Some(self.desktop.now().in_an_hour());
+                    let words = Rule { action, app, destination, until }.words();
+                    self.change_rules(&profile, &words.iter().map(|word| word as &dyn Display).collect::<Vec<_>>())?;
+                }
+                action => self.set(&profile, &app, &destination, action)?,
+            }
         } else if let Some(rule) = query.get::<Rule>("unrule") {
-            self.change_rules(&profile, &[&"remove", &rule.app, &rule.destination])?;
+            let words = [vec!["remove".to_string()], rule.words()].concat();
+            self.change_rules(&profile, &words.iter().map(|word| word as &dyn Display).collect::<Vec<_>>())?;
         }
         Ok(if query.has("rules") { Page::Rules(profile) } else { Page::Profile(Some(profile)) })
     }
@@ -175,7 +183,7 @@ impl<D: Desktop> Pages<D> {
         others.remove(app, to);
         let needed = wanted.filter(|_| state(&others, app, to) != wanted);
         match needed {
-            _ if needed == rules.find(app, to) => Ok(()),
+            _ if needed == rules.find(app, to).map(|rule| rule.action) => Ok(()),
             Some(action) => self.change_rules(profile, &[&action, app, to]),
             None => self.change_rules(profile, &[&"remove", app, to]),
         }
@@ -363,7 +371,8 @@ impl<D: Desktop> Pages<D> {
         let activity = activity.unwrap_or_default();
         let entries = entries(&rules, &activity);
         let (macos, apps): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| is_part_of_macos(&entry.app));
-        let list = List { profile: shown, rules: &rules, data: &activity.data, last_clicked: query.get("app") };
+        let now = self.desktop.now();
+        let list = List { profile: shown, rules: &rules, data: &activity.data, now, last_clicked: query.get("app") };
         Ok(html! {
             (navigation(&profiles, &Page::Profile(Some(shown.name.clone()))))
             main {
@@ -419,6 +428,7 @@ impl<D: Desktop> Pages<D> {
             }
         }
         uses.sort_by_key(|(_, count, _)| *count);
+        let now = self.desktop.now();
         Ok(html! {
             (navigation(&profiles, &Page::Rules(profile.clone())))
             main {
@@ -431,7 +441,7 @@ impl<D: Desktop> Pages<D> {
                         tr {
                             td { strong { (rule.app.name()) } @if let App::At(path) = &rule.app { small { (path) } } }
                             td { @if rule.destination == EVERYTHING { "every address" } @else { (rule.destination) } }
-                            td { (rule.action) }
+                            td { (rule.action) @if let Some(until) = rule.until { small { "until " (brief(until, now)) } } }
                             td.number { @if *count == 0 { "never" } @else { (count) } }
                             td.number { @if let Some(last) = last { (last.day) } }
                             td.number {
@@ -483,13 +493,19 @@ fn action_of(kind: Kind) -> Option<Action> {
     }
 }
 
+/// Without the day if that is today.
+fn brief(moment: Moment, now: Moment) -> String {
+    let time = format!("{:02}:{:02}", moment.hour, moment.minute);
+    if moment.day == now.day { time } else { format!("{} {} {time}", moment.day.day, moment.day.month_name()) }
+}
+
 fn opposite(state: Option<Action>) -> Action {
     if state == Some(Action::Allow) { Action::Block } else { Action::Allow }
 }
 
 /// What the rules do with an app's connections to a destination. None if Doorman asks.
 fn state(rules: &Rules, app: &App, to: &Destination) -> Option<Action> {
-    rules.find(app, to).or_else(|| {
+    rules.find(app, to).map(|rule| rule.action).or_else(|| {
         let App::At(app) = app else { return None };
         let (host, address) = match &to.host {
             Host::Any => (None, None),
@@ -539,6 +555,7 @@ struct List<'a> {
     profile: &'a Profile,
     rules: &'a Rules,
     data: &'a [DataUse],
+    now: Moment,
     /// Its details stay open.
     last_clicked: Option<App>,
 }
@@ -556,6 +573,14 @@ impl List<'_> {
                 @if let App::At(path) = app {
                     (self.switch(app, &EVERYTHING, name))
                     span.app { strong { (name) } small { (path) } }
+                    @if let Some(until) = self.rules.find(app, &EVERYTHING).and_then(|rule| rule.until) {
+                        span.until { "until " (brief(until, self.now)) }
+                    } @else {
+                        @let action = opposite(state(self.rules, app, &EVERYTHING));
+                        @let title = if action == Action::Allow { "Allow" } else { "Block" };
+                        a.quiet.brief aria-label={ (title) " " (name) " for an hour" }
+                            href={ (self.address(app, &EVERYTHING, &action.to_string())) "&hour" } { (title) " for an hour" }
+                    }
                     @if let Some(data) = self.data.iter().find(|data| data.app == *path && data.today > 0) {
                         span.amount { (size(data.today)) " today" }
                     }

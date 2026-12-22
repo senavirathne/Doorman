@@ -22,6 +22,9 @@ fn reads_and_writes_one_line() {
         "allow /usr/bin/ssh 192.168.1.10:22",
         "allow /usr/bin/ssh 2606:4700::1111",
         "allow /usr/bin/ssh [2606:4700::1111]:22",
+        "allow /usr/bin/curl example.com:443 until 2026-12-22 18:00",
+        "block /Applications/Wait until dark.app *",
+        "block /Applications/Wait until dark.app * until 2026-12-22 18:00",
     ] {
         assert_eq!(rule(text).to_string(), text);
     }
@@ -44,6 +47,10 @@ fn rejects_lines_it_does_not_understand() {
         "allow /usr/bin/curl example.com:99999",
         "allow /usr/bin/curl exa*mple.com",
         "allow /usr/bin/curl http://example.com",
+        "allow /usr/bin/curl * until 18:00",
+        "allow /usr/bin/curl * until 2026-12-22",
+        "allow /usr/bin/curl * until 2026-12-22 25:00",
+        "allow /usr/bin/curl until 2026-12-22 18:00",
     ] {
         assert!(text.parse::<Rule>().is_err(), "{text:?}");
     }

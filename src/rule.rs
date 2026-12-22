@@ -2,7 +2,7 @@ use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 
-use crate::{AppPath, Hostname, Invalid};
+use crate::{AppPath, Hostname, Invalid, Moment};
 
 /// What happens to a connection. Between equally specific rules, the greater action wins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -30,12 +30,15 @@ impl Connection {
     }
 }
 
-/// One line of the rules file, such as `allow /usr/bin/curl example.com:443`.
+/// One line of the rules file, such as `allow /usr/bin/curl example.com:443`. It can end, such as
+/// `block /usr/bin/curl * until 2026-12-22 18:00`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
     pub action: Action,
     pub app: App,
     pub destination: Destination,
+    /// To the minute.
+    pub until: Option<Moment>,
 }
 
 /// The apps a rule applies to: `*`, or everything at or inside a path.
@@ -66,8 +69,17 @@ impl Rule {
         self.app.includes(&connection.app) && self.destination.includes(connection)
     }
 
-    /// How narrow the rule is: first by host, then by app, then by port.
-    pub(crate) fn specificity(&self) -> (usize, usize, bool) {
+    /// The rule as arguments of the `doorman` command.
+    pub fn words(&self) -> Vec<String> {
+        let mut words = vec![self.action.to_string(), self.app.to_string(), self.destination.to_string()];
+        if let Some(Moment { day, hour, minute, .. }) = self.until {
+            words.extend(["until".to_string(), day.to_string(), format!("{hour:02}:{minute:02}")]);
+        }
+        words
+    }
+
+    /// How narrow the rule is: first by host, then by app, then by port. One that ends comes on top.
+    pub(crate) fn specificity(&self) -> (usize, usize, bool, bool) {
         let host = match &self.destination.host {
             Host::Any => 0,
             Host::Domain(domain) => domain.as_str().len(),
@@ -77,7 +89,7 @@ impl Rule {
             App::Any => 0,
             App::At(path) => path.as_str().len(),
         };
-        (host, app, self.destination.port.is_some())
+        (host, app, self.destination.port.is_some(), self.until.is_some())
     }
 }
 
@@ -125,9 +137,14 @@ impl FromStr for Rule {
 
     /// An app's path may hold spaces, so it is everything between the first word and the last.
     fn from_str(text: &str) -> Result<Self, Invalid> {
-        let (action, rest) = text.trim().split_once(char::is_whitespace).ok_or(Invalid)?;
+        let is_moment = |text: &str| text.chars().all(|letter| letter.is_ascii_digit() || "-: ".contains(letter));
+        let (rule, until) = match text.trim().rsplit_once(" until ") {
+            Some((rule, end)) if is_moment(end) => (rule, Some(end.trim().parse()?)),
+            _ => (text.trim(), None), // the word can be in a path
+        };
+        let (action, rest) = rule.split_once(char::is_whitespace).ok_or(Invalid)?;
         let (app, destination) = rest.rsplit_once(char::is_whitespace).ok_or(Invalid)?;
-        Ok(Self { action: action.parse()?, app: app.trim().parse()?, destination: destination.parse()? })
+        Ok(Self { action: action.parse()?, app: app.trim().parse()?, destination: destination.parse()?, until })
     }
 }
 
@@ -176,7 +193,7 @@ impl FromStr for Destination {
 
 impl fmt::Display for Rule {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{} {} {}", self.action, self.app, self.destination)
+        formatter.write_str(&self.words().join(" "))
     }
 }
 

@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{App, Destination, Kind, ProfileName, Rule, Schedule};
+use crate::{App, Destination, Kind, Moment, ProfileName, Rule, Schedule};
 
 /// Only root may change it, so an app can't allow itself.
 pub const RULES: &str = "/etc/doorman.rules";
@@ -19,6 +19,8 @@ pub enum Command {
     Rules,
     Add(Rule),
     Remove(App, Destination),
+    /// Only this one, as `Rules` shows it.
+    RemoveRule(Rule),
     Profiles,
     AddProfile(ProfileName, Kind),
     UseProfile(ProfileName),
@@ -62,22 +64,40 @@ impl Options {
                 Command::AddProfile(name.parse().map_err(|_| Usage)?, kind.parse().map_err(|_| Usage)?)
             }
             ["remove-profile", name] => Command::RemoveProfile(name.parse().map_err(|_| Usage)?),
-            [verb, app] => about(verb, app, "*")?,
-            [verb, app, destination] => about(verb, app, destination)?,
-            _ => return Err(Usage),
+            ["remove", rule @ ..] if matches!(rule, ["allow" | "block", ..]) => Command::RemoveRule(parse_rule(rule)?),
+            ["remove", app] => remove(app, "*")?,
+            ["remove", app, destination] => remove(app, destination)?,
+            rule => Command::Add(parse_rule(rule)?),
         };
         Ok(Self { rules: rules.into(), command })
     }
 }
 
-fn about(verb: &str, app: &str, destination: &str) -> Result<Command, Usage> {
-    let app = app.parse().map_err(|_| Usage)?;
-    let destination = destination.parse().map_err(|_| Usage)?;
-    if verb == "remove" {
-        return Ok(Command::Remove(app, destination));
-    }
-    let action = verb.parse().map_err(|_| Usage)?;
-    Ok(Command::Add(Rule { action, app, destination }))
+fn remove(app: &str, destination: &str) -> Result<Command, Usage> {
+    Ok(Command::Remove(app.parse().map_err(|_| Usage)?, destination.parse().map_err(|_| Usage)?))
+}
+
+fn parse_rule(words: &[&str]) -> Result<Rule, Usage> {
+    let (rule, until) = match words {
+        [.., "until"] => return Err(Usage),
+        [rule @ .., "until", time] => (rule, Some(next(time)?)),
+        [rule @ .., "until", day, time] => (rule, Some(format!("{day} {time}").parse().map_err(|_| Usage)?)),
+        rule => (rule, None),
+    };
+    let (action, app, destination) = match rule {
+        [action, app] => (action, app, &"*"),
+        [action, app, destination] => (action, app, destination),
+        _ => return Err(Usage),
+    };
+    let (action, app) = (action.parse().map_err(|_| Usage)?, app.parse().map_err(|_| Usage)?);
+    Ok(Rule { action, app, destination: destination.parse().map_err(|_| Usage)?, until })
+}
+
+/// The next time that clocks show this, today or tomorrow.
+fn next(time: &str) -> Result<Moment, Usage> {
+    let now = Moment::now();
+    let today: Moment = format!("{} {time}", now.day).parse().map_err(|_| Usage)?;
+    Ok(if today > now { today } else { Moment { day: now.day.next(), ..today } })
 }
 
 impl fmt::Display for Usage {
@@ -86,8 +106,8 @@ impl fmt::Display for Usage {
             "\
 usage:
   doorman rules                         show the rules
-  doorman allow <app> [<destination>]   let an app connect
-  doorman block <app> [<destination>]   stop an app from connecting
+  doorman allow <app> [<destination>]   let an app connect; add \"until 18:00\" for a rule that ends then
+  doorman block <app> [<destination>]   stop an app from connecting; this can end too
   doorman remove <app> [<destination>]  remove a rule
   doorman profiles                      show the profiles, with a star at the one in use
   doorman profile <name>                use another profile

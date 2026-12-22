@@ -268,6 +268,32 @@ async fn an_answer_can_cover_everything_the_app_does() {
 }
 
 /// A browser opens several connections to a host at once.
+/// The time is 12:00.
+#[tokio::test]
+async fn an_answer_can_last_for_an_hour() {
+    let setup =
+        Setup::new("block * *.ads.com\n", Some(echo_server().await), &[answer(Action::Allow, Scope::Hour)]).await;
+    exchange(setup.connect().await, b"hello").await.unwrap();
+    let rule = "allow /usr/bin/curl * until 2027-01-31 13:00\n";
+    assert_eq!(setup.rules(), format!("block * *.ads.com\n{rule}"));
+    *setup.mac.now.lock().unwrap() = Moment { hour: 12, minute: 59, ..on(LAST_OF_JANUARY) };
+    exchange(setup.connect().await, b"hello").await.unwrap();
+    assert_eq!(setup.alerts(), 1);
+}
+
+#[tokio::test]
+async fn a_rule_that_ends_ends_open_connections_too() {
+    let rules = "block * *\nallow /usr/bin/curl * until 2027-01-31 13:00\n";
+    let setup = Setup::new(rules, Some(echo_server().await), &[]).await;
+    let mut app = setup.connect().await;
+    app.write_all(b"hello").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    *setup.mac.now.lock().unwrap() = Moment { hour: 13, ..on(LAST_OF_JANUARY) };
+    assert!(exchange(setup.connect().await, b"hello").await.is_err(), "at once");
+    assert_eq!(app.read(&mut [0; 8]).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+    assert_eq!(setup.rules(), "block * *\n", "it is gone");
+}
+
 #[tokio::test]
 async fn one_answer_covers_every_connection_that_waits_for_it() {
     let answers = [answer(Action::Allow, Scope::Now), None];

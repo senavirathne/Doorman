@@ -32,6 +32,14 @@ impl Moment {
         let day = Day { year: (now.tm_year + 1900) as u16, month: (now.tm_mon + 1) as u8, day: now.tm_mday as u8 };
         Self { day, hour: now.tm_hour as u8, minute: now.tm_min as u8, second: now.tm_sec as u8 }
     }
+
+    pub fn in_an_hour(self) -> Self {
+        if self.hour < 23 {
+            Self { hour: self.hour + 1, ..self }
+        } else {
+            Self { day: self.day.next(), hour: 0, ..self }
+        }
+    }
 }
 
 impl Day {
@@ -58,15 +66,23 @@ impl Day {
         (self.number() + 3).rem_euclid(7) as usize // day 0 was a Thursday
     }
 
+    pub fn next(self) -> Self {
+        if self.day < self.end_of_month().day { Self { day: self.day + 1, ..self } } else { self.next_month() }
+    }
+
     /// The last day of its month.
     pub(crate) fn end_of_month(self) -> Self {
         let first = Self { day: 1, ..self };
-        let next = if self.month == 12 {
+        Self { day: (self.next_month().number() - first.number()) as u8, ..self }
+    }
+
+    /// The first day of the next month.
+    fn next_month(self) -> Self {
+        if self.month == 12 {
             Self { year: self.year + 1, month: 1, day: 1 }
         } else {
-            Self { month: self.month + 1, ..first }
-        };
-        Self { day: (next.number() - first.number()) as u8, ..self }
+            Self { month: self.month + 1, day: 1, ..self }
+        }
     }
 
     /// Days since the first of January 1970, for finding out how far two days are apart.
@@ -104,9 +120,14 @@ impl FromStr for Moment {
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
         let (day, time) = text.split_once(' ').ok_or(Invalid)?;
-        let mut parts = time.splitn(3, ':').map(|part| part.parse().map_err(|_| Invalid));
-        let mut part = || parts.next().ok_or(Invalid)?;
-        Ok(Self { day: day.parse()?, hour: part()?, minute: part()?, second: part()? })
+        let parts = time.split(':').map(|part| part.parse().map_err(|_| Invalid)).collect::<Result<Vec<u8>, _>>()?;
+        let (hour, minute, second) = match parts[..] {
+            [hour, minute] => (hour, minute, 0),
+            [hour, minute, second] => (hour, minute, second),
+            _ => return Err(Invalid),
+        };
+        let is_time = hour < 24 && minute < 60 && second <= 60; // there are leap seconds
+        if is_time { Ok(Self { day: day.parse()?, hour, minute, second }) } else { Err(Invalid) }
     }
 }
 

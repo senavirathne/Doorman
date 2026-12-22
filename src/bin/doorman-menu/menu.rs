@@ -2,7 +2,7 @@ use std::cell::OnceCell;
 use std::io;
 
 use doorman::{
-    ACTIVITY_SOCKET, Action, Activity, Answer, App, Profile, Profiles, RULES, RecentConnection, Rule, Scope,
+    ACTIVITY_SOCKET, Action, Activity, Answer, App, Moment, Profile, Profiles, RULES, RecentConnection, Rule, Scope,
     short_names, size,
 };
 use objc2::rc::Retained;
@@ -70,8 +70,9 @@ define_class!(
         fn add_rule(&self, item: &NSMenuItem) {
             let rule = item.representedObject().and_then(|rule| rule.downcast::<NSString>().ok());
             if let Some(Ok(rule)) = rule.map(|rule| rule.to_string().parse::<Rule>()) {
-                let words = [rule.action.to_string(), rule.app.to_string(), rule.destination.to_string()];
-                self.change(&format!("Doorman will add this rule:\n{rule}"), &words.each_ref().map(String::as_str));
+                let words = rule.words();
+                let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                self.change(&format!("Doorman will add this rule:\n{rule}"), &words);
             }
         }
 
@@ -138,7 +139,8 @@ impl Controller {
 
     /// An entry for a connection. Its submenu offers the answers that an alert would.
     fn connection(&self, connection: &RecentConnection) -> Retained<NSMenuItem> {
-        let RecentConnection { rule: Rule { action, app: App::At(app), destination }, started_by } = connection else {
+        let RecentConnection { rule: Rule { action, app: App::At(app), destination, .. }, started_by } = connection
+        else {
             return self.note(&connection.to_string());
         };
         let (icon, happened) = match action {
@@ -153,9 +155,13 @@ impl Controller {
         }
         for action in [Action::Allow, Action::Block] {
             submenu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-            for (scope, whereto) in [(Scope::Host, host.to_string()), (Scope::Everything, "every address".into())] {
-                if let Some(rule) = (Answer { action, scope }).rule(app, host) {
-                    let item = self.item(&format!("Always {action}, for {whereto}"), sel!(addRule:));
+            for (scope, title) in [
+                (Scope::Host, format!("Always {action}, for {host}")),
+                (Scope::Everything, format!("Always {action}, for every address")),
+                (Scope::Hour, format!("{} for an hour", if action == Action::Allow { "Allow" } else { "Block" })),
+            ] {
+                if let Some(rule) = (Answer { action, scope }).rule(app, host, Moment::now()) {
+                    let item = self.item(&title, sel!(addRule:));
                     // SAFETY: `addRule:` expects a string.
                     unsafe { item.setRepresentedObject(Some(&NSString::from_str(&rule.to_string()))) };
                     submenu.addItem(&item);

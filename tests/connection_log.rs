@@ -31,6 +31,22 @@ fn a_connection_is_one_line_with_tabs() {
 }
 
 #[test]
+fn an_hour_can_end_in_another_year() {
+    let in_an_hour = |moment: &str| moment.parse::<Moment>().unwrap().in_an_hour().to_string();
+    assert_eq!(in_an_hour("2026-12-22 09:05:07"), "2026-12-22 10:05:07");
+    assert_eq!(in_an_hour("2026-12-31 23:30:00"), "2027-01-01 00:30:00");
+    assert_eq!(in_an_hour("2028-02-28 23:30:00"), "2028-02-29 00:30:00");
+}
+
+#[test]
+fn a_moment_can_leave_out_its_seconds() {
+    assert_eq!("2026-12-22 09:05".parse::<Moment>().unwrap().to_string(), "2026-12-22 09:05:00");
+    for wrong in ["2026-12-22", "2026-12-22 09", "2026-12-22 24:00", "2026-12-22 09:60", "2026-12-22 09:05:61"] {
+        assert!(wrong.parse::<Moment>().is_err(), "{wrong:?}");
+    }
+}
+
+#[test]
 fn what_started_a_program_has_a_short_form() {
     let started_by =
         "/Users/me/My Scripts/run it.sh (/bin/bash) < /bin/zsh < /Applications/iTerm.app/Contents/MacOS/iTerm2";

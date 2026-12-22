@@ -423,6 +423,22 @@ fn shows_how_often_each_rule_was_used() {
 }
 
 #[test]
+fn an_app_can_be_switched_for_an_hour() {
+    let rules = "allow * *\nblock /Applications/Dropbox.app *\n";
+    let mac = FakeDesktop::new("hour", rules, &["allow /usr/bin/curl example.com:443"]);
+    let page = mac.click(&mac.open("doorman://window/"), "Block curl for an hour");
+    assert_eq!(mac.current_rules(), format!("{rules}block /usr/bin/curl * until 2026-12-22 17:00\n"));
+    assert!(state(&page, "curl") == "false" && texts(&page).contains(&"until 17:00".to_string()), "{page}");
+    let page = mac.click(&page, "Allow Dropbox for an hour");
+    let page = mac.click(&mac.click(&page, "curl"), "All rules");
+    let expected =
+        "allow * *\nblock /Applications/Dropbox.app *\nallow /Applications/Dropbox.app * until 2026-12-22 17:00\n";
+    assert_eq!(mac.current_rules(), expected);
+    mac.click(&page, "Remove allow /Applications/Dropbox.app * until 2026-12-22 17:00");
+    assert_eq!(mac.current_rules(), rules);
+}
+
+#[test]
 fn says_what_went_wrong() {
     let mut mac = FakeDesktop::new("errors", "allow * *\n", &[]);
     mac.open("doorman://window/?add=Travel&kind=ask");

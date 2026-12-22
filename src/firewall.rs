@@ -63,6 +63,8 @@ pub struct Answer {
 pub enum Scope {
     /// The connections that wait for this answer.
     Now,
+    /// All of the app's connections, for an hour.
+    Hour,
     /// The app's connections to the same host, from now on.
     Host,
     /// All of the app's connections, from now on.
@@ -71,14 +73,15 @@ pub enum Scope {
 
 impl Answer {
     /// The rule that remembers this answer about an app and a host. None if it's only for now.
-    pub fn rule(self, app: &AppPath, host: &Host) -> Option<Rule> {
-        let host = match self.scope {
+    pub fn rule(self, app: &AppPath, host: &Host, now: Moment) -> Option<Rule> {
+        let (host, until) = match self.scope {
             Scope::Now => return None,
-            Scope::Host => host.clone(),
-            Scope::Everything => Host::Any,
+            Scope::Hour => (Host::Any, Some(Moment { second: 0, ..now.in_an_hour() })),
+            Scope::Host => (host.clone(), None),
+            Scope::Everything => (Host::Any, None),
         };
         let app = App::At(app.bundle());
-        Some(Rule { action: self.action, app, destination: Destination { host, port: None } })
+        Some(Rule { action: self.action, app, destination: Destination { host, port: None }, until })
     }
 }
 
@@ -195,11 +198,16 @@ impl<M: Mac> Firewall<M> {
                 last_save = Instant::now();
             }
             // A mistake in the file changes nothing.
-            if let Ok(rules) = self.file.load()
-                && last.as_ref() != Some(&rules)
-            {
-                last = Some(rules);
-                self.rule_changes.send_replace(());
+            if let Ok(mut rules) = self.file.load() {
+                if rules.remove_ended(self.mac.now())
+                    && let Err(error) = self.file.change(|rules| rules.remove_ended(self.mac.now()))
+                {
+                    self.mac.log(&format!("can't remove a rule that has ended: {error}"));
+                }
+                if last.as_ref() != Some(&rules) {
+                    last = Some(rules);
+                    self.rule_changes.send_replace(());
+                }
             }
             sleep(Duration::from_secs(1)).await;
         }
@@ -284,7 +292,7 @@ impl<M: Mac> Firewall<M> {
     fn report(&self, action: Action, connection: &Connection, started_by: &str) {
         let destination = Destination::of(connection);
         self.mac.log(&format!("{action} {} {destination}", connection.app));
-        let rule = Rule { action, app: App::At(connection.app.bundle()), destination };
+        let rule = Rule { action, app: App::At(connection.app.bundle()), destination, until: None };
         self.recent.lock().unwrap().add(RecentConnection { rule, started_by: started_by.to_string() });
     }
 
@@ -299,6 +307,7 @@ impl<M: Mac> Firewall<M> {
             Ok(current) => *rules = current,
             Err(error) => self.mac.log(&error.to_string()),
         }
+        rules.remove_ended(self.mac.now());
         rules.decide(connection)
     }
 
@@ -322,7 +331,7 @@ impl<M: Mac> Firewall<M> {
         let (firewall, about, started_by) = (self.clone(), connection.clone(), started_by.to_string());
         let answer = spawn_blocking(move || firewall.mac.ask(&about, &started_by)).await.ok().flatten();
         let Some(answer) = answer else { return Action::Block };
-        if let Some(rule) = answer.rule(&connection.app, &Destination::of(connection).host)
+        if let Some(rule) = answer.rule(&connection.app, &Destination::of(connection).host, self.mac.now())
             && let Err(error) = self.file.change(|rules| rules.add(rule))
         {
             self.mac.log(&format!("can't save the answer: {error}"));

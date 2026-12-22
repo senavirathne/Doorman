@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{Action, App, Connection, Destination, Host, Kind, Rule, Schedule};
+use crate::{Action, App, Connection, Destination, Host, Kind, Moment, Rule, Schedule};
 
 /// The text of a rules file, with its comments. The order of the rules doesn't matter.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,31 +53,47 @@ impl Rules {
         self.0.extend(schedule.map(Line::Use));
     }
 
-    /// What the rule for exactly this app and destination says, if there is one.
-    pub fn find(&self, app: &App, destination: &Destination) -> Option<Action> {
+    /// The rule for exactly this app and destination that is in force, if there is one.
+    pub fn find(&self, app: &App, destination: &Destination) -> Option<&Rule> {
         let same = self.iter().filter(|rule| rule.app == *app && rule.destination == *destination);
-        same.map(|rule| rule.action).max()
+        same.max_by_key(|rule| (rule.until.is_some(), rule.action))
     }
 
     /// What the rule for every app and every destination makes of these rules.
     pub fn kind(&self) -> Kind {
-        match self.find(&App::Any, &Destination { host: Host::Any, port: None }) {
+        match self.find(&App::Any, &Destination { host: Host::Any, port: None }).map(|rule| rule.action) {
             Some(Action::Allow) => Kind::BlockList,
             Some(Action::Block) => Kind::AllowList,
             None => Kind::Ask,
         }
     }
 
-    /// Adds a rule, in place of any other for the same app and destination.
-    pub fn add(&mut self, rule: Rule) {
-        self.remove(&rule.app, &rule.destination);
-        self.0.push(Line::Rule(rule));
+    /// Adds a rule, in place of any other for the same app and destination. But one that ends leaves the one
+    /// that doesn't, which then applies again.
+    pub fn add(&mut self, new: Rule) {
+        let is_same = |rule: &Rule| rule.app == new.app && rule.destination == new.destination;
+        self.remove_all(|rule| is_same(rule) && (new.until.is_none() || rule.until.is_some()));
+        self.0.push(Line::Rule(new));
     }
 
-    /// Removes the rule for exactly this app and destination. Says whether there was one.
+    /// Removes the rules for exactly this app and destination. Says whether there were any.
     pub fn remove(&mut self, app: &App, destination: &Destination) -> bool {
+        self.remove_all(|rule| rule.app == *app && rule.destination == *destination)
+    }
+
+    /// Removes only this one. Says whether it was there.
+    pub fn remove_rule(&mut self, rule: &Rule) -> bool {
+        self.remove_all(|other| other == rule)
+    }
+
+    /// Removes the rules whose time is over. Says whether there were any.
+    pub fn remove_ended(&mut self, now: Moment) -> bool {
+        self.remove_all(|rule| rule.until.is_some_and(|until| until <= now))
+    }
+
+    fn remove_all(&mut self, is_unwanted: impl Fn(&Rule) -> bool) -> bool {
         let before = self.0.len();
-        self.0.retain(|line| !matches!(line, Line::Rule(rule) if rule.app == *app && rule.destination == *destination));
+        self.0.retain(|line| !matches!(line, Line::Rule(rule) if is_unwanted(rule)));
         self.0.len() < before
     }
 }
