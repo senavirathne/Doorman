@@ -108,14 +108,14 @@ notification() {  # notification <label> [action]: finds a notification, and doe
         tell application "System Events" to tell process "NotificationCenter"
             repeat with part in (get entire contents of window 1)
                 try
-                    set label to (name of part as text) & " / " & (description of part as text) & " / " & (value of part as text)
-                    set verbs to name of actions of part
-                    set seen to seen & label & " " & (verbs as text) & linefeed
+                    set label to (name of part as text) & " / " & (value of part as text)
+                    set seen to seen & label & linefeed
+                    if name of actions of part contains "AXPress" then set box to contents of part  -- its texts come next
                     if label contains "$1" then
                         if "$2" is "" then return label
-                        repeat with verb in verbs
-                            if verb contains "$2" then
-                                perform (first action of part whose name is verb)
+                        repeat with number from 1 to count of actions of box
+                            if name of action number of box contains "$2" then
+                                perform action number of box
                                 return label
                             end if
                         end repeat

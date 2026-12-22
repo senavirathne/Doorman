@@ -119,7 +119,7 @@ doorman log 7
 
 ## Blocklists
 
-**Blocklists** in the window has switches for public lists of hosts that serve ads, track people or spread malware. You can add any other list by its address. Doorman blocks the hosts on them for every app and in every profile, and looks for a new version once a day.
+**Blocklists** in the window has switches for public lists of hosts that serve ads, track people or spread malware. You can add any other list by its address. Doorman blocks the hosts on them for every app and in every profile, and looks for a new version once a day. That takes less than 1 MB for each of the suggested lists, and nothing if a list hasn't changed.
 
 If a page stops working, look for **Blocked by a list** under **Connections**. To make an exception, switch the host on in the app's list, or in Terminal:
 
