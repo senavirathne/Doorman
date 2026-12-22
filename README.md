@@ -32,8 +32,8 @@ Doorman now runs in the background and starts with your Mac. To install a newer 
 Click the door to see the latest connections, with the newest at the top. A check mark means allowed, a stop sign blocked. Point at one to change what happens from now on, such as *Always block, for example.com*. macOS then asks for an administrator's password, so that an app can't allow itself.
 
 - The list is as it was when you opened the menu. Open it again to see what's new.
-- The menu leads to the window. So does opening Doorman in the Applications folder.
 - Only administrators can see it, because it says which sites you visit.
+- **Profile → Edit Profiles…** and the data use lead to Doorman's window. So does opening Doorman in the Applications folder.
 - This hides the door until you next log in. Doorman keeps working without it.
 
 ```bash
@@ -100,7 +100,7 @@ sudo doorman limit Travel 500 MB a day
 
 ## Connections
 
-**Connections** in the window lists every program and destination of the last 30 days: how often, when and how much data, whether it was blocked, in which country, who signed the program, and which script or program started it. Search it, leave out web browsers, and then:
+**Connections** in the window lists every program and destination of the last 30 days: how often, when and how much data, whether it was blocked, the country, who signed the program, and which script or program started it. Search it, leave out web browsers, and then:
 
 - **Copy for an AI** puts the list on the clipboard, with a question about unusual connections. Paste it into a chat.
 - **Save as a file…** makes a table for a spreadsheet, or to attach to a chat.
