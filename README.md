@@ -112,6 +112,20 @@ doorman log 7
 - The log says which sites you visit, so look through it before you share it.
 - It stays in `/var/db/doorman/connections` for 30 days. Only an administrator can read it.
 
+## Blocklists
+
+**Blocklists** in the window has switches for public lists of hosts that serve ads, track people or spread malware. You can add any other list by its address. Doorman blocks the hosts on them for every app and in every profile, and looks for a new version once a day.
+
+If a page stops working, look for **Blocked by a list** under **Connections**. To make an exception, switch the host on in the app's list, or in Terminal:
+
+```bash
+sudo doorman allow "*" "*.example.com"
+```
+
+- The suggested lists are [Steven Black's](https://github.com/StevenBlack/hosts).
+- Doorman reads hosts files, lists of domains, and the rules of ad blockers that are about whole domains.
+- An ad that comes from the same host as the page stays.
+
 ## Rules
 
 A profile is a file with one rule on each line, in `/etc/doorman.profiles`. `/etc/doorman.rules` is always the one in use:

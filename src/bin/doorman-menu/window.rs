@@ -1,8 +1,8 @@
 use std::fs;
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, AppPath, DayUse, Desktop, LoggedConnection, Moment, PageAnswer, Pages, Profiles, RULES,
-    Router,
+    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, DayUse, Desktop, Hostname, LoggedConnection, Moment,
+    PageAnswer, Pages, Profiles, RULES, Router,
 };
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject};
@@ -140,6 +140,14 @@ impl Desktop for Mac {
 
     fn now(&self) -> Moment {
         Moment::now()
+    }
+
+    fn blocklists(&self) -> Vec<BlocklistStatus> {
+        BlocklistStatus::read(ACTIVITY_SOCKET).unwrap_or_default()
+    }
+
+    fn listed(&self, hosts: &[Hostname]) -> Vec<Hostname> {
+        doorman::listed(ACTIVITY_SOCKET, hosts).unwrap_or_default()
     }
 
     fn routers(&self) -> Vec<Router> {

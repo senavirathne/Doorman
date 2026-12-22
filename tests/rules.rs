@@ -71,6 +71,17 @@ fn removes_the_rule_for_an_app_and_destination() {
     assert!(!rules.remove(&app, &any));
 }
 
+#[test]
+fn a_blocklist_comes_after_rules_that_name_the_host() {
+    let connection = curl_to("ads.example.com");
+    for text in ["", "allow * *\n", "allow /usr/bin/curl *\n", "allow * *:443\n"] {
+        assert_eq!(rules(text).decide_listed(&connection), Action::Block, "{text}");
+    }
+    for text in ["allow * ads.example.com\n", "allow /usr/bin/curl *.example.com\n", "allow * 93.184.216.34\n"] {
+        assert_eq!(rules(text).decide_listed(&connection), Action::Allow, "{text}");
+    }
+}
+
 /// The one without an end applies again afterwards.
 #[test]
 fn a_rule_that_ends_comes_on_top() {

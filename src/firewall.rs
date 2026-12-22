@@ -15,17 +15,21 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::activity::Recent;
+use crate::blocklists::Blocklists;
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::limit::Stage;
 use crate::{
-    Action, Activity, App, AppPath, Automatic, Connection, Day, Destination, End, Host, Hostname, Limit, LimitUse,
-    LoggedConnection, Moment, Profiles, RecentConnection, Router, Rule, Rules, RulesFile, http_path, requested_host,
+    Action, Activity, App, AppPath, Automatic, Connection, Day, Destination, Download, End, Host, Hostname, Limit,
+    LimitUse, ListAddress, LoggedConnection, Moment, Profiles, RecentConnection, Router, Rule, Rules, RulesFile,
+    Subscriptions, http_path, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
 const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(1);
 const FIRST_BYTES_LIMIT: usize = 64 * 1024;
+/// Enough to ask about every host on a page of the window.
+const MAX_REQUEST: u64 = 128 * 1024;
 /// The log of a whole month takes a while.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 /// How much of the data use a crash can lose.
@@ -53,6 +57,9 @@ pub trait Mac: Send + Sync + 'static {
 
     /// Whether any of the app's programs runs.
     fn is_running(&self, app: &AppPath) -> bool;
+
+    /// Asks a server for a blocklist, unless it still has the version that Doorman knows.
+    fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,6 +122,8 @@ pub struct Firewall<M> {
     profiles: Profiles,
     automatic: Mutex<Automatic>,
     limit_stage: Mutex<Stage>,
+    subscriptions: Subscriptions,
+    blocklists: Mutex<Blocklists>,
     rule_changes: watch::Sender<()>,
 }
 
@@ -126,6 +135,8 @@ impl<M: Mac> Firewall<M> {
     pub fn new(mac: M, file: RulesFile, records: impl Into<PathBuf>) -> Self {
         let records = records.into();
         let log = Mutex::new(ConnectionLog::new(records.join("connections")));
+        let subscriptions = Subscriptions::new(file.path());
+        let blocklists = Mutex::new(Blocklists::new(records.join("blocklists")));
         let meter = Mutex::new(Meter::new(records, mac.now().day));
         let profiles = Profiles::new(file.path());
         let automatic = Mutex::new(Automatic::new(Profiles::new(file.path())));
@@ -141,6 +152,8 @@ impl<M: Mac> Firewall<M> {
             profiles,
             automatic,
             limit_stage: Mutex::default(),
+            subscriptions,
+            blocklists,
             rule_changes: watch::Sender::default(),
         }
     }
@@ -158,7 +171,7 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
-    /// Answers `Activity::read`, `DayUse::read`, `LoggedConnection::read` and `Router::read`.
+    /// Answers `Activity::read` and the other functions that ask a running firewall.
     pub async fn answer_requests(self: Arc<Self>, listener: UnixListener) {
         loop {
             match listener.accept().await {
@@ -171,10 +184,10 @@ impl<M: Mac> Firewall<M> {
     async fn answer(self: Arc<Self>, client: UnixStream) -> io::Result<()> {
         let mut client = BufReader::new(client);
         let mut request = String::new();
-        (&mut client).take(100).read_line(&mut request).await?;
+        (&mut client).take(MAX_REQUEST).read_line(&mut request).await?;
         let today = self.mac.now().day;
-        let (request, days) = request.trim_end().split_once(' ').unwrap_or((request.trim_end(), "1"));
-        let days = days.parse().unwrap_or(1);
+        let (request, arguments) = request.trim_end().split_once(' ').unwrap_or((request.trim_end(), ""));
+        let days = arguments.parse().unwrap_or(1);
         let with_day = |day: Day, text: &str| text.lines().map(|line| format!("{day} {line}\n")).collect::<String>();
         let (files, rest) = match request {
             "log" => {
@@ -185,6 +198,15 @@ impl<M: Mac> Firewall<M> {
             "data" => {
                 let meter = self.meter.lock().unwrap();
                 (meter.earlier_files(days), with_day(today, &meter.today()))
+            }
+            "blocklists" => {
+                let lists = self.blocklists.lock().unwrap().status();
+                (Vec::new(), lists.iter().map(|list| format!("{list}\n")).collect())
+            }
+            "listed" => {
+                let blocklists = self.blocklists.lock().unwrap();
+                let is_listed = |host: &&str| host.parse().is_ok_and(|host| blocklists.contains(&host));
+                (Vec::new(), arguments.split(' ').filter(is_listed).map(|host| format!("{host}\n")).collect())
             }
             "routers" => (Vec::new(), self.mac.routers().iter().map(|router| format!("{router}\n")).collect()),
             _ => {
@@ -228,6 +250,36 @@ impl<M: Mac> Firewall<M> {
             }
             sleep(Duration::from_secs(1)).await;
         }
+    }
+
+    /// Loads the blocklists and asks for new versions once a day. Never returns.
+    pub async fn keep_blocklists(self: Arc<Self>) {
+        loop {
+            // A mistake in the file changes nothing.
+            if let Ok(chosen) = self.subscriptions.list()
+                && self.blocklists.lock().unwrap().choose(&chosen)
+            {
+                self.rule_changes.send_replace(());
+            }
+            let due = self.blocklists.lock().unwrap().due(self.mac.now());
+            for (address, known) in due {
+                self.update_blocklist(address, known).await;
+            }
+            sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    async fn update_blocklist(self: &Arc<Self>, address: ListAddress, known: Option<String>) {
+        let (firewall, wanted) = (self.clone(), address.clone());
+        let answer = spawn_blocking(move || firewall.mac.download(&wanted, known.as_deref())).await;
+        let answer = answer.unwrap_or_else(|error| Err(io::Error::other(error)));
+        if let Err(error) = &answer {
+            self.mac.log(&format!("can't update the blocklist {address}: {error}"));
+        }
+        if let Err(error) = self.blocklists.lock().unwrap().update(&address, answer, self.mac.now()) {
+            self.mac.log(&format!("can't save the blocklist {address}: {error}"));
+        }
+        self.rule_changes.send_replace(());
     }
 
     fn count_data(&self) {
@@ -383,7 +435,10 @@ impl<M: Mac> Firewall<M> {
         }
         let now = self.mac.now();
         rules.remove_where(|rule| matches!(rule.until, Some(End::At(end)) if end <= now));
-        rules.decide(connection)
+        match &connection.host {
+            Some(host) if self.blocklists.lock().unwrap().contains(host) => Some(rules.decide_listed(connection)),
+            _ => rules.decide(connection),
+        }
     }
 
     async fn ask(self: &Arc<Self>, connection: &Connection, started_by: &str) -> Action {

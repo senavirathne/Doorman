@@ -18,7 +18,7 @@ use super::{check, log};
 const ANCHOR: &str = "com.apple/doorman";
 
 /// Marks Doorman's own connections, so they aren't redirected again. No account has this group.
-const EXEMPT_GROUP: libc::gid_t = 28462;
+pub const EXEMPT_GROUP: libc::gid_t = 28462;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// Nobody has these addresses. They are for documentation.

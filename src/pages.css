@@ -46,7 +46,7 @@ span.in-use { color: var(--on); font-weight: 600; }
 ul { margin: 8px 0 0; padding: 0; list-style: none; }
 li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; padding: 7px 0; border-top: 1px solid var(--line); }
 .app { flex: 1; min-width: 0; }
-.app strong { font-weight: 500; }
+.app strong { font-weight: 500; overflow-wrap: anywhere; }
 li > details { flex-basis: 100%; margin-left: 42px; }
 details details { margin-top: 2px; }
 summary { color: var(--soft); font-size: 11px; }

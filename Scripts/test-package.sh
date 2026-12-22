@@ -213,7 +213,7 @@ sleep 2
 screencapture -x data.png
 check "so does the command" grep -Eq "[MK]B today .* /usr/bin/curl$" <(doorman data)
 check "the month can be clicked" within 10 page "This month" click
-check "it has a chart" within 10 page "$(date "+%-d %B"): "
+check "it has a chart" within 10 page "Data use over time"
 sleep 1
 screencapture -x month.png
 check "the log says what started a program" \
@@ -224,7 +224,9 @@ is_copied() { pbpaste | grep -q "Which connections are unusual" && pbpaste | gre
 check "the clipboard has it, with a question" within 10 is_copied
 screencapture -x connections.png
 check "it can be saved as a file" page "Save as a file…" click
-sleep 3
+check "macOS asks for the place" within 15 is_shown 'window "Save" of process "doorman-menu"'
+osascript -e 'tell application "System Events" to get name of windows of process "doorman-menu"'
+sleep 1
 osascript -e 'tell application "System Events" to key code 36'  # Return confirms the place that macOS suggests
 saved_file() { find ~ -maxdepth 2 -name "Doorman connections.csv" 2>/dev/null | grep .; }
 check "the file is there" within 10 saved_file
@@ -244,6 +246,23 @@ check "nothing can connect to the internet then" is_refused https://www.iana.org
 sudo doorman limit Travel none
 sudo doorman profile Default
 check "without the limit it works again" within 10 fetch https://www.iana.org
+gambling=https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts
+sudo doorman allow /usr/bin/curl raw.githubusercontent.com
+fetch $gambling
+listed=$(awk '$1 == "0.0.0.0" && $2 != "0.0.0.0" {print $2; exit}' page.html)
+address=$(/usr/bin/curl --silent --output /dev/null --write-out '%{remote_ip}' http://www.iana.org)
+visit_listed() { fetch --max-time 5 --resolve "$listed:80:$address" "http://$listed"; }  # at another server
+check "the window has a page for blocklists" within 10 page Blocklists click
+check "a list can be switched on there" within 10 page Gambling click
+is_downloaded() { doorman blocklists | grep -Eq "gambling-only/hosts: [0-9]{4,} hosts, updated"; }
+check "Doorman downloads it" within 30 is_downloaded
+page Blocklists click
+sleep 1
+screencapture -x blocklists.png
+check "nothing reaches the hosts on it" refute visit_listed
+sudo doorman allow /usr/bin/curl "$listed"
+check "a rule that names a host comes first" visit_listed
+check "a list can be removed" sudo doorman remove-blocklist $gambling
 check "a profile can have this network" sudo doorman add-network Travel "GitHub's network"
 check "it is used there" within 10 in_use Travel
 sudo doorman remove-network Travel "GitHub's network"
@@ -255,8 +274,8 @@ screencapture -x rules.png
 
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
-for image in window data month connections rules; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
-for image in menu window data month connections rules; do
+for image in window data month connections blocklists rules; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
+for image in menu window data month connections blocklists rules; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done
@@ -268,7 +287,6 @@ check "the rule applies to Safari" within 30 logs "block .*/Safari.app/Contents/
 
 # The firewall in System Settings blocks incoming connections, and a redirected one is incoming to Doorman.
 # It can block the replies to name lookups too, so curl gets the address.
-address=$(/usr/bin/curl --silent --output /dev/null --write-out '%{remote_ip}' http://www.iana.org)
 sudo doorman block /usr/bin/curl blocked.test
 decides() {  # whether an allowed page loads and a blocked one doesn't
     fetch --max-time 5 --resolve "www.iana.org:80:$address" http://www.iana.org &&

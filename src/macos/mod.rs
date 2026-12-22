@@ -3,6 +3,7 @@
 
 mod address_changes;
 mod alert;
+mod blocklists;
 mod networks;
 mod packet_filter;
 mod processes;
@@ -17,8 +18,8 @@ use std::ptr;
 use std::sync::Arc;
 
 use doorman::{
-    ACTIVITY_SOCKET, Answer, AppPath, Connection, Firewall, Mac, Moment, Origin, Profiles, Router, RulesFile,
-    refuse_quic,
+    ACTIVITY_SOCKET, Answer, AppPath, Connection, Download, Firewall, ListAddress, Mac, Moment, Origin, Profiles,
+    Router, RulesFile, refuse_quic,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
@@ -57,6 +58,10 @@ impl Mac for ThisMac {
 
     fn is_running(&self, app: &AppPath) -> bool {
         processes::is_running(app)
+    }
+
+    fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download> {
+        blocklists::download(address, known)
     }
 }
 
@@ -103,6 +108,7 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
         () = firewall.clone().guard(tcp_v6) => {}
         () = firewall.clone().answer_requests(requests) => {}
         () = firewall.clone().watch() => {}
+        () = firewall.clone().keep_blocklists() => {}
         result = refuse_quic(quic_v4) => result?,
         result = refuse_quic(quic_v6) => result?,
         () = redirect.maintain() => {}

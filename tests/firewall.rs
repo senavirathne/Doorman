@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use doorman::{
-    Action, Activity, Answer, AppPath, Connection, DataUse, Day, DayUse, Firewall, Kind, LoggedConnection, Mac, Moment,
-    Network, Origin, Profiles, Router, RulesFile, Scope,
+    Action, Activity, Answer, AppPath, BlocklistStatus, Connection, DataUse, Day, DayUse, Download, Firewall, Kind,
+    ListAddress, LoggedConnection, Mac, Moment, Network, Origin, Profiles, Router, RulesFile, Scope, Subscriptions,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -27,6 +27,8 @@ struct FakeMac {
     routers: Arc<Mutex<Vec<Router>>>,
     is_running: Arc<AtomicBool>,
     notices: Arc<Mutex<Vec<String>>>,
+    /// The text of the only blocklist, and its version.
+    blocklist: Arc<Mutex<Option<(String, u32)>>>,
 }
 
 impl Mac for FakeMac {
@@ -39,6 +41,15 @@ impl Mac for FakeMac {
         self.log(&format!("asked about {}, started by {started_by}", connection.address.port()));
         std::thread::sleep(Duration::from_millis(200)); // long enough for others to queue up
         self.answers.lock().unwrap().pop_front().expect("one answer for each alert")
+    }
+
+    fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download> {
+        self.log(&format!("asked {address} for {known:?}"));
+        let Some((text, version)) = self.blocklist.lock().unwrap().clone() else {
+            return Err(io::Error::other("offline"));
+        };
+        let version = Some(version.to_string());
+        if known == version.as_deref() { Ok(Download::Unchanged) } else { Ok(Download::New { text, version }) }
     }
 
     fn tell(&self, title: &str, _: &str) {
@@ -86,8 +97,8 @@ impl Setup {
         fs::write(&path, rules).unwrap();
         let answers = Arc::new(Mutex::new(answers.iter().copied().collect()));
         let now = Arc::new(Mutex::new(on(LAST_OF_JANUARY)));
-        let (log, routers, is_running, notices) = Default::default();
-        let mac = FakeMac { server, answers, log, now, routers, is_running, notices };
+        let (log, routers, is_running, notices, blocklist) = Default::default();
+        let mac = FakeMac { server, answers, log, now, routers, is_running, notices, blocklist };
         Self::start(mac, path).await
     }
 
@@ -100,6 +111,7 @@ impl Setup {
         let firewall = Arc::new(Firewall::new(mac.clone(), RulesFile::new(&rules), &usage));
         tokio::spawn(firewall.clone().answer_requests(activity_listener));
         tokio::spawn(firewall.clone().watch());
+        tokio::spawn(firewall.clone().keep_blocklists());
         tokio::spawn(firewall.clone().guard(listener));
         Self { mac, rules, socket, usage, address, firewall }
     }
@@ -144,6 +156,17 @@ impl Setup {
         panic!("expected {today} and {this_month}, got {last:?}");
     }
 
+    /// Whether a request for a page at this host gets through.
+    async fn reaches(&self, host: &str) -> bool {
+        let page = format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        exchange(self.connect().await, page.as_bytes()).await.is_ok()
+    }
+
+    async fn blocklists(&self) -> Vec<BlocklistStatus> {
+        let socket = self.socket.clone();
+        spawn_blocking(move || BlocklistStatus::read(socket)).await.unwrap().unwrap()
+    }
+
     fn alerts(&self) -> usize {
         self.mac.log.lock().unwrap().iter().filter(|line| line.starts_with("asked")).count()
     }
@@ -153,6 +176,7 @@ impl Drop for Setup {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.rules);
         let _ = fs::remove_file(&self.socket);
+        let _ = fs::remove_file(self.rules.with_extension("blocklists"));
         let _ = fs::remove_dir_all(&self.usage);
     }
 }
@@ -380,6 +404,76 @@ async fn a_change_ends_the_open_connections_that_it_blocks() {
     assert!(allowed.read(&mut [0; 8]).await.unwrap() > 0, "the other one goes on");
     let port = setup.mac.server.unwrap().port();
     assert_eq!(setup.recent().await[0], format!("block /usr/bin/curl x.ads.com:{port}"));
+}
+
+const LIST: &str = "https://example.com/ads.txt";
+
+#[tokio::test]
+async fn blocks_the_hosts_on_a_list() {
+    let setup = Setup::new("allow * *\nallow * good.ads.com\n", Some(echo_server().await), &[]).await;
+    *setup.mac.blocklist.lock().unwrap() = Some(("ads.com\n".to_string(), 1));
+    assert!(setup.reaches("x.ads.com").await);
+    Subscriptions::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(!setup.reaches("x.ads.com").await && setup.reaches("good.ads.com").await);
+    let status = setup.blocklists().await;
+    assert_eq!((status[0].address.to_string().as_str(), status[0].hosts), (LIST, 1));
+    assert_eq!(status[0].updated, Some(on(LAST_OF_JANUARY)));
+
+    let (socket, hosts) = (setup.socket.clone(), ["x.ads.com", "example.com"].map(|host| host.parse().unwrap()));
+    let listed = spawn_blocking(move || doorman::listed(socket, &hosts)).await.unwrap().unwrap();
+    assert_eq!(listed, ["x.ads.com".parse().unwrap()]);
+
+    Subscriptions::new(&setup.rules).remove(&LIST.parse().unwrap()).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(setup.reaches("x.ads.com").await && setup.blocklists().await.is_empty());
+}
+
+/// It only downloads a list again when the server has a new version.
+#[tokio::test]
+async fn updates_a_list_once_a_day() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let asked = |setup: &Setup| {
+        let log = setup.mac.log.lock().unwrap();
+        log.iter()
+            .filter_map(|line| line.strip_prefix("asked https://example.com/ads.txt for "))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    *setup.mac.blocklist.lock().unwrap() = Some(("ads.com\n".to_string(), 1));
+    Subscriptions::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
+    tokio::time::sleep(Duration::from_millis(2_200)).await;
+    assert_eq!(asked(&setup), ["None"]);
+
+    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert_eq!(asked(&setup), ["None", "Some(\"1\")"]);
+    assert!(!setup.reaches("ads.com").await);
+
+    *setup.mac.blocklist.lock().unwrap() = Some(("tracker.com\n".to_string(), 2));
+    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next().next());
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(setup.reaches("ads.com").await && !setup.reaches("tracker.com").await);
+}
+
+#[tokio::test]
+async fn a_list_stays_in_force_without_its_server() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    Subscriptions::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let status = &setup.blocklists().await[0];
+    assert_eq!((status.hosts, status.updated, status.problem.as_deref()), (0, None, Some("offline")));
+
+    *setup.mac.blocklist.lock().unwrap() = Some(("ads.com\n".to_string(), 1));
+    let setup = setup.restart().await;
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    *setup.mac.blocklist.lock().unwrap() = None;
+    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
+    let setup = setup.restart().await;
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(!setup.reaches("ads.com").await);
+    let status = &setup.blocklists().await[0];
+    assert_eq!((status.hosts, status.updated), (1, Some(on(LAST_OF_JANUARY))));
 }
 
 #[tokio::test]

@@ -11,8 +11,8 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, App, Command, LoggedConnection, Options, Profiles, Router, Rule, RulesFile, csv, size,
-    summarize,
+    ACTIVITY_SOCKET, Activity, App, BlocklistStatus, Command, LoggedConnection, Options, Profiles, Router, Rule,
+    RulesFile, Subscriptions, csv, size, summarize,
 };
 
 fn main() -> ExitCode {
@@ -73,12 +73,29 @@ fn perform(options: Options) -> io::Result<()> {
             }
             Err(io::Error::new(io::ErrorKind::NotFound, format!("{name} has no network {network}")))
         }
+        Command::Blocklists => show_blocklists(),
+        Command::AddBlocklist(address) => Subscriptions::new(file.path()).add(&address),
+        Command::RemoveBlocklist(address) => {
+            if Subscriptions::new(file.path()).remove(&address)? {
+                return Ok(());
+            }
+            Err(io::Error::new(io::ErrorKind::NotFound, format!("there is no blocklist {address}")))
+        }
         Command::Data => show_data(),
         Command::Log(days) => {
             let log = LoggedConnection::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)?;
             io::stdout().write_all(csv(&summarize(&log)).as_bytes())
         }
     }
+}
+
+fn show_blocklists() -> io::Result<()> {
+    let lists = BlocklistStatus::read(ACTIVITY_SOCKET).map_err(explain_if_off)?;
+    lists.iter().try_for_each(|BlocklistStatus { address, hosts, updated, problem }| {
+        let updated = updated.map_or("never updated".to_string(), |updated| format!("updated {updated}"));
+        let problem = problem.as_ref().map_or(String::new(), |problem| format!(" ({problem})"));
+        writeln!(io::stdout(), "{address}: {hosts} hosts, {updated}{problem}")
+    })
 }
 
 fn current_router() -> io::Result<Router> {

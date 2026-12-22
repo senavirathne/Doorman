@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use doorman::{
-    Activity, AppPath, DayUse, Desktop, LoggedConnection, Moment, Pages, Profiles, Router, csv, question_for_ai,
-    summarize,
+    Activity, AppPath, BlocklistStatus, DayUse, Desktop, Hostname, LoggedConnection, Moment, Pages, Profiles, Router,
+    csv, question_for_ai, summarize,
 };
 
 /// A stand-in for the Mac. It changes files in a folder of its own, and never asks for a password.
@@ -22,6 +22,9 @@ struct FakeDesktop {
     saved: RefCell<Vec<(String, String)>>,
     history: Vec<DayUse>,
     routers: Vec<Router>,
+    blocklists: Vec<BlocklistStatus>,
+    /// The only host on them.
+    listed: Option<Hostname>,
 }
 
 impl Desktop for &FakeDesktop {
@@ -53,6 +56,14 @@ impl Desktop for &FakeDesktop {
         "2026-12-22 16:00:00".parse().unwrap()
     }
 
+    fn blocklists(&self) -> Vec<BlocklistStatus> {
+        self.blocklists.clone()
+    }
+
+    fn listed(&self, hosts: &[Hostname]) -> Vec<Hostname> {
+        hosts.iter().filter(|host| Some(*host) == self.listed.as_ref()).cloned().collect()
+    }
+
     fn routers(&self) -> Vec<Router> {
         self.routers.clone()
     }
@@ -75,7 +86,8 @@ impl FakeDesktop {
         let activity = Some(activity.join("\n").parse().unwrap());
         let (choice, purposes, log) = (None, RefCell::default(), Vec::new());
         let (copied, saved, history, routers) = (RefCell::default(), RefCell::default(), Vec::new(), Vec::new());
-        Self { folder, activity, choice, purposes, log, copied, saved, history, routers }
+        let (blocklists, listed) = (Vec::new(), None);
+        Self { folder, activity, choice, purposes, log, copied, saved, history, routers, blocklists, listed }
     }
 
     fn open(&self, address: &str) -> String {
@@ -441,6 +453,64 @@ fn a_profile_can_have_its_networks() {
     );
     mac.click(&page, "Remove Hotel Zur Post");
     assert!(!mac.rules("Travel").contains("use"));
+}
+
+#[test]
+fn a_blocklist_is_a_switch() {
+    let mut mac = FakeDesktop::new("blocklists", "allow * *\n", &[]);
+    let file = mac.folder.join("doorman.blocklists");
+    let gambling = "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts";
+    let page = mac.click(&mac.open("doorman://window/"), "Blocklists");
+    assert_eq!(state(&page, "Gambling"), "false");
+    let page = mac.click(&page, "Gambling");
+    assert_eq!((state(&page, "Gambling"), fs::read_to_string(&file).unwrap()), ("true", format!("{gambling}\n")));
+    assert_eq!(mac.purposes.borrow()[0], format!("Doorman will block the hosts on this list:\n{gambling}."));
+
+    mac.blocklists = vec![format!("{gambling}\t6753\t2026-12-22 14:03:11\t-").parse().unwrap()];
+    let page = mac.open("doorman://window/?blocklists");
+    assert!(texts(&page).contains(&"6,753 hosts".into()) && texts(&page).contains(&"updated 14:03".into()), "{page}");
+    let page = mac.click(&page, "Gambling");
+    assert_eq!((state(&page, "Gambling"), fs::read_to_string(&file).unwrap()), ("false", String::new()));
+}
+
+#[test]
+fn a_blocklist_can_come_from_anywhere() {
+    let mac = FakeDesktop::new("own-list", "allow * *\n", &[]);
+    let address = "https://example.com/ads.txt";
+    let page = mac.open(&format!("doorman://window/?blocklists&add-list={address}"));
+    assert_eq!(state(&page, address), "true");
+    let page = mac.click(&page, address);
+    assert!(tag(&page, address).is_none(), "it is gone: {page}");
+    let page = mac.open("doorman://window/?blocklists&add-list=ads.txt");
+    assert!(page.contains("“ads.txt” isn’t the address of a list. That starts with https://."), "{page}");
+}
+
+#[test]
+fn a_host_on_a_blocklist_is_off_until_a_rule_names_it() {
+    let mut mac = FakeDesktop::new("listed", "allow * *\n", &["block /usr/bin/curl ads.com:443"]);
+    mac.listed = Some("ads.com".parse().unwrap());
+    let page = mac.open("doorman://window/");
+    assert_eq!(state(&page, "curl to ads.com"), "false");
+    assert!(texts(&page).contains(&"on a blocklist".to_string()), "{page}");
+    let page = mac.click(&page, "curl to ads.com");
+    assert_eq!(
+        (state(&page, "curl to ads.com"), mac.current_rules().as_str()),
+        ("true", "allow * *\nallow /usr/bin/curl ads.com\n")
+    );
+    assert!(!page.contains("on a blocklist"), "{page}");
+    let page = mac.click(&page, "curl to ads.com");
+    assert_eq!((state(&page, "curl to ads.com"), mac.current_rules().as_str()), ("false", "allow * *\n"));
+}
+
+#[test]
+fn the_log_says_when_a_blocklist_blocked_a_connection() {
+    let mut mac = with_log("listed-log");
+    let count = |page: &str, text: &str| texts(page).iter().filter(|part| *part == text).count();
+    let page = mac.open("doorman://window/?connections&days=7");
+    assert_eq!((count(&page, "Blocked"), count(&page, "Blocked by a list")), (1, 0), "{page}");
+    mac.listed = Some("x.ads.com".parse().unwrap());
+    let page = mac.open("doorman://window/?connections&days=7");
+    assert_eq!((count(&page, "Blocked"), count(&page, "Blocked by a list")), (0, 1), "{page}");
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{App, Destination, End, Kind, Limit, Moment, ProfileName, Router, Rule, Schedule};
+use crate::{App, Destination, End, Kind, Limit, ListAddress, Moment, ProfileName, Router, Rule, Schedule};
 
 /// Only root may change it, so an app can't allow itself.
 pub const RULES: &str = "/etc/doorman.rules";
@@ -31,6 +31,9 @@ pub enum Command {
     /// Mac is on.
     AddNetwork(ProfileName, String, Option<Router>),
     RemoveNetwork(ProfileName, String),
+    Blocklists,
+    AddBlocklist(ListAddress),
+    RemoveBlocklist(ListAddress),
     Data,
     /// The connections of so many days, today included.
     Log(u16),
@@ -74,6 +77,9 @@ impl Options {
             ["remove-network", name, network] => {
                 Command::RemoveNetwork(name.parse().map_err(|_| Usage)?, (*network).to_string())
             }
+            ["blocklists"] => Command::Blocklists,
+            ["add-blocklist", address] => Command::AddBlocklist(address.parse().map_err(|_| Usage)?),
+            ["remove-blocklist", address] => Command::RemoveBlocklist(address.parse().map_err(|_| Usage)?),
             ["data"] => Command::Data,
             ["log"] => Command::Log(1),
             ["log", days] => Command::Log(days.parse().map_err(|_| Usage)?),
@@ -140,6 +146,9 @@ usage:
   doorman limit <name> <amount>         stop a profile at so much data, such as 500 MB a day, 5 GB a month or none
   doorman add-network <name> <network>  use a profile on the network that this Mac is on, and call that so
   doorman remove-network <name> <network>
+  doorman blocklists                    show the blocklists in use
+  doorman add-blocklist <address>       block the hosts on a public list, such as https://example.com/ads.txt
+  doorman remove-blocklist <address>
   doorman data                          show how much data each app has used
   doorman log [<days>]                  show the connections of today, or of the last days, as a table
   doorman run                           run the firewall (the installer sets this up)

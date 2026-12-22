@@ -85,6 +85,14 @@ fn reads_the_commands_for_profiles() {
 }
 
 #[test]
+fn reads_the_commands_for_blocklists() {
+    let address = "https://example.com/ads.txt";
+    assert_eq!(command(&["blocklists"]), Command::Blocklists);
+    assert_eq!(command(&["add-blocklist", address]), Command::AddBlocklist(address.parse().unwrap()));
+    assert_eq!(command(&["remove-blocklist", address]), Command::RemoveBlocklist(address.parse().unwrap()));
+}
+
+#[test]
 fn takes_another_rules_file() {
     assert_eq!(Options::parse(["rules"]).unwrap().rules, PathBuf::from("/etc/doorman.rules"));
     assert_eq!(Options::parse(["--rules", "/tmp/r", "run"]).unwrap().rules, PathBuf::from("/tmp/r"));
@@ -108,6 +116,7 @@ fn rejects_wrong_arguments() {
         &["profile", "a/b"],
         &["log", "week"],
         &["schedule", "Travel"],
+        &["add-blocklist", "ads.txt"],
         &["limit", "Travel"],
         &["limit", "Travel", "1.5", "GB"],
         &["add-network", "Travel"],

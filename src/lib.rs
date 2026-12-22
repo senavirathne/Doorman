@@ -3,6 +3,7 @@
 
 mod activity;
 mod automatic;
+mod blocklists;
 mod calendar;
 mod connection_log;
 mod data_use;
@@ -24,6 +25,7 @@ mod sockets;
 
 pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
 pub use automatic::{Automatic, Schedule};
+pub use blocklists::{Blocklist, BlocklistStatus, Download, ListAddress, Subscriptions, listed};
 pub use calendar::{Day, Moment};
 pub use connection_log::{LoggedConnection, script_of, short_names};
 pub use data_use::{DataUse, DayUse, size};

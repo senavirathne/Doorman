@@ -34,6 +34,12 @@ impl Rules {
         self.deciding_rule(connection).map(|rule| rule.action)
     }
 
+    /// What happens to a connection whose host is on a blocklist. Only a rule that names a host can allow it.
+    pub fn decide_listed(&self, connection: &Connection) -> Action {
+        let rule = self.deciding_rule(connection).filter(|rule| rule.destination.host != Host::Any);
+        rule.map_or(Action::Block, |rule| rule.action)
+    }
+
     /// The most specific rule that matches.
     pub fn deciding_rule(&self, connection: &Connection) -> Option<&Rule> {
         let matching = self.iter().filter(|rule| rule.matches(connection));
