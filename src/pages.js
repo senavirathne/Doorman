@@ -9,6 +9,19 @@ addEventListener("pagehide", () => sessionStorage.setItem(title, main.scrollTop)
 if ("live" in main.dataset) setInterval(async () => {
     if (document.hidden) return
     const text = await (await fetch(location)).text()
-    const page = new DOMParser().parseFromString(text, "text/html")
-    main.replaceChildren(...page.querySelector("main").childNodes)
+    update(main, new DOMParser().parseFromString(text, "text/html").querySelector("main"))
 }, 1000)
+
+// Changes only what differs. A click or the focus would get lost with an element that is replaced.
+function update(old, wanted) {
+    if (old.isEqualNode(wanted)) return
+    if (old.nodeName !== wanted.nodeName || !old.firstChild || !wanted.firstChild) return old.replaceWith(wanted)
+    for (const { name, value } of wanted.attributes) old.setAttribute(name, value)
+    const parts = [...wanted.childNodes]
+    while (old.childNodes.length > parts.length) old.lastChild.remove()
+    parts.forEach((part, index) => {
+        const present = old.childNodes[index]
+        if (present) update(present, part)
+        else old.append(part)
+    })
+}

@@ -212,8 +212,8 @@ check "the menu leads to the data use" within 10 page "This month"
 sleep 2
 screencapture -x data.png
 check "so does the command" grep -Eq "[MK]B today .* /usr/bin/curl$" <(doorman data)
-page "This month" click
-check "the month has a chart" within 10 page "$(date "+%-d %B"): "
+check "the month can be clicked" within 10 page "This month" click
+check "it has a chart" within 10 page "$(date "+%-d %B"): "
 sleep 1
 screencapture -x month.png
 check "the log says what started a program" \
