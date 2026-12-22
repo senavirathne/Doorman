@@ -5,6 +5,7 @@ Doorman decides which apps on your Mac may connect to the internet. It is a smal
 - **Everything may connect at first.** Switch off what shouldn't. Or turn it around, so that nothing may connect except what you switch on.
 - **Profiles** hold such lists for different occasions, such as home, or a journey with little mobile data.
 - **Data use** shows how much each app has sent and received, today and this month, and how fast it is right now.
+- **A log of all connections** says which program contacted whom, and what started it. You can copy it with a question for an AI, or save it as a file.
 - **The door in the menu bar** switches between profiles and lists the latest connections: which app, where to, and whether it was allowed or blocked.
 - **Doorman can also ask** when an app first connects, and remember your answer.
 - Nothing to approve in System Settings, no kernel extension and no account.
@@ -76,7 +77,24 @@ This counts what apps send and receive over the internet. It leaves out:
 - what doesn't use TCP, such as DNS and most calls and games
 - the few percent that each network adds for sending data in packets
 
-The sums are in `/var/db/doorman`, in a file for each day. Only an administrator can read them.
+The sums are in `/var/db/doorman`, in a file for each day.
+
+## Connections
+
+**Connections** in the window lists every program and destination of the last 30 days: how often, when and how much data, whether it was blocked, and which script or program started it. Search it, leave out web browsers, and then:
+
+- **Copy for an AI** puts the list on the clipboard, with a question about unusual connections. Paste it into a chat.
+- **Save as a file…** makes a table for a spreadsheet, or to attach to a chat.
+
+The same table in Terminal, here for the last 7 days:
+
+```bash
+doorman log 7
+```
+
+- HTTPS encrypts everything but the host, so there are full web addresses only for plain HTTP. What follows a question mark is left out, because it can hold passwords.
+- The log says which sites you visit, so look through it before you share it.
+- It stays in `/var/db/doorman/connections` for 30 days. Only an administrator can read it.
 
 ## Rules
 

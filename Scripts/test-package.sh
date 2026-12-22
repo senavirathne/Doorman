@@ -45,7 +45,7 @@ redirects() { sudo pfctl -a com.apple/doorman -s rules 2>/dev/null | grep -q rou
 
 logs() { grep -q "$1" doorman.log; }
 
-lists() { nc -U /var/run/doorman.sock </dev/null | grep -q "$1"; }  # the latest connections
+lists() { echo activity | nc -U /var/run/doorman.sock | grep -q "$1"; }  # the latest connections
 
 identifies_every_app() {
     local process
@@ -172,7 +172,8 @@ check "a rule can be chosen there" click "$always_block"
 check "macOS asks for the password" within 10 pgrep -qx SecurityAgent
 check "nothing changes without the password" refute grep example.org "$rules"
 menu_process=$(pgrep -x doorman-menu)
-kill "$menu_process"  # closes the dialog
+kill "$menu_process"
+sudo pkill -x SecurityAgent  # closes the dialog
 is_restarted() { pgrep -x doorman-menu | grep -qvx "$menu_process"; }
 check "launchd brings the icon back" within 20 is_restarted
 sudo security authorizationdb write system.privilege.admin allow  # as if someone entered the password
@@ -216,12 +217,24 @@ check "the menu leads to the data use" within 10 page "This month"
 sleep 2
 screencapture -x data.png
 check "so does the command" grep -Eq "[MK]B today .* /usr/bin/curl$" <(doorman data)
+check "the log says what started a program" \
+    grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,www.iana.org," <(doorman log)
+check "the window has a page for it" page Connections click
+check "it can be copied for an AI" within 10 page "Copy for an AI" click
+is_copied() { pbpaste | grep -q "Which connections are unusual" && pbpaste | grep -q "^/usr/bin/curl,"; }
+check "the clipboard has it, with a question" within 10 is_copied
+screencapture -x connections.png
+check "it can be saved as a file" page "Save as a file…" click
+sleep 3
+osascript -e 'tell application "System Events" to key code 36'  # Return confirms the place that macOS suggests
+saved_file() { find ~ -maxdepth 2 -name "Doorman connections.csv" 2>/dev/null | grep .; }
+check "the file is there" within 10 saved_file
 sudo doorman profile Default
 
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
-for image in window data; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
-for image in menu window data; do
+for image in window data connections; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
+for image in menu window data connections; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done
