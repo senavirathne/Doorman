@@ -97,7 +97,8 @@ page() {  # page <label> [action]: finds something on the page in the window, an
 EOS
 }
 
-notification() {  # notification <label> [action]: finds a notification, takes a picture, and does something with it
+notification() {  # notification <label> [action]: finds a notification, and does something with it
+    if [ -n "$2" ]; then screencapture -x notification.png; fi  # not later, because they move while macOS shows others
     perl -e 'alarm 30; exec @ARGV' osascript <<EOS
         set seen to ""
         tell application "System Events" to tell process "NotificationCenter"
@@ -108,7 +109,6 @@ notification() {  # notification <label> [action]: finds a notification, takes a
                     if name of actions of part contains "AXPress" then set box to contents of part  -- its texts come next
                     if label contains "$1" then
                         if "$2" is "" then return label
-                        tell me to do shell script "screencapture -x " & quoted form of "$PWD/notification.png"
                         repeat with n from 1 to count of actions of box
                             if name of action n of box contains "$2" then
                                 perform action n of box

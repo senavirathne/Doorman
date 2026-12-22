@@ -118,6 +118,14 @@ jobs:
         with:
           name: Doorman-${{ matrix.chip }}.tar.gz
 
+      # It crashes there again and again, and everything that needs an icon waits, such as macOS's notifications:
+      # https://github.com/actions/runner-images/issues/14751
+      - name: Switch off the broken icon service
+        if: ${{ matrix.mac == 'macos-26-intel' }}
+        run: |
+          launchctl bootout "gui/$UID/com.apple.iconservices.iconservicesagent"
+          launchctl disable "gui/$UID/com.apple.iconservices.iconservicesagent"
+
       - name: Test the package
         run: |
           tar -xzf Doorman-*.tar.gz
