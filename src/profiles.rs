@@ -11,7 +11,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use crate::{ProfileName, Rules, RulesFile, Schedule};
+use crate::{Network, ProfileName, Rules, RulesFile, Schedule};
 
 /// What the rules are before anyone adds a profile.
 const DEFAULT: &str = "Default";
@@ -34,11 +34,14 @@ pub struct Profile {
     pub is_in_use: bool,
     /// When Doorman uses it by itself.
     pub schedule: Option<Schedule>,
+    /// Where Doorman uses it by itself.
+    pub networks: Vec<Network>,
 }
 
 impl Profile {
     fn new(name: ProfileName, rules: &Rules, is_in_use: bool) -> Self {
-        Self { name, kind: rules.kind(), is_in_use, schedule: rules.schedule().cloned() }
+        let (schedule, networks) = (rules.schedule().cloned(), rules.networks().cloned().collect());
+        Self { name, kind: rules.kind(), is_in_use, schedule, networks }
     }
 }
 
@@ -138,6 +141,28 @@ impl Profiles {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// Has Doorman use this profile on a network, and no other one.
+    pub fn add_network(&self, name: &ProfileName, network: Network) -> io::Result<()> {
+        self.find(name)?;
+        for profile in self.list()? {
+            let is_this = |other: &Network| other.router == network.router;
+            if profile.name == *name || profile.networks.iter().any(is_this) {
+                self.rules(&profile.name)?.change(|rules| {
+                    rules.remove_networks(is_this);
+                    if profile.name == *name {
+                        rules.add_network(network.clone());
+                    }
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Says whether the profile had this network.
+    pub fn remove_network(&self, name: &ProfileName, network: &str) -> io::Result<bool> {
+        self.rules(name)?.change(|rules| rules.remove_networks(|other| other.name == network))
     }
 
     pub fn remove(&self, name: &ProfileName) -> io::Result<()> {
@@ -261,6 +286,7 @@ impl fmt::Display for Profile {
         if let Some(schedule) = &self.schedule {
             write!(formatter, ", {schedule}")?;
         }
+        self.networks.iter().try_for_each(|network| write!(formatter, ", on {}", network.name))?;
         formatter.write_str(")")
     }
 }

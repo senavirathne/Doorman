@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{Action, App, Connection, Destination, Host, Kind, Moment, Rule, Schedule};
+use crate::{Action, App, Connection, Destination, Host, Kind, Moment, Network, Rule, Schedule};
 
 /// The text of a rules file, with its comments. The order of the rules doesn't matter.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -12,7 +12,9 @@ pub struct Rules(Vec<Line>);
 enum Line {
     Rule(Rule),
     /// When Doorman uses these rules by itself.
-    Use(Schedule),
+    Times(Schedule),
+    /// Where Doorman uses these rules by itself.
+    Network(Network),
     /// A comment or a blank line.
     Note(String),
 }
@@ -39,18 +41,34 @@ impl Rules {
     pub fn iter(&self) -> impl Iterator<Item = &Rule> {
         self.0.iter().filter_map(|line| match line {
             Line::Rule(rule) => Some(rule),
-            Line::Use(_) | Line::Note(_) => None,
+            Line::Times(_) | Line::Network(_) | Line::Note(_) => None,
         })
     }
 
     /// When Doorman uses these rules by itself.
     pub fn schedule(&self) -> Option<&Schedule> {
-        self.0.iter().find_map(|line| if let Line::Use(schedule) = line { Some(schedule) } else { None })
+        self.0.iter().find_map(|line| if let Line::Times(schedule) = line { Some(schedule) } else { None })
     }
 
     pub fn set_schedule(&mut self, schedule: Option<Schedule>) {
-        self.0.retain(|line| !matches!(line, Line::Use(_)));
-        self.0.extend(schedule.map(Line::Use));
+        self.0.retain(|line| !matches!(line, Line::Times(_)));
+        self.0.extend(schedule.map(Line::Times));
+    }
+
+    /// Where Doorman uses these rules by itself.
+    pub fn networks(&self) -> impl Iterator<Item = &Network> {
+        self.0.iter().filter_map(|line| if let Line::Network(network) = line { Some(network) } else { None })
+    }
+
+    pub fn add_network(&mut self, network: Network) {
+        self.0.push(Line::Network(network));
+    }
+
+    /// Says whether there were any.
+    pub fn remove_networks(&mut self, is_unwanted: impl Fn(&Network) -> bool) -> bool {
+        let before = self.0.len();
+        self.0.retain(|line| !matches!(line, Line::Network(network) if is_unwanted(network)));
+        self.0.len() < before
     }
 
     /// The rule for exactly this app and destination that is in force, if there is one.
@@ -106,9 +124,12 @@ impl FromStr for Rules {
             if text.trim().is_empty() || text.trim_start().starts_with('#') {
                 return Ok(Line::Note(text.to_string()));
             }
-            let line = match text.trim().strip_prefix("use ") {
-                Some(schedule) => schedule.parse().map(Line::Use),
-                None => text.parse().map(Line::Rule),
+            let line = match text.trim().split_once("use ") {
+                Some(("", occasion)) => match occasion.split_once("network ") {
+                    Some(("", network)) => network.parse().map(Line::Network),
+                    _ => occasion.parse().map(Line::Times),
+                },
+                _ => text.parse().map(Line::Rule),
             };
             line.map_err(|_| InvalidLine { number: index + 1, text: text.to_string() })
         };
@@ -120,7 +141,8 @@ impl fmt::Display for Rules {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         self.0.iter().try_for_each(|line| match line {
             Line::Rule(rule) => writeln!(formatter, "{rule}"),
-            Line::Use(schedule) => writeln!(formatter, "use {schedule}"),
+            Line::Times(schedule) => writeln!(formatter, "use {schedule}"),
+            Line::Network(network) => writeln!(formatter, "use network {network}"),
             Line::Note(text) => writeln!(formatter, "{text}"),
         })
     }

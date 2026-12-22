@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use doorman::{
-    Activity, AppPath, DayUse, Desktop, LoggedConnection, Moment, Pages, Profiles, csv, question_for_ai, summarize,
+    Activity, AppPath, DayUse, Desktop, LoggedConnection, Moment, Pages, Profiles, Router, csv, question_for_ai,
+    summarize,
 };
 
 /// A stand-in for the Mac. It changes files in a folder of its own, and never asks for a password.
@@ -20,6 +21,7 @@ struct FakeDesktop {
     copied: RefCell<String>,
     saved: RefCell<Vec<(String, String)>>,
     history: Vec<DayUse>,
+    routers: Vec<Router>,
 }
 
 impl Desktop for &FakeDesktop {
@@ -51,6 +53,10 @@ impl Desktop for &FakeDesktop {
         "2026-12-22 16:00:00".parse().unwrap()
     }
 
+    fn routers(&self) -> Vec<Router> {
+        self.routers.clone()
+    }
+
     fn copy(&self, text: &str) {
         *self.copied.borrow_mut() = text.to_string();
     }
@@ -68,8 +74,8 @@ impl FakeDesktop {
         fs::write(folder.join("doorman.rules"), rules).unwrap();
         let activity = Some(activity.join("\n").parse().unwrap());
         let (choice, purposes, log) = (None, RefCell::default(), Vec::new());
-        let (copied, saved, history) = (RefCell::default(), RefCell::default(), Vec::new());
-        Self { folder, activity, choice, purposes, log, copied, saved, history }
+        let (copied, saved, history, routers) = (RefCell::default(), RefCell::default(), Vec::new(), Vec::new());
+        Self { folder, activity, choice, purposes, log, copied, saved, history, routers }
     }
 
     fn open(&self, address: &str) -> String {
@@ -398,6 +404,29 @@ fn a_profile_can_have_its_times() {
     mac.click(&page, "Remove these times");
     assert!(!mac.rules("Work").contains("use"));
     assert_eq!(mac.purposes.borrow()[1], "Doorman will use the profile Work by itself:\nmon tue 09:00-17:00.");
+}
+
+#[test]
+fn a_profile_can_have_its_networks() {
+    let mut mac = FakeDesktop::new("networks", "allow * *\n", &[]);
+    mac.open("doorman://window/?add=Work&kind=block-list");
+    let page = mac.open("doorman://window/?add=Travel&kind=allow-list");
+    assert!(page.contains("This Mac isn’t on a network now."), "{page}");
+    mac.routers = vec!["a4:91:b1:00:11:22".parse().unwrap()];
+    let form = "name=\"network\"";
+    assert!(mac.open("doorman://window/?profile=Travel").contains(form));
+
+    let page = mac.open("doorman://window/?profile=Travel&network=Hotel+Zur+Post&router=a4:91:b1:00:11:22");
+    assert!(mac.rules("Travel").ends_with("\nuse network a4:91:b1:00:11:22 Hotel Zur Post\n"), "{page}");
+    assert!(texts(&page).contains(&"Hotel Zur Post".to_string()) && !page.contains(form), "{page}");
+    assert!(texts(&page).contains(&"This network".to_string()), "{page}");
+    let work = mac.open("doorman://window/?profile=Work");
+    assert!(
+        work.contains("value=\"Hotel Zur Post\"") && texts(&work).contains(&"This network uses Travel.".into()),
+        "{work}"
+    );
+    mac.click(&page, "Remove Hotel Zur Post");
+    assert!(!mac.rules("Travel").contains("use"));
 }
 
 #[test]

@@ -109,12 +109,14 @@ figure { position: relative; margin: 16px 0 0; }
 .columns li:nth-last-child(-n+4) .tip { right: 0; }
 
 h2.section { margin-top: 26px; }
-.schedule { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; max-width: none; margin-top: 10px; }
-.schedule label { display: flex; align-items: center; gap: 4px; margin: 0 !important; font-weight: 400 !important; }
-.schedule .button { margin: 0; }
+.automatic { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; max-width: none; margin-top: 10px; }
+.automatic label { display: flex; align-items: center; gap: 4px; margin: 0 !important; font-weight: 400 !important; }
+.automatic .button { margin: 0; }
 input[type="time"] { padding: 2px 6px; border: 1px solid var(--off); border-radius: 6px; color: inherit; background: transparent; font: inherit; }
 .rules th:nth-child(1) { width: 32%; }
 .rules th:nth-child(2) { width: 22%; }
 .rules th:nth-child(3), .rules th:nth-child(4) { width: 10%; }
 .rules th:nth-child(5) { width: 14%; }
 .rules th:nth-child(6) { width: 12%; }
+.networks { margin-top: 14px; }
+.automatic input[type="text"] { width: 220px; }

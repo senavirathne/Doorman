@@ -15,8 +15,8 @@ use maud::{DOCTYPE, Html, html};
 
 use crate::{
     Action, Activity, App, AppPath, Connection, DataUse, Day, DayUse, Destination, Host, Kind, LoggedConnection,
-    Moment, Profile, ProfileName, Profiles, RecentConnection, Rule, Rules, Summary, csv, is_browser, question_for_ai,
-    short_names, size, summarize,
+    Moment, Network, Profile, ProfileName, Profiles, RecentConnection, Router, Rule, Rules, Summary, csv, is_browser,
+    question_for_ai, short_names, size, summarize,
 };
 
 /// What the window needs from the Mac.
@@ -34,6 +34,9 @@ pub trait Desktop {
     fn data_history(&self, days: u16) -> Option<Vec<DayUse>>;
 
     fn now(&self) -> Moment;
+
+    /// Those that connect this Mac to the internet. None if the firewall is off.
+    fn routers(&self) -> Vec<Router>;
 
     /// The log of the last days, today included. None if the firewall is off.
     fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>>;
@@ -155,6 +158,12 @@ impl<D: Desktop> Pages<D> {
         } else if query.has("unschedule") {
             let purpose = format!("no longer use the profile {profile} by itself");
             self.change_profiles(&purpose, &[&"schedule", &profile, &"never"])?;
+        } else if let (Some(network), Some(router)) = (query.text("network"), query.get::<Router>("router")) {
+            let purpose = format!("use the profile {profile} on the network {network}");
+            self.change_profiles(&purpose, &[&"add-network", &profile, &network, &router])?;
+        } else if let Some(network) = query.text("unnetwork") {
+            let purpose = format!("no longer use the profile {profile} on the network {network}");
+            self.change_profiles(&purpose, &[&"remove-network", &profile, &network])?;
         } else if query.has("pick") {
             if let Some(app) = self.desktop.choose_app() {
                 self.put_on_list(&profile, &App::At(app))?;
@@ -408,9 +417,45 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 p { a.quiet href=(shown.link(&[("rules", "")])) { "All rules" } " of this profile, and how often they were used" }
-                @if profiles.len() > 1 { (schedule_form(shown)) }
+                @if profiles.len() > 1 { (self.automatic_use(shown, &profiles)) }
             }
         })
+    }
+
+    /// When and where Doorman uses the profile by itself.
+    fn automatic_use(&self, profile: &Profile, profiles: &[Profile]) -> Html {
+        let routers = self.desktop.routers();
+        let is_here = |network: &Network| routers.contains(&network.router);
+        let here =
+            profiles.iter().find_map(|other| Some((other, other.networks.iter().find(|network| is_here(network))?)));
+        html! {
+            h2.section { "Automatic use" }
+            p { "Doorman uses this profile by itself at the times and on the networks that you choose. Then it goes back to the one before." }
+            (schedule_form(profile))
+            ul.networks {
+                @for network in &profile.networks {
+                    li {
+                        span.app { strong { (network.name) } small { (network.router) } }
+                        @if is_here(network) { span.until { "This network" } }
+                        a.quiet aria-label={ "Remove " (network.name) } href=(profile.link(&[("unnetwork", &network.name)])) { "Remove" }
+                    }
+                }
+            }
+            @match (routers.first(), here) {
+                (None, _) => { p { "This Mac isn’t on a network now." } }
+                (_, Some((other, _))) if other.name == profile.name => {}
+                (Some(router), here) => {
+                    @if let Some((other, _)) = here { p { "This network uses " (other.name) "." } }
+                    form.automatic {
+                        input type="hidden" name="profile" value=(profile.name);
+                        input type="hidden" name="router" value=(router);
+                        input type="text" name="network" required placeholder="Name of this network" aria-label="Name of this network"
+                            value=[here.map(|(_, network)| &network.name)];
+                        button.button { "Use on this network" }
+                    }
+                }
+            }
+        }
     }
 
     fn rules_page(&self, profile: &ProfileName, problem: Option<String>) -> io::Result<Html> {
@@ -859,9 +904,7 @@ fn schedule_form(profile: &Profile) -> Html {
     let schedule = profile.schedule.as_ref();
     let time = |minutes: u16| format!("{:02}:{:02}", minutes / 60, minutes % 60);
     html! {
-        h2.section { "Times" }
-        p { "Doorman uses this profile by itself at these times, and then goes back to the one before." }
-        form.schedule {
+        form.automatic {
             input type="hidden" name="profile" value=(profile.name);
             input type="hidden" name="schedule" value="";
             @for (index, (key, name)) in DAYS.iter().enumerate() {

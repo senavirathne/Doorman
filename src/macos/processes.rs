@@ -7,7 +7,7 @@ use std::str;
 
 use doorman::{AppPath, Origin, Socket, script_of, sockets};
 
-use super::check;
+use super::{check, read_table};
 
 const SOCKET_TABLE: &CStr = c"net.inet.tcp.pcblist_n";
 /// Stands for connections that macOS itself makes, such as those to a mounted network drive.
@@ -74,16 +74,10 @@ fn script(process: i32) -> Option<String> {
 }
 
 fn socket_table() -> io::Result<Vec<u8>> {
-    let mut length = 0;
-    // SAFETY: without a buffer, the call only sets the length.
-    check(unsafe { libc::sysctlbyname(SOCKET_TABLE.as_ptr(), ptr::null_mut(), &mut length, ptr::null_mut(), 0) })?;
-    length *= 2; // more sockets may open before the next call
-    let mut table = vec![0u8; length];
-    let buffer = table.as_mut_ptr().cast();
-    // SAFETY: the buffer has the stated length.
-    check(unsafe { libc::sysctlbyname(SOCKET_TABLE.as_ptr(), buffer, &mut length, ptr::null_mut(), 0) })?;
-    table.truncate(length);
-    Ok(table)
+    read_table(|buffer, length| {
+        // SAFETY: the buffer has the length that `length` holds.
+        unsafe { libc::sysctlbyname(SOCKET_TABLE.as_ptr(), buffer, length, ptr::null_mut(), 0) }
+    })
 }
 
 fn program(process: i32) -> io::Result<AppPath> {

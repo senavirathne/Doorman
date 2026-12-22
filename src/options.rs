@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{App, Destination, Kind, Moment, ProfileName, Rule, Schedule};
+use crate::{App, Destination, Kind, Moment, ProfileName, Router, Rule, Schedule};
 
 /// Only root may change it, so an app can't allow itself.
 pub const RULES: &str = "/etc/doorman.rules";
@@ -26,6 +26,10 @@ pub enum Command {
     UseProfile(ProfileName),
     RemoveProfile(ProfileName),
     Schedule(ProfileName, Option<Schedule>),
+    /// Use the profile on the network with this name and router. Without a router, that is the network that this
+    /// Mac is on.
+    AddNetwork(ProfileName, String, Option<Router>),
+    RemoveNetwork(ProfileName, String),
     Data,
     /// The connections of so many days, today included.
     Log(u16),
@@ -54,6 +58,16 @@ impl Options {
             ["schedule", name, times @ ..] => {
                 let schedule = times.join(" ").parse().map_err(|_| Usage)?;
                 Command::Schedule(name.parse().map_err(|_| Usage)?, Some(schedule))
+            }
+            ["add-network", name, network] => {
+                Command::AddNetwork(name.parse().map_err(|_| Usage)?, (*network).to_string(), None)
+            }
+            ["add-network", name, network, router] => {
+                let router = router.parse().map_err(|_| Usage)?;
+                Command::AddNetwork(name.parse().map_err(|_| Usage)?, (*network).to_string(), Some(router))
+            }
+            ["remove-network", name, network] => {
+                Command::RemoveNetwork(name.parse().map_err(|_| Usage)?, (*network).to_string())
             }
             ["data"] => Command::Data,
             ["log"] => Command::Log(1),
@@ -114,6 +128,8 @@ usage:
   doorman add-profile <name> <kind>     add a profile
   doorman remove-profile <name>         remove a profile
   doorman schedule <name> <times>       use a profile at set times, such as mon-fri 09:00-17:00, or never
+  doorman add-network <name> <network>  use a profile on the network that this Mac is on, and call that so
+  doorman remove-network <name> <network>
   doorman data                          show how much data each app has used
   doorman log [<days>]                  show the connections of today, or of the last days, as a table
   doorman run                           run the firewall (the installer sets this up)

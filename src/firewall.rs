@@ -18,7 +18,7 @@ use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::{
     Action, Activity, App, AppPath, Automatic, Connection, Day, Destination, Host, Hostname, LoggedConnection, Moment,
-    Profiles, RecentConnection, Rule, Rules, RulesFile, http_path, requested_host,
+    Profiles, RecentConnection, Router, Rule, Rules, RulesFile, http_path, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -42,6 +42,9 @@ pub trait Mac: Send + Sync + 'static {
     fn log(&self, message: &str);
 
     fn now(&self) -> Moment;
+
+    /// Those that connect this Mac to the internet. The one in use comes first.
+    fn routers(&self) -> Vec<Router>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,7 +139,7 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
-    /// Answers `Activity::read`, `DayUse::read` and `LoggedConnection::read`.
+    /// Answers `Activity::read`, `DayUse::read`, `LoggedConnection::read` and `Router::read`.
     pub async fn answer_requests(self: Arc<Self>, listener: UnixListener) {
         loop {
             match listener.accept().await {
@@ -164,6 +167,7 @@ impl<M: Mac> Firewall<M> {
                 let meter = self.meter.lock().unwrap();
                 (meter.earlier_files(days), with_day(today, &meter.today()))
             }
+            "routers" => (Vec::new(), self.mac.routers().iter().map(|router| format!("{router}\n")).collect()),
             _ => {
                 let recent = self.recent.lock().unwrap().list();
                 (Vec::new(), Activity { recent, data: self.meter.lock().unwrap().list() }.to_string())
@@ -179,8 +183,8 @@ impl<M: Mac> Firewall<M> {
         client.write_all(rest.as_bytes()).await
     }
 
-    /// Once a second, adds up the apps' data, uses the profile whose time it is, and ends the open connections
-    /// that a change of the rules blocks. Never returns.
+    /// Once a second, adds up the apps' data, uses the profile that belongs to the time or the network, and ends
+    /// the open connections that a change of the rules blocks. Never returns.
     pub async fn watch(self: Arc<Self>) {
         let mut last = None;
         let mut last_save = Instant::now();
@@ -190,7 +194,7 @@ impl<M: Mac> Firewall<M> {
             }
             self.save_log(false);
             // A mistake in a profile's file shows when someone opens the window.
-            if let Ok(Some(profile)) = self.automatic.lock().unwrap().check(self.mac.now()) {
+            if let Ok(Some(profile)) = self.automatic.lock().unwrap().check(self.mac.now(), &self.mac.routers()) {
                 self.mac.log(&format!("uses the profile {profile} from now on"));
             }
             if last_save.elapsed() >= SAVE_INTERVAL {

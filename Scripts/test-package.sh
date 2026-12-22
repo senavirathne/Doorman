@@ -235,6 +235,10 @@ sudo doorman schedule Travel daily 00:00-24:00
 check "a profile is used when its time comes" within 10 in_use Travel
 sudo doorman schedule Travel never
 check "then the one before is back" within 10 in_use Default
+check "a profile can have this network" sudo doorman add-network Travel "GitHub's network"
+check "it is used there" within 10 in_use Travel
+sudo doorman remove-network Travel "GitHub's network"
+check "and only there" within 10 in_use Default
 check "the window has the profile" within 10 page Default click
 check "it leads to its rules" within 10 page "All rules" click
 check "they can be removed there" within 10 page "Remove block /usr/bin/curl example.org"

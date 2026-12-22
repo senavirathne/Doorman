@@ -3,17 +3,19 @@
 
 mod address_changes;
 mod alert;
+mod networks;
 mod packet_filter;
 mod processes;
 
-use std::ffi::CString;
+use std::ffi::{CString, c_int, c_void};
 use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::fs::{PermissionsExt, chown};
+use std::ptr;
 use std::sync::Arc;
 
-use doorman::{ACTIVITY_SOCKET, Answer, Connection, Firewall, Mac, Moment, Origin, RulesFile, refuse_quic};
+use doorman::{ACTIVITY_SOCKET, Answer, Connection, Firewall, Mac, Moment, Origin, Router, RulesFile, refuse_quic};
 use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
 use tokio::runtime::Runtime;
@@ -39,6 +41,10 @@ impl Mac for ThisMac {
 
     fn now(&self) -> Moment {
         Moment::now()
+    }
+
+    fn routers(&self) -> Vec<Router> {
+        networks::routers()
     }
 }
 
@@ -128,7 +134,18 @@ fn log(message: &str) {
     }
 }
 
+/// Reads one of the kernel's tables. Without a buffer, the function only sets the length.
+fn read_table(read: impl Fn(*mut c_void, &mut usize) -> c_int) -> io::Result<Vec<u8>> {
+    let mut length = 0;
+    check(read(ptr::null_mut(), &mut length))?;
+    length *= 2; // the table may grow before the next call
+    let mut table = vec![0u8; length];
+    check(read(table.as_mut_ptr().cast(), &mut length))?;
+    table.truncate(length);
+    Ok(table)
+}
+
 /// Turns a C function's -1 into the error it set.
-fn check(result: libc::c_int) -> io::Result<()> {
+fn check(result: c_int) -> io::Result<()> {
     if result == -1 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }

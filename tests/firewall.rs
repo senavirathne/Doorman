@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use doorman::{
-    Action, Activity, Answer, Connection, DataUse, Day, DayUse, Firewall, LoggedConnection, Mac, Moment, Origin,
-    RulesFile, Scope,
+    Action, Activity, Answer, Connection, DataUse, Day, DayUse, Firewall, Kind, LoggedConnection, Mac, Moment, Network,
+    Origin, Profiles, Router, RulesFile, Scope,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -24,6 +24,7 @@ struct FakeMac {
     answers: Arc<Mutex<VecDeque<Option<Answer>>>>,
     log: Arc<Mutex<Vec<String>>>,
     now: Arc<Mutex<Moment>>,
+    routers: Arc<Mutex<Vec<Router>>>,
 }
 
 impl Mac for FakeMac {
@@ -44,6 +45,10 @@ impl Mac for FakeMac {
 
     fn now(&self) -> Moment {
         *self.now.lock().unwrap()
+    }
+
+    fn routers(&self) -> Vec<Router> {
+        self.routers.lock().unwrap().clone()
     }
 }
 
@@ -69,7 +74,8 @@ impl Setup {
         let path = std::env::temp_dir().join(name);
         fs::write(&path, rules).unwrap();
         let answers = Arc::new(Mutex::new(answers.iter().copied().collect()));
-        let mac = FakeMac { server, answers, log: Arc::default(), now: Arc::new(Mutex::new(on(LAST_OF_JANUARY))) };
+        let now = Arc::new(Mutex::new(on(LAST_OF_JANUARY)));
+        let mac = FakeMac { server, answers, log: Arc::default(), now, routers: Arc::default() };
         Self::start(mac, path).await
     }
 
@@ -349,6 +355,33 @@ async fn a_change_ends_the_open_connections_that_it_blocks() {
     assert!(allowed.read(&mut [0; 8]).await.unwrap() > 0, "the other one goes on");
     let port = setup.mac.server.unwrap().port();
     assert_eq!(setup.recent().await[0], format!("block /usr/bin/curl x.ads.com:{port}"));
+}
+
+#[tokio::test]
+async fn says_which_network_this_mac_is_on() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    let read = || {
+        let socket = setup.socket.clone();
+        async { spawn_blocking(|| Router::read(socket)).await.unwrap().unwrap() }
+    };
+    assert_eq!(read().await, []);
+    let router = "a4:91:b1:00:11:22".parse().unwrap();
+    *setup.mac.routers.lock().unwrap() = vec![router];
+    assert_eq!(read().await, [router]);
+}
+
+#[tokio::test]
+async fn uses_the_profile_of_a_network() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let (profiles, travel) = (Profiles::new(&setup.rules), "Travel".parse().unwrap());
+    let network: Network = "a4:91:b1:00:11:22 Hotel".parse().unwrap();
+    profiles.add(&travel, Kind::AllowList).unwrap();
+    profiles.add_network(&travel, network.clone()).unwrap();
+    *setup.mac.routers.lock().unwrap() = vec![network.router];
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
+    assert!(setup.mac.log.lock().unwrap().contains(&"uses the profile Travel from now on".to_string()));
+    fs::remove_dir_all(setup.rules.with_extension("profiles")).unwrap();
 }
 
 #[tokio::test]

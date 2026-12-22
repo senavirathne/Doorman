@@ -78,6 +78,10 @@ fn adds_uses_and_removes_profiles() {
     doorman(&["schedule", "Travel", "sat-sun", "08:00-20:00"]);
     assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n  Travel (allow-list, sat sun 08:00-20:00)\n");
     doorman(&["schedule", "Travel", "never"]);
+    doorman(&["add-network", "Travel", "Hotel Zur Post", "a4:91:b1:00:11:22"]);
+    assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n  Travel (allow-list, on Hotel Zur Post)\n");
+    doorman(&["remove-network", "Travel", "Hotel Zur Post"]);
+    assert!(!folder.doorman(&["remove-network", "Travel", "Hotel Zur Post"]).status.success());
     assert!(!folder.doorman(&["schedule", "Nowhere", "daily", "08:00-20:00"]).status.success());
     doorman(&["remove-profile", "Travel"]);
     assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n");

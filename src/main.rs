@@ -11,7 +11,8 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, App, Command, LoggedConnection, Options, Profiles, Rule, RulesFile, csv, size, summarize,
+    ACTIVITY_SOCKET, Activity, App, Command, LoggedConnection, Options, Profiles, Router, Rule, RulesFile, csv, size,
+    summarize,
 };
 
 fn main() -> ExitCode {
@@ -60,12 +61,28 @@ fn perform(options: Options) -> io::Result<()> {
         Command::UseProfile(name) => profiles.switch_to(&name),
         Command::RemoveProfile(name) => profiles.remove(&name),
         Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
+        Command::AddNetwork(name, network, router) => {
+            let router = router.map_or_else(current_router, Ok)?;
+            let network = format!("{router} {network}").parse().map_err(io::Error::other)?;
+            profiles.add_network(&name, network)
+        }
+        Command::RemoveNetwork(name, network) => {
+            if profiles.remove_network(&name, &network)? {
+                return Ok(());
+            }
+            Err(io::Error::new(io::ErrorKind::NotFound, format!("{name} has no network {network}")))
+        }
         Command::Data => show_data(),
         Command::Log(days) => {
             let log = LoggedConnection::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)?;
             io::stdout().write_all(csv(&summarize(&log)).as_bytes())
         }
     }
+}
+
+fn current_router() -> io::Result<Router> {
+    let routers = Router::read(ACTIVITY_SOCKET).map_err(explain_if_off)?;
+    routers.first().copied().ok_or_else(|| io::Error::other("this Mac isn't on a network"))
 }
 
 /// The apps that have used the most today come first.

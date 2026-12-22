@@ -1,10 +1,10 @@
-//! Profiles that Doorman uses by itself, at set times.
+//! Profiles that Doorman uses by itself, at set times and on chosen networks.
 
 use std::fmt;
 use std::io;
 use std::str::FromStr;
 
-use crate::{Invalid, Moment, ProfileName, Profiles};
+use crate::{Invalid, Moment, Profile, ProfileName, Profiles, Router};
 
 const DAY_NAMES: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const MINUTES_OF_A_DAY: u16 = 24 * 60;
@@ -32,27 +32,31 @@ impl Schedule {
     }
 }
 
-/// Switches between profiles when the time comes.
+/// Switches between profiles when the time or the network changes.
 pub struct Automatic {
     profiles: Profiles,
-    /// The profile whose time it was at the last check.
+    /// The profile that belonged to the time or the network at the last check.
     last: Option<ProfileName>,
 }
 
 impl Automatic {
     pub fn new(profiles: Profiles) -> Self {
-        // Its time can have ended while the Mac was off.
+        // The time or the network can have changed while the Mac was off.
         let last = profiles.in_use_for_now().ok().flatten();
         Self { profiles, last }
     }
 
-    /// Returns the profile that it has switched to, if any. A profile that someone picks stays until the next
-    /// time begins or ends.
-    pub fn check(&mut self, now: Moment) -> io::Result<Option<ProfileName>> {
-        let is_time = |schedule: &Schedule| schedule.includes(now);
+    /// Returns the profile that it has switched to, if any. A profile that someone picks stays until another
+    /// time begins or ends, or the network changes.
+    pub fn check(&mut self, now: Moment, routers: &[Router]) -> io::Result<Option<ProfileName>> {
+        let is_time = |profile: &Profile| profile.schedule.as_ref().is_some_and(|schedule| schedule.includes(now));
+        let is_place = |profile: &Profile| {
+            // Between two networks nothing can connect, so nothing has to change.
+            let stays = routers.is_empty() && self.last.as_ref() == Some(&profile.name);
+            profile.networks.iter().any(|network| stays || routers.contains(&network.router))
+        };
         let mut profiles = self.profiles.list()?.into_iter();
-        let wanted =
-            profiles.find(|profile| profile.schedule.as_ref().is_some_and(is_time)).map(|profile| profile.name);
+        let wanted = profiles.find(|profile| is_time(profile) || is_place(profile)).map(|profile| profile.name);
         if wanted == self.last {
             return Ok(None);
         }

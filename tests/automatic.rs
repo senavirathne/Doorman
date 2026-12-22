@@ -1,9 +1,9 @@
-//! Profiles that Doorman uses by itself, at set times.
+//! Profiles that Doorman uses by itself, at set times and on chosen networks.
 
 use std::fs;
 use std::path::PathBuf;
 
-use doorman::{Automatic, Kind, Moment, ProfileName, Profiles, Rules, Schedule};
+use doorman::{Automatic, Kind, Moment, Network, ProfileName, Profiles, Router, Rules, Schedule};
 
 fn at(time: &str) -> Moment {
     format!("{time}:00").parse().unwrap()
@@ -93,7 +93,7 @@ impl Folder {
     /// What is in use after a check at each of these times.
     fn check(&self, automatic: &mut Automatic, times: &[&str]) -> Vec<String> {
         let check = |time: &&str| {
-            automatic.check(at(&format!("2026-12-{time}"))).unwrap();
+            automatic.check(at(&format!("2026-12-{time}")), &[]).unwrap();
             self.in_use()
         };
         times.iter().map(check).collect()
@@ -117,8 +117,8 @@ fn a_profile_is_in_use_at_its_times_and_the_one_before_comes_back() {
     let times = ["21 08:59", "21 09:00", "21 16:59", "21 17:00", "21 22:00", "22 05:59", "22 06:00", "22 09:30"];
     let expected = ["Default", "Work", "Work", "Default", "Night", "Night", "Default", "Work"];
     assert_eq!(folder.check(&mut automatic, &times), expected);
-    assert_eq!(automatic.check(at("2026-12-22 17:00")).unwrap(), Some(profile("Default")), "for the log");
-    assert_eq!(automatic.check(at("2026-12-22 17:01")).unwrap(), None);
+    assert_eq!(automatic.check(at("2026-12-22 17:00"), &[]).unwrap(), Some(profile("Default")), "for the log");
+    assert_eq!(automatic.check(at("2026-12-22 17:01"), &[]).unwrap(), None);
 }
 
 #[test]
@@ -161,4 +161,59 @@ fn a_profile_that_is_gone_is_no_problem() {
     assert_eq!(folder.check(&mut automatic, &["21 09:00"]), ["Work"]);
     folder.profiles().remove(&profile("Before")).unwrap();
     assert_eq!(folder.check(&mut automatic, &["21 17:00", "21 22:00"]), ["Work", "Night"]);
+}
+
+const HOME: &str = "a4:91:b1:00:11:22 Home";
+const HOTEL: &str = "02:00:00:aa:bb:cc Hotel Zur Post";
+
+fn network(text: &str) -> Network {
+    text.parse().unwrap()
+}
+
+#[test]
+fn a_network_is_a_line_in_the_file() {
+    let file = format!("block * *\nuse network {HOME}\nuse network {HOTEL}\n");
+    let rules: Rules = file.parse().unwrap();
+    assert_eq!(rules.networks().cloned().collect::<Vec<_>>(), [network(HOME), network(HOTEL)]);
+    assert_eq!(rules.to_string(), file);
+    assert!("use network Home\n".parse::<Rules>().is_err());
+}
+
+#[test]
+fn a_profile_is_in_use_on_its_networks() {
+    let folder = Folder::new("networks");
+    let profiles = folder.profiles();
+    profiles.add(&profile("Travel"), Kind::AllowList).unwrap();
+    profiles.add_network(&profile("Travel"), network(HOTEL)).unwrap();
+    let mut automatic = Automatic::new(folder.profiles());
+    let mut check = |routers: &[Router]| {
+        automatic.check(at("2026-12-20 12:00"), routers).unwrap();
+        folder.in_use()
+    };
+    let (home, hotel) = (network(HOME).router, network(HOTEL).router);
+    assert_eq!(check(&[home]), "Default");
+    assert_eq!(check(&[hotel]), "Travel");
+    assert_eq!(check(&[]), "Travel", "nothing can connect between two networks, so nothing changes");
+    assert_eq!(check(&[hotel, home]), "Travel", "a Mac can be on two networks");
+    assert_eq!(check(&[home]), "Default");
+}
+
+#[test]
+fn a_network_has_one_profile() {
+    let folder = Folder::new("one-profile");
+    let profiles = folder.profiles();
+    profiles.add_network(&profile("Work"), network(HOME)).unwrap();
+    profiles.add_network(&profile("Work"), network(HOTEL)).unwrap();
+    profiles.add_network(&profile("Night"), network("a4:91:b1:00:11:22 At home")).unwrap();
+    let networks = |name: &str| {
+        let profile = profiles.list().unwrap().into_iter().find(|other| other.name == profile(name)).unwrap();
+        profile.networks.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        (networks("Work"), networks("Night")),
+        (vec![HOTEL.to_string()], vec!["a4:91:b1:00:11:22 At home".into()])
+    );
+    assert!(profiles.remove_network(&profile("Work"), "Hotel Zur Post").unwrap());
+    assert!(!profiles.remove_network(&profile("Work"), "Hotel Zur Post").unwrap());
+    assert!(networks("Work").is_empty());
 }
