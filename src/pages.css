@@ -173,22 +173,22 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .menu .apps img { flex: none; }
 .menu .app strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu .app small { font-variant-numeric: tabular-nums; }
-.menu .apps p { padding: 0 8px 10px 46px; margin: 0; }
-.menu .place { padding: 0 8px 0 46px; }
+.menu .apps p { padding: 0 8px 10px 54px; margin: 0; }
+.menu .place { padding: 0 8px 0 44px; }
 .menu .place:last-child { padding-bottom: 8px; }
 .menu .place > summary { gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
 .menu .place > summary:hover, .menu .place[open] > summary { background: var(--button); }
 .menu .place > summary small { margin-left: auto; white-space: nowrap; }
 .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--on); }
 .blocked-dot { background: #d8483b; }
-.choices { padding: 6px 6px 10px 21px; }
+.choices { padding: 6px 6px 10px 34px; }
 .choices div { display: flex; flex-wrap: wrap; gap: 5px; margin: 3px 0 8px; }
 .choices a { padding: 3px 9px; border-radius: 99px; background: var(--button); font-size: 11px; }
 .choices a:hover, .choices a[aria-pressed="true"] { color: #fff; background: var(--accent); }
 .menu .system { padding-top: 4px; }
 .menu .system > summary { padding: 8px; color: var(--soft); font-size: 11px; }
-.menu .system > summary::before { content: "▸"; }
-.menu .system[open] > summary::before { content: "▾"; }
+.menu .apps summary::before, .menu .system > summary::before { content: ""; flex: none; width: 5px; height: 5px; margin: 0 1px 0 -1px; border: solid var(--soft); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }
+.menu .apps details[open] > summary::before, .menu .system[open] > summary::before { transform: rotate(45deg); }
 .limit { padding: 0 8px 10px; }
 .limit .bar { display: block; margin-bottom: 4px; border-radius: 3px; background: var(--button); }
 .limit .bar i { display: block; height: 5px; border-radius: 3px; background: var(--bar); }
