@@ -20,6 +20,16 @@ pub struct Connection {
     pub address: SocketAddr,
 }
 
+impl Connection {
+    /// Whether it stays within the local network, so that it costs no mobile data.
+    pub fn is_local(&self) -> bool {
+        match self.address.ip() {
+            IpAddr::V4(address) => address.is_private() || address.is_link_local(),
+            IpAddr::V6(address) => address.is_unique_local() || address.is_unicast_link_local(),
+        }
+    }
+}
+
 /// One line of the rules file, such as `allow /usr/bin/curl example.com:443`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {

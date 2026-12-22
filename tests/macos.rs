@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use doorman::RECENT_SOCKET;
+use doorman::{ACTIVITY_SOCKET, Activity};
 
 const RULES: &str = "/var/run/doorman-test.rules";
 
@@ -142,9 +142,18 @@ fn blocks_one_app_and_leaves_the_others_alone() {
 fn shows_the_latest_connections_to_administrators_only() {
     let _doorman = Doorman::start("block /usr/bin/curl *");
     assert!(!loads_with_curl("https://example.com"));
-    let list_for = |user: &str| run("/usr/bin/sudo", &["-u", user, "/usr/bin/nc", "-U", RECENT_SOCKET]);
+    let list_for = |user: &str| run("/usr/bin/sudo", &["-u", user, "/usr/bin/nc", "-U", ACTIVITY_SOCKET]);
     assert!(list_for("root").contains("block /usr/bin/curl example.com:443\n"));
     assert_eq!(list_for("nobody"), "");
+    for _ in 0..300 {
+        Activity::read(ACTIVITY_SOCKET).unwrap(); // however soon the firewall answers
+    }
+}
+
+fn data_used_by_curl() -> u64 {
+    thread::sleep(Duration::from_millis(1500)); // until the last second is added
+    let data = Activity::read(ACTIVITY_SOCKET).unwrap().data;
+    data.iter().find(|data| data.app.as_str() == "/usr/bin/curl").map_or(0, |data| data.today)
 }
 
 /// The site offers HTTP/3, so the app tries QUIC as well, and gives up when both have failed.
@@ -267,11 +276,14 @@ fn covers_ipv6() {
 
 #[test]
 #[ignore = "takes over the network"]
-fn a_large_download_arrives_intact() {
+fn a_large_download_arrives_intact_and_is_counted() {
     let _doorman = Doorman::start("");
     let url = "https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-apple-darwin.tar.xz";
     let file = "/var/run/doorman-test.download";
+    let used_before = data_used_by_curl();
     transfer(&["--output", file, url]);
+    let (size, used) = (fs::metadata(file).unwrap().len(), data_used_by_curl() - used_before);
+    assert!((size..size + size / 50).contains(&used), "counted {used} bytes for a file with {size}"); // encryption adds some
     let expected = curl(&[&format!("{url}.sha256")]);
     let actual = run("/usr/bin/shasum", &["-a", "256", file]);
     fs::remove_file(file).unwrap();
