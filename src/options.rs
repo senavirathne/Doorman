@@ -134,24 +134,24 @@ impl fmt::Display for Usage {
         formatter.write_str(
             "\
 usage:
-  doorman rules                         show the rules
-  doorman allow <app> [<destination>]   let an app connect
-  doorman block <app> [<destination>]   stop an app from connecting
-  doorman remove <app> [<destination>]  remove a rule
-  doorman profiles                      show the profiles, with a star at the one in use
-  doorman profile <name>                use another profile
-  doorman add-profile <name> <kind>     add a profile
-  doorman remove-profile <name>         remove a profile
-  doorman schedule <name> <times>       use a profile at set times, such as mon-fri 09:00-17:00, or never
-  doorman limit <name> <amount>         stop a profile at so much data, such as 500 MB a day, 5 GB a month or none
-  doorman add-network <name> <network>  use a profile on the network that this Mac is on, and call that so
-  doorman remove-network <name> <network>
-  doorman blocklists                    show the blocklists in use
-  doorman add-blocklist <address>       block the hosts on a public list, such as https://example.com/ads.txt
-  doorman remove-blocklist <address>
-  doorman data                          show how much data each app has used
-  doorman log [<days>]                  show the connections of today, or of the last days, as a table
-  doorman run                           run the firewall (the installer sets this up)
+  doorman rules                            show the rules
+  doorman allow <app> [<destination>]      let an app connect
+  doorman block <app> [<destination>]      stop an app from connecting
+  doorman remove <app> [<destination>]     remove a rule
+  doorman profiles                         show the profiles, with a star at the one in use
+  doorman profile <name>                   use another profile
+  doorman add-profile <name> <kind>        add a profile
+  doorman remove-profile <name>            remove a profile
+  doorman limit <name> <amount>            limit its data, such as 500 MB a day, 5 GB a month or none
+  doorman schedule <name> <times>          use it at times such as mon-fri 09:00-17:00, or never
+  doorman add-network <name> <network>     use it on this network, which you give a name
+  doorman remove-network <name> <network>  no longer use it there
+  doorman blocklists                       show the blocklists
+  doorman add-blocklist <address>          block the hosts on a public list
+  doorman remove-blocklist <address>       no longer block them
+  doorman data                             show how much data each app has used
+  doorman log [<days>]                     show the connections of today, or of the last days, as a table
+  doorman run                              run the firewall (the installer sets this up)
 
 <app> is the full path of a program, an app or a folder, or \"*\" for every app.
 <destination> is example.com, \"*.example.com\" or an IP address, with or without a port such as
