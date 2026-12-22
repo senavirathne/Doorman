@@ -10,5 +10,15 @@ mkdir -p "$app"/Contents/{MacOS,Resources}
 cp App/Info.plist "$app/Contents/"
 cp App/Doorman.icns "$app/Contents/Resources/"
 cp target/release/doorman-menu "$app/Contents/MacOS/"
+
+# Where addresses are, from https://github.com/sapics/ip-location-db, in the public domain
+lists=https://github.com/sapics/ip-location-db/releases/download
+for list in server-country-ipv{4,6}.csv; do
+    curl --silent --show-error --fail --location --retry 3 --output "target/$list" "$lists/latest/$list"
+    checksum=$(curl --silent --show-error --fail --location --retry 3 "$lists/checksum/$list.sha256")
+    echo "${checksum%% *}  target/$list" | shasum --algorithm 256 --check
+done
+Scripts/countries.py target/server-country-ipv{4,6}.csv "$app/Contents/Resources/countries"
+
 codesign --force --sign - "$app"  # without a signature, macOS shows no notifications
 cp target/release/doorman Resources/* Scripts/{install,uninstall}.sh "$folder/"

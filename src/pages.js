@@ -5,6 +5,17 @@ const title = document.querySelector("h1")?.textContent
 if (!location.hash) main.scrollTop = sessionStorage.getItem(title) ?? 0
 addEventListener("pagehide", () => sessionStorage.setItem(title, main.scrollTop))
 
+// The map says what is under the pointer.
+const map = document.querySelector(".map")
+if (map) addEventListener("pointermove", ({ target, clientX, clientY }) => {
+    const label = target.closest(".map a")?.getAttribute("aria-label")
+    const { left, top } = map.getBoundingClientRect()
+    const tip = map.querySelector(".tip")
+    tip.hidden = !label
+    tip.textContent = label ?? ""
+    tip.style.translate = `calc(${clientX - left}px - 50%) ${clientY - top}px`
+})
+
 // The numbers go on counting while someone looks at them.
 if ("live" in main.dataset) setInterval(async () => {
     if (document.hidden) return

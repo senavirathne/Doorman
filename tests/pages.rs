@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use doorman::{
-    Activity, AppPath, BlocklistStatus, DayUse, Desktop, Hostname, LoggedConnection, Moment, Pages, Profiles, Router,
-    csv, question_for_ai, summarize,
+    Activity, AppPath, BlocklistStatus, Countries, DayUse, Desktop, Hostname, LoggedConnection, Moment, Pages,
+    Profiles, Router, csv, question_for_ai, summarize,
 };
 
 /// A stand-in for the Mac. It changes files in a folder of its own, and never asks for a password.
@@ -25,6 +25,7 @@ struct FakeDesktop {
     blocklists: Vec<BlocklistStatus>,
     /// The only host on them.
     listed: Option<Hostname>,
+    countries: Countries,
 }
 
 impl Desktop for &FakeDesktop {
@@ -54,6 +55,10 @@ impl Desktop for &FakeDesktop {
 
     fn now(&self) -> Moment {
         "2026-12-22 16:00:00".parse().unwrap()
+    }
+
+    fn countries(&self) -> &Countries {
+        &self.countries
     }
 
     fn blocklists(&self) -> Vec<BlocklistStatus> {
@@ -87,7 +92,9 @@ impl FakeDesktop {
         let (choice, purposes, log) = (None, RefCell::default(), Vec::new());
         let (copied, saved, history, routers) = (RefCell::default(), RefCell::default(), Vec::new(), Vec::new());
         let (blocklists, listed) = (Vec::new(), None);
-        Self { folder, activity, choice, purposes, log, copied, saved, history, routers, blocklists, listed }
+        // Everything from 1.1.0.0 to 2.2.255.255 is in Sri Lanka.
+        let countries = Countries::from(&b"\0\0\0\x02\x01\x01\0\0LK\x02\x03\0\0\0\0"[..]);
+        Self { folder, activity, choice, purposes, log, copied, saved, history, routers, blocklists, listed, countries }
     }
 
     fn open(&self, address: &str) -> String {
@@ -394,10 +401,10 @@ fn exports_exactly_the_connections_on_the_page() {
     let curl: Vec<LoggedConnection> = mac.log[..2].iter().map(|(_, line)| line.clone()).collect();
     let summaries = summarize(&curl);
     let copied = mac.click(&page, "Copy for an AI");
-    assert_eq!(*mac.copied.borrow(), question_for_ai(&summaries));
+    assert_eq!(*mac.copied.borrow(), question_for_ai(&summaries, &mac.countries));
     assert!(copied.contains("Paste it into a chat with an AI") && rows(&copied).len() == 2, "{copied}");
     mac.click(&page, "Save as a file…");
-    assert_eq!(*mac.saved.borrow(), [("Doorman connections.csv".to_string(), csv(&summaries))]);
+    assert_eq!(*mac.saved.borrow(), [("Doorman connections.csv".to_string(), csv(&summaries, &mac.countries))]);
 }
 
 #[test]
@@ -512,6 +519,23 @@ fn the_log_says_when_a_blocklist_blocked_a_connection() {
     mac.listed = Some("x.ads.com".parse().unwrap());
     let page = mac.open("doorman://window/?connections&days=7");
     assert_eq!((count(&page, "Blocked"), count(&page, "Blocked by a list")), (0, 1), "{page}");
+}
+
+#[test]
+fn the_connections_can_be_on_a_map() {
+    let mac = with_log("map");
+    let list = mac.click(&mac.open("doorman://window/?connections"), "7 days");
+    assert!(texts(&list).contains(&"Sri Lanka".to_string()), "{list}");
+    let map = mac.click(&list, "Map");
+    let words = texts(&map);
+    let expected = ["Sri Lanka", "Mail, Safari, curl", "3", "42 B"];
+    assert!(words.windows(4).any(|part| part == expected), "{words:?}");
+    assert_eq!(map.matches("<path").count(), 236, "each country with an outline");
+
+    let there = mac.click(&map, "Sri Lanka: 3 connections");
+    assert_eq!((rows(&there).len(), rows(&list).len()), (3, 4), "without the local network");
+    assert!(texts(&there).contains(&"Only connections to Sri Lanka.".to_string()), "{there}");
+    assert_eq!(rows(&mac.click(&there, "Show all countries")).len(), 4);
 }
 
 #[test]

@@ -4,6 +4,7 @@
 //! answer is the page to show next.
 
 mod blocklists;
+mod map;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -16,10 +17,10 @@ use form_urlencoded::Serializer;
 use maud::{DOCTYPE, Html, html};
 
 use crate::{
-    Action, Activity, App, AppPath, BlocklistStatus, Connection, DataUse, Day, DayUse, Destination, End, Host,
-    Hostname, Kind, Limit, LimitUse, ListAddress, LoggedConnection, Moment, Network, Period, Profile, ProfileName,
-    Profiles, RecentConnection, Router, Rule, Rules, Signer, Subscriptions, Summary, csv, is_browser, question_for_ai,
-    short_names, size, summarize,
+    Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, Country, DataUse, Day, DayUse, Destination,
+    End, Host, Hostname, Kind, Limit, LimitUse, ListAddress, LoggedConnection, Moment, Network, Period, Profile,
+    ProfileName, Profiles, RecentConnection, Router, Rule, Rules, Signer, Subscriptions, Summary, csv, is_browser,
+    question_for_ai, short_names, size, summarize,
 };
 
 /// What the window needs from the Mac.
@@ -46,6 +47,9 @@ pub trait Desktop {
 
     /// Those that connect this Mac to the internet. None if the firewall is off.
     fn routers(&self) -> Vec<Router>;
+
+    /// Tells where addresses are.
+    fn countries(&self) -> &Countries;
 
     /// The log of the last days, today included. None if the firewall is off.
     fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>>;
@@ -356,14 +360,15 @@ impl<D: Desktop> Pages<D> {
         let log = self.desktop.connections(selection.days);
         let is_off = log.is_none();
         let mut summaries = summarize(&log.unwrap_or_default());
-        summaries.retain(|summary| selection.includes(summary));
-        let question = question_for_ai(&summaries);
+        let countries = self.desktop.countries();
+        summaries.retain(|summary| selection.includes(summary, countries));
+        let question = question_for_ai(&summaries, countries);
         let (note, problem) = match export {
             Some("copy") => {
                 self.desktop.copy(&question);
                 (Some("Copied, together with a question. Paste it into a chat with an AI."), None)
             }
-            Some("save") => match self.desktop.save("Doorman connections.csv", &csv(&summaries)) {
+            Some("save") => match self.desktop.save("Doorman connections.csv", &csv(&summaries, countries)) {
                 Ok(is_saved) => (is_saved.then_some("Saved."), None),
                 Err(problem) => (None, Some(problem)),
             },
@@ -380,10 +385,18 @@ impl<D: Desktop> Pages<D> {
                 @if is_off { (problem_note("Doorman is off, so it can’t show them.")) }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 @if let Some(note) = note { p.note role="status" { (note) } }
-                div.kinds role="radiogroup" {
-                    @for (days, title) in [(1, "Today"), (7, "7 days"), (30, "30 days")] {
-                        a role="radio" aria-checked=(days == selection.days)
-                            href=(Selection { days, ..selection.clone() }.address(None)) { (title) }
+                div.controls {
+                    div.kinds role="radiogroup" aria-label="Time" {
+                        @for (days, title) in [(1, "Today"), (7, "7 days"), (30, "30 days")] {
+                            a role="radio" aria-checked=(days == selection.days)
+                                href=(Selection { days, ..selection.clone() }.address(None)) { (title) }
+                        }
+                    }
+                    div.kinds role="radiogroup" aria-label="View" {
+                        @for (is_map, title) in [(false, "List"), (true, "Map")] {
+                            a role="radio" aria-checked=(is_map == selection.is_map)
+                                href=(Selection { is_map, ..selection.clone() }.address(None)) { (title) }
+                        }
                     }
                 }
                 form.search {
@@ -397,6 +410,17 @@ impl<D: Desktop> Pages<D> {
                         href=(now_or(!selection.without_browsers).address(None)) {}
                     "Leave out web browsers"
                 }
+                @if let Some(country) = selection.country {
+                    p {
+                        "Only connections to " (country.name()) ". "
+                        a.quiet href=(Selection { country: None, ..selection.clone() }.address(None)) { "Show all countries" }
+                    }
+                }
+                @if selection.is_map {
+                    @if countries.is_empty() { (problem_note("The table of countries is missing. Install Doorman again.")) }
+                    (map::map(&summaries, countries, selection))
+                    p { "The country comes from public records about an address. For large services, it can be the company’s country rather than the server’s." }
+                } @else {
                 header {
                     p {
                         (summaries.len()) @if summaries.len() == 1 { " line" } @else { " lines" } ", "
@@ -408,9 +432,12 @@ impl<D: Desktop> Pages<D> {
                 }
                 table {
                     tr { th { "Program" } th { "Where to" } th.number { "Times" } th.number { "Data" } th.number { "Last" } }
-                    @for summary in summaries.iter().take(LIMIT) { (connection_row(summary, &listed, selection.days > 1)) }
+                    @for summary in summaries.iter().take(LIMIT) {
+                        (connection_row(summary, &listed, countries.find(summary.latest.address.ip()), selection.days > 1))
+                    }
                 }
                 @if summaries.len() > LIMIT { p { "The page shows the latest " (LIMIT) ". Search to find the others." } }
+                }
             }
         })
     }
@@ -892,27 +919,39 @@ struct Selection {
     days: u16,
     search: String,
     without_browsers: bool,
+    country: Option<Country>,
+    /// Shows a map instead of a list.
+    is_map: bool,
 }
 
 impl Selection {
     fn of(query: &Query) -> Self {
         let search = query.text("search").unwrap_or_default().trim().to_string();
-        Self { days: query.get("days").unwrap_or(1), search, without_browsers: query.text("browsers") == Some("no") }
+        Self {
+            days: query.get("days").unwrap_or(1),
+            search,
+            without_browsers: query.text("browsers") == Some("no"),
+            country: query.get("country"),
+            is_map: query.text("view") == Some("map"),
+        }
     }
 
-    fn includes(&self, summary: &Summary) -> bool {
+    fn includes(&self, summary: &Summary, countries: &Countries) -> bool {
         let LoggedConnection { program, started_by, host, address, .. } = &summary.latest;
         let host = host.as_ref().map(ToString::to_string).unwrap_or_default();
         let texts = [program.to_string(), started_by.clone(), host, address.to_string()];
         let search = self.search.to_lowercase();
         texts.iter().any(|text| text.to_lowercase().contains(&search))
             && !(self.without_browsers && is_browser(program))
+            && (self.country.is_none() || self.country == countries.find(address.ip()))
     }
 
     fn fields(&self) -> Vec<(&'static str, String)> {
         let mut fields = vec![("connections", String::new()), ("days", self.days.to_string())];
         fields.extend((!self.search.is_empty()).then(|| ("search", self.search.clone())));
         fields.extend(self.without_browsers.then(|| ("browsers", "no".to_string())));
+        fields.extend(self.country.map(|country| ("country", country.to_string())));
+        fields.extend(self.is_map.then(|| ("view", "map".to_string())));
         fields
     }
 
@@ -926,7 +965,7 @@ impl Selection {
     }
 }
 
-fn connection_row(summary: &Summary, listed: &[Hostname], with_day: bool) -> Html {
+fn connection_row(summary: &Summary, listed: &[Hostname], country: Option<Country>, with_day: bool) -> Html {
     let Summary { latest, count, last, sent, received, .. } = summary;
     let port = latest.address.port();
     let is_listed = latest.host.as_ref().is_some_and(|host| listed.contains(host));
@@ -946,6 +985,7 @@ fn connection_row(summary: &Summary, listed: &[Hostname], with_day: bool) -> Htm
                     " " span.blocked { @if is_listed { "Blocked by a list" } @else { "Blocked" } }
                 }
                 @if latest.path.is_some() { small { (latest.url().unwrap_or_default()) } }
+                @if let Some(country) = country { small { (country.name()) } }
             }
             td.number { (count) }
             td.number {

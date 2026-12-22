@@ -1,8 +1,9 @@
 use std::fs;
+use std::sync::OnceLock;
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, DayUse, Desktop, Hostname, LoggedConnection, Moment,
-    PageAnswer, Pages, Profiles, RULES, Router,
+    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Countries, DayUse, Desktop, Hostname,
+    LoggedConnection, Moment, PageAnswer, Pages, Profiles, RULES, Router,
 };
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject};
@@ -110,6 +111,9 @@ impl PageServer {
     }
 }
 
+/// The table takes a moment to read, so it stays.
+static COUNTRIES_TABLE: OnceLock<Countries> = OnceLock::new();
+
 struct Mac(MainThreadMarker);
 
 impl Desktop for Mac {
@@ -152,6 +156,10 @@ impl Desktop for Mac {
 
     fn routers(&self) -> Vec<Router> {
         Router::read(ACTIVITY_SOCKET).unwrap_or_default()
+    }
+
+    fn countries(&self) -> &Countries {
+        COUNTRIES_TABLE.get_or_init(|| Countries::load(COUNTRIES).unwrap_or_default())
     }
 
     fn copy(&self, text: &str) {

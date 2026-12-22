@@ -11,8 +11,8 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, App, BlocklistStatus, Command, LoggedConnection, Options, Profiles, Router, Rule,
-    RulesFile, Subscriptions, csv, size, summarize,
+    ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Countries, LoggedConnection, Options,
+    Profiles, Router, Rule, RulesFile, Subscriptions, csv, size, summarize,
 };
 
 fn main() -> ExitCode {
@@ -84,7 +84,8 @@ fn perform(options: Options) -> io::Result<()> {
         Command::Data => show_data(),
         Command::Log(days) => {
             let log = LoggedConnection::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)?;
-            io::stdout().write_all(csv(&summarize(&log)).as_bytes())
+            let countries = Countries::load(COUNTRIES).unwrap_or_default();
+            io::stdout().write_all(csv(&summarize(&log), &countries).as_bytes())
         }
     }
 }

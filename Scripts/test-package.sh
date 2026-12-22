@@ -225,6 +225,11 @@ screencapture -x month.png
 check "the log says what started a program" \
     grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,www.iana.org," <(doorman log)
 check "the window has a page for it" page Connections click
+check "it has a map" within 10 page Map click
+sleep 1
+screencapture -x map.png
+check "it leads back to the list" within 10 page List click
+check "the log names countries" grep -Eq "^/usr/bin/curl,.*,allow,www.iana.org,[0-9a-f.:]+,[A-Z][A-Za-z ]+,443," <(doorman log)
 check "it can be copied for an AI" within 10 page "Copy for an AI" click
 is_copied() { pbpaste | grep -q "Which connections are unusual" && pbpaste | grep -q "^/usr/bin/curl,"; }
 check "the clipboard has it, with a question" within 10 is_copied
@@ -295,8 +300,8 @@ screencapture -x rules.png
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
 sips -c 420 960 --cropOffset 0 960 permission.png --out permission-crop.png >/dev/null
-for image in window data month connections blocklists rules limit signer; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
-for image in menu permission window data month connections blocklists rules limit signer; do
+for image in window data month connections map blocklists rules limit signer; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
+for image in menu permission window data month connections map blocklists rules limit signer; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done

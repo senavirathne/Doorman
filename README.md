@@ -100,12 +100,14 @@ sudo doorman limit Travel 500 MB a day
 
 ## Connections
 
-**Connections** in the window lists every program and destination of the last 30 days: how often, when and how much data, whether it was blocked, who signed the program, and which script or program started it. Search it, leave out web browsers, and then:
+**Connections** in the window lists every program and destination of the last 30 days: how often, when and how much data, whether it was blocked, in which country, who signed the program, and which script or program started it. Search it, leave out web browsers, and then:
 
 - **Copy for an AI** puts the list on the clipboard, with a question about unusual connections. Paste it into a chat.
 - **Save as a file…** makes a table for a spreadsheet, or to attach to a chat.
 
-The same table in Terminal, here for the last 7 days:
+**Map** shows the same connections by country. Click a country for its list. The country comes from public records about an address. For large services such as Google's, it can be the company's country rather than the server's.
+
+The table in Terminal, here for the last 7 days:
 
 ```bash
 doorman log 7
@@ -125,7 +127,6 @@ If a page stops working, look for **Blocked by a list** under **Connections**. T
 sudo doorman allow "*" "*.example.com"
 ```
 
-- The suggested lists are [Steven Black's](https://github.com/StevenBlack/hosts).
 - Doorman reads hosts files, lists of domains, and the rules of ad blockers that are about whole domains.
 - An ad that comes from the same host as the page stays.
 
@@ -199,6 +200,11 @@ bash ~/Downloads/Doorman/uninstall.sh
 ```
 
 Your rules stay in `/etc/doorman.rules` and `/etc/doorman.profiles`, and the addresses of your blocklists in `/etc/doorman.blocklists`.
+
+## Credits
+
+- The table of countries is from [ip-location-db](https://github.com/sapics/ip-location-db), and the map from [Natural Earth](https://www.naturalearthdata.com). Both are in the public domain.
+- The suggested blocklists are [Steven Black's](https://github.com/StevenBlack/hosts), under the MIT license. Doorman downloads them when you switch them on.
 
 ## Development
 

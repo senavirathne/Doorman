@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::{AppPath, LoggedConnection, Moment};
+use crate::{AppPath, Countries, Country, LoggedConnection, Moment};
 
 /// All connections of a program to one destination, unless something else started the program, or Doorman
 /// decided otherwise.
@@ -54,10 +54,11 @@ pub fn summarize(log: &[LoggedConnection]) -> Vec<Summary> {
 }
 
 /// A table for a spreadsheet, with commas between its columns.
-pub fn csv(summaries: &[Summary]) -> String {
-    let mut table = "program,started by,signed by,decision,domain,address,port,URL,connections,first,last,sent bytes,\
+pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
+    let mut table =
+        "program,started by,signed by,decision,domain,address,country,port,URL,connections,first,last,sent bytes,\
         received bytes,still open\n"
-        .to_string();
+            .to_string();
     for Summary { latest, count, first, last, sent, received, is_open } in summaries {
         let row = [
             latest.program.to_string(),
@@ -66,6 +67,7 @@ pub fn csv(summaries: &[Summary]) -> String {
             latest.action.to_string(),
             latest.host.as_ref().map(ToString::to_string).unwrap_or_default(),
             latest.address.ip().to_string(),
+            countries.find(latest.address.ip()).map_or("", Country::name).to_string(),
             latest.address.port().to_string(),
             latest.url().unwrap_or_default(),
             count.to_string(),
@@ -86,17 +88,18 @@ fn cell(text: String) -> String {
 }
 
 /// Text to paste into a chat with an AI.
-pub fn question_for_ai(summaries: &[Summary]) -> String {
+pub fn question_for_ai(summaries: &[Summary], countries: &Countries) -> String {
     format!(
         "These are the connections that programs on my Mac made or tried to make, as recorded by the firewall \
         Doorman. Each line is one program and one destination. \"started by\" names the programs and scripts \
         that led to it, the nearest first, and is empty if macOS started it. \"signed by\" is the developer whose \
-        certificate the program has. HTTPS hides everything of a URL but the host.\n\n\
+        certificate the program has. \"country\" comes from public records about the address, and can be the \
+        company's rather than the server's. HTTPS hides everything of a URL but the host.\n\n\
         1. Which connections are unusual or risky, and why? Look at what started a program, at who signed it, at \
         uploads, at addresses without a domain, and at uncommon ports.\n\
         2. What is each program that most people wouldn't know, and why does it connect there?\n\
         3. What could I block without breaking anything?\n\n{}",
-        csv(summaries)
+        csv(summaries, countries)
     )
 }
 
