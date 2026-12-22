@@ -1,0 +1,34 @@
+name: Release
+
+# Tests the published version as a visitor gets it, on the newest macOS for Intel. The build is tested on an older one.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Show the Mac
+        run: sw_vers
+
+      - name: Download
+        run: |
+          curl -fsSL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest/download/Doorman.tar.gz" -o Doorman.tar.gz
+          shasum -a 256 Doorman.tar.gz
+          tar -xzf Doorman.tar.gz
+
+      - name: Test the package
+        run: Scripts/test-package.sh Doorman
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: Screenshots
+          path: |
+            *.png
+            !*-crop.png

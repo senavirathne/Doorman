@@ -521,6 +521,8 @@ sleep 3
 check "a rule can last while an app runs" grep -qx "block /usr/bin/nc \* until quit" "$rules"
 kill $process
 check "it ends when the app quits" within 10 refute grep -q "until quit" "$rules"
+open /Applications/Doorman.app
+check "it opens from the Applications folder" within 10 is_shown 'window "Doorman" of process "Doorman"'
 
 # Last, because the dialog stays on the screen.
 sudo security authorizationdb write system.privilege.admin <admin.plist
