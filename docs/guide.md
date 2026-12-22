@@ -241,10 +241,10 @@ doorman help
 
 It is written for AIs as well as for people:
 
-- **Claude Code:** the download has a skill, so that Claude knows Doorman by itself. This installs it. Then say what you want, such as "block ads in my apps" or "why does this app connect all the time?"
+- **Claude Code:** with a skill, Claude knows Doorman by itself. Download [SKILL.md](../Resources/SKILL.md), and paste this into Terminal. Then say what you want, such as "block ads in my apps" or "why does this app connect all the time?"
 
 ```bash
-mkdir -p ~/.claude/skills/doorman && cp ~/Downloads/Doorman/SKILL.md ~/.claude/skills/doorman/
+mkdir -p ~/.claude/skills/doorman && mv ~/Downloads/SKILL.md ~/.claude/skills/doorman/
 ```
 
 - **Another AI that runs commands:** tell it to read `doorman help`, and then what you want.
@@ -273,7 +273,7 @@ Everything that you can click has a command:
 | Speed limits | `doorman slow "*" YouTube to 1.1 Mbit/s` |
 | All rules, and how often they were used | `doorman rules --uses` |
 
-An alert closes by itself when a command answers it. Only one question needs someone at the screen: whether an app may keep its rules although somebody else has signed it now.
+An alert closes by itself when a command answers it. This and `--by-country` come with the version after 0.1. Only one question needs someone at the screen: whether an app may keep its rules although somebody else has signed it now.
 
 ## How it works
 
