@@ -148,7 +148,9 @@ usage:
   doorman allow <app> [<destination>]      let an app connect
   doorman block <app> [<destination>]      stop an app from connecting
   doorman remove <app> [<destination>]     remove a rule
-  doorman slow <app> <destination> to <speed>  such as 1.1 Mbit/s; <destination> never ends that
+  doorman slow <app> <destination> to <speed>
+                                           slow them down, such as to 1.1 Mbit/s
+  doorman slow <app> <destination> never   let them be fast again
   doorman profiles                         show the profiles, with a star at the one in use
   doorman profile <name>                   use another profile
   doorman add-profile <name> <kind>        add a profile
