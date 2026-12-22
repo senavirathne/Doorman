@@ -157,6 +157,11 @@ finish() {
 xattr -r -w com.apple.quarantine "0081;00000000;Safari;" "$package"  # as a browser does
 check "it installs" bash "$package/install.sh"
 check "launchd starts it" within 10 redirects
+has_licenses() {  # has_licenses <folder>
+    cmp "$1/Doorman.txt" LICENSE && grep -q "^objc2 " "$1/Libraries.txt" && grep -q "Rust Standard Library" "$1/Rust.html"
+}
+check "the download has the licenses" has_licenses "$package/Licenses"
+check "the installed app has them too" has_licenses /Applications/Doorman.app/Contents/Resources/Licenses
 check "the icon appears" within 10 pgrep -x Doorman
 log stream --style compact --predicate 'process == "doorman"' >doorman.log & log_stream=$!
 

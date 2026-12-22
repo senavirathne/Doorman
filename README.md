@@ -119,6 +119,6 @@ You don't have to: the code is all here. Before you can download a version, it i
 
 [Guide](docs/guide.md) · [How it works](docs/guide.md#how-it-works) · [Build it yourself](docs/guide.md#development)
 
-<sub>The pictures show example data. Doorman has the [MIT license](LICENSE).</sub>
+<sub>The pictures show example data. Doorman has the [MIT license](LICENSE). The licenses of the libraries in it come with each download.</sub>
 
 </div>

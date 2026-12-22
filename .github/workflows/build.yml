@@ -27,6 +27,7 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
           cargo clippy --all-targets --target x86_64-apple-darwin -- -D warnings
+          Scripts/licenses.py >/dev/null  # stops if a library has no license text
 
   # The steps run even after one fails, so that each run on a Mac shows all there is to fix.
   mac:

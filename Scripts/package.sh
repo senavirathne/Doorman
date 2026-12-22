@@ -20,6 +20,14 @@ for list in server-country-ipv{4,6}.csv; do
 done
 Scripts/countries.py target/server-country-ipv{4,6}.csv "$app/Contents/Resources/countries"
 
+# Every copy has to bring the licenses along: the download, and the app that it installs.
+licenses="$folder/Licenses"
+mkdir -p "$licenses"
+cp LICENSE "$licenses/Doorman.txt"
+Scripts/licenses.py >"$licenses/Libraries.txt"
+cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$licenses/Rust.html"
+cp -R "$licenses" "$app/Contents/Resources/"
+
 # Without a signature, macOS shows no notifications. The hardened runtime keeps other programs from running code in the
 # app, which may change rules without a password.
 codesign --force --options runtime --sign - "$app"
