@@ -337,10 +337,10 @@ echo "another start" | sudo tee /var/db/doorman/boot >/dev/null
 sudo launchctl kickstart -k system/com.local.doorman
 check "then it ends" within 10 refute grep -q "until restart" "$rules"
 check "the redirect is back again" within 10 redirects
-sleep 1000 & process=$!
-sudo doorman block /bin/sleep until quit
+nc -l 4567 & process=$!
+sudo doorman block /usr/bin/nc until quit
 sleep 3
-check "a rule can last while an app runs" grep -qx "block /bin/sleep \* until quit" "$rules"
+check "a rule can last while an app runs" grep -qx "block /usr/bin/nc \* until quit" "$rules"
 kill $process
 check "it ends when the app quits" within 10 refute grep -q "until quit" "$rules"
 
