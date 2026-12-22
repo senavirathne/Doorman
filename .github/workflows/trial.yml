@@ -1,0 +1,42 @@
+name: Trial
+
+# Where does the menu hang on macOS 26? It goes away again.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  menu:
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Open the menu
+        run: |
+          curl -fsSL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest/download/Doorman.tar.gz" | tar -xzf -
+          swiftc -o mouse Scripts/mouse.swift
+          bash Doorman/install.sh
+          sleep 3
+          ps -o pid,stat,etime,%cpu,command -p "$(pgrep -x Doorman)"
+          place=$(osascript -e 'tell application "System Events"' -e 'set part to menu bar item 1 of last menu bar of process "Doorman"' \
+              -e 'set {{x, y}, {w, h}} to {position of part, size of part}' \
+              -e 'return "" & ((x + w / 2) as integer) & " " & ((y + h / 2) as integer)' -e 'end tell')
+          ./mouse $place
+          sleep 4
+          ps -o pid,stat,etime,%cpu,command -p "$(pgrep -x Doorman)"
+
+      - name: Ask it where it hangs
+        if: ${{ !cancelled() }}
+        run: |
+          sample Doorman 3 -file sample.txt >/dev/null 2>&1
+          sed -n '/^Call graph/,/^Total number in stack/p' sample.txt | cut -c1-230 | head -260
+
+      - name: What it says
+        if: ${{ !cancelled() }}
+        run: |
+          pgrep -lf "WebContent|WebKit" | cut -c1-200
+          log show --last 3m --style compact --predicate 'process == "Doorman" AND messageType >= 0' 2>/dev/null |
+              grep -v "CFPrefs\|User Defaults" | tail -60 | cut -c1-260
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null
