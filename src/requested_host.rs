@@ -33,10 +33,13 @@ pub fn http_path(bytes: &[u8]) -> Option<String> {
 
 /// What a request in plain HTTP is for: the web address without its host.
 pub fn http_request(bytes: &[u8]) -> Option<String> {
+    if !METHODS.iter().any(|method| bytes.starts_with(method)) {
+        return None; // this is asked about everything that apps send
+    }
     let line = str::from_utf8(bytes.split(|&byte| byte == b'\r').next()?).ok()?;
-    let mut words = line.split(' ');
-    let (method, target, version) = (words.next()?, words.next()?, words.next()?);
-    if !METHODS.contains(&format!("{method} ").as_bytes()) || !version.starts_with("HTTP/") {
+    let mut words = line.split(' ').skip(1);
+    let (target, version) = (words.next()?, words.next()?);
+    if !version.starts_with("HTTP/") {
         return None;
     }
     // Through a proxy, an app asks for the whole address.
