@@ -454,9 +454,9 @@ check "they can be removed there" within 10 page "Remove block /usr/bin/curl exa
 screencapture -x rules.png
 
 # The screenshots go into the log too, for whoever can't open a run's downloads.
-sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
-for image in switched permission notification; do sips -c 420 960 --cropOffset 0 960 $image.png --out $image-crop.png >/dev/null; done
-for image in window data month connections map blocklists pasted import settings rules limit signer; do sips -c 620 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
+width=$(sips -g pixelWidth menu.png | awk '/pixelWidth/ {print $2}')
+for image in menu switched permission notification; do sips -c 420 960 --cropOffset 0 $((width - 960)) $image.png --out $image-crop.png >/dev/null; done
+for image in window data month connections map blocklists pasted import settings rules limit signer; do sips -c 620 720 --cropOffset 110 $(((width - 720) / 2)) $image.png --out $image-crop.png >/dev/null; done
 for image in menu switched permission notification window data month connections map blocklists pasted import settings rules limit signer; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
