@@ -61,14 +61,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cargo build --release
-          lipo -info target/release/doorman
-          vtool -show-build target/release/doorman | grep "minos 13.0"
+          for program in target/release/doorman{,-menu}; do
+            lipo -info $program
+            vtool -show-build $program | grep "minos 13.0"
+          done
 
       - name: Package
         if: ${{ !cancelled() }}
         run: |
           mkdir Doorman
-          cp target/release/doorman Resources/doorman.rules Resources/com.local.doorman.plist Scripts/install.sh Scripts/uninstall.sh Doorman/
+          cp target/release/doorman{,-menu} Resources/* Scripts/{install,uninstall}.sh Doorman/
           tar -czf Doorman.tar.gz Doorman  # an artifact upload drops the execute bit, and a tarball keeps it
 
       - name: Test the package
@@ -80,6 +82,13 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           path: alert.png
+          archive: false
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          path: menu.png
           archive: false
           if-no-files-found: warn
 

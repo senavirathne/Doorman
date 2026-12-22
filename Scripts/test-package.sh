@@ -35,6 +35,12 @@ within_10_seconds() {
 # Apple's curl. The runner's PATH finds Homebrew's first, and a rule below allows that one everything.
 fetch() { /usr/bin/curl --silent --show-error --max-time 40 --output page.html "$@"; }
 
+is_refused() {  # whether an app hears at once that it's blocked, instead of waiting for an alert
+    local result=0
+    fetch --max-time 10 "$1" || result=$?
+    ((result != 0 && result != 28))  # 28: it gave up waiting
+}
+
 redirects() { sudo pfctl -a com.apple/doorman -s rules 2>/dev/null | grep -q route-to; }
 
 logs() { grep -q "$1" doorman.log; }
@@ -60,6 +66,27 @@ alert() {  # runs AppleScript on the alert, once it is on screen
 EOS
 }
 
+click_icon() {  # without waiting for an answer, because that would only come when the menu closes
+    osascript -e 'ignoring application responses
+        tell application "System Events" to click menu bar item 1 of last menu bar of process "doorman-menu"
+    end ignoring'
+}
+
+menu() {  # runs AppleScript on the menu, once it is open
+    perl -e 'alarm 20; exec @ARGV' osascript <<EOS
+        tell application "System Events"
+            tell last menu bar of process "doorman-menu"
+                repeat until exists menu 1 of menu bar item 1
+                    delay 0.2
+                end repeat
+                tell menu 1 of menu bar item 1
+                    $1
+                end tell
+            end tell
+        end tell
+EOS
+}
+
 finish() {
     sleep 1
     kill $log_stream
@@ -69,6 +96,7 @@ finish() {
     check "it identified every app" identifies_every_app
     check "it uninstalls" bash "$package/uninstall.sh"
     check "the program is gone" test ! -e /usr/local/bin/doorman
+    check "the icon is gone" refute pgrep -x doorman-menu
     check "the rules stay" test -e "$rules"
     check "the redirect is gone" refute redirects
     check "apps connect directly again" fetch https://example.org
@@ -81,7 +109,8 @@ finish() {
 xattr -w com.apple.quarantine "0081;00000000;Safari;" "$package"/*  # as a browser does
 check "it installs" bash "$package/install.sh"
 check "launchd starts it" within_10_seconds redirects
-log stream --style compact --process doorman >doorman.log & log_stream=$!
+check "the icon appears" within_10_seconds pgrep -x doorman-menu
+log stream --style compact --predicate 'process == "doorman"' >doorman.log & log_stream=$!
 
 check "the command changes the rules" sudo doorman allow /usr/bin/curl www.iana.org
 check "a page that a rule allows loads" fetch https://www.iana.org
@@ -107,6 +136,30 @@ check "Block can be clicked, only for this time" alert 'click pop up button 1 of
     click button "Block" of window 1'
 check "the app gets no page" refute wait $request
 check "this answer isn't remembered" refute grep example.org "$rules"
+
+blocked='first menu item whose name contains "curl" and name contains "example.org"'
+click_icon
+check "the menu lists the connections" menu "log (get name of every menu item)
+    get first menu item whose name contains \"curl\" and name contains \"example.com\"
+    click ($blocked)"
+check "it says what happened" menu "get menu item \"Blocked: /usr/bin/curl to example.org:443\" of menu 1 of ($blocked)"
+screencapture -x menu.png
+check "a rule can be chosen there" menu "click menu item \"Always block, for example.org\" of menu 1 of ($blocked)"
+sleep 3
+screencapture -x password.png
+check "nothing changes without the password" refute grep example.org "$rules"
+pkill -f "Doorman will add this rule"  # closes the dialog
+sudo security authorizationdb write system.privilege.admin allow  # as if someone entered the password
+click_icon
+menu "click menu item \"Always block, for example.org\" of menu 1 of ($blocked)"
+check "the password adds the rule" within_10_seconds grep -qx "block /usr/bin/curl example.org" "$rules"
+check "it applies without an alert" is_refused https://example.org
+
+# Temporary: a run's downloads can't be opened from where this is written.
+for image in menu password; do
+    sips -s format jpeg -s formatOptions 55 -Z 1500 $image.png --out $image.jpg >/dev/null
+    echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
+done
 
 # Another process, WebKit's, makes Safari's connections.
 check "a rule can name Safari" sudo doorman block /Applications/Safari.app example.net
@@ -134,6 +187,7 @@ check "it decides after that is off again" within_10_seconds decides
 check "a newer version installs over it" bash "$package/install.sh"
 check "the rules stay" grep -qx "allow /usr/bin/curl example.com" "$rules"
 check "it runs again" within_10_seconds redirects
+check "so does the icon" within_10_seconds pgrep -x doorman-menu
 check "it can be turned off" sudo launchctl bootout system/com.local.doorman
 check "the redirect is gone meanwhile" within_10_seconds refute redirects
 check "it can be turned on again" sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
