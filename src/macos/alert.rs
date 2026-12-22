@@ -13,12 +13,12 @@ use core_foundation::string::CFString;
 use core_foundation_sys::base::CFRelease;
 use core_foundation_sys::string::CFStringRef;
 use core_foundation_sys::user_notification::*;
-use doorman::{Action, Answer, Connection, Destination, Scope};
+use doorman::{Action, Answer, Connection, Destination, Scope, short_names};
 
 const SECONDS_TO_ANSWER: f64 = 60.0;
 
 /// Shows the alert and waits. None if nobody answers in time.
-pub fn ask(connection: &Connection) -> Option<Answer> {
+pub fn ask(connection: &Connection, started_by: &str) -> Option<Answer> {
     let name = connection.app.name();
     let host = Destination::of(connection).host;
     let choices = [
@@ -26,6 +26,10 @@ pub fn ask(connection: &Connection) -> Option<Answer> {
         ("Always, for every address".to_string(), Scope::Everything),
         ("Only this time".to_string(), Scope::Now),
     ];
+    let started_by = match short_names(started_by) {
+        names if names.is_empty() => String::new(),
+        names => format!("\nStarted by {names}"),
+    };
     let titles: Vec<CFString> = choices.iter().map(|(title, _)| CFString::new(title)).collect();
 
     // SAFETY: these are constants of the CoreFoundation framework.
@@ -34,7 +38,10 @@ pub fn ask(connection: &Connection) -> Option<Answer> {
     let contents: CFDictionary<CFString, CFType> = unsafe {
         CFDictionary::from_CFType_pairs(&[
             (key(kCFUserNotificationAlertHeaderKey), text(&format!("Doorman: “{name}” wants to connect to {host}"))),
-            (key(kCFUserNotificationAlertMessageKey), text(&format!("{}\n\n{}", connection.app, connection.address))),
+            (
+                key(kCFUserNotificationAlertMessageKey),
+                text(&format!("{}{started_by}\n\n{}", connection.app, connection.address)),
+            ),
             // The default button answers to the Return key, so a stray key press must not let an app through.
             (key(kCFUserNotificationDefaultButtonTitleKey), text("Block")),
             (key(kCFUserNotificationAlternateButtonTitleKey), text("Allow")),

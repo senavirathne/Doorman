@@ -1,7 +1,8 @@
 //! The log of connections, and what becomes of it for an AI or a spreadsheet.
 
 use doorman::{
-    Day, LoggedConnection, Moment, Summary, csv, http_path, is_browser, question_for_ai, script_of, summarize,
+    Day, LoggedConnection, Moment, Summary, csv, http_path, is_browser, question_for_ai, script_of, short_names,
+    summarize,
 };
 
 fn logged(line: &str) -> LoggedConnection {
@@ -27,6 +28,14 @@ fn a_connection_is_one_line_with_tabs() {
     );
     assert_eq!(logged(CHROME).seconds, None, "it is still open");
     assert!("2026-12-22 09:05:07\t12\tallow".parse::<LoggedConnection>().is_err());
+}
+
+#[test]
+fn what_started_a_program_has_a_short_form() {
+    let started_by =
+        "/Users/me/My Scripts/run it.sh (/bin/bash) < /bin/zsh < /Applications/iTerm.app/Contents/MacOS/iTerm2";
+    assert_eq!(short_names(started_by), "run it.sh, zsh, iTerm2");
+    assert_eq!(short_names(""), "");
 }
 
 /// HTTPS encrypts everything but the host.

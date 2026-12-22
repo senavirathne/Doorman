@@ -15,7 +15,8 @@ use maud::{DOCTYPE, Html, html};
 
 use crate::{
     Action, Activity, App, AppPath, Connection, DataUse, Day, DayUse, Destination, Host, Kind, LoggedConnection,
-    Moment, Profile, ProfileName, Profiles, Rule, Rules, Summary, csv, is_browser, question_for_ai, size, summarize,
+    Moment, Profile, ProfileName, Profiles, RecentConnection, Rule, Rules, Summary, csv, is_browser, question_for_ai,
+    short_names, size, summarize,
 };
 
 /// What the window needs from the Mac.
@@ -518,7 +519,7 @@ struct Entry {
 /// Everything that the rules or the latest activity name, sorted by the apps' names.
 fn entries(rules: &Rules, activity: &Activity) -> Vec<Entry> {
     let ruled = rules.iter().map(|rule| (rule.app.clone(), rule.destination.clone()));
-    let recent = activity.recent.iter().map(|rule| {
+    let recent = activity.recent.iter().map(|RecentConnection { rule, .. }| {
         let host = rule.destination.host.clone();
         (rule.app.clone(), Destination { host, port: None })
     });
@@ -806,15 +807,6 @@ fn connection_row(summary: &Summary, with_day: bool) -> Html {
             td.number { (format!("{:02}:{:02}", last.hour, last.minute)) @if with_day { small { (last.day) } } }
         }
     }
-}
-
-/// The names of the scripts and programs in `LoggedConnection::started_by`, without their folders.
-fn short_names(started_by: &str) -> String {
-    let short = |part: &str| {
-        let path = part.split_once(" (").map_or(part, |(script, _)| script);
-        path.rsplit('/').next().unwrap_or_default().to_string()
-    };
-    started_by.split(" < ").map(short).collect::<Vec<_>>().join(", ")
 }
 
 fn navigation(profiles: &[Profile], page: &Page) -> Html {

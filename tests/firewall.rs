@@ -32,8 +32,8 @@ impl Mac for FakeMac {
         Ok(Origin { app: "/usr/bin/curl".parse().unwrap(), started_by: "/bin/zsh".into(), address })
     }
 
-    fn ask(&self, connection: &Connection) -> Option<Answer> {
-        self.log(&format!("asked about {}", connection.address.port()));
+    fn ask(&self, connection: &Connection, started_by: &str) -> Option<Answer> {
+        self.log(&format!("asked about {}, started by {started_by}", connection.address.port()));
         std::thread::sleep(Duration::from_millis(200)); // long enough for others to queue up
         self.answers.lock().unwrap().pop_front().expect("one answer for each alert")
     }
@@ -105,7 +105,7 @@ impl Setup {
     }
 
     async fn recent(&self) -> Vec<String> {
-        self.activity().await.recent.iter().map(ToString::to_string).collect()
+        self.activity().await.recent.iter().map(|recent| recent.rule.to_string()).collect()
     }
 
     async fn log(&self, days: u16) -> Vec<LoggedConnection> {
@@ -249,6 +249,15 @@ async fn asks_once_and_remembers_the_answer() {
     }
     assert_eq!(setup.alerts(), 1);
     assert_eq!(setup.rules(), "# mine\nallow /usr/bin/curl 127.0.0.1\n");
+}
+
+#[tokio::test]
+async fn an_alert_and_the_list_say_what_started_an_app() {
+    let setup = Setup::new("", Some(echo_server().await), &[answer(Action::Allow, Scope::Now)]).await;
+    exchange(setup.connect().await, b"hello").await.unwrap();
+    let asked = format!("asked about {}, started by /bin/zsh", setup.mac.server.unwrap().port());
+    assert!(setup.mac.log.lock().unwrap().contains(&asked));
+    assert_eq!(setup.activity().await.recent[0].started_by, "/bin/zsh");
 }
 
 #[tokio::test]

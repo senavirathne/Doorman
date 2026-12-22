@@ -56,6 +56,15 @@ impl LoggedConnection {
     }
 }
 
+/// The names of the scripts and programs in `LoggedConnection::started_by`, without their folders.
+pub fn short_names(started_by: &str) -> String {
+    let short = |part: &str| {
+        let path = part.split_once(" (").map_or(part, |(script, _)| script);
+        path.rsplit('/').next().unwrap_or_default().to_string()
+    };
+    started_by.split(" < ").map(short).collect::<Vec<_>>().join(", ")
+}
+
 /// What the firewall keeps until it is in a file.
 pub(crate) struct ConnectionLog {
     folder: PathBuf,

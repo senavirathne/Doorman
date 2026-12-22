@@ -144,6 +144,8 @@ check "without the rule for everything, it asks" sudo doorman remove "*"
 fetch https://example.com & request=$!
 check "an alert from Doorman asks about an app without a rule" \
     alert 'get name of first static text of window 1 whose name starts with "Doorman: "'
+check "it says what started the app" \
+    alert 'get name of first static text of window 1 whose name contains "Started by test-package.sh"'
 screencapture -x alert.png
 check "Allow can be clicked" alert 'click button "Allow" of window 1'
 check "the app gets its page" wait $request
@@ -170,6 +172,7 @@ check "the menu lists the connections" is_shown "$(entry curl example.com)"
 check "it says what happened" is_shown "menu item \"Blocked: /usr/bin/curl to example.org:443\" of menu 1 of ($(entry curl example.org))"
 sudo security authorizationdb read system.privilege.admin >admin.plist 2>/dev/null
 sudo security authorizationdb write system.privilege.admin allow  # as if someone entered the password
+check "and what started the app" is_shown "first menu item of menu 1 of ($(entry curl example.org)) whose name starts with \"Started by test-package.sh\""
 check "a rule can be chosen there" click "$always_block"
 check "the password adds the rule" within 10 grep -qx "block /usr/bin/curl example.org" "$rules"
 check "it applies without an alert" is_refused https://example.org

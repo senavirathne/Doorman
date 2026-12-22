@@ -18,7 +18,7 @@ use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::{
     Action, Activity, App, AppPath, Automatic, Connection, Day, Destination, Host, Hostname, LoggedConnection, Moment,
-    Profiles, Rule, Rules, RulesFile, http_path, requested_host,
+    Profiles, RecentConnection, Rule, Rules, RulesFile, http_path, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -37,7 +37,7 @@ pub trait Mac: Send + Sync + 'static {
     fn origin(&self, app_end: SocketAddr) -> io::Result<Origin>;
 
     /// Shows an alert and waits for the answer. None if nobody answers.
-    fn ask(&self, connection: &Connection) -> Option<Answer>;
+    fn ask(&self, connection: &Connection, started_by: &str) -> Option<Answer>;
 
     fn log(&self, message: &str);
 
@@ -242,9 +242,9 @@ impl<M: Mac> Firewall<M> {
         let rule_changes = self.rule_changes.subscribe(); // before the decision, so none goes unnoticed
         let action = match self.rule_for(&connection) {
             Some(action) => action,
-            None => self.ask(&connection).await,
+            None => self.ask(&connection, &origin.started_by).await,
         };
-        self.report(action, &connection);
+        self.report(action, &connection, &origin.started_by);
         let logged = LoggedConnection {
             start: self.mac.now(),
             seconds: Some(0),
@@ -272,7 +272,7 @@ impl<M: Mac> Firewall<M> {
         let result = tokio::select! {
             result = relay(app, app_end, &first_bytes, connection.address, count) => result,
             () = self.becomes_blocked(&connection, rule_changes) => {
-                self.report(Action::Block, &connection);
+                self.report(Action::Block, &connection, &blocked.started_by);
                 self.log.lock().unwrap().add(&LoggedConnection { start: self.mac.now(), ..blocked });
                 Err(io::ErrorKind::PermissionDenied.into())
             }
@@ -281,10 +281,11 @@ impl<M: Mac> Firewall<M> {
         result
     }
 
-    fn report(&self, action: Action, connection: &Connection) {
+    fn report(&self, action: Action, connection: &Connection, started_by: &str) {
         let destination = Destination::of(connection);
         self.mac.log(&format!("{action} {} {destination}", connection.app));
-        self.recent.lock().unwrap().add(Rule { action, app: App::At(connection.app.bundle()), destination });
+        let rule = Rule { action, app: App::At(connection.app.bundle()), destination };
+        self.recent.lock().unwrap().add(RecentConnection { rule, started_by: started_by.to_string() });
     }
 
     async fn becomes_blocked(&self, connection: &Connection, mut rule_changes: watch::Receiver<()>) {
@@ -301,25 +302,25 @@ impl<M: Mac> Firewall<M> {
         rules.decide(connection)
     }
 
-    async fn ask(self: &Arc<Self>, connection: &Connection) -> Action {
+    async fn ask(self: &Arc<Self>, connection: &Connection, started_by: &str) -> Action {
         let question = (connection.app.bundle(), Destination::of(connection));
         let answer = self.questions.lock().unwrap().entry(question.clone()).or_default().clone();
         let show_alert = || async {
-            let action = self.show_alert(connection).await;
+            let action = self.show_alert(connection, started_by).await;
             self.questions.lock().unwrap().remove(&question);
             action
         };
         *answer.get_or_init(show_alert).await
     }
 
-    async fn show_alert(self: &Arc<Self>, connection: &Connection) -> Action {
+    async fn show_alert(self: &Arc<Self>, connection: &Connection, started_by: &str) -> Action {
         let _turn = self.one_alert_at_a_time.lock().await;
         // The answer to the alert before this one may cover this connection too.
         if let Some(action) = self.rule_for(connection) {
             return action;
         }
-        let (firewall, about) = (self.clone(), connection.clone());
-        let answer = spawn_blocking(move || firewall.mac.ask(&about)).await.ok().flatten();
+        let (firewall, about, started_by) = (self.clone(), connection.clone(), started_by.to_string());
+        let answer = spawn_blocking(move || firewall.mac.ask(&about, &started_by)).await.ok().flatten();
         let Some(answer) = answer else { return Action::Block };
         if let Some(rule) = answer.rule(&connection.app, &Destination::of(connection).host)
             && let Err(error) = self.file.change(|rules| rules.add(rule))

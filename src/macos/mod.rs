@@ -29,8 +29,8 @@ impl Mac for ThisMac {
         processes::origin(app_end)
     }
 
-    fn ask(&self, connection: &Connection) -> Option<Answer> {
-        alert::ask(connection)
+    fn ask(&self, connection: &Connection, started_by: &str) -> Option<Answer> {
+        alert::ask(connection, started_by)
     }
 
     fn log(&self, message: &str) {

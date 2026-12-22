@@ -18,11 +18,18 @@ const LIMIT: usize = 30;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Activity {
-    /// The latest connections, newest first. Each comes as the rule that would decide it the same way again,
-    /// such as `block /usr/bin/curl example.com:443`.
-    pub recent: Vec<Rule>,
+    /// The latest connections, newest first.
+    pub recent: Vec<RecentConnection>,
     /// The apps that have used data this month.
     pub data: Vec<DataUse>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentConnection {
+    /// It would decide this connection the same way again, such as `block /usr/bin/curl example.com:443`.
+    pub rule: Rule,
+    /// As in `LoggedConnection`.
+    pub started_by: String,
 }
 
 impl Activity {
@@ -60,23 +67,40 @@ impl FromStr for Activity {
 
 impl fmt::Display for Activity {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        self.recent.iter().try_for_each(|rule| writeln!(formatter, "{rule}"))?;
+        self.recent.iter().try_for_each(|recent| writeln!(formatter, "{recent}"))?;
         self.data.iter().try_for_each(|data| writeln!(formatter, "used {data}"))
+    }
+}
+
+impl FromStr for RecentConnection {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let (rule, started_by) = text.split_once('\t').unwrap_or((text, ""));
+        Ok(Self { rule: rule.parse()?, started_by: started_by.to_string() })
+    }
+}
+
+impl fmt::Display for RecentConnection {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        self.rule.fmt(formatter)?;
+        if self.started_by.is_empty() { Ok(()) } else { write!(formatter, "\t{}", self.started_by) }
     }
 }
 
 /// One entry for each app and destination, newest first.
 #[derive(Default)]
-pub(crate) struct Recent(VecDeque<Rule>);
+pub(crate) struct Recent(VecDeque<RecentConnection>);
 
 impl Recent {
-    pub(crate) fn add(&mut self, new: Rule) {
-        self.0.retain(|old| old.app != new.app || old.destination != new.destination);
+    pub(crate) fn add(&mut self, new: RecentConnection) {
+        let is_same = |old: &Rule| old.app == new.rule.app && old.destination == new.rule.destination;
+        self.0.retain(|old| !is_same(&old.rule));
         self.0.push_front(new);
         self.0.truncate(LIMIT);
     }
 
-    pub(crate) fn list(&self) -> Vec<Rule> {
+    pub(crate) fn list(&self) -> Vec<RecentConnection> {
         self.0.iter().cloned().collect()
     }
 }

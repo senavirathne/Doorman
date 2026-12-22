@@ -1,7 +1,10 @@
 use std::cell::OnceCell;
 use std::io;
 
-use doorman::{ACTIVITY_SOCKET, Action, Activity, Answer, App, Profile, Profiles, RULES, Rule, Scope, size};
+use doorman::{
+    ACTIVITY_SOCKET, Action, Activity, Answer, App, Profile, Profiles, RULES, RecentConnection, Rule, Scope,
+    short_names, size,
+};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -134,8 +137,8 @@ impl Controller {
     }
 
     /// An entry for a connection. Its submenu offers the answers that an alert would.
-    fn connection(&self, connection: &Rule) -> Retained<NSMenuItem> {
-        let Rule { action, app: App::At(app), destination } = connection else {
+    fn connection(&self, connection: &RecentConnection) -> Retained<NSMenuItem> {
+        let RecentConnection { rule: Rule { action, app: App::At(app), destination }, started_by } = connection else {
             return self.note(&connection.to_string());
         };
         let (icon, happened) = match action {
@@ -145,6 +148,9 @@ impl Controller {
         let host = &destination.host;
         let submenu = NSMenu::new(self.mtm());
         submenu.addItem(&self.note(&format!("{happened}: {app} to {destination}")));
+        if !started_by.is_empty() {
+            submenu.addItem(&self.note(&format!("Started by {}", short_names(started_by))));
+        }
         for action in [Action::Allow, Action::Block] {
             submenu.addItem(&NSMenuItem::separatorItem(self.mtm()));
             for (scope, whereto) in [(Scope::Host, host.to_string()), (Scope::Everything, "every address".into())] {

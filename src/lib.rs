@@ -20,10 +20,10 @@ mod rules;
 mod rules_file;
 mod sockets;
 
-pub use activity::{ACTIVITY_SOCKET, Activity};
+pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
 pub use automatic::{Automatic, Schedule};
 pub use calendar::{Day, Moment};
-pub use connection_log::{LoggedConnection, script_of};
+pub use connection_log::{LoggedConnection, script_of, short_names};
 pub use data_use::{DataUse, DayUse, size};
 pub use firewall::{Answer, Firewall, Mac, Origin, Scope};
 pub use names::{AppPath, Hostname, Invalid, ProfileName};
