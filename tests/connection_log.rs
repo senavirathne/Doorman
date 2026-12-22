@@ -1,8 +1,8 @@
 //! The log of connections, and what becomes of it for an AI or a spreadsheet.
 
 use doorman::{
-    Day, LoggedConnection, Moment, Summary, csv, http_path, is_browser, question_for_ai, script_of, short_names,
-    summarize,
+    Day, LoggedConnection, Moment, Signer, Summary, csv, http_path, is_browser, question_for_ai, script_of,
+    short_names, summarize,
 };
 
 fn logged(line: &str) -> LoggedConnection {
@@ -10,9 +10,9 @@ fn logged(line: &str) -> LoggedConnection {
 }
 
 const CURL: &str = "2026-12-22 09:05:07 | 12 | allow | /usr/bin/curl | /Users/me/router.sh (/bin/bash) < /usr/sbin/cron \
-    | - | 192.168.8.1:80 | /api/status | 90 | 1200";
+    | - | 192.168.8.1:80 | /api/status | 90 | 1200 | Apple";
 const CHROME: &str = "2026-12-22 09:06:00 | - | allow | /Applications/Google Chrome.app/Contents/MacOS/Google Chrome | - \
-    | www.google.com | 142.250.1.1:443 | - | 5 | 7";
+    | www.google.com | 142.250.1.1:443 | - | 5 | 7 | Google LLC (EQHXZ8M8AV)";
 
 #[test]
 fn a_connection_is_one_line_with_tabs() {
@@ -27,6 +27,9 @@ fn a_connection_is_one_line_with_tabs() {
         (Some(12), None, Some("/api/status"))
     );
     assert_eq!(logged(CHROME).seconds, None, "it is still open");
+    assert_eq!(logged(CURL).signer, Some(Signer::Apple));
+    let from_an_older_version = CURL.strip_suffix(" | Apple").unwrap();
+    assert_eq!(logged(from_an_older_version).signer, None);
     assert!("2026-12-22 09:05:07\t12\tallow".parse::<LoggedConnection>().is_err());
 }
 
@@ -121,9 +124,9 @@ fn a_spreadsheet_can_read_it() {
     let odd = CHROME.replace("Google Chrome.app", "It's \"Odd\", really.app").replace(" | - | allow", " | 3 | allow");
     let text = csv(&summarize(&[logged(CURL), logged(&odd)]));
     let expected = "\
-program,started by,decision,domain,address,port,URL,connections,first,last,sent bytes,received bytes,still open
-\"/Applications/It's \"\"Odd\"\", really.app/Contents/MacOS/Google Chrome\",,allow,www.google.com,142.250.1.1,443,https://www.google.com/,1,2026-12-22 09:06:00,2026-12-22 09:06:00,5,7,no
-/usr/bin/curl,/Users/me/router.sh (/bin/bash) < /usr/sbin/cron,allow,,192.168.8.1,80,http://192.168.8.1/api/status,1,2026-12-22 09:05:07,2026-12-22 09:05:07,90,1200,no
+program,started by,signed by,decision,domain,address,port,URL,connections,first,last,sent bytes,received bytes,still open
+\"/Applications/It's \"\"Odd\"\", really.app/Contents/MacOS/Google Chrome\",,Google LLC (EQHXZ8M8AV),allow,www.google.com,142.250.1.1,443,https://www.google.com/,1,2026-12-22 09:06:00,2026-12-22 09:06:00,5,7,no
+/usr/bin/curl,/Users/me/router.sh (/bin/bash) < /usr/sbin/cron,Apple,allow,,192.168.8.1,80,http://192.168.8.1/api/status,1,2026-12-22 09:05:07,2026-12-22 09:05:07,90,1200,no
 ";
     assert_eq!(text, expected);
 }

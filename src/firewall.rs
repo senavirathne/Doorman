@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::hash::Hash;
 use std::io;
 use std::mem;
 use std::net::SocketAddr;
@@ -19,10 +20,11 @@ use crate::blocklists::Blocklists;
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::limit::Stage;
+use crate::signer::{KnownSigners, Verdict};
 use crate::{
     Action, Activity, App, AppPath, Automatic, Connection, Day, Destination, Download, End, Host, Hostname, Limit,
     LimitUse, ListAddress, LoggedConnection, Moment, Profiles, RecentConnection, Router, Rule, Rules, RulesFile,
-    Subscriptions, http_path, requested_host,
+    Signer, Subscriptions, http_path, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -43,7 +45,11 @@ pub trait Mac: Send + Sync + 'static {
     fn origin(&self, app_end: SocketAddr) -> io::Result<Origin>;
 
     /// Shows an alert and waits for the answer. None if nobody answers.
-    fn ask(&self, connection: &Connection, started_by: &str) -> Option<Answer>;
+    fn ask(&self, connection: &Connection, origin: &Origin) -> Option<Answer>;
+
+    /// Asks whether an app may go on using its rules although somebody else has signed it now. None if nobody
+    /// answers.
+    fn ask_about_signer(&self, app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action>;
 
     /// Tells the person at the Mac something, without waiting.
     fn tell(&self, title: &str, text: &str);
@@ -67,6 +73,7 @@ pub struct Origin {
     pub app: AppPath,
     /// The programs and scripts that led to it, the nearest first. Empty if macOS started it.
     pub started_by: String,
+    pub signer: Signer,
     pub address: SocketAddr,
 }
 
@@ -115,7 +122,7 @@ pub struct Firewall<M> {
     file: RulesFile,
     last_good: Mutex<Rules>,
     one_alert_at_a_time: tokio::sync::Mutex<()>,
-    questions: Mutex<Questions>,
+    questions: Questions<(AppPath, Destination), Action>,
     recent: Mutex<Recent>,
     meter: Mutex<Meter>,
     log: Mutex<ConnectionLog>,
@@ -124,17 +131,39 @@ pub struct Firewall<M> {
     limit_stage: Mutex<Stage>,
     subscriptions: Subscriptions,
     blocklists: Mutex<Blocklists>,
+    signers: Mutex<KnownSigners>,
+    signer_questions: Questions<(AppPath, Signer), Action>,
     rule_changes: watch::Sender<()>,
 }
 
-/// The questions nobody has answered yet. Connections with the same question share the answer.
-type Questions = HashMap<(AppPath, Destination), Arc<OnceCell<Action>>>;
+/// The questions that nobody has answered yet. Connections with the same question share the answer.
+struct Questions<Question, Answer>(Mutex<HashMap<Question, Arc<OnceCell<Answer>>>>);
+
+impl<Question: Clone + Eq + Hash, Answer: Copy> Questions<Question, Answer> {
+    /// Only the first one that asks shows the alert.
+    async fn ask(&self, question: Question, show_alert: impl Future<Output = Answer>) -> Answer {
+        let answer = self.0.lock().unwrap().entry(question.clone()).or_default().clone();
+        let ask = || async {
+            let answer = show_alert.await;
+            self.0.lock().unwrap().remove(&question);
+            answer
+        };
+        *answer.get_or_init(ask).await
+    }
+}
+
+impl<Question, Answer> Default for Questions<Question, Answer> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
 
 impl<M: Mac> Firewall<M> {
     /// Keeps the data use and the log of connections in the folder.
     pub fn new(mac: M, file: RulesFile, records: impl Into<PathBuf>) -> Self {
         let records = records.into();
         let log = Mutex::new(ConnectionLog::new(records.join("connections")));
+        let signers = Mutex::new(KnownSigners::new(records.clone()));
         let subscriptions = Subscriptions::new(file.path());
         let blocklists = Mutex::new(Blocklists::new(records.join("blocklists")));
         let meter = Mutex::new(Meter::new(records, mac.now().day));
@@ -145,7 +174,7 @@ impl<M: Mac> Firewall<M> {
             file,
             last_good: Mutex::default(),
             one_alert_at_a_time: tokio::sync::Mutex::default(),
-            questions: Mutex::default(),
+            questions: Questions::default(),
             recent: Mutex::default(),
             meter,
             log,
@@ -154,6 +183,8 @@ impl<M: Mac> Firewall<M> {
             limit_stage: Mutex::default(),
             subscriptions,
             blocklists,
+            signers,
+            signer_questions: Questions::default(),
             rule_changes: watch::Sender::default(),
         }
     }
@@ -365,15 +396,17 @@ impl<M: Mac> Firewall<M> {
 
     async fn serve(self: &Arc<Self>, app: &mut TcpStream) -> io::Result<()> {
         let app_end = app.peer_addr()?;
-        let origin = self.mac.origin(app_end).inspect_err(|error| {
+        let firewall = self.clone();
+        let origin = spawn_blocking(move || firewall.mac.origin(app_end)).await?.inspect_err(|error| {
             self.mac.log(&format!("block: can't tell which app is at {app_end}: {error}"));
         })?;
         let (first_bytes, host) = first_bytes(app).await?;
-        let connection = Connection { app: origin.app, host, address: origin.address };
+        let connection = Connection { app: origin.app.clone(), host, address: origin.address };
         let rule_changes = self.rule_changes.subscribe(); // before the decision, so none goes unnoticed
         let action = match self.rule_for(&connection) {
+            Some(Action::Allow) if !self.is_genuine(&connection, &origin.signer).await => Action::Block,
             Some(action) => action,
-            None => self.ask(&connection, &origin.started_by).await,
+            None => self.ask(&connection, &origin).await,
         };
         self.report(action, &connection, &origin.started_by);
         let logged = LoggedConnection {
@@ -382,6 +415,7 @@ impl<M: Mac> Firewall<M> {
             action,
             program: connection.app.clone(),
             started_by: origin.started_by,
+            signer: Some(origin.signer),
             host: connection.host.clone(),
             address: connection.address,
             path: http_path(&first_bytes),
@@ -441,25 +475,55 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
-    async fn ask(self: &Arc<Self>, connection: &Connection, started_by: &str) -> Action {
-        let question = (connection.app.bundle(), Destination::of(connection));
-        let answer = self.questions.lock().unwrap().entry(question.clone()).or_default().clone();
-        let show_alert = || async {
-            let action = self.show_alert(connection, started_by).await;
-            self.questions.lock().unwrap().remove(&question);
-            action
+    /// Whether the app that a rule is about is still the one that it was made for. Asks if somebody else has
+    /// signed it now.
+    async fn is_genuine(self: &Arc<Self>, connection: &Connection, signer: &Signer) -> bool {
+        let rule = self.last_good.lock().unwrap().deciding_rule(connection).cloned();
+        let Some(Rule { app: App::At(app), .. }) = rule else { return true };
+        if app != connection.app && app != connection.app.bundle() {
+            return true; // the rule is about a whole folder
+        }
+        let verdict = self.signers.lock().unwrap().judge(&app, signer);
+        let action = match verdict {
+            Verdict::Genuine => Action::Allow,
+            Verdict::Refused => return false,
+            Verdict::Changed(expected) => {
+                let question = (app.clone(), signer.clone());
+                self.signer_questions.ask(question, self.ask_about_signer(&app, expected, signer)).await
+            }
         };
-        *answer.get_or_init(show_alert).await
+        let is_genuine = action == Action::Allow;
+        if is_genuine && let Err(error) = self.signers.lock().unwrap().accept(&app, signer) {
+            self.mac.log(&format!("can't save who signed {app}: {error}"));
+        }
+        is_genuine
     }
 
-    async fn show_alert(self: &Arc<Self>, connection: &Connection, started_by: &str) -> Action {
+    async fn ask_about_signer(self: &Arc<Self>, app: &AppPath, expected: Signer, found: &Signer) -> Action {
+        let _turn = self.one_alert_at_a_time.lock().await;
+        self.mac.log(&format!("{app} was signed by {expected}, and now by {found}"));
+        let (firewall, about, signer) = (self.clone(), app.clone(), found.clone());
+        let ask = move || firewall.mac.ask_about_signer(&about, &expected, &signer);
+        let answer = spawn_blocking(ask).await.ok().flatten();
+        if answer == Some(Action::Block) {
+            self.signers.lock().unwrap().refuse(app, found);
+        }
+        answer.unwrap_or(Action::Block)
+    }
+
+    async fn ask(self: &Arc<Self>, connection: &Connection, origin: &Origin) -> Action {
+        let question = (connection.app.bundle(), Destination::of(connection));
+        self.questions.ask(question, self.show_alert(connection, origin)).await
+    }
+
+    async fn show_alert(self: &Arc<Self>, connection: &Connection, origin: &Origin) -> Action {
         let _turn = self.one_alert_at_a_time.lock().await;
         // The answer to the alert before this one may cover this connection too.
         if let Some(action) = self.rule_for(connection) {
             return action;
         }
-        let (firewall, about, started_by) = (self.clone(), connection.clone(), started_by.to_string());
-        let answer = spawn_blocking(move || firewall.mac.ask(&about, &started_by)).await.ok().flatten();
+        let (firewall, about, origin) = (self.clone(), connection.clone(), origin.clone());
+        let answer = spawn_blocking(move || firewall.mac.ask(&about, &origin)).await.ok().flatten();
         let Some(answer) = answer else { return Action::Block };
         if let Some(rule) = answer.rule(&connection.app, &Destination::of(connection).host, self.mac.now())
             && let Err(error) = self.file.change(|rules| rules.add(rule))

@@ -7,6 +7,7 @@ mod blocklists;
 mod networks;
 mod packet_filter;
 mod processes;
+mod signature;
 
 use std::ffi::{CString, c_int, c_void};
 use std::fs::{self, File, Permissions};
@@ -18,8 +19,8 @@ use std::ptr;
 use std::sync::Arc;
 
 use doorman::{
-    ACTIVITY_SOCKET, Answer, AppPath, Connection, Download, Firewall, ListAddress, Mac, Moment, Origin, Profiles,
-    Router, RulesFile, refuse_quic,
+    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, ListAddress, Mac, Moment, Origin,
+    Profiles, Router, RulesFile, Signer, refuse_quic,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
@@ -36,8 +37,12 @@ impl Mac for ThisMac {
         processes::origin(app_end)
     }
 
-    fn ask(&self, connection: &Connection, started_by: &str) -> Option<Answer> {
-        alert::ask(connection, started_by)
+    fn ask(&self, connection: &Connection, origin: &Origin) -> Option<Answer> {
+        alert::ask(connection, origin)
+    }
+
+    fn ask_about_signer(&self, app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action> {
+        alert::ask_about_signer(app, expected, found)
     }
 
     fn tell(&self, title: &str, text: &str) {

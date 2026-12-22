@@ -146,6 +146,8 @@ check "an alert from Doorman asks about an app without a rule" \
     alert 'get name of first static text of window 1 whose name starts with "Doorman: "'
 check "it says what started the app" \
     alert 'get name of first static text of window 1 whose name contains "Started by test-package.sh"'
+check "it says who signed the app" \
+    alert 'get name of first static text of window 1 whose name contains "Signed by Apple"'
 screencapture -x alert.png
 check "Allow can be clicked" alert 'click button "Allow" of window 1'
 check "the app gets its page" wait $request
@@ -263,6 +265,20 @@ check "nothing reaches the hosts on it" refute visit_listed
 sudo doorman allow /usr/bin/curl "$listed"
 check "a rule that names a host comes first" visit_listed
 check "a list can be removed" sudo doorman remove-blocklist $gambling
+genuine="$HOME/Genuine.app/Contents/MacOS/genuine"
+mkdir -p "$(dirname "$genuine")"
+cp "$(find "$RUNNER_TOOL_CACHE/node" -path "*/bin/node" | sort | tail -1)" "$genuine"  # signed by its developer
+sudo doorman allow "$HOME/Genuine.app"
+check "a signed app can connect" \
+    "$genuine" -e 'require("https").get("https://www.iana.org", () => process.exit(0)).on("error", () => process.exit(1))'
+check "the log says who signed it" grep -Eq "Genuine.app.*Node.js Foundation \(HX7739G8FX\),allow,www.iana.org" <(doorman log)
+cp /usr/local/opt/curl/bin/curl "$genuine"  # signed by nobody
+"$genuine" --silent --max-time 40 --output /dev/null https://www.iana.org & request=$!
+check "an alert says that another program has its place" \
+    alert 'get name of first static text of window 1 whose name contains "“Genuine” is from somebody else now"'
+screencapture -x signer.png
+check "Block can be clicked" alert 'click button "Block" of window 1'
+check "the other program can't use the app's rule" refute wait $request
 check "a profile can have this network" sudo doorman add-network Travel "GitHub's network"
 check "it is used there" within 10 in_use Travel
 sudo doorman remove-network Travel "GitHub's network"

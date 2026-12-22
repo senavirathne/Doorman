@@ -97,7 +97,7 @@ sudo doorman limit Travel 500 MB a day
 
 ## Connections
 
-**Connections** in the window lists every program and destination of the last 30 days: how often, when and how much data, whether it was blocked, and which script or program started it. Search it, leave out web browsers, and then:
+**Connections** in the window lists every program and destination of the last 30 days: how often, when and how much data, whether it was blocked, who signed the program, and which script or program started it. Search it, leave out web browsers, and then:
 
 - **Copy for an AI** puts the list on the clipboard, with a question about unusual connections. Paste it into a chat.
 - **Save as a file…** makes a table for a spreadsheet, or to attach to a chat.
@@ -142,6 +142,8 @@ The rule with the most specific destination wins, then the one with the most spe
 ```bash
 sudo doorman block "/Applications/Google Chrome.app" "*.doubleclick.net"
 ```
+
+A rule for an app stays with its developer. If somebody else has signed the program at that place, Doorman asks before the rule applies, because another program may have taken the app's place. It can't tell for programs without a signature, such as most of Homebrew's.
 
 A rule can end. Then the one without an end for the same app and destination applies again, if there is one:
 

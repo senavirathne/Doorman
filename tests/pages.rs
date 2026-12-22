@@ -324,7 +324,7 @@ fn with_log(name: &str) -> FakeDesktop {
             1,
             "2026-12-22 09:05:07|2|allow|/usr/bin/curl|/Users/me/router.sh (/bin/bash)|-|192.168.8.1:80|/api/status|90|1200",
         ),
-        (1, "2026-12-22 09:06:00|0|block|/usr/bin/curl|/bin/zsh|x.ads.com|1.2.3.4:443|-|0|0"),
+        (1, "2026-12-22 09:06:00|0|block|/usr/bin/curl|/bin/zsh|x.ads.com|1.2.3.4:443|-|0|0|nobody"),
         (
             1,
             "2026-12-22 10:00:00|-|allow|/Applications/Safari.app/Contents/MacOS/Safari|-|bank.example|1.1.1.1:443|-|5|7",
@@ -350,6 +350,7 @@ fn the_connections_page_says_who_connects_where_and_why() {
     assert_eq!(rows.len(), 3, "{page}");
     assert!(rows[0].contains("Safari") && rows[0].contains("bank.example"), "the latest comes first");
     assert!(rows[1].contains("x.ads.com") && rows[1].contains("Blocked"));
+    assert!(rows[1].contains("not signed") && !rows[2].contains("not signed"), "{}", rows[1]);
     for part in ["curl", "started by router.sh", "http://192.168.8.1/api/status", "90 B", "1 KB"] {
         assert!(rows[2].contains(part), "{part} in {}", rows[2]);
     }

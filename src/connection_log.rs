@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use crate::{Action, AppPath, Day, Hostname, Invalid, Moment, activity, records};
+use crate::{Action, AppPath, Day, Hostname, Invalid, Moment, Signer, activity, records};
 
 const DAYS_KEPT: u16 = 30;
 
@@ -24,6 +24,8 @@ pub struct LoggedConnection {
     pub program: AppPath,
     /// The programs and scripts that led to it, the nearest first. Empty if macOS started it.
     pub started_by: String,
+    /// None in the logs of versions that didn't look.
+    pub signer: Option<Signer>,
     pub host: Option<Hostname>,
     pub address: SocketAddr,
     /// The path of the first page, in plain HTTP.
@@ -175,7 +177,9 @@ impl FromStr for LoggedConnection {
             text.parse().map_err(|_| Invalid)
         }
         let words: Vec<&str> = line.split('\t').collect();
-        let [start, seconds, action, program, started_by, host, address, path, sent, received] = words[..] else {
+        let [start, seconds, action, program, started_by, host, address, path, sent, received, ref rest @ ..] =
+            words[..]
+        else {
             return Err(Invalid);
         };
         let optional = |text: &'_ str| (text != "-").then(|| text.to_string());
@@ -185,6 +189,7 @@ impl FromStr for LoggedConnection {
             action: read(action)?,
             program: read(program)?,
             started_by: optional(started_by).unwrap_or_default(),
+            signer: rest.first().copied().and_then(optional).map(|signer| read(&signer)).transpose()?,
             host: optional(host).map(|host| read(&host)).transpose()?,
             address: read(address)?,
             path: optional(path),
@@ -202,9 +207,10 @@ impl fmt::Display for LoggedConnection {
         let started_by = if self.started_by.is_empty() { "-" } else { &self.started_by };
         let host = self.host.as_ref().map_or("-", Hostname::as_str);
         let path = self.path.as_deref().unwrap_or("-");
+        let signer = self.signer.as_ref().map_or("-".to_string(), Signer::to_string);
         write!(
             formatter,
-            "{start}\t{seconds}\t{action}\t{program}\t{started_by}\t{host}\t{address}\t{path}\t{sent}\t{received}"
+            "{start}\t{seconds}\t{action}\t{program}\t{started_by}\t{host}\t{address}\t{path}\t{sent}\t{received}\t{signer}"
         )
     }
 }

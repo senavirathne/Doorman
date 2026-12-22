@@ -5,9 +5,9 @@ use std::net::SocketAddr;
 use std::ptr;
 use std::str;
 
-use doorman::{AppPath, Origin, Socket, script_of, sockets};
+use doorman::{AppPath, Origin, Signer, Socket, script_of, sockets};
 
-use super::{check, read_table};
+use super::{check, read_table, signature};
 
 const SOCKET_TABLE: &CStr = c"net.inet.tcp.pcblist_n";
 /// Stands for connections that macOS itself makes, such as those to a mounted network drive.
@@ -33,7 +33,12 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
             (process, app.map_err(|error| io::Error::other(format!("process {process} wants {remote}: {error}")))?)
         }
     };
-    Ok(Origin { app, started_by: started_by(process), address: remote })
+    let signer = if process == 0 { Signer::Apple } else { signature::signer(process) };
+    // A process that has just quit seems to have no signature.
+    if signer == Signer::Nobody && program(process).ok().as_ref() != Some(&app) {
+        return Err(io::Error::other(format!("{app} has quit")));
+    }
+    Ok(Origin { app, started_by: started_by(process), signer, address: remote })
 }
 
 /// The scripts and programs that led to a process, the nearest first. Ends at launchd, with which macOS starts

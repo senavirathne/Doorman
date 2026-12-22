@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use doorman::{
     Action, Activity, Answer, AppPath, BlocklistStatus, Connection, DataUse, Day, DayUse, Download, Firewall, Kind,
-    ListAddress, LoggedConnection, Mac, Moment, Network, Origin, Profiles, Router, RulesFile, Scope, Subscriptions,
+    ListAddress, LoggedConnection, Mac, Moment, Network, Origin, Profiles, Router, RulesFile, Scope, Signer,
+    Subscriptions,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -29,18 +30,26 @@ struct FakeMac {
     notices: Arc<Mutex<Vec<String>>>,
     /// The text of the only blocklist, and its version.
     blocklist: Arc<Mutex<Option<(String, u32)>>>,
+    signer: Arc<Mutex<Signer>>,
 }
 
 impl Mac for FakeMac {
     fn origin(&self, _client: SocketAddr) -> io::Result<Origin> {
         let address = self.server.ok_or_else(|| io::Error::other("no such process"))?;
-        Ok(Origin { app: "/usr/bin/curl".parse().unwrap(), started_by: "/bin/zsh".into(), address })
+        let (app, signer) = ("/usr/bin/curl".parse().unwrap(), self.signer.lock().unwrap().clone());
+        Ok(Origin { app, started_by: "/bin/zsh".into(), signer, address })
     }
 
-    fn ask(&self, connection: &Connection, started_by: &str) -> Option<Answer> {
-        self.log(&format!("asked about {}, started by {started_by}", connection.address.port()));
+    fn ask(&self, connection: &Connection, origin: &Origin) -> Option<Answer> {
+        let Origin { started_by, signer, .. } = origin;
+        self.log(&format!("asked about {}, started by {started_by}, signed by {signer}", connection.address.port()));
         std::thread::sleep(Duration::from_millis(200)); // long enough for others to queue up
         self.answers.lock().unwrap().pop_front().expect("one answer for each alert")
+    }
+
+    fn ask_about_signer(&self, app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action> {
+        self.log(&format!("asked about {app}, signed by {found} instead of {expected}"));
+        self.answers.lock().unwrap().pop_front().expect("one answer for each alert").map(|answer| answer.action)
     }
 
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download> {
@@ -98,7 +107,8 @@ impl Setup {
         let answers = Arc::new(Mutex::new(answers.iter().copied().collect()));
         let now = Arc::new(Mutex::new(on(LAST_OF_JANUARY)));
         let (log, routers, is_running, notices, blocklist) = Default::default();
-        let mac = FakeMac { server, answers, log, now, routers, is_running, notices, blocklist };
+        let signer = Arc::new(Mutex::new(Signer::Apple));
+        let mac = FakeMac { server, answers, log, now, routers, is_running, notices, blocklist, signer };
         Self::start(mac, path).await
     }
 
@@ -160,6 +170,12 @@ impl Setup {
     async fn reaches(&self, host: &str) -> bool {
         let page = format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n");
         exchange(self.connect().await, page.as_bytes()).await.is_ok()
+    }
+
+    /// Whether curl gets through, with this signature.
+    async fn passes(&self, signer: &str) -> bool {
+        *self.mac.signer.lock().unwrap() = signer.parse().unwrap();
+        exchange(self.connect().await, b"hello").await.is_ok()
     }
 
     async fn blocklists(&self) -> Vec<BlocklistStatus> {
@@ -297,7 +313,8 @@ async fn asks_once_and_remembers_the_answer() {
 async fn an_alert_and_the_list_say_what_started_an_app() {
     let setup = Setup::new("", Some(echo_server().await), &[answer(Action::Allow, Scope::Now)]).await;
     exchange(setup.connect().await, b"hello").await.unwrap();
-    let asked = format!("asked about {}, started by /bin/zsh", setup.mac.server.unwrap().port());
+    let port = setup.mac.server.unwrap().port();
+    let asked = format!("asked about {port}, started by /bin/zsh, signed by Apple");
     assert!(setup.mac.log.lock().unwrap().contains(&asked));
     assert_eq!(setup.activity().await.recent[0].started_by, "/bin/zsh");
 }
@@ -347,6 +364,41 @@ async fn a_rule_that_ends_ends_open_connections_too() {
     assert!(exchange(setup.connect().await, b"hello").await.is_err(), "at once");
     assert_eq!(app.read(&mut [0; 8]).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
     assert_eq!(setup.rules(), "block * *\n", "it is gone");
+}
+
+const DROPBOX: &str = "Dropbox, Inc. (G7HH3F8CAK)";
+
+/// Another program may have taken the app's place.
+#[tokio::test]
+async fn asks_when_somebody_else_has_signed_an_app_with_a_rule() {
+    let answers = [answer(Action::Block, Scope::Now), None, answer(Action::Allow, Scope::Now)];
+    let setup = Setup::new("block * *\nallow /usr/bin/curl *\n", Some(echo_server().await), &answers).await;
+    assert!(setup.passes(DROPBOX).await && setup.passes("Dropbox (G7HH3F8CAK)").await && setup.alerts() == 0);
+    assert!(!setup.passes("nobody").await);
+    let asked = format!("asked about /usr/bin/curl, signed by nobody instead of {DROPBOX}");
+    assert_eq!(setup.mac.log.lock().unwrap().iter().filter(|line| **line == asked).count(), 1);
+    assert!(!setup.passes("nobody").await && setup.alerts() == 1, "it remembers the answer");
+    assert!(setup.passes(DROPBOX).await && setup.alerts() == 1);
+
+    assert!(!setup.passes("Mallory (0123456789)").await && setup.alerts() == 2);
+    assert!(setup.passes("Mallory (0123456789)").await && setup.alerts() == 3, "nobody had answered");
+    let setup = setup.restart().await;
+    assert!(setup.passes("Mallory (0123456789)").await && setup.passes(DROPBOX).await && setup.alerts() == 3);
+}
+
+/// Many programs have no signature.
+#[tokio::test]
+async fn an_app_may_become_signed() {
+    let setup = Setup::new("block * *\nallow /usr/bin/curl *\n", Some(echo_server().await), &[]).await;
+    assert!(setup.passes("nobody").await && setup.passes(DROPBOX).await && setup.passes("nobody").await);
+}
+
+#[tokio::test]
+async fn rules_for_many_apps_take_any_signer() {
+    for rule in ["allow * *", "allow /usr *", "allow * *:443\nallow /usr/bin *"] {
+        let setup = Setup::new(&format!("{rule}\n"), Some(echo_server().await), &[]).await;
+        assert!(setup.passes(DROPBOX).await && setup.passes("nobody").await, "{rule}");
+    }
 }
 
 #[tokio::test]
@@ -623,9 +675,9 @@ async fn logs_each_connection_with_its_details() {
 
     let lines: Vec<String> = setup.log(1).await.iter().map(|line| line.to_string().replace('\t', " ")).collect();
     let expected = [
-        format!("2027-01-31 12:00:00 0 allow /usr/bin/curl /bin/zsh example.com {address} /api 47 47"),
-        format!("2027-01-31 12:00:00 0 block /usr/bin/curl /bin/zsh x.ads.com {address} / 0 0"),
-        format!("2027-01-31 12:00:00 - allow /usr/bin/curl /bin/zsh - {address} - 5 0"),
+        format!("2027-01-31 12:00:00 0 allow /usr/bin/curl /bin/zsh example.com {address} /api 47 47 Apple"),
+        format!("2027-01-31 12:00:00 0 block /usr/bin/curl /bin/zsh x.ads.com {address} / 0 0 Apple"),
+        format!("2027-01-31 12:00:00 - allow /usr/bin/curl /bin/zsh - {address} - 5 0 Apple"),
     ];
     assert_eq!(lines, expected);
 }

@@ -1,4 +1,4 @@
-//! The alert about a connection that no rule covers. CFUserNotification is the one dialog that a
+//! Questions and notices for whoever is at the Mac. CFUserNotification is the one dialog that a
 //! daemon can show: macOS draws it for whoever is logged in.
 
 #![allow(non_upper_case_globals)] // Apple's constants
@@ -13,13 +13,12 @@ use core_foundation::string::CFString;
 use core_foundation_sys::base::CFRelease;
 use core_foundation_sys::string::CFStringRef;
 use core_foundation_sys::user_notification::*;
-use doorman::{Action, Answer, Connection, Destination, Scope, short_names};
+use doorman::{Action, Answer, AppPath, Connection, Destination, Origin, Scope, Signer, short_names};
 
 const SECONDS_TO_ANSWER: f64 = 60.0;
 
-/// Shows the alert and waits. None if nobody answers in time.
-pub fn ask(connection: &Connection, started_by: &str) -> Option<Answer> {
-    let name = connection.app.name();
+/// Asks about a connection that no rule covers. None if nobody answers in time.
+pub fn ask(connection: &Connection, origin: &Origin) -> Option<Answer> {
     let host = Destination::of(connection).host;
     let choices = [
         (format!("Always, for {host}"), Scope::Host),
@@ -29,38 +28,51 @@ pub fn ask(connection: &Connection, started_by: &str) -> Option<Answer> {
         ("Until the Mac restarts, for every address".to_string(), Scope::Restart),
         ("Only this time".to_string(), Scope::Now),
     ];
-    let started_by = match short_names(started_by) {
-        names if names.is_empty() => String::new(),
-        names => format!("\nStarted by {names}"),
-    };
-    let titles: Vec<CFString> = choices.iter().map(|(title, _)| CFString::new(title)).collect();
+    let title = format!("Doorman: “{}” wants to connect to {host}", connection.app.name());
+    let mut text = connection.app.to_string();
+    if !origin.started_by.is_empty() {
+        text += &format!("\nStarted by {}", short_names(&origin.started_by));
+    }
+    text += &format!("\nSigned by {}\n\n{}", origin.signer, connection.address);
+    let (action, choice) = ask_person(&title, &text, &choices.each_ref().map(|(title, _)| title.as_str()))?;
+    Some(Answer { action, scope: choices.get(choice)?.1 })
+}
 
+/// Asks whether an app may use its rules although somebody else has signed it now.
+pub fn ask_about_signer(app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action> {
+    let title = format!("Doorman: “{}” is from somebody else now", app.name());
+    let text = format!(
+        "{app}\nIt was signed by {expected}, and now by {found}.\n\nAnother program may have taken its place. If you \
+         allow it, it can use the rules for the old one."
+    );
+    ask_person(&title, &text, &[]).map(|(action, _)| action)
+}
+
+/// Shows a question and waits. Returns the answer and the position of the choice, or None if nobody answers.
+fn ask_person(title: &str, text: &str, choices: &[&str]) -> Option<(Action, usize)> {
+    let choices: Vec<CFString> = choices.iter().map(|title| CFString::new(title)).collect();
+    let string = |text: &str| CFString::new(text).as_CFType();
     // SAFETY: these are constants of the CoreFoundation framework.
     let key = |key: CFStringRef| unsafe { CFString::wrap_under_get_rule(key) };
-    let text = |text: &str| CFString::new(text).as_CFType();
-    let contents: CFDictionary<CFString, CFType> = unsafe {
-        CFDictionary::from_CFType_pairs(&[
-            (key(kCFUserNotificationAlertHeaderKey), text(&format!("Doorman: “{name}” wants to connect to {host}"))),
-            (
-                key(kCFUserNotificationAlertMessageKey),
-                text(&format!("{}{started_by}\n\n{}", connection.app, connection.address)),
-            ),
-            // The default button answers to the Return key, so a stray key press must not let an app through.
-            (key(kCFUserNotificationDefaultButtonTitleKey), text("Block")),
-            (key(kCFUserNotificationAlternateButtonTitleKey), text("Allow")),
-            (key(kCFUserNotificationPopUpTitlesKey), CFArray::from_CFTypes(&titles).as_CFType()),
-            (key(kCFUserNotificationAlertTopMostKey), CFBoolean::true_value().as_CFType()),
-        ])
-    };
-
-    let response = show(&contents)?;
+    let mut contents = vec![
+        (key(unsafe { kCFUserNotificationAlertHeaderKey }), string(title)),
+        (key(unsafe { kCFUserNotificationAlertMessageKey }), string(text)),
+        // The default button answers to the Return key, so a stray key press must not let an app through.
+        (key(unsafe { kCFUserNotificationDefaultButtonTitleKey }), string("Block")),
+        (key(unsafe { kCFUserNotificationAlternateButtonTitleKey }), string("Allow")),
+        (key(unsafe { kCFUserNotificationAlertTopMostKey }), CFBoolean::true_value().as_CFType()),
+    ];
+    if !choices.is_empty() {
+        let titles = CFArray::from_CFTypes(&choices).as_CFType();
+        contents.push((key(unsafe { kCFUserNotificationPopUpTitlesKey }), titles));
+    }
+    let response = show(&CFDictionary::from_CFType_pairs(&contents))?;
     let action = match response & 0b11 {
         kCFUserNotificationDefaultResponse => Action::Block,
         kCFUserNotificationAlternateResponse => Action::Allow,
         _ => return None,
     };
-    let (_, scope) = choices.get(response >> 24)?;
-    Some(Answer { action, scope: *scope })
+    Some((action, response >> 24))
 }
 
 /// Shows a notice that stays until someone closes it. Doesn't wait for that.

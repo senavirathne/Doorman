@@ -18,7 +18,7 @@ use maud::{DOCTYPE, Html, html};
 use crate::{
     Action, Activity, App, AppPath, BlocklistStatus, Connection, DataUse, Day, DayUse, Destination, End, Host,
     Hostname, Kind, Limit, LimitUse, ListAddress, LoggedConnection, Moment, Network, Period, Profile, ProfileName,
-    Profiles, RecentConnection, Router, Rule, Rules, Subscriptions, Summary, csv, is_browser, question_for_ai,
+    Profiles, RecentConnection, Router, Rule, Rules, Signer, Subscriptions, Summary, csv, is_browser, question_for_ai,
     short_names, size, summarize,
 };
 
@@ -945,6 +945,7 @@ fn connection_row(summary: &Summary, listed: &[Hostname], with_day: bool) -> Htm
                 @if !latest.started_by.is_empty() {
                     small title=(latest.started_by) { "started by " (short_names(&latest.started_by)) }
                 }
+                @if latest.signer == Some(Signer::Nobody) { small { "not signed" } }
             }
             td {
                 (place) @if port != 443 && port != 80 { ":" (port) }

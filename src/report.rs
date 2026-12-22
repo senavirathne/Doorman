@@ -55,13 +55,14 @@ pub fn summarize(log: &[LoggedConnection]) -> Vec<Summary> {
 
 /// A table for a spreadsheet, with commas between its columns.
 pub fn csv(summaries: &[Summary]) -> String {
-    let mut table = "program,started by,decision,domain,address,port,URL,connections,first,last,sent bytes,\
+    let mut table = "program,started by,signed by,decision,domain,address,port,URL,connections,first,last,sent bytes,\
         received bytes,still open\n"
         .to_string();
     for Summary { latest, count, first, last, sent, received, is_open } in summaries {
         let row = [
             latest.program.to_string(),
             latest.started_by.clone(),
+            latest.signer.as_ref().map(ToString::to_string).unwrap_or_default(),
             latest.action.to_string(),
             latest.host.as_ref().map(ToString::to_string).unwrap_or_default(),
             latest.address.ip().to_string(),
@@ -89,10 +90,10 @@ pub fn question_for_ai(summaries: &[Summary]) -> String {
     format!(
         "These are the connections that programs on my Mac made or tried to make, as recorded by the firewall \
         Doorman. Each line is one program and one destination. \"started by\" names the programs and scripts \
-        that led to it, the nearest first, and is empty if macOS started it. HTTPS hides everything of a URL but \
-        the host.\n\n\
-        1. Which connections are unusual or risky, and why? Look at what started a program, at uploads, at \
-        addresses without a domain, and at uncommon ports.\n\
+        that led to it, the nearest first, and is empty if macOS started it. \"signed by\" is the developer whose \
+        certificate the program has. HTTPS hides everything of a URL but the host.\n\n\
+        1. Which connections are unusual or risky, and why? Look at what started a program, at who signed it, at \
+        uploads, at addresses without a domain, and at uncommon ports.\n\
         2. What is each program that most people wouldn't know, and why does it connect there?\n\
         3. What could I block without breaking anything?\n\n{}",
         csv(summaries)

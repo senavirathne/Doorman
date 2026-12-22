@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use doorman::{ACTIVITY_SOCKET, Activity, LoggedConnection};
+use doorman::{ACTIVITY_SOCKET, Activity, LoggedConnection, Signer};
 
 const RULES: &str = "/var/run/doorman-test.rules";
 
@@ -164,6 +164,7 @@ fn logs_the_script_behind_a_connection() {
     let last = log.iter().rfind(|connection| connection.program.as_str() == "/usr/bin/curl").unwrap();
     assert!(last.started_by.starts_with(&format!("{script} (/bin/bash) < {}", this_program())), "{last}");
     assert_eq!(last.url().as_deref(), Some("http://example.com/page"));
+    assert_eq!(last.signer, Some(Signer::Apple));
     assert!(last.sent > 50 && last.received > 100, "{last}");
 }
 

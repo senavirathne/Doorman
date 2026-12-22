@@ -21,6 +21,7 @@ mod requested_host;
 mod rule;
 mod rules;
 mod rules_file;
+mod signer;
 mod sockets;
 
 pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
@@ -42,4 +43,5 @@ pub use requested_host::{Incomplete, http_path, requested_host};
 pub use rule::{Action, App, Connection, Destination, End, Host, Rule};
 pub use rules::{InvalidLine, Rules};
 pub use rules_file::RulesFile;
+pub use signer::Signer;
 pub use sockets::{Socket, sockets};
