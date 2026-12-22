@@ -1,5 +1,5 @@
 #!/bin/bash
-# Stops and removes Doorman. The rules stay in /etc/doorman.rules in case you install it again.
+# Stops and removes Doorman. The rules and profiles stay in /etc in case you install it again.
 set -eo pipefail
 
 [ "$(id -u)" = 0 ] || exec sudo bash "$0" "$@"

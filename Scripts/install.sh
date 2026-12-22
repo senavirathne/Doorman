@@ -30,5 +30,5 @@ ln -sf "$programs/doorman" /usr/local/bin/doorman
 
 launchctl bootstrap system "/Library/LaunchDaemons/$firewall.plist"
 launchctl bootstrap "gui/$user" "/Library/LaunchAgents/$menu.plist" || echo "The icon appears when you next log in."
-echo "Installed. Doorman is running and will start with your Mac. It asks when an app first connects."
-echo "The door in the menu bar shows the latest connections."
+echo "Installed. Doorman is running and will start with your Mac."
+echo "The door in the menu bar shows the latest connections and your profiles."

@@ -93,6 +93,13 @@ jobs:
           if-no-files-found: warn
 
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          path: window.png
+          archive: false
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v7
         with:
           path: Doorman.tar.gz
           archive: false

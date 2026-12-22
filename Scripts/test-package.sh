@@ -84,6 +84,22 @@ click() {
 EOS
 }
 
+click_page() {  # click_page <label>: clicks something on the page in the window
+    perl -e 'alarm 30; exec @ARGV' osascript >/dev/null <<EOS
+        tell application "System Events"
+            repeat with part in (get entire contents of window "Doorman" of process "doorman-menu")
+                try
+                    if {name of part, description of part} contains "$1" then
+                        click part
+                        return
+                    end if
+                end try
+            end repeat
+        end tell
+        error "the page has no $1"
+EOS
+}
+
 entry() {  # entry <app> <host>: what the menu says about a connection
     echo "first menu item of menu 1 of $icon whose name contains \"$1\" and name contains \"$2\""
 }
@@ -104,20 +120,24 @@ finish() {
     exit $((failures > 0))
 }
 
-# The runner's own programs, so they don't wait for an answer.
-{ cat "$package/doorman.rules"; printf 'allow %s *\n' /Users /opt /private /usr/local /Library /Applications; } |
-    sudo tee "$rules" >/dev/null
 xattr -w com.apple.quarantine "0081;00000000;Safari;" "$package"/*  # as a browser does
 check "it installs" bash "$package/install.sh"
 check "launchd starts it" within 10 redirects
 check "the icon appears" within 10 pgrep -x doorman-menu
 log stream --style compact --predicate 'process == "doorman"' >doorman.log & log_stream=$!
 
-check "the command changes the rules" sudo doorman allow /usr/bin/curl www.iana.org
-check "a page that a rule allows loads" fetch https://www.iana.org
+check "every app may connect at first" fetch https://www.iana.org
 check "it is the right page" grep -q "Internet Assigned Numbers Authority" page.html
+check "Doorman saw it" within 10 logs "allow /usr/bin/curl www.iana.org:443"
 if ((failures)); then finish; fi  # the runner may be offline too
 
+allow_runner() {  # allow_runner <rules>: its own programs can't wait for an answer
+    local folder
+    for folder in /Users /opt /private /usr/local /Library /Applications; do sudo doorman --rules "$1" allow "$folder"; done
+}
+allow_runner "$rules"
+sudo doorman allow /usr/bin/curl www.iana.org
+check "without the rule for everything, it asks" sudo doorman remove "*"
 fetch https://example.com & request=$!
 check "an alert from Doorman asks about an app without a rule" \
     alert 'get name of first static text of window 1 whose name starts with "Doorman: "'
@@ -140,7 +160,7 @@ check "this answer isn't remembered" refute grep example.org "$rules"
 
 always_block="menu item \"Always block, for example.org\" of menu 1 of ($(entry curl example.org))"
 click "$icon"
-osascript -e 'tell application "System Events" to key code {125, 124}'  # down and right open the first submenu
+osascript -e 'tell application "System Events" to key code {125, 125, 124}'  # to the first connection, and into its submenu
 sleep 1
 screencapture -x menu.png
 check "the menu lists the connections" is_shown "$(entry curl example.com)"
@@ -166,6 +186,46 @@ app_entry=$(entry "It's" example.net)
 click "$icon"
 click "menu item \"Always block, for example.net\" of menu 1 of ($app_entry)"
 check "an app can have any name" within 10 grep -Fqx "block $app example.net" "$rules"
+
+travel=/etc/doorman.profiles/Travel.rules
+large_file=https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-apple-darwin.tar.xz
+profiles="menu item 1 of menu 1 of $icon"
+check "a profile can be added" sudo doorman add-profile Travel allow-list
+allow_runner "$travel"
+sudo doorman allow /usr/bin/curl static.rust-lang.org
+fetch --limit-rate 20k $large_file & download=$!
+check "a download runs" within 10 logs "allow /usr/bin/curl static.rust-lang.org:443"
+click "$icon"
+check "the menu switches to another profile" click "menu item \"Travel\" of menu 1 of $profiles"
+check "that ends the download" within 5 refute kill -0 $download
+check "apps that aren't on its list can't connect" is_refused https://www.iana.org
+click "$icon"
+click "first menu item of menu 1 of $profiles whose name contains \"Edit\""
+check "the window opens" within 10 is_shown 'window "Doorman" of process "doorman-menu"'
+sleep 2
+osascript <<'EOS' | cut -c1-3000  # Temporary: what a script can see of the page
+    set seen to ""
+    tell application "System Events"
+        repeat with part in (get entire contents of window "Doorman" of process "doorman-menu")
+            try
+                set seen to seen & (role of part) & "/" & (name of part) & "/" & (description of part) & "; "
+            end try
+        end repeat
+    end tell
+    seen
+EOS
+check "a switch can be clicked there" click_page curl
+check "it puts the app on the list" within 10 grep -qx "allow /usr/bin/curl \*" "$travel"
+check "the app can connect now" fetch https://www.iana.org
+screencapture -x window.png
+sudo doorman profile Default
+
+# Temporary: a run's downloads can't be opened from where this is written.
+sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null; sips -c 760 1000 --cropOffset 120 460 window.png --out window-crop.png >/dev/null
+for image in menu window; do
+    sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
+    echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
+done
 
 # Another process, WebKit's, makes Safari's connections.
 check "a rule can name Safari" sudo doorman block /Applications/Safari.app example.net

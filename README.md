@@ -1,11 +1,13 @@
 # Doorman
 
-Doorman asks before an app on your Mac connects to the internet, and remembers your answer. It is a small, open alternative to Little Snitch for Intel Macs with macOS 13 Ventura or later.
+Doorman decides which apps on your Mac may connect to the internet. It is a small, open alternative to Little Snitch for Intel Macs with macOS 13 Ventura or later.
 
-- **Block** or **Allow** an app: always for this host, always for every address, or only this time. For a browser, *every address* saves you an alert for each site. Without an answer, the connection is blocked after a minute.
-- **The door in the menu bar** lists the latest connections: which app, where to, and whether it was allowed or blocked.
+- **Everything may connect at first.** Switch off what shouldn't. Or turn it around, so that nothing may connect except what you switch on.
+- **Profiles** hold such lists for different occasions, such as home, or a journey with little mobile data.
+- **The door in the menu bar** switches between profiles and lists the latest connections: which app, where to, and whether it was allowed or blocked.
+- **Doorman can also ask** when an app first connects, and remember your answer.
 - Nothing to approve in System Settings, no kernel extension and no account.
-- The rules are one text file that you can read and edit.
+- The rules are text files that you can read and edit.
 
 > [!NOTE]
 > Doorman is built for macOS 13 and later, but so far it has only been tested on macOS 15, because GitHub no longer has Macs with Ventura.
@@ -20,7 +22,7 @@ Doorman asks before an app on your Mac connects to the internet, and remembers y
 bash ~/Downloads/Doorman/install.sh
 ```
 
-Doorman now runs in the background and starts with your Mac. Programs that are part of macOS, including Safari, may connect from the start. Everything else asks the first time. To install a newer version, first move the old `Doorman` folder and `Doorman.tar.gz` from Downloads to the Trash, then do the same again. Your rules stay.
+Doorman now runs in the background and starts with your Mac. To install a newer version, first move the old `Doorman` folder and `Doorman.tar.gz` from Downloads to the Trash, then do the same again. Your profiles and rules stay.
 
 ## Menu bar
 
@@ -34,17 +36,43 @@ Click the door to see the latest connections, with the newest at the top. A chec
 launchctl bootout gui/$(id -u)/com.local.doorman.menu
 ```
 
+## Profiles
+
+In the menu, choose **Profile → Edit Profiles…** to add a profile or to change one. There are three kinds:
+
+| Kind | What may connect |
+| --- | --- |
+| Block list | Every app, except the ones you switch off |
+| Allow list | No app, except the ones you switch on |
+| Ask | Doorman asks about each app that you haven't switched on or off |
+
+- Apps appear in the list when they connect, and you can add others. Open an app's destinations to switch single hosts.
+- Another profile, or a changed one, applies at once. It also ends open connections that it blocks.
+- A new allow list already has the parts of macOS that check certificates and sign in to networks such as a hotel's.
+- When Doorman asks, you can allow or block an app always for this host, always for every address, or only this time. Without an answer, the connection is blocked after a minute.
+
+The same works in Terminal:
+
+```bash
+sudo doorman add-profile Travel allow-list
+```
+
+```bash
+sudo doorman profile Travel
+```
+
 ## Rules
 
-Each answer becomes a line in `/etc/doorman.rules`:
+A profile is a file with one rule on each line, in `/etc/doorman.profiles`. `/etc/doorman.rules` is always the one in use:
 
 ```
+allow * *
 block /Applications/Google Chrome.app *.doubleclick.net
-allow /usr/bin/curl example.com:443
+block /Applications/Dropbox.app *
 block * 203.0.113.7
 ```
 
-The rule with the most specific destination wins, then the one with the most specific app. Between equals, `block` wins. You can edit the file, or use the command. Both apply to the next connection. The file needs an app's real path. Safari and Homebrew's programs have links in the usual places, and only the command follows those.
+The rule with the most specific destination wins, then the one with the most specific app. Between equals, `block` wins. You can edit the file, or use the command. Both apply at once. The file needs an app's real path. Safari and Homebrew's programs have links in the usual places, and only the command follows those.
 
 ```bash
 sudo doorman block "/Applications/Google Chrome.app" "*.doubleclick.net"
@@ -61,7 +89,7 @@ log stream --predicate 'process == "doorman"'
 1. macOS has a packet filter, `pf`. Doorman has it send each new outgoing TCP connection to Doorman first.
 2. The kernel's socket table says which app made the connection, and where to.
 3. The app's first bytes name the host it wants, in TLS and in HTTP. Doorman can't read encrypted content.
-4. The rules decide, or you do. Doorman then passes the data along, or resets the connection.
+4. The rules decide, or you do. Doorman then passes the data along, or resets the connection. When the rules change, it resets the open connections that are now blocked.
 
 ## Limits
 
@@ -92,7 +120,7 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
 bash ~/Downloads/Doorman/uninstall.sh
 ```
 
-Your rules stay in `/etc/doorman.rules`.
+Your rules stay in `/etc/doorman.rules` and `/etc/doorman.profiles`.
 
 ## Development
 
