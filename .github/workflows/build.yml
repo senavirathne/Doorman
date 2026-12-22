@@ -1,0 +1,90 @@
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # In a private repository a Mac's minutes count tenfold, and Linux can lint code for macOS.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Lint
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --all-targets --target x86_64-apple-darwin -- -D warnings
+
+  # The steps run even after one fails, so that each run on a Mac shows all there is to fix.
+  mac:
+    # GitHub retired its Ventura image. This is its oldest macOS for Intel.
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"  # Ventura
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Show the Mac
+        run: |
+          sw_vers
+          sysctl machdep.cpu.brand_string hw.ncpu hw.memsize kern.hv_support net.inet.tcp.tso
+          csrutil status
+          ifconfig en0
+          sudo pfctl -s info 2>/dev/null | head -1
+          sudo pfctl -s nat 2>/dev/null
+          sudo pfctl -s rules 2>/dev/null
+
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: cargo test
+
+      - name: Test the firewall
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        env:
+          CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: sudo
+        run: cargo test --test macos -- --ignored --test-threads 1 --nocapture
+
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build --release
+          lipo -info target/release/doorman
+          vtool -show-build target/release/doorman | grep "minos 13.0"
+
+      - name: Package
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir Doorman
+          cp target/release/doorman Resources/doorman.rules Resources/com.local.doorman.plist Scripts/install.sh Scripts/uninstall.sh Doorman/
+          tar -czf Doorman.tar.gz Doorman  # an artifact upload drops the execute bit, and a tarball keeps it
+
+      - name: Test the package
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: Scripts/test-package.sh Doorman
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          path: alert.png
+          archive: false
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: Doorman.tar.gz
+          archive: false

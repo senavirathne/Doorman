@@ -1,0 +1,13 @@
+# Doorman's rules, one on each line: allow|block <app> <destination>
+#
+#   block /usr/bin/curl *                                     every destination
+#   allow /Applications/Safari.app example.com:443            one host and port
+#   block * *.doubleclick.net                                 a domain, for every app
+#
+# The rule with the most specific destination wins, then the one with the most specific app. Between
+# equals, block wins. Doorman asks about a connection that no rule covers. Changes apply at once.
+
+# macOS itself. While System Integrity Protection is on, nothing can change the programs in these folders.
+allow /System *
+allow /usr/libexec *
+allow /usr/sbin *

@@ -13,7 +13,7 @@ use tokio::time::{sleep, timeout};
 use crate::{Action, App, AppPath, Connection, Destination, Host, Hostname, Rule, Rules, RulesFile, requested_host};
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
-const FIRST_BYTES_TIMEOUT: Duration = Duration::from_millis(300);
+const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(1);
 const FIRST_BYTES_LIMIT: usize = 64 * 1024;
 
 /// What the firewall needs from macOS.

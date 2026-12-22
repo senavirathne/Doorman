@@ -1,0 +1,98 @@
+//! The firewall on macOS: pf redirects new connections here, the kernel says which app made them, and
+//! an alert asks about the ones no rule covers.
+
+mod alert;
+mod packet_filter;
+mod processes;
+
+use std::ffi::CString;
+use std::fs::File;
+use std::io::{self, Write};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+
+use doorman::{Answer, Connection, Firewall, Mac, Origin, RulesFile};
+use packet_filter::PacketFilter;
+use tokio::net::TcpListener;
+use tokio::runtime::Runtime;
+use tokio::signal::unix::{SignalKind, signal};
+
+struct ThisMac;
+
+impl Mac for ThisMac {
+    fn origin(&self, app_end: SocketAddr) -> Option<Origin> {
+        processes::origin(app_end)
+    }
+
+    fn ask(&self, connection: &Connection) -> Option<Answer> {
+        alert::ask(connection)
+    }
+
+    fn log(&self, message: &str) {
+        log(message);
+    }
+}
+
+/// Runs until launchd or Control-C stops it.
+pub fn run(rules: RulesFile) -> io::Result<()> {
+    rules.load()?; // stops here if the file has a mistake
+    packet_filter::join_exempt_group()?;
+    let _lock = lock()?;
+    allow_many_connections()?;
+
+    let runtime = Runtime::new()?;
+    let result = runtime.block_on(guard(rules));
+    runtime.shutdown_background(); // an open alert would hold up a normal shutdown
+    result
+}
+
+async fn guard(rules: RulesFile) -> io::Result<()> {
+    let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await?;
+    // Closing the Terminal window sends a hangup.
+    let mut hangup = signal(SignalKind::hangup())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+
+    let _redirect = PacketFilter::redirect(v4.local_addr()?.port(), v6.local_addr()?.port())?;
+    let firewall = Arc::new(Firewall::new(ThisMac, rules));
+    log("started");
+    tokio::select! {
+        () = firewall.clone().guard(v4) => {}
+        () = firewall.guard(v6) => {}
+        _ = hangup.recv() => {}
+        _ = interrupt.recv() => {}
+        _ = terminate.recv() => {}
+    }
+    log("stopped");
+    Ok(())
+}
+
+/// A second copy would take over the redirect, and remove it for both when it stops.
+fn lock() -> io::Result<File> {
+    let lock = File::create("/var/run/doorman.lock")?;
+    lock.try_lock().map_err(|_| io::Error::other("Doorman is already running"))?;
+    Ok(lock)
+}
+
+/// Each connection takes two file descriptors, and launchd allows 256 by default.
+fn allow_many_connections() -> io::Result<()> {
+    const OPEN_MAX: u64 = 10240; // from <sys/syslimits.h>
+    let limit = libc::rlimit { rlim_cur: OPEN_MAX, rlim_max: libc::RLIM_INFINITY };
+    // SAFETY: the limit outlives the call.
+    check(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) })
+}
+
+/// Goes to the system log, and to the screen when run from Terminal.
+fn log(message: &str) {
+    let _ = writeln!(io::stdout(), "{message}");
+    if let Ok(message) = CString::new(message) {
+        // SAFETY: both strings end with a zero byte, and the format takes one string.
+        unsafe { libc::syslog(libc::LOG_NOTICE, c"%s".as_ptr(), message.as_ptr()) };
+    }
+}
+
+/// Turns a C function's -1 into the error it set.
+fn check(result: libc::c_int) -> io::Result<()> {
+    if result == -1 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}

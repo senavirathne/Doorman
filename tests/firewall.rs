@@ -180,6 +180,16 @@ async fn one_answer_covers_every_connection_that_waits_for_it() {
 }
 
 #[tokio::test]
+async fn an_answer_also_settles_the_questions_behind_it() {
+    let setup = Setup::new("", Some(echo_server().await), &[answer(Action::Allow, Scope::Everything)]).await;
+    let requests: [&[u8]; 2] = [b"GET / HTTP/1.1\r\nHost: a.com\r\n\r\n", b"GET / HTTP/1.1\r\nHost: b.com\r\n\r\n"];
+    let (first, second) = tokio::join!(setup.connect(), setup.connect());
+    let (first, second) = tokio::join!(exchange(first, requests[0]), exchange(second, requests[1]));
+    assert_eq!((first.unwrap().as_slice(), second.unwrap().as_slice()), (requests[0], requests[1]));
+    assert_eq!(setup.alerts(), 1);
+}
+
+#[tokio::test]
 async fn no_answer_blocks_only_this_time() {
     let setup = Setup::new("", Some(echo_server().await), &[None]).await;
     assert!(exchange(setup.connect().await, b"hello").await.is_err());
@@ -207,6 +217,32 @@ async fn a_failed_server_looks_like_a_failure_to_the_app() {
     app.write_all(b"hello").await.unwrap();
     server.accept().await.unwrap().0.set_zero_linger().unwrap();
     assert_eq!(app.read(&mut [0; 8]).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+}
+
+#[tokio::test]
+async fn an_app_that_gives_up_looks_the_same_to_the_server() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let setup = Setup::new("allow * *\n", Some(server.local_addr().unwrap()), &[]).await;
+    let mut app = setup.connect().await;
+    app.write_all(b"hello").await.unwrap();
+    let (mut stream, _) = server.accept().await.unwrap();
+    stream.read_exact(&mut [0; 5]).await.unwrap();
+    app.set_zero_linger().unwrap();
+    drop(app);
+    assert_eq!(stream.read(&mut [0; 8]).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+}
+
+/// Linux gives the loopback interface all of 127.0.0.0/8. macOS has only 127.0.0.1.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn connects_from_the_address_the_app_chose() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let setup = Setup::new("allow * *\n", Some(server.local_addr().unwrap()), &[]).await;
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.9:0".parse().unwrap()).unwrap();
+    let mut app = socket.connect(setup.address).await.unwrap();
+    app.write_all(b"hello").await.unwrap();
+    assert_eq!(server.accept().await.unwrap().1.ip().to_string(), "127.0.0.9");
 }
 
 #[tokio::test]

@@ -1,0 +1,237 @@
+//! Real apps, real sites and the real packet filter. These tests need root and the internet, and they
+//! take over the Mac's network while they run, so they only run when asked for:
+//!
+//!   CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER=sudo cargo test --test macos -- --ignored --test-threads 1
+
+#![cfg(target_os = "macos")]
+
+use std::fs;
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::net::{IpAddr, TcpListener, UdpSocket};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+use std::time::Duration;
+
+const RULES: &str = "/var/run/doorman-test.rules";
+
+/// The firewall, running until the end of a test.
+struct Doorman {
+    process: Child,
+    log: Receiver<String>,
+}
+
+impl Doorman {
+    /// `allow * *` keeps the rest of the Mac online, including the agent that runs these tests.
+    fn start(rules: &str) -> Self {
+        fs::write(RULES, format!("allow * *\n{rules}\n")).unwrap();
+        let mut process = doorman(&["run"]).stdout(Stdio::piped()).spawn().unwrap();
+        let output = BufReader::new(process.stdout.take().unwrap());
+        let (sender, log) = channel();
+        thread::spawn(move || {
+            for line in output.lines().map_while(Result::ok) {
+                eprintln!("doorman: {line}");
+                let _ = sender.send(line);
+            }
+        });
+        let doorman = Self { process, log };
+        doorman.expect("started");
+        doorman
+    }
+
+    /// Waits for a line in the log, skipping the ones about other apps.
+    fn expect(&self, expected: &str) {
+        while self.log.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("no {expected:?} in the log"))
+            != expected
+        {}
+    }
+}
+
+impl Drop for Doorman {
+    /// Stops it as launchd does, so it puts the network back.
+    fn drop(&mut self) {
+        run("/bin/kill", &[&self.process.id().to_string()]);
+        self.process.wait().unwrap();
+        fs::remove_file(RULES).unwrap();
+    }
+}
+
+fn doorman(arguments: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_doorman"));
+    command.args(["--rules", RULES]).args(arguments);
+    command
+}
+
+fn run(program: &str, arguments: &[&str]) -> String {
+    let output = Command::new(program).args(arguments).output().unwrap();
+    [output.stdout, output.stderr].map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).concat()
+}
+
+fn curl(arguments: &[&str]) -> String {
+    run("/usr/bin/curl", &[&["--silent", "--show-error", "--max-time", "60"], arguments].concat())
+}
+
+fn loads_with_curl(url: &str) -> bool {
+    let page = curl(&[url]);
+    page.contains("<html") || page.contains("<HTML")
+}
+
+/// nscurl uses URLSession, as most Mac apps do.
+fn loads_with_urlsession(url: &str) -> bool {
+    run("/usr/bin/nscurl", &[url]).contains("<html")
+}
+
+/// This Mac's address on the local network.
+fn own_address() -> IpAddr {
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    socket.connect("1.1.1.1:53").unwrap();
+    socket.local_addr().unwrap().ip()
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn blocks_one_app_and_leaves_the_others_alone() {
+    let doorman = Doorman::start("block /usr/bin/curl example.com");
+    assert!(!loads_with_curl("https://example.com"));
+    doorman.expect("block /usr/bin/curl example.com:443");
+    assert!(loads_with_curl("https://www.iana.org"));
+    doorman.expect("allow /usr/bin/curl www.iana.org:443");
+    assert!(loads_with_urlsession("https://example.com"));
+    doorman.expect("allow /usr/bin/nscurl example.com:443");
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn blocks_apps_that_use_apples_networking() {
+    let doorman = Doorman::start("block /usr/bin/nscurl *");
+    assert!(!loads_with_urlsession("https://example.com"));
+    doorman.expect("block /usr/bin/nscurl example.com:443");
+    assert!(loads_with_curl("https://example.com"));
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn tells_ports_and_addresses_apart() {
+    let _doorman = Doorman::start("block /usr/bin/curl example.com:80\nblock /usr/bin/curl 1.1.1.1");
+    assert!(!loads_with_curl("http://example.com"));
+    assert!(loads_with_curl("https://example.com"));
+    assert!(!loads_with_curl("https://1.1.1.1"));
+    assert!(loads_with_curl("https://1.0.0.1"));
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn a_change_applies_to_the_next_connection() {
+    let _doorman = Doorman::start("");
+    assert!(loads_with_curl("https://example.com"));
+    assert!(doorman(&["block", "/usr/bin/curl"]).status().unwrap().success());
+    assert!(!loads_with_curl("https://example.com"));
+    assert!(doorman(&["remove", "/usr/bin/curl"]).status().unwrap().success());
+    assert!(loads_with_curl("https://example.com"));
+}
+
+/// Apps then use TCP, where Doorman can see them.
+#[test]
+#[ignore = "takes over the network"]
+fn refuses_quic_and_no_other_udp() {
+    let _doorman = Doorman::start("");
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    socket.connect("1.1.1.1:443").unwrap();
+    let refused = socket.send(b"hello").and_then(|_| socket.recv(&mut [0; 8])).unwrap_err();
+    assert!(matches!(refused.kind(), ErrorKind::ConnectionRefused | ErrorKind::HostUnreachable), "{refused}");
+    assert!(run("/usr/bin/dig", &["@1.1.1.1", "+short", "example.com"]).contains('.'));
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn leaves_connections_within_this_mac_alone() {
+    let _doorman = Doorman::start("block /usr/bin/curl *");
+    let server = TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for mut stream in server.incoming().map_while(Result::ok) {
+            let _ = stream.read(&mut [0; 1024]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html>");
+        }
+    });
+    assert!(loads_with_curl(&format!("http://127.0.0.1:{port}")));
+    assert!(loads_with_curl(&format!("http://{}:{port}", own_address())));
+}
+
+/// The runner has no IPv6 internet, so this gives it an address and a route. The connection never leaves the Mac.
+#[test]
+#[ignore = "takes over the network"]
+fn covers_ipv6() {
+    run("/sbin/ifconfig", &["en0", "inet6", "2001:db8::5", "prefixlen", "64", "alias"]);
+    run("/sbin/route", &["-n", "add", "-inet6", "2001:db8:1::", "-prefixlen", "48", "2001:db8::1"]);
+    let doorman = Doorman::start("block /usr/bin/curl 2001:db8:1::1");
+    let result = curl(&["http://[2001:db8:1::1]/"]);
+    run("/sbin/route", &["-n", "delete", "-inet6", "2001:db8:1::", "-prefixlen", "48"]);
+    run("/sbin/ifconfig", &["en0", "inet6", "2001:db8::5", "-alias"]);
+    doorman.expect("block /usr/bin/curl [2001:db8:1::1]:80");
+    assert!(result.contains("reset"), "{result}");
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn a_large_download_arrives_intact() {
+    let _doorman = Doorman::start("");
+    let url = "https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-apple-darwin.tar.xz";
+    let file = "/var/run/doorman-test.download";
+    println!("{}", curl(&["--output", file, "--write-out", "%{size_download} bytes, %{speed_download} bytes/s", url]));
+    let expected = curl(&[&format!("{url}.sha256")]);
+    let actual = run("/usr/bin/shasum", &["-a", "256", file]);
+    fs::remove_file(file).unwrap();
+    assert_eq!(actual.split(' ').next(), expected.split(' ').next());
+}
+
+/// A network card that splits the data itself is handed up to 64 KB at once, more than pf can redirect.
+#[test]
+#[ignore = "takes over the network"]
+fn a_large_upload_goes_through() {
+    let _doorman = Doorman::start("");
+    let file = "/var/run/doorman-test.upload";
+    fs::write(file, vec![7; 30_000_000]).unwrap();
+    let format = "%{http_code} %{size_upload} %{speed_upload}";
+    let data = format!("@{file}");
+    let url = "https://speed.cloudflare.com/__up";
+    let result = curl(&["--data-binary", &data, "--output", "/dev/null", "--write-out", format, url]);
+    fs::remove_file(file).unwrap();
+    println!("{result}");
+    assert!(result.starts_with("200 30000000 "), "{result}");
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn puts_the_network_back_when_it_stops() {
+    let before = network_settings();
+    let doorman = Doorman::start("block /usr/bin/curl *");
+    assert!(anchor().contains("route-to"));
+    assert!(!loads_with_curl("https://example.com"));
+    drop(doorman);
+    assert_eq!(anchor(), "");
+    assert_eq!(network_settings(), before);
+    assert!(loads_with_curl("https://example.com"));
+}
+
+/// Doorman's packet filter rules.
+fn anchor() -> String {
+    let rules = |kind| Command::new("/sbin/pfctl").args(["-a", "com.apple/doorman", "-s", kind]).output().unwrap();
+    ["nat", "rules"].map(|kind| String::from_utf8(rules(kind).stdout).unwrap()).concat()
+}
+
+/// Whether the packet filter is on, and TCP segmentation offload.
+fn network_settings() -> (bool, String) {
+    let filter_is_on = run("/sbin/pfctl", &["-s", "info"]).contains("Status: Enabled");
+    (filter_is_on, run("/usr/sbin/sysctl", &["net.inet.tcp.tso"]))
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn runs_only_once() {
+    let _doorman = Doorman::start("");
+    let second = doorman(&["run"]).output().unwrap();
+    assert!(!second.status.success());
+    assert!(String::from_utf8_lossy(&second.stderr).contains("already running"));
+}

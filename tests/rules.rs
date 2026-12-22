@@ -79,3 +79,11 @@ fn names_the_line_with_the_mistake() {
         "line 3: expected \"allow|block <app> <destination>\", found \"deny /usr/bin/curl *\""
     );
 }
+
+#[test]
+fn the_installed_rules_allow_macos_and_ask_about_the_rest() {
+    let rules = rules(include_str!("../Resources/doorman.rules"));
+    let app = |path: &str| Connection { app: path.parse().unwrap(), ..curl_to("example.com") };
+    assert_eq!(rules.decide(&app("/usr/libexec/trustd")), Some(Action::Allow));
+    assert_eq!(rules.decide(&app("/usr/bin/curl")), None);
+}
