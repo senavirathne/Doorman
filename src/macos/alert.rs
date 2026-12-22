@@ -34,7 +34,7 @@ pub fn ask(connection: &Connection) -> Option<Answer> {
     let text = |text: &str| CFString::new(text).as_CFType();
     let contents: CFDictionary<CFString, CFType> = unsafe {
         CFDictionary::from_CFType_pairs(&[
-            (key(kCFUserNotificationAlertHeaderKey), text(&format!("“{name}” wants to connect to {host}"))),
+            (key(kCFUserNotificationAlertHeaderKey), text(&format!("Doorman: “{name}” wants to connect to {host}"))),
             (key(kCFUserNotificationAlertMessageKey), text(&format!("{}\n\n{}", connection.app, connection.address))),
             // The default button answers to the Return key, so a stray key press must not let an app through.
             (key(kCFUserNotificationDefaultButtonTitleKey), text("Block")),

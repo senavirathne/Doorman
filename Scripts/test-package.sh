@@ -89,7 +89,8 @@ check "it is the right page" grep -q "Internet Assigned Numbers Authority" page.
 if ((failures)); then finish; fi  # the runner may be offline too
 
 fetch https://example.com & request=$!
-check "an alert asks about an app without a rule" alert 'get entire contents of window 1'
+check "an alert from Doorman asks about an app without a rule" \
+    alert 'get name of first static text of window 1 whose name starts with "Doorman: "'
 screencapture -x alert.png
 check "Allow can be clicked" alert 'click button "Allow" of window 1'
 check "the app gets its page" wait $request
