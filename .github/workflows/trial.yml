@@ -1,0 +1,74 @@
+name: Trial
+
+# How do alerts take clicks on macOS 26? It goes away again.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  alerts:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { chip: Intel, mac: macos-26-intel }
+          - { chip: Apple-silicon, mac: macos-26 }
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Doorman-${{ matrix.chip }}.tar.gz
+          run-id: 51183984623
+          github-token: ${{ github.token }}
+
+      - name: Prepare
+        run: |
+          if [ ${{ matrix.chip }} = Intel ]; then
+              launchctl bootout "gui/$UID/com.apple.iconservices.iconservicesagent"
+              launchctl disable "gui/$UID/com.apple.iconservices.iconservicesagent"
+          fi
+          tar -xzf Doorman-*.tar.gz; swiftc -o mouse Scripts/mouse.swift
+          cat >try.sh <<'END'
+          ask() { perl -e 'alarm 30; exec @ARGV' osascript -e 'tell application "System Events"' "$@" -e 'end tell' 2>&1; }
+          A='window 1 of process "UserNotificationCenter"'
+          middle_of() { ask -e "set part to $1" -e 'set {{x, y}, {w, h}} to {position of part, size of part}' -e 'return "" & ((x + w / 2) as integer) & " " & ((y + h / 2) as integer)'; }
+          open_alert() { (/usr/bin/curl -s -S --max-time 50 -o /dev/null "https://$1"; echo "$(date +%T) curl to $1 ended with $?") & for _ in {1..60}; do [ "$(ask -e "exists $A")" = true ] && break; sleep .5; done; echo "$(date +%T) alert: $(ask -e "exists $A")"; }
+          state() { echo "$(date +%T) $1: alert there: $(ask -e "exists $A"), choice: $(ask -e "get value of pop up button 1 of $A"), its menu open: $(ask -e "exists menu 1 of pop up button 1 of $A")"; }
+          picture() {
+              screencapture -x $1.png; sips -Z 960 $1.png --out $1-small.png >/dev/null; sips -s format jpeg -s formatOptions 60 $1-small.png --out $1.jpg >/dev/null
+              echo "--- begin $1.jpg"; base64 <$1.jpg | fold -w 200; echo "--- end $1.jpg"
+          }
+          END
+          bash Doorman/install.sh; sleep 3
+          for folder in /Users /opt /private /usr/local /Library /Applications; do sudo doorman allow "$folder"; done
+          sudo doorman remove "*"
+
+      - name: 1. As the test does it
+        run: |
+          source try.sh; open_alert example.org; state before
+          ask -e "click pop up button 1 of $A"; state "list opened"
+          ask -e "click menu item \"Only this time\" of menu 1 of pop up button 1 of $A"; state "chosen"; picture chosen
+          ask -e "click button \"Block\" of $A"; sleep 1; state "Block pressed"; picture pressed
+          ask -e "click button \"Block\" of $A"; sleep 1; state "Block pressed again"; sleep 2
+
+      - name: 2. As a person does it
+        if: ${{ !cancelled() }}
+        run: |
+          source try.sh; open_alert www.example.org; ./mouse $(middle_of "pop up button 1 of $A"); sleep 1; state "list opened"; picture list
+          ./mouse $(middle_of "menu item \"Only this time\" of menu 1 of pop up button 1 of $A"); sleep 1; state "chosen"
+          ./mouse $(middle_of "button \"Block\" of $A"); sleep 1; state "Block clicked"; sleep 2
+
+      - name: 3. The menu while an alert is open
+        if: ${{ !cancelled() }}
+        run: |
+          source try.sh; open_alert example.net
+          ./mouse $(middle_of 'menu bar item 1 of last menu bar of process "Doorman"'); sleep 4
+          row=$(middle_of '(first UI element of (entire contents of pop over 1 of last menu bar of process "Doorman") whose description starts with "Connections of")'); echo "row at $row"
+          [[ $row == *error* ]] && row=$(ask -e 'repeat with part in (get entire contents of pop over 1 of last menu bar of process "Doorman")' -e 'if description of part starts with "Connections of" then' -e 'set {{x, y}, {w, h}} to {position of part, size of part}' -e 'return "" & ((x + w / 2) as integer) & " " & ((y + h / 2) as integer)' -e 'end if' -e 'end repeat')
+          echo "row at $row"; ./mouse $row; sleep 1; picture first-click; ./mouse $row; sleep 1; picture second-click
+          state "at the end"; for _ in 1 2 3; do doorman status | head -12; echo ---; done
