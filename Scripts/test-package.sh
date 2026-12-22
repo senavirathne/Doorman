@@ -90,18 +90,24 @@ page() {  # page <label> [action]: finds something on the page in the window, an
     local action="${2:-get} part"
     if [[ "$2" == *" part "* ]]; then action="$2"; fi
     local place="${container:-window \"Doorman\" of process \"Doorman\"}"
-    perl -e 'alarm 60; exec @ARGV' osascript >/dev/null <<EOS  # a long page takes half a minute
+    # Texts and groups can have the same name as a control. Only a control can be clicked.
+    perl -e 'alarm 60; exec @ARGV' osascript <<EOS  # a long page takes half a minute
+        set seen to ""
         tell application "System Events"
             repeat with part in (get entire contents of $place)
                 try
                     if {name of part, description of part} contains "$1" then
-                        $action
-                        return
+                        set kind to role of part
+                        set seen to seen & kind & " "
+                        if "$2" is not "click" or kind is not in {"AXStaticText", "AXGroup"} then
+                            $action
+                            return "$1: " & kind
+                        end if
                     end if
                 end try
             end repeat
         end tell
-        error "there is no $1"
+        error "there is no $1 to ${2:-find}, only: " & seen
 EOS
 }
 
@@ -226,6 +232,7 @@ check "a switch needs no password either" menu curl click
 check "it allows the app" within 10 grep -qx "allow /usr/bin/curl \*" "$rules"
 check "it can be switched off" menu curl click
 check "it blocks the app" within 10 grep -qx "block /usr/bin/curl \*" "$rules"
+screencapture -x switched.png
 check "that applies without an alert" is_refused https://example.org
 sudo doorman remove /usr/bin/curl
 check "another program can't do that" grep -q "Only Doorman" <(doorman_change)
@@ -416,9 +423,9 @@ screencapture -x rules.png
 
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
-for image in permission notification; do sips -c 420 960 --cropOffset 0 960 $image.png --out $image-crop.png >/dev/null; done
+for image in switched permission notification; do sips -c 420 960 --cropOffset 0 960 $image.png --out $image-crop.png >/dev/null; done
 for image in window data month connections map blocklists pasted import settings rules limit signer; do sips -c 620 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
-for image in menu permission notification window data month connections map blocklists pasted import settings rules limit signer; do
+for image in menu switched permission notification window data month connections map blocklists pasted import settings rules limit signer; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done

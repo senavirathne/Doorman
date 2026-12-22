@@ -30,6 +30,7 @@ install -o root -g wheel -m 755 "$here/doorman" "$programs/"
 rm -rf "$app" "$programs/doorman-menu"  # earlier versions had the menu there
 cp -R "$here/Doorman.app" "$app"
 chown -R root:wheel "$app"
+chmod -R go-w "$app"  # the firewall trusts the app only if nobody else can change it
 install -o root -g wheel -m 644 "$here/$firewall.plist" /Library/LaunchDaemons/
 install -o root -g wheel -m 644 "$here/$menu.plist" /Library/LaunchAgents/
 [ -e "$rules" ] || install -o root -g wheel -m 644 "$here/doorman.rules" "$rules"
