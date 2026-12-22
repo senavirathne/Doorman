@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{Action, App, Connection, Destination, Host, Kind, Moment, Network, Rule, Schedule};
+use crate::{Action, App, Connection, Destination, Host, Kind, Network, Rule, Schedule};
 
 /// The text of a rules file, with its comments. The order of the rules doesn't matter.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -90,26 +90,22 @@ impl Rules {
     /// that doesn't, which then applies again.
     pub fn add(&mut self, new: Rule) {
         let is_same = |rule: &Rule| rule.app == new.app && rule.destination == new.destination;
-        self.remove_all(|rule| is_same(rule) && (new.until.is_none() || rule.until.is_some()));
+        self.remove_where(|rule| is_same(rule) && (new.until.is_none() || rule.until.is_some()));
         self.0.push(Line::Rule(new));
     }
 
     /// Removes the rules for exactly this app and destination. Says whether there were any.
     pub fn remove(&mut self, app: &App, destination: &Destination) -> bool {
-        self.remove_all(|rule| rule.app == *app && rule.destination == *destination)
+        self.remove_where(|rule| rule.app == *app && rule.destination == *destination)
     }
 
     /// Removes only this one. Says whether it was there.
     pub fn remove_rule(&mut self, rule: &Rule) -> bool {
-        self.remove_all(|other| other == rule)
+        self.remove_where(|other| other == rule)
     }
 
-    /// Removes the rules whose time is over. Says whether there were any.
-    pub fn remove_ended(&mut self, now: Moment) -> bool {
-        self.remove_all(|rule| rule.until.is_some_and(|until| until <= now))
-    }
-
-    fn remove_all(&mut self, is_unwanted: impl Fn(&Rule) -> bool) -> bool {
+    /// Says whether there were any.
+    pub fn remove_where(&mut self, is_unwanted: impl Fn(&Rule) -> bool) -> bool {
         let before = self.0.len();
         self.0.retain(|line| !matches!(line, Line::Rule(rule) if is_unwanted(rule)));
         self.0.len() < before

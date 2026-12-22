@@ -50,6 +50,22 @@ fn started_by(process: i32) -> String {
     names.join(" < ")
 }
 
+/// Whether any process runs one of the app's programs.
+pub fn is_running(app: &AppPath) -> bool {
+    all_processes().into_iter().any(|process| program(process).is_ok_and(|program| app.contains(&program)))
+}
+
+fn all_processes() -> Vec<i32> {
+    // SAFETY: without a buffer, the call only returns how many there are.
+    let count = unsafe { libc::proc_listallpids(ptr::null_mut(), 0) };
+    let mut processes = vec![0i32; 2 * count.max(0) as usize]; // more may start before the next call
+    let size = size_of_val(processes.as_slice()) as c_int;
+    // SAFETY: the buffer has the stated size.
+    let count = unsafe { libc::proc_listallpids(processes.as_mut_ptr().cast(), size) };
+    processes.truncate(count.max(0) as usize);
+    processes
+}
+
 fn parent(process: i32) -> Option<i32> {
     const SIZE: c_int = size_of::<libc::proc_bsdinfo>() as c_int;
     // SAFETY: the buffer has the stated size, and all zeros are valid in it.

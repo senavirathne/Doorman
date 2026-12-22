@@ -12,10 +12,14 @@ use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::fs::{PermissionsExt, chown};
+use std::path::Path;
 use std::ptr;
 use std::sync::Arc;
 
-use doorman::{ACTIVITY_SOCKET, Answer, Connection, Firewall, Mac, Moment, Origin, Router, RulesFile, refuse_quic};
+use doorman::{
+    ACTIVITY_SOCKET, Answer, AppPath, Connection, Firewall, Mac, Moment, Origin, Profiles, Router, RulesFile,
+    refuse_quic,
+};
 use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
 use tokio::runtime::Runtime;
@@ -46,6 +50,10 @@ impl Mac for ThisMac {
     fn routers(&self) -> Vec<Router> {
         networks::routers()
     }
+
+    fn is_running(&self, app: &AppPath) -> bool {
+        processes::is_running(app)
+    }
 }
 
 /// Runs until launchd or Control-C stops it.
@@ -75,6 +83,9 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     let requests = request_listener()?;
     fs::create_dir_all(RECORDS)?;
     fs::set_permissions(RECORDS, Permissions::from_mode(0o700))?;
+    if mac_has_restarted()? {
+        Profiles::new(rules.path()).end_rules_until_restart()?;
+    }
     // Closing the Terminal window sends a hangup.
     let mut hangup = signal(SignalKind::hangup())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -98,6 +109,18 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     firewall.save();
     log("stopped");
     Ok(())
+}
+
+/// Whether the Mac has restarted since Doorman's last run. The kernel has a new ID each time.
+fn mac_has_restarted() -> io::Result<bool> {
+    let current = read_table(|buffer, length| {
+        // SAFETY: the buffer has the length that `length` holds.
+        unsafe { libc::sysctlbyname(c"kern.bootsessionuuid".as_ptr(), buffer, length, ptr::null_mut(), 0) }
+    })?;
+    let file = Path::new(RECORDS).join("boot");
+    let last = fs::read(&file).ok();
+    fs::write(file, &current)?;
+    Ok(last != Some(current))
 }
 
 /// Only administrators may see which app connects where.

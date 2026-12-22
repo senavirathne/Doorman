@@ -37,8 +37,18 @@ pub struct Rule {
     pub action: Action,
     pub app: App,
     pub destination: Destination,
-    /// To the minute.
-    pub until: Option<Moment>,
+    pub until: Option<End>,
+}
+
+/// When a rule ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// At a time, to the minute.
+    At(Moment),
+    /// When the app quits.
+    Quit,
+    /// When the Mac restarts.
+    Restart,
 }
 
 /// The apps a rule applies to: `*`, or everything at or inside a path.
@@ -72,8 +82,9 @@ impl Rule {
     /// The rule as arguments of the `doorman` command.
     pub fn words(&self) -> Vec<String> {
         let mut words = vec![self.action.to_string(), self.app.to_string(), self.destination.to_string()];
-        if let Some(Moment { day, hour, minute, .. }) = self.until {
-            words.extend(["until".to_string(), day.to_string(), format!("{hour:02}:{minute:02}")]);
+        if let Some(end) = self.until {
+            words.push("until".to_string());
+            words.extend(end.to_string().split(' ').map(str::to_string));
         }
         words
     }
@@ -138,13 +149,30 @@ impl FromStr for Rule {
     /// An app's path may hold spaces, so it is everything between the first word and the last.
     fn from_str(text: &str) -> Result<Self, Invalid> {
         let is_moment = |text: &str| text.chars().all(|letter| letter.is_ascii_digit() || "-: ".contains(letter));
+        let is_end = |text: &str| matches!(text, "quit" | "restart") || is_moment(text);
         let (rule, until) = match text.trim().rsplit_once(" until ") {
-            Some((rule, end)) if is_moment(end) => (rule, Some(end.trim().parse()?)),
+            Some((rule, end)) if is_end(end) => (rule, Some(end.parse()?)),
             _ => (text.trim(), None), // the word can be in a path
         };
         let (action, rest) = rule.split_once(char::is_whitespace).ok_or(Invalid)?;
         let (app, destination) = rest.rsplit_once(char::is_whitespace).ok_or(Invalid)?;
-        Ok(Self { action: action.parse()?, app: app.trim().parse()?, destination: destination.parse()?, until })
+        let app = app.trim().parse()?;
+        if app == App::Any && until == Some(End::Quit) {
+            return Err(Invalid); // which one?
+        }
+        Ok(Self { action: action.parse()?, app, destination: destination.parse()?, until })
+    }
+}
+
+impl FromStr for End {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        match text {
+            "quit" => Ok(Self::Quit),
+            "restart" => Ok(Self::Restart),
+            moment => moment.trim().parse().map(Self::At),
+        }
     }
 }
 
@@ -194,6 +222,16 @@ impl FromStr for Destination {
 impl fmt::Display for Rule {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str(&self.words().join(" "))
+    }
+}
+
+impl fmt::Display for End {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::At(Moment { day, hour, minute, .. }) => write!(formatter, "{day} {hour:02}:{minute:02}"),
+            Self::Quit => formatter.write_str("quit"),
+            Self::Restart => formatter.write_str("restart"),
+        }
     }
 }
 

@@ -25,6 +25,8 @@ pub fn ask(connection: &Connection, started_by: &str) -> Option<Answer> {
         (format!("Always, for {host}"), Scope::Host),
         ("Always, for every address".to_string(), Scope::Everything),
         ("For an hour, for every address".to_string(), Scope::Hour),
+        ("Until it quits, for every address".to_string(), Scope::Quit),
+        ("Until the Mac restarts, for every address".to_string(), Scope::Restart),
         ("Only this time".to_string(), Scope::Now),
     ];
     let started_by = match short_names(started_by) {

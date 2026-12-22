@@ -1,4 +1,4 @@
-use doorman::{Action, App, Connection, Kind, Rules};
+use doorman::{Action, App, Connection, End, Kind, Rule, Rules};
 
 fn rules(text: &str) -> Rules {
     text.parse().unwrap()
@@ -74,15 +74,18 @@ fn removes_the_rule_for_an_app_and_destination() {
 /// The one without an end applies again afterwards.
 #[test]
 fn a_rule_that_ends_comes_on_top() {
-    let now = "2026-12-22 17:59:59".parse().unwrap();
+    let is_over = |now: &str| {
+        let now = now.parse().unwrap();
+        move |rule: &Rule| matches!(rule.until, Some(End::At(end)) if end <= now)
+    };
     let text = "allow /usr/bin/curl *\nblock /usr/bin/curl * until 2026-12-22 18:00\n";
     let mut rules = rules("allow /usr/bin/curl *\n");
     rules.add("allow /usr/bin/curl * until 2026-12-22 17:00".parse().unwrap());
     rules.add("block /usr/bin/curl * until 2026-12-22 18:00".parse().unwrap());
     assert_eq!(rules.to_string(), text);
     assert_eq!(rules.decide(&curl_to("example.com")), Some(Action::Block));
-    assert!(!rules.remove_ended(now) && rules.to_string() == text);
-    assert!(rules.remove_ended("2026-12-22 18:00".parse().unwrap()));
+    assert!(!rules.remove_where(is_over("2026-12-22 17:59:59")) && rules.to_string() == text);
+    assert!(rules.remove_where(is_over("2026-12-22 18:00")));
     assert_eq!(rules.to_string(), "allow /usr/bin/curl *\n");
 }
 

@@ -53,7 +53,7 @@ In the menu, choose **Profile → Edit Profiles…** to add a profile or to chan
 - A new allow list already has the parts of macOS that check certificates and sign in to networks such as a hotel's.
 - A profile can be used **by itself**: at set times, such as Work on weekdays from 9:00 to 17:00, and on chosen networks, such as a hotel's. Then Doorman goes back to the profile before. One that you choose in between stays until the next change. Doorman recognizes a network by its router.
 - **All rules** shows how often each rule was used in the last 30 days, so that you can remove those you no longer need.
-- When Doorman asks, you can allow or block an app always for this host, always for every address, for an hour, or only this time. Without an answer, the connection is blocked after a minute.
+- When Doorman asks, you can allow or block an app always for this host, always for every address, for an hour, until it quits, until the Mac restarts, or only this time. Without an answer, the connection is blocked after a minute.
 
 The same works in Terminal:
 
@@ -128,6 +128,8 @@ A rule can end. Then the one without an end for the same app and destination app
 ```bash
 sudo doorman allow /Applications/Dropbox.app until 18:00
 ```
+
+It can also last `until quit`, which is when the app quits, or `until restart` of the Mac.
 
 `doorman` alone lists the commands. To watch the connections as they happen:
 

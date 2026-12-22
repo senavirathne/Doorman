@@ -155,18 +155,25 @@ impl Controller {
         }
         for action in [Action::Allow, Action::Block] {
             submenu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-            for (scope, title) in [
-                (Scope::Host, format!("Always {action}, for {host}")),
-                (Scope::Everything, format!("Always {action}, for every address")),
-                (Scope::Hour, format!("{} for an hour", if action == Action::Allow { "Allow" } else { "Block" })),
-            ] {
-                if let Some(rule) = (Answer { action, scope }).rule(app, host, Moment::now()) {
-                    let item = self.item(&title, sel!(addRule:));
-                    // SAFETY: `addRule:` expects a string.
-                    unsafe { item.setRepresentedObject(Some(&NSString::from_str(&rule.to_string()))) };
-                    submenu.addItem(&item);
-                }
-            }
+            let answer = |title: &str, scope| {
+                let item = self.item(title, sel!(addRule:));
+                let rule = Answer { action, scope }.rule(app, host, Moment::now()).map(|rule| rule.to_string());
+                // SAFETY: `addRule:` expects a string.
+                unsafe {
+                    item.setRepresentedObject(rule.map(|rule| NSString::from_str(&rule)).as_deref().map(AsRef::as_ref))
+                };
+                item
+            };
+            submenu.addItem(&answer(&format!("Always {action}, for {host}"), Scope::Host));
+            submenu.addItem(&answer(&format!("Always {action}, for every address"), Scope::Everything));
+            let for_a_while = NSMenu::new(self.mtm());
+            for_a_while.addItem(&answer("An Hour", Scope::Hour));
+            for_a_while.addItem(&answer("Until It Quits", Scope::Quit));
+            for_a_while.addItem(&answer("Until the Mac Restarts", Scope::Restart));
+            let verb = if action == Action::Allow { "Allow" } else { "Block" };
+            let entry = self.note(&format!("{verb} for a While"));
+            entry.setSubmenu(Some(&for_a_while));
+            submenu.addItem(&entry);
         }
         let entry = self.note(&format!("{} – {host}", app.name()));
         entry.setImage(symbol(icon, happened).as_deref());

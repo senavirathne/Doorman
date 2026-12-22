@@ -11,7 +11,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use crate::{Network, ProfileName, Rules, RulesFile, Schedule};
+use crate::{End, Network, ProfileName, Rule, Rules, RulesFile, Schedule};
 
 /// What the rules are before anyone adds a profile.
 const DEFAULT: &str = "Default";
@@ -141,6 +141,18 @@ impl Profiles {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// In all profiles.
+    pub fn end_rules_until_restart(&self) -> io::Result<()> {
+        let is_over = |rule: &Rule| rule.until == Some(End::Restart);
+        for profile in self.list()? {
+            let file = self.rules(&profile.name)?;
+            if file.load()?.iter().any(is_over) {
+                file.change(|rules| rules.remove_where(is_over))?;
+            }
+        }
+        Ok(())
     }
 
     /// Has Doorman use this profile on a network, and no other one.

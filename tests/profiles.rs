@@ -71,6 +71,20 @@ fn using_a_profile_puts_its_rules_into_force_and_keeps_the_others() {
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "allow * *\n");
 }
 
+#[test]
+fn a_restart_of_the_mac_ends_rules_in_every_profile() {
+    let folder = Folder::new("restart");
+    let (always, until_restart) = ("block /usr/bin/nc * until quit\n", "allow /usr/bin/curl * until restart\n");
+    fs::write(folder.rules(), format!("{until_restart}{always}")).unwrap();
+    let profiles = folder.profiles();
+    profiles.add(&name("Travel"), Kind::Ask).unwrap();
+    let travel = profiles.rules(&name("Travel")).unwrap();
+    travel.change(|rules| rules.add(until_restart.trim().parse().unwrap())).unwrap();
+    profiles.end_rules_until_restart().unwrap();
+    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), always);
+    assert!(!fs::read_to_string(travel.path()).unwrap().contains("until"));
+}
+
 /// The commands and the alerts change the file that the firewall reads. It must stay a link.
 #[test]
 fn a_new_rule_goes_to_the_profile_in_use() {

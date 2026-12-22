@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{App, Destination, Kind, Moment, ProfileName, Router, Rule, Schedule};
+use crate::{App, Destination, End, Kind, Moment, ProfileName, Router, Rule, Schedule};
 
 /// Only root may change it, so an app can't allow itself.
 pub const RULES: &str = "/etc/doorman.rules";
@@ -94,7 +94,8 @@ fn remove(app: &str, destination: &str) -> Result<Command, Usage> {
 fn parse_rule(words: &[&str]) -> Result<Rule, Usage> {
     let (rule, until) = match words {
         [.., "until"] => return Err(Usage),
-        [rule @ .., "until", time] => (rule, Some(next(time)?)),
+        [rule @ .., "until", end @ ("quit" | "restart")] => (rule, Some(end.parse().map_err(|_| Usage)?)),
+        [rule @ .., "until", time] => (rule, Some(End::At(next(time)?))),
         [rule @ .., "until", day, time] => (rule, Some(format!("{day} {time}").parse().map_err(|_| Usage)?)),
         rule => (rule, None),
     };
@@ -104,6 +105,9 @@ fn parse_rule(words: &[&str]) -> Result<Rule, Usage> {
         _ => return Err(Usage),
     };
     let (action, app) = (action.parse().map_err(|_| Usage)?, app.parse().map_err(|_| Usage)?);
+    if app == App::Any && until == Some(End::Quit) {
+        return Err(Usage);
+    }
     Ok(Rule { action, app, destination: destination.parse().map_err(|_| Usage)?, until })
 }
 
@@ -120,8 +124,8 @@ impl fmt::Display for Usage {
             "\
 usage:
   doorman rules                         show the rules
-  doorman allow <app> [<destination>]   let an app connect; add \"until 18:00\" for a rule that ends then
-  doorman block <app> [<destination>]   stop an app from connecting; this can end too
+  doorman allow <app> [<destination>]   let an app connect
+  doorman block <app> [<destination>]   stop an app from connecting
   doorman remove <app> [<destination>]  remove a rule
   doorman profiles                      show the profiles, with a star at the one in use
   doorman profile <name>                use another profile
@@ -137,6 +141,7 @@ usage:
 <app> is the full path of a program, an app or a folder, or \"*\" for every app.
 <destination> is example.com, \"*.example.com\" or an IP address, with or without a port such as
 example.com:443. Leave it out for every destination.
+A rule can end: add \"until 18:00\", \"until quit\" (when the app quits) or \"until restart\" (of the Mac).
 <kind> is allow-list (only what you allow may connect), block-list (everything but what you block may
 connect) or ask (Doorman asks about each new app).
 

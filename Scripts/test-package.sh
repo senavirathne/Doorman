@@ -281,6 +281,7 @@ check "a newer version installs over it" bash "$package/install.sh"
 check "the rules stay" grep -qx "allow /usr/bin/curl example.com" "$rules"
 check "it runs again" within 10 redirects
 check "the icon is back" within 10 pgrep -x doorman-menu
+sudo doorman block /usr/bin/nc until restart
 check "it can be turned off" sudo launchctl bootout system/com.local.doorman
 check "the redirect is gone meanwhile" within 10 refute redirects
 click "$icon"
@@ -288,6 +289,17 @@ check "the menu says so" is_shown "menu item \"Doorman is off\" of menu 1 of $ic
 osascript -e 'tell application "System Events" to key code 53'  # Escape closes it
 check "it can be turned on again" sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
 check "the redirect is back" within 10 redirects
+check "a rule can last until the Mac restarts" grep -qx "block /usr/bin/nc \* until restart" "$rules"
+echo "another start" | sudo tee /var/db/doorman/boot >/dev/null
+sudo launchctl kickstart -k system/com.local.doorman
+check "then it ends" within 10 refute grep -q "until restart" "$rules"
+check "the redirect is back again" within 10 redirects
+sleep 1000 & process=$!
+sudo doorman block /bin/sleep until quit
+sleep 3
+check "a rule can last while an app runs" grep -qx "block /bin/sleep \* until quit" "$rules"
+kill $process
+check "it ends when the app quits" within 10 refute grep -q "until quit" "$rules"
 
 # Last, because the dialog stays on the screen.
 sudo security authorizationdb write system.privilege.admin <admin.plist

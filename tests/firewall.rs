@@ -5,13 +5,13 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use doorman::{
-    Action, Activity, Answer, Connection, DataUse, Day, DayUse, Firewall, Kind, LoggedConnection, Mac, Moment, Network,
-    Origin, Profiles, Router, RulesFile, Scope,
+    Action, Activity, Answer, AppPath, Connection, DataUse, Day, DayUse, Firewall, Kind, LoggedConnection, Mac, Moment,
+    Network, Origin, Profiles, Router, RulesFile, Scope,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -25,6 +25,7 @@ struct FakeMac {
     log: Arc<Mutex<Vec<String>>>,
     now: Arc<Mutex<Moment>>,
     routers: Arc<Mutex<Vec<Router>>>,
+    is_running: Arc<AtomicBool>,
 }
 
 impl Mac for FakeMac {
@@ -45,6 +46,11 @@ impl Mac for FakeMac {
 
     fn now(&self) -> Moment {
         *self.now.lock().unwrap()
+    }
+
+    fn is_running(&self, app: &AppPath) -> bool {
+        assert_eq!(app.as_str(), "/usr/bin/curl");
+        self.is_running.load(Ordering::Relaxed)
     }
 
     fn routers(&self) -> Vec<Router> {
@@ -75,7 +81,8 @@ impl Setup {
         fs::write(&path, rules).unwrap();
         let answers = Arc::new(Mutex::new(answers.iter().copied().collect()));
         let now = Arc::new(Mutex::new(on(LAST_OF_JANUARY)));
-        let mac = FakeMac { server, answers, log: Arc::default(), now, routers: Arc::default() };
+        let (log, routers, is_running) = Default::default();
+        let mac = FakeMac { server, answers, log, now, routers, is_running };
         Self::start(mac, path).await
     }
 
@@ -285,6 +292,19 @@ async fn an_answer_can_last_for_an_hour() {
     *setup.mac.now.lock().unwrap() = Moment { hour: 12, minute: 59, ..on(LAST_OF_JANUARY) };
     exchange(setup.connect().await, b"hello").await.unwrap();
     assert_eq!(setup.alerts(), 1);
+}
+
+#[tokio::test]
+async fn an_answer_can_last_until_the_app_quits() {
+    let setup = Setup::new("block * *\n", None, &[]).await;
+    let allow_until_quit = "block * *\nallow /usr/bin/curl * until quit\n";
+    setup.mac.is_running.store(true, Ordering::Relaxed);
+    fs::write(&setup.rules, allow_until_quit).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(setup.rules(), allow_until_quit);
+    setup.mac.is_running.store(false, Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(setup.rules(), "block * *\n");
 }
 
 #[tokio::test]

@@ -35,7 +35,7 @@ pub use profiles::{Kind, Profile, Profiles, UnknownKind};
 pub use quic::refuse_quic;
 pub use report::{Summary, csv, is_browser, question_for_ai, summarize};
 pub use requested_host::{Incomplete, http_path, requested_host};
-pub use rule::{Action, App, Connection, Destination, Host, Rule};
+pub use rule::{Action, App, Connection, Destination, End, Host, Rule};
 pub use rules::{InvalidLine, Rules};
 pub use rules_file::RulesFile;
 pub use sockets::{Socket, sockets};

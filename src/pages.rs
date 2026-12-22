@@ -14,7 +14,7 @@ use form_urlencoded::Serializer;
 use maud::{DOCTYPE, Html, html};
 
 use crate::{
-    Action, Activity, App, AppPath, Connection, DataUse, Day, DayUse, Destination, Host, Kind, LoggedConnection,
+    Action, Activity, App, AppPath, Connection, DataUse, Day, DayUse, Destination, End, Host, Kind, LoggedConnection,
     Moment, Network, Profile, ProfileName, Profiles, RecentConnection, Router, Rule, Rules, Summary, csv, is_browser,
     question_for_ai, short_names, size, summarize,
 };
@@ -171,7 +171,7 @@ impl<D: Desktop> Pages<D> {
         } else if let (Some(app), Some(destination)) = (query.get("app"), query.get("to")) {
             match query.get("set") {
                 Some(action) if query.has("hour") => {
-                    let until = Some(self.desktop.now().in_an_hour());
+                    let until = Some(End::At(self.desktop.now().in_an_hour()));
                     let words = Rule { action, app, destination, until }.words();
                     self.change_rules(&profile, &words.iter().map(|word| word as &dyn Display).collect::<Vec<_>>())?;
                 }
@@ -539,7 +539,12 @@ fn action_of(kind: Kind) -> Option<Action> {
 }
 
 /// Without the day if that is today.
-fn brief(moment: Moment, now: Moment) -> String {
+fn brief(end: End, now: Moment) -> String {
+    let moment = match end {
+        End::At(moment) => moment,
+        End::Quit => return "it quits".to_string(),
+        End::Restart => return "the Mac restarts".to_string(),
+    };
     let time = format!("{:02}:{:02}", moment.hour, moment.minute);
     if moment.day == now.day { time } else { format!("{} {} {time}", moment.day.day, moment.day.month_name()) }
 }

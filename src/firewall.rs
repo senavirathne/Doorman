@@ -17,8 +17,8 @@ use crate::activity::Recent;
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::{
-    Action, Activity, App, AppPath, Automatic, Connection, Day, Destination, Host, Hostname, LoggedConnection, Moment,
-    Profiles, RecentConnection, Router, Rule, Rules, RulesFile, http_path, requested_host,
+    Action, Activity, App, AppPath, Automatic, Connection, Day, Destination, End, Host, Hostname, LoggedConnection,
+    Moment, Profiles, RecentConnection, Router, Rule, Rules, RulesFile, http_path, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -45,6 +45,9 @@ pub trait Mac: Send + Sync + 'static {
 
     /// Those that connect this Mac to the internet. The one in use comes first.
     fn routers(&self) -> Vec<Router>;
+
+    /// Whether any of the app's programs runs.
+    fn is_running(&self, app: &AppPath) -> bool;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,12 +69,16 @@ pub struct Answer {
 pub enum Scope {
     /// The connections that wait for this answer.
     Now,
-    /// All of the app's connections, for an hour.
-    Hour,
     /// The app's connections to the same host, from now on.
     Host,
     /// All of the app's connections, from now on.
     Everything,
+    /// All of the app's connections, for an hour.
+    Hour,
+    /// All of the app's connections, until it quits.
+    Quit,
+    /// All of the app's connections, until the Mac restarts.
+    Restart,
 }
 
 impl Answer {
@@ -79,9 +86,11 @@ impl Answer {
     pub fn rule(self, app: &AppPath, host: &Host, now: Moment) -> Option<Rule> {
         let (host, until) = match self.scope {
             Scope::Now => return None,
-            Scope::Hour => (Host::Any, Some(Moment { second: 0, ..now.in_an_hour() })),
             Scope::Host => (host.clone(), None),
             Scope::Everything => (Host::Any, None),
+            Scope::Hour => (Host::Any, Some(End::At(Moment { second: 0, ..now.in_an_hour() }))),
+            Scope::Quit => (Host::Any, Some(End::Quit)),
+            Scope::Restart => (Host::Any, Some(End::Restart)),
         };
         let app = App::At(app.bundle());
         Some(Rule { action: self.action, app, destination: Destination { host, port: None }, until })
@@ -203,8 +212,8 @@ impl<M: Mac> Firewall<M> {
             }
             // A mistake in the file changes nothing.
             if let Ok(mut rules) = self.file.load() {
-                if rules.remove_ended(self.mac.now())
-                    && let Err(error) = self.file.change(|rules| rules.remove_ended(self.mac.now()))
+                if rules.remove_where(|rule| self.has_ended(rule))
+                    && let Err(error) = self.file.change(|rules| rules.remove_where(|rule| self.has_ended(rule)))
                 {
                     self.mac.log(&format!("can't remove a rule that has ended: {error}"));
                 }
@@ -311,8 +320,17 @@ impl<M: Mac> Firewall<M> {
             Ok(current) => *rules = current,
             Err(error) => self.mac.log(&error.to_string()),
         }
-        rules.remove_ended(self.mac.now());
+        let now = self.mac.now();
+        rules.remove_where(|rule| matches!(rule.until, Some(End::At(end)) if end <= now));
         rules.decide(connection)
+    }
+
+    fn has_ended(&self, rule: &Rule) -> bool {
+        match (rule.until, &rule.app) {
+            (Some(End::At(end)), _) => end <= self.mac.now(),
+            (Some(End::Quit), App::At(app)) => !self.mac.is_running(app),
+            _ => false,
+        }
     }
 
     async fn ask(self: &Arc<Self>, connection: &Connection, started_by: &str) -> Action {
