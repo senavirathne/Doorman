@@ -382,6 +382,25 @@ fn exports_exactly_the_connections_on_the_page() {
 }
 
 #[test]
+fn a_profile_can_have_its_times() {
+    let mac = FakeDesktop::new("schedule", "allow * *\n", &[]);
+    assert!(!mac.open("doorman://window/").contains("name=\"mon\""), "there is nothing to switch to yet");
+    mac.open("doorman://window/?add=Work&kind=allow-list");
+    let save = "doorman://window/?profile=Work&schedule&from=09:00&to=17:00";
+    let page = mac.open(&format!("{save}&mon=on&tue=on"));
+    assert!(mac.rules("Work").ends_with("\nuse mon tue 09:00-17:00\n"), "{}", mac.rules("Work"));
+    let is_checked = |page: &str, day: &str| {
+        page.split_once(&format!("name=\"{day}\"")).unwrap().1.split('>').next().unwrap().contains("checked")
+    };
+    assert!(is_checked(&page, "mon") && is_checked(&page, "tue") && !is_checked(&page, "wed"), "{page}");
+    assert!(page.contains("value=\"09:00\"") && page.contains("value=\"17:00\""), "{page}");
+    assert!(mac.open(save).contains("Choose at least one day"));
+    mac.click(&page, "Remove these times");
+    assert!(!mac.rules("Work").contains("use"));
+    assert_eq!(mac.purposes.borrow()[1], "Doorman will use the profile Work by itself:\nmon tue 09:00-17:00.");
+}
+
+#[test]
 fn says_what_went_wrong() {
     let mut mac = FakeDesktop::new("errors", "allow * *\n", &[]);
     mac.open("doorman://window/?add=Travel&kind=ask");

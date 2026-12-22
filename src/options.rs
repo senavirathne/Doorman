@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{App, Destination, Kind, ProfileName, Rule};
+use crate::{App, Destination, Kind, ProfileName, Rule, Schedule};
 
 /// Only root may change it, so an app can't allow itself.
 pub const RULES: &str = "/etc/doorman.rules";
@@ -23,6 +23,7 @@ pub enum Command {
     AddProfile(ProfileName, Kind),
     UseProfile(ProfileName),
     RemoveProfile(ProfileName),
+    Schedule(ProfileName, Option<Schedule>),
     Data,
     /// The connections of so many days, today included.
     Log(u16),
@@ -47,6 +48,11 @@ impl Options {
         let command = match words {
             ["run"] => Command::Run,
             ["rules"] => Command::Rules,
+            ["schedule", name, "never"] => Command::Schedule(name.parse().map_err(|_| Usage)?, None),
+            ["schedule", name, times @ ..] => {
+                let schedule = times.join(" ").parse().map_err(|_| Usage)?;
+                Command::Schedule(name.parse().map_err(|_| Usage)?, Some(schedule))
+            }
             ["data"] => Command::Data,
             ["log"] => Command::Log(1),
             ["log", days] => Command::Log(days.parse().map_err(|_| Usage)?),
@@ -87,6 +93,7 @@ usage:
   doorman profile <name>                use another profile
   doorman add-profile <name> <kind>     add a profile
   doorman remove-profile <name>         remove a profile
+  doorman schedule <name> <times>       use a profile at set times, such as mon-fri 09:00-17:00, or never
   doorman data                          show how much data each app has used
   doorman log [<days>]                  show the connections of today, or of the last days, as a table
   doorman run                           run the firewall (the installer sets this up)

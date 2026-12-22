@@ -75,6 +75,10 @@ fn adds_uses_and_removes_profiles() {
     assert!(doorman(&["rules"]).ends_with("allow /usr/bin/curl *\n"));
     doorman(&["profile", "Default"]);
     assert_eq!(doorman(&["rules"]), "allow * *\n");
+    doorman(&["schedule", "Travel", "sat-sun", "08:00-20:00"]);
+    assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n  Travel (allow-list, sat sun 08:00-20:00)\n");
+    doorman(&["schedule", "Travel", "never"]);
+    assert!(!folder.doorman(&["schedule", "Nowhere", "daily", "08:00-20:00"]).status.success());
     doorman(&["remove-profile", "Travel"]);
     assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n");
 }

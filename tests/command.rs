@@ -34,6 +34,9 @@ fn reads_the_commands_for_profiles() {
     assert_eq!(command(&["profile", "Travel light"]), Command::UseProfile(travel()));
     assert_eq!(command(&["add-profile", "Travel light", "allow-list"]), Command::AddProfile(travel(), Kind::AllowList));
     assert_eq!(command(&["remove-profile", "Travel light"]), Command::RemoveProfile(travel()));
+    let weekdays = Some("mon-fri 09:00-17:00".parse().unwrap());
+    assert_eq!(command(&["schedule", "Travel light", "mon-fri", "9:00-17:00"]), Command::Schedule(travel(), weekdays));
+    assert_eq!(command(&["schedule", "Travel light", "never"]), Command::Schedule(travel(), None));
 }
 
 #[test]
@@ -55,6 +58,8 @@ fn rejects_wrong_arguments() {
         &["profile"],
         &["profile", "a/b"],
         &["log", "week"],
+        &["schedule", "Travel"],
+        &["schedule", "Travel", "now"],
         &["add-profile", "Travel"],
         &["add-profile", "Travel", "allow"],
         &["--rules"],
@@ -79,6 +84,7 @@ fn usage_shows_every_command() {
         "remove-profile",
         "data",
         "log",
+        "schedule",
     ];
     for command in commands {
         assert!(usage.contains(&format!("doorman {command}")), "{command}");

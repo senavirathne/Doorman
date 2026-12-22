@@ -53,6 +53,11 @@ impl Day {
         NAMES[usize::from(self.month) - 1]
     }
 
+    /// From 0 for Monday to 6 for Sunday.
+    pub(crate) fn weekday(self) -> usize {
+        (self.number() + 3).rem_euclid(7) as usize // day 0 was a Thursday
+    }
+
     /// The last day of its month.
     pub(crate) fn end_of_month(self) -> Self {
         let first = Self { day: 1, ..self };

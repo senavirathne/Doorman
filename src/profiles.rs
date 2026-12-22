@@ -11,7 +11,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use crate::{ProfileName, RulesFile};
+use crate::{ProfileName, Rules, RulesFile, Schedule};
 
 /// What the rules are before anyone adds a profile.
 const DEFAULT: &str = "Default";
@@ -32,6 +32,14 @@ pub struct Profile {
     pub name: ProfileName,
     pub kind: Kind,
     pub is_in_use: bool,
+    /// When Doorman uses it by itself.
+    pub schedule: Option<Schedule>,
+}
+
+impl Profile {
+    fn new(name: ProfileName, rules: &Rules, is_in_use: bool) -> Self {
+        Self { name, kind: rules.kind(), is_in_use, schedule: rules.schedule().cloned() }
+    }
 }
 
 pub struct Profiles {
@@ -49,8 +57,7 @@ impl Profiles {
     /// All profiles, sorted by name.
     pub fn list(&self) -> io::Result<Vec<Profile>> {
         let Some(in_use) = self.in_use()? else {
-            let kind = RulesFile::new(&self.in_use).load()?.kind();
-            return Ok(vec![Profile { name: default_name(), kind, is_in_use: true }]);
+            return Ok(vec![Profile::new(default_name(), &RulesFile::new(&self.in_use).load()?, true)]);
         };
         let mut profiles = Vec::new();
         for entry in fs::read_dir(&self.folder)? {
@@ -58,8 +65,8 @@ impl Profiles {
             if file.extension().is_some_and(|extension| extension == "rules")
                 && let Some(Ok(name)) = file.file_stem().and_then(|name| name.to_str()).map(str::parse)
             {
-                let kind = RulesFile::new(self.path(&name)).load()?.kind();
-                profiles.push(Profile { is_in_use: name == in_use, name, kind });
+                let (rules, is_in_use) = (RulesFile::new(self.path(&name)).load()?, name == in_use);
+                profiles.push(Profile::new(name, &rules, is_in_use));
             }
         }
         profiles.sort_by(|a, b| a.name.cmp(&b.name));
@@ -73,6 +80,7 @@ impl Profiles {
 
     /// A profile's rules.
     pub fn rules(&self, name: &ProfileName) -> io::Result<RulesFile> {
+        self.find(name)?;
         let is_only_one = self.in_use()?.is_none();
         Ok(RulesFile::new(if is_only_one { self.in_use.clone() } else { self.path(name) }))
     }
@@ -90,7 +98,46 @@ impl Profiles {
     pub fn switch_to(&self, name: &ProfileName) -> io::Result<()> {
         self.adopt_rules()?;
         self.find(name)?;
-        self.link(name)
+        self.link(name)?;
+        self.take_one_before().map(drop) // this choice stays
+    }
+
+    /// Uses a profile until `switch_back`, or until someone picks one. Returns it if that is a change.
+    pub(crate) fn switch_for_now(&self, name: &ProfileName) -> io::Result<Option<ProfileName>> {
+        let in_use = self.in_use()?.filter(|in_use| in_use != name);
+        let Some(in_use) = in_use else { return Ok(None) };
+        let before = self.file_with_one_before();
+        if !before.exists() {
+            fs::write(before, in_use.to_string())?;
+        }
+        self.link(name)?;
+        Ok(Some(name.clone()))
+    }
+
+    /// Returns the profile that is in use again, if there is one to go back to.
+    pub(crate) fn switch_back(&self) -> io::Result<Option<ProfileName>> {
+        let Some(before) = self.take_one_before()?.filter(|name| self.path(name).exists()) else { return Ok(None) };
+        self.link(&before)?;
+        Ok(Some(before))
+    }
+
+    /// The profile in use, if Doorman switched to it by itself.
+    pub(crate) fn in_use_for_now(&self) -> io::Result<Option<ProfileName>> {
+        if self.file_with_one_before().exists() { self.in_use() } else { Ok(None) }
+    }
+
+    /// Holds the name of the profile to go back to. No profile can have the file's name.
+    fn file_with_one_before(&self) -> PathBuf {
+        self.folder.join(".before")
+    }
+
+    fn take_one_before(&self) -> io::Result<Option<ProfileName>> {
+        let file = self.file_with_one_before();
+        match fs::read_to_string(&file) {
+            Ok(name) => fs::remove_file(file).map(|()| name.parse().ok()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn remove(&self, name: &ProfileName) -> io::Result<()> {
@@ -210,7 +257,11 @@ impl fmt::Display for Kind {
 /// One line of the list that `doorman profiles` shows.
 impl fmt::Display for Profile {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{} {} ({})", if self.is_in_use { '*' } else { ' ' }, self.name, self.kind)
+        write!(formatter, "{} {} ({}", if self.is_in_use { '*' } else { ' ' }, self.name, self.kind)?;
+        if let Some(schedule) = &self.schedule {
+            write!(formatter, ", {schedule}")?;
+        }
+        formatter.write_str(")")
     }
 }
 

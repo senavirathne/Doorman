@@ -2,6 +2,7 @@
 //! apps and the kernel say. They build and test on Linux too.
 
 mod activity;
+mod automatic;
 mod calendar;
 mod connection_log;
 mod data_use;
@@ -20,6 +21,7 @@ mod rules_file;
 mod sockets;
 
 pub use activity::{ACTIVITY_SOCKET, Activity};
+pub use automatic::{Automatic, Schedule};
 pub use calendar::{Day, Moment};
 pub use connection_log::{LoggedConnection, script_of};
 pub use data_use::{DataUse, DayUse, size};

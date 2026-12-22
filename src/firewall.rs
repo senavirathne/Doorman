@@ -17,8 +17,8 @@ use crate::activity::Recent;
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::{
-    Action, Activity, App, AppPath, Connection, Day, Destination, Host, Hostname, LoggedConnection, Moment, Rule,
-    Rules, RulesFile, http_path, requested_host,
+    Action, Activity, App, AppPath, Automatic, Connection, Day, Destination, Host, Hostname, LoggedConnection, Moment,
+    Profiles, Rule, Rules, RulesFile, http_path, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -92,6 +92,7 @@ pub struct Firewall<M> {
     recent: Mutex<Recent>,
     meter: Mutex<Meter>,
     log: Mutex<ConnectionLog>,
+    automatic: Mutex<Automatic>,
     rule_changes: watch::Sender<()>,
 }
 
@@ -104,6 +105,7 @@ impl<M: Mac> Firewall<M> {
         let records = records.into();
         let log = Mutex::new(ConnectionLog::new(records.join("connections")));
         let meter = Mutex::new(Meter::new(records, mac.now().day));
+        let automatic = Mutex::new(Automatic::new(Profiles::new(file.path())));
         Self {
             mac,
             file,
@@ -113,6 +115,7 @@ impl<M: Mac> Firewall<M> {
             recent: Mutex::default(),
             meter,
             log,
+            automatic,
             rule_changes: watch::Sender::default(),
         }
     }
@@ -173,8 +176,8 @@ impl<M: Mac> Firewall<M> {
         client.write_all(rest.as_bytes()).await
     }
 
-    /// Once a second, adds up the apps' data, and ends the open connections that a change of the rules blocks,
-    /// such as another profile. Never returns.
+    /// Once a second, adds up the apps' data, uses the profile whose time it is, and ends the open connections
+    /// that a change of the rules blocks. Never returns.
     pub async fn watch(self: Arc<Self>) {
         let mut last = None;
         let mut last_save = Instant::now();
@@ -183,6 +186,10 @@ impl<M: Mac> Firewall<M> {
                 self.mac.log(&format!("can't save the data use: {error}"));
             }
             self.save_log(false);
+            // A mistake in a profile's file shows when someone opens the window.
+            if let Ok(Some(profile)) = self.automatic.lock().unwrap().check(self.mac.now()) {
+                self.mac.log(&format!("uses the profile {profile} from now on"));
+            }
             if last_save.elapsed() >= SAVE_INTERVAL {
                 self.save_data_use();
                 last_save = Instant::now();

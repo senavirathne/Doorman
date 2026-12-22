@@ -53,6 +53,7 @@ fn perform(options: Options) -> io::Result<()> {
         Command::AddProfile(name, kind) => profiles.add(&name, kind),
         Command::UseProfile(name) => profiles.switch_to(&name),
         Command::RemoveProfile(name) => profiles.remove(&name),
+        Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
         Command::Data => show_data(),
         Command::Log(days) => {
             let log = LoggedConnection::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)?;

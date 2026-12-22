@@ -132,6 +132,23 @@ impl<D: Desktop> Pages<D> {
             return Ok(Page::Profile(None));
         } else if let Some(kind) = query.get("kind") {
             self.set(&profile, &App::Any, &EVERYTHING, action_of(kind))?;
+        } else if query.has("schedule") {
+            let days = DAYS.map(|(key, _)| query.has(key).then_some(key)).into_iter().flatten().collect::<Vec<_>>();
+            let hours = format!("{}-{}", query.text("from").unwrap_or_default(), query.text("to").unwrap_or_default());
+            if days.is_empty() {
+                return Err("Choose at least one day.".to_string());
+            }
+            let purpose = format!("use the profile {profile} by itself:\n{} {hours}", days.join(" "));
+            let words = days.iter().map(|day| day as &dyn Display);
+            let command: Vec<&dyn Display> = [&"schedule" as &dyn Display, &profile]
+                .into_iter()
+                .chain(words)
+                .chain([&hours as &dyn Display])
+                .collect();
+            self.change_profiles(&purpose, &command)?;
+        } else if query.has("unschedule") {
+            let purpose = format!("no longer use the profile {profile} by itself");
+            self.change_profiles(&purpose, &[&"schedule", &profile, &"never"])?;
         } else if query.has("pick") {
             if let Some(app) = self.desktop.choose_app() {
                 self.put_on_list(&profile, &App::At(app))?;
@@ -373,6 +390,7 @@ impl<D: Desktop> Pages<D> {
                         ul { @for entry in macos { (list.entry(entry)) } }
                     }
                 }
+                @if profiles.len() > 1 { (schedule_form(shown)) }
             }
         })
     }
@@ -382,6 +400,9 @@ const SCRIPT_NAME: &str = "pages.js";
 const SCRIPT: &str = include_str!("pages.js");
 const STYLE: Html = Html::from_already_escaped_const(include_str!("pages.css"));
 const DAYS_OF_HISTORY: u16 = 366;
+/// As in a schedule, and as on the page.
+const DAYS: [(&str, &str); 7] =
+    [("mon", "Mon"), ("tue", "Tue"), ("wed", "Wed"), ("thu", "Thu"), ("fri", "Fri"), ("sat", "Sat"), ("sun", "Sun")];
 const EVERYTHING: Destination = Destination { host: Host::Any, port: None };
 const KINDS: [Kind; 3] = [Kind::BlockList, Kind::AllowList, Kind::Ask];
 
@@ -764,6 +785,29 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
 
 fn percent(part: u64, whole: u64) -> u64 {
     (part as f64 / whole as f64 * 100.0).round() as u64
+}
+
+fn schedule_form(profile: &Profile) -> Html {
+    let schedule = profile.schedule.as_ref();
+    let time = |minutes: u16| format!("{:02}:{:02}", minutes / 60, minutes % 60);
+    html! {
+        h2.section { "Times" }
+        p { "Doorman uses this profile by itself at these times, and then goes back to the one before." }
+        form.schedule {
+            input type="hidden" name="profile" value=(profile.name);
+            input type="hidden" name="schedule" value="";
+            @for (index, (key, name)) in DAYS.iter().enumerate() {
+                label { input type="checkbox" name=(key) value="on" checked[schedule.is_some_and(|schedule| schedule.days[index])]; (name) }
+            }
+            span {
+                input type="time" name="from" required aria-label="From" value=(time(schedule.map_or(9 * 60, |schedule| schedule.from)));
+                " to "
+                input type="time" name="to" required aria-label="To" value=(time(schedule.map_or(17 * 60, |schedule| schedule.to)));
+            }
+            button.button { "Save these times" }
+            @if schedule.is_some() { a.quiet href=(profile.link(&[("unschedule", "")])) { "Remove these times" } }
+        }
+    }
 }
 
 fn problem_note(problem: &str) -> Html {
