@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use doorman::{
-    Action, Activity, Answer, Connection, DataUse, Day, Firewall, LoggedConnection, Mac, Moment, Origin, RulesFile,
-    Scope,
+    Action, Activity, Answer, Connection, DataUse, Day, DayUse, Firewall, LoggedConnection, Mac, Moment, Origin,
+    RulesFile, Scope,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -358,6 +358,22 @@ async fn the_count_survives_a_restart() {
     setup.wait_for_usage(2_000, 2_000).await;
     exchange(setup.connect().await, &[7; 1_000]).await.unwrap();
     setup.wait_for_usage(4_000, 4_000).await;
+}
+
+#[tokio::test]
+async fn remembers_the_data_of_each_day_for_a_year() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let days = [(2025, 12, 20), (2026, 1, 31), (2027, 1, 31)];
+    for (count, (year, month, day)) in days.into_iter().enumerate() {
+        *setup.mac.now.lock().unwrap() = on(Day { year, month, day });
+        exchange(setup.connect().await, &vec![7; 10 * (count + 1)]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1_100)).await;
+    }
+    let socket = setup.socket.clone();
+    let history = spawn_blocking(move || DayUse::read(socket, 366)).await.unwrap().unwrap();
+    let lines: Vec<String> = history.iter().map(ToString::to_string).collect();
+    assert_eq!(lines, ["2026-01-31 40 /usr/bin/curl", "2027-01-31 60 /usr/bin/curl"]);
+    assert_eq!(fs::read_dir(&setup.usage).unwrap().filter(|entry| entry.as_ref().unwrap().path().is_file()).count(), 2);
 }
 
 #[tokio::test]

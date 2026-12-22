@@ -11,10 +11,9 @@ use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::fs::{PermissionsExt, chown};
-use std::ptr;
 use std::sync::Arc;
 
-use doorman::{ACTIVITY_SOCKET, Answer, Connection, Day, Firewall, Mac, Moment, Origin, RulesFile, refuse_quic};
+use doorman::{ACTIVITY_SOCKET, Answer, Connection, Firewall, Mac, Moment, Origin, RulesFile, refuse_quic};
 use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
 use tokio::runtime::Runtime;
@@ -39,14 +38,7 @@ impl Mac for ThisMac {
     }
 
     fn now(&self) -> Moment {
-        // SAFETY: the time and the result outlive both calls, and all zeros are a valid `tm`.
-        let now = unsafe {
-            let mut now: libc::tm = std::mem::zeroed();
-            libc::localtime_r(&libc::time(ptr::null_mut()), &mut now);
-            now
-        };
-        let day = Day { year: (now.tm_year + 1900) as u16, month: (now.tm_mon + 1) as u8, day: now.tm_mday as u8 };
-        Moment { day, hour: now.tm_hour as u8, minute: now.tm_min as u8, second: now.tm_sec as u8 }
+        Moment::now()
     }
 }
 

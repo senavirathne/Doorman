@@ -1,7 +1,7 @@
 //! The log of all connections. A file for each day keeps them, one on each line.
 
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use crate::{Action, AppPath, Day, Hostname, Invalid, Moment, activity};
+use crate::{Action, AppPath, Day, Hostname, Invalid, Moment, activity, records};
 
-const DAYS_KEPT: i64 = 30;
+const DAYS_KEPT: u16 = 30;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoggedConnection {
@@ -109,12 +109,7 @@ impl ConnectionLog {
         }
         let file = self.folder.join(today.to_string());
         if !file.exists() {
-            fs::create_dir_all(&self.folder)?;
-            for (day, old) in self.files()? {
-                if today.number() - day.number() >= DAYS_KEPT {
-                    fs::remove_file(old)?;
-                }
-            }
+            records::tidy(&self.folder, today, DAYS_KEPT)?;
         }
         OpenOptions::new().append(true).create(true).open(file)?.write_all(self.ended.as_bytes())?;
         self.ended.clear();
@@ -133,18 +128,8 @@ impl ConnectionLog {
         self.open.iter().map(|connection| format!("{}\n", connection.now())).collect()
     }
 
-    /// The files of the last days, today included, from the oldest on.
-    pub(crate) fn recent_files(&self, today: Day, days: u16) -> Vec<PathBuf> {
-        let mut files = self.files().unwrap_or_default();
-        files.retain(|(day, _)| (0..i64::from(days)).contains(&(today.number() - day.number())));
-        files.sort();
-        files.into_iter().map(|(_, file)| file).collect()
-    }
-
-    fn files(&self) -> io::Result<Vec<(Day, PathBuf)>> {
-        let paths = fs::read_dir(&self.folder)?.map(|entry| Ok(entry?.path())).collect::<io::Result<Vec<_>>>()?;
-        let day = |path: &PathBuf| path.file_name()?.to_str()?.parse().ok();
-        Ok(paths.into_iter().filter_map(|path| Some((day(&path)?, path))).collect())
+    pub(crate) fn recent_files(&self, today: Day, days: u16) -> Vec<(Day, PathBuf)> {
+        records::recent(&self.folder, today, days)
     }
 }
 

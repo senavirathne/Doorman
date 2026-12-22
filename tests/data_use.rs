@@ -1,4 +1,4 @@
-use doorman::{Activity, Connection, DataUse, Day, size};
+use doorman::{Activity, Connection, DataUse, Day, Moment, size};
 
 #[test]
 fn sizes_read_as_in_the_finder() {
@@ -39,6 +39,12 @@ fn activity_is_one_line_for_each_connection_and_app() {
     assert_eq!(activity.data, [DataUse { app, last_second: 1, today: 20, this_month: 300 }]);
     assert_eq!(activity.to_string(), text);
     assert!("used 1 20 /usr/bin/curl\n".parse::<Activity>().is_err());
+}
+
+#[test]
+fn knows_the_time() {
+    let day = String::from_utf8(std::process::Command::new("date").arg("+%Y-%m-%d").output().unwrap().stdout).unwrap();
+    assert_eq!(Moment::now().day.to_string(), day.trim());
 }
 
 /// It costs no mobile data.

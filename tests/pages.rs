@@ -5,7 +5,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use doorman::{Activity, AppPath, Desktop, LoggedConnection, Pages, Profiles, csv, question_for_ai, summarize};
+use doorman::{
+    Activity, AppPath, DayUse, Desktop, LoggedConnection, Moment, Pages, Profiles, csv, question_for_ai, summarize,
+};
 
 /// A stand-in for the Mac. It changes files in a folder of its own, and never asks for a password.
 struct FakeDesktop {
@@ -17,6 +19,7 @@ struct FakeDesktop {
     log: Vec<(u16, LoggedConnection)>,
     copied: RefCell<String>,
     saved: RefCell<Vec<(String, String)>>,
+    history: Vec<DayUse>,
 }
 
 impl Desktop for &FakeDesktop {
@@ -39,6 +42,15 @@ impl Desktop for &FakeDesktop {
         Some(self.log.iter().filter(|(age, _)| *age <= days).map(|(_, line)| line.clone()).collect())
     }
 
+    fn data_history(&self, days: u16) -> Option<Vec<DayUse>> {
+        assert_eq!(days, 366, "from the start of the month a year ago");
+        self.activity.as_ref().map(|_| self.history.clone())
+    }
+
+    fn now(&self) -> Moment {
+        "2026-12-22 16:00:00".parse().unwrap()
+    }
+
     fn copy(&self, text: &str) {
         *self.copied.borrow_mut() = text.to_string();
     }
@@ -56,7 +68,8 @@ impl FakeDesktop {
         fs::write(folder.join("doorman.rules"), rules).unwrap();
         let activity = Some(activity.join("\n").parse().unwrap());
         let (choice, purposes, log) = (None, RefCell::default(), Vec::new());
-        Self { folder, activity, choice, purposes, log, copied: RefCell::default(), saved: RefCell::default() }
+        let (copied, saved, history) = (RefCell::default(), RefCell::default(), Vec::new());
+        Self { folder, activity, choice, purposes, log, copied, saved, history }
     }
 
     fn open(&self, address: &str) -> String {
@@ -216,24 +229,63 @@ const DATA: [&str; 3] = [
     "used 0 0 3000000000 /Applications/Dropbox.app",
 ];
 
+/// What is on the page, without the navigation.
+fn texts(page: &str) -> Vec<String> {
+    let main = page.split_once("<main").unwrap().1;
+    let texts = main.split('<').filter_map(|part| Some(part.split_once('>')?.1.trim().to_string()));
+    texts.filter(|text| !text.is_empty()).collect()
+}
+
 #[test]
 fn the_data_page_starts_with_the_app_that_used_the_most() {
     let mac = FakeDesktop::new("data", "allow * *\n", &DATA);
-    let texts = |page: &str| -> Vec<String> {
-        let main = page.split_once("<main").unwrap().1;
-        main.split('<')
-            .filter_map(|part| Some(part.split_once('>')?.1.trim().to_string()))
-            .filter(|text| !text.is_empty())
-            .collect()
-    };
     let today = mac.click(&mac.open("doorman://window/"), "Data use");
     let expected = ["Google Chrome", "210.3 MB", "1.1 MB/s", "curl", "5 KB"];
     assert!(texts(&today).windows(5).any(|part| part == expected), "{today}");
     assert!(!today.contains("Dropbox"), "it has used nothing today");
     assert!(texts(&today).contains(&"210.3 MB in total, 1.1 MB/s now".to_string()), "{today}");
-    let month = mac.click(&today, "This month");
-    let expected = ["Dropbox", "3.00 GB", "Google Chrome", "1.25 GB", "1.1 MB/s", "curl", "5 KB"];
-    assert!(texts(&month).windows(7).any(|part| part == expected), "{month}");
+}
+
+fn with_history(name: &str) -> FakeDesktop {
+    let mut mac = FakeDesktop::new(name, "allow * *\n", &DATA);
+    let days = [
+        "2025-12-31 7000000000 /Applications/Mail.app",
+        "2026-02-28 5000000000 /Applications/Mail.app",
+        "2026-11-30 3000000000 /Applications/Dropbox.app",
+        "2026-12-01 40000000 /Applications/Dropbox.app",
+        "2026-12-20 44000000 /Applications/Dropbox.app",
+        "2026-12-20 1000000 /usr/bin/curl",
+    ];
+    mac.history = days.map(|line| line.parse().unwrap()).to_vec();
+    mac
+}
+
+#[test]
+fn a_month_has_a_column_for_each_day() {
+    let mac = with_history("month");
+    let month = mac.click(&mac.open("doorman://window/?data"), "This month");
+    assert!(month.contains("<h1>December 2026</h1>"), "{month}");
+    assert_eq!(month.matches("aria-label=\"").count(), 1 + 31, "one for the chart, and one for each day");
+    let expected = ["85.0 MB in total", "Dropbox", "84.0 MB", "curl", "1.0 MB"];
+    let words: Vec<String> = texts(&month).into_iter().filter(|text| expected.contains(&text.as_str())).collect();
+    assert_eq!(words, expected);
+
+    assert!(texts(&month).windows(2).any(|scale| scale == ["50 MB", "25 MB"]), "{month}");
+    let day = mac.click(&month, "20 December: 45.0 MB");
+    assert!(day.contains("<h1>20 December 2026</h1>") && texts(&day).contains(&"44.0 MB".to_string()), "{day}");
+    assert!(link(&day, "1 December: 40.0 MB").is_some(), "the other days stay in reach");
+    assert!(link(&day, "2 December: nothing").is_some());
+}
+
+#[test]
+fn a_year_has_a_column_for_each_month() {
+    let mac = with_history("year");
+    let year = mac.click(&mac.open("doorman://window/?data"), "12 months");
+    assert!(texts(&year).contains(&"8.09 GB in total".to_string()), "a year ago is too old: {year}");
+    assert!(link(&year, "January 2026: nothing").is_some() && link(&year, "December 2025: 7.00 GB").is_none());
+    let month = mac.click(&year, "February 2026: 5.00 GB");
+    assert!(month.contains("<h1>February 2026</h1>") && link(&month, "28 February: 5.00 GB").is_some(), "{month}");
+    assert!(link(&month, "29 February: nothing").is_none());
 }
 
 #[test]

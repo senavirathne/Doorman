@@ -1,6 +1,8 @@
 use std::fs;
 
-use doorman::{ACTIVITY_SOCKET, Activity, AppPath, Desktop, LoggedConnection, PageAnswer, Pages, Profiles, RULES};
+use doorman::{
+    ACTIVITY_SOCKET, Activity, AppPath, DayUse, Desktop, LoggedConnection, Moment, PageAnswer, Pages, Profiles, RULES,
+};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -129,6 +131,14 @@ impl Desktop for Mac {
 
     fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>> {
         LoggedConnection::read(ACTIVITY_SOCKET, days).ok()
+    }
+
+    fn data_history(&self, days: u16) -> Option<Vec<DayUse>> {
+        DayUse::read(ACTIVITY_SOCKET, days).ok()
+    }
+
+    fn now(&self) -> Moment {
+        Moment::now()
     }
 
     fn copy(&self, text: &str) {

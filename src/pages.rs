@@ -3,6 +3,7 @@
 //! The window works like a web browser. Each click opens an address, which may ask for a change, and the
 //! answer is the page to show next.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Display;
 use std::io;
@@ -13,8 +14,8 @@ use form_urlencoded::Serializer;
 use maud::{DOCTYPE, Html, html};
 
 use crate::{
-    Action, Activity, App, AppPath, Connection, DataUse, Destination, Host, Kind, LoggedConnection, Profile,
-    ProfileName, Profiles, Rules, Summary, csv, is_browser, question_for_ai, size, summarize,
+    Action, Activity, App, AppPath, Connection, DataUse, Day, DayUse, Destination, Host, Kind, LoggedConnection,
+    Moment, Profile, ProfileName, Profiles, Rules, Summary, csv, is_browser, question_for_ai, size, summarize,
 };
 
 /// What the window needs from the Mac.
@@ -27,6 +28,11 @@ pub trait Desktop {
 
     /// Has the user pick an app. None if they cancel.
     fn choose_app(&self) -> Option<AppPath>;
+
+    /// The apps' data on each of the last days, today included. None if the firewall is off.
+    fn data_history(&self, days: u16) -> Option<Vec<DayUse>>;
+
+    fn now(&self) -> Moment;
 
     /// The log of the last days, today included. None if the firewall is off.
     fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>>;
@@ -81,7 +87,7 @@ impl<D: Desktop> Pages<D> {
         let content = match page {
             Page::Profile(name) => self.profile_page(name, &query, problem),
             Page::New => self.new_page(problem),
-            Page::Data => self.data_page(query.text("data") == Some("month")),
+            Page::Data => self.data_page(query.text("data").unwrap_or_default()),
             Page::Connections => self.connections_page(&Selection::of(&query), query.text("do")),
         };
         let content = content.unwrap_or_else(|error| html! { main { (problem_note(&error.to_string())) } });
@@ -200,35 +206,57 @@ impl<D: Desktop> Pages<D> {
         })
     }
 
-    fn data_page(&self, whole_month: bool) -> io::Result<Html> {
+    fn data_page(&self, period: &str) -> io::Result<Html> {
+        let today = self.desktop.now().day;
+        let period = Period::of(period, today);
+        let (is_off, apps, speed, chart) = if period == Period::Today {
+            let activity = self.desktop.activity();
+            let is_off = activity.is_none();
+            let data = activity.unwrap_or_default().data;
+            let speed: u64 = data.iter().map(|data| data.last_second).sum();
+            let apps = data.into_iter().map(|DataUse { app, today, last_second, .. }| (app, today, last_second));
+            (is_off, apps.collect(), Some(speed), None)
+        } else {
+            let history = self.desktop.data_history(DAYS_OF_HISTORY);
+            let is_off = history.is_none();
+            let history = history.unwrap_or_default();
+            let mut sums = BTreeMap::<AppPath, u64>::new();
+            for DayUse { app, bytes, .. } in history.iter().filter(|data| period.includes(data.day, today)) {
+                *sums.entry(app.clone()).or_default() += bytes;
+            }
+            let apps = sums.into_iter().map(|(app, bytes)| (app, bytes, 0)).collect();
+            (is_off, apps, None, Some(chart(&period.columns(&history, today))))
+        };
+        let mut apps: Vec<(AppPath, u64, u64)> = apps;
+        apps.retain(|(_, bytes, _)| *bytes > 0);
+        apps.sort_by_key(|(_, bytes, _)| Reverse(*bytes));
+        let (most, total) = (apps.first().map_or(0, |app| app.1), apps.iter().map(|app| app.1).sum());
         let profiles = self.profiles.list()?;
         let in_use = profiles.iter().find(|profile| profile.is_in_use);
-        let amount = |data: &DataUse| if whole_month { data.this_month } else { data.today };
-        let activity = self.desktop.activity();
-        let is_off = activity.is_none();
-        let mut data = activity.unwrap_or_default().data;
-        data.retain(|data| amount(data) > 0);
-        data.sort_by_key(|data| std::cmp::Reverse(amount(data)));
-        let (most, total) = (data.first().map_or(0, amount), data.iter().map(amount).sum());
-        let speed = data.iter().map(|data| data.last_second).sum();
         Ok(html! {
             (navigation(&profiles, &Page::Data))
-            main data-live {
-                h1 { "Data use" }
+            main data-live[period == Period::Today] {
+                h1 { (period.title()) }
                 @if is_off { (problem_note("Doorman is off, so it can’t count.")) }
                 div.kinds role="radiogroup" {
-                    a role="radio" aria-checked=(!whole_month) href="?data" { "Today" }
-                    a role="radio" aria-checked=(whole_month) href="?data=month" { "This month" }
+                    @for (choice, title) in [
+                        (Period::Today, "Today"), (Period::month(today), "This month"), (Period::Year, "12 months"),
+                    ] {
+                        a role="radio" aria-checked=(choice == period) href={ "?data=" (choice.key()) } { (title) }
+                    }
                 }
-                p.total { (size(total)) " in total, " (size(speed)) "/s now" }
+                p.total { (size(total)) " in total" @if let Some(speed) = speed { ", " (size(speed)) "/s now" } }
+                @if let Some(chart) = &chart { (chart) }
                 ul.data {
-                    @for data in &data {
+                    @for (app, bytes, speed) in &apps {
                         li {
-                            @let link = in_use.map(|profile| profile.link(&[("app", data.app.as_str())]) + "#clicked");
-                            a.app href=[link] { (data.app.name()) }
-                            span.bar { i style={ "width:" (percent(amount(data), most)) "%" } {} }
-                            span.amount { (size(amount(data))) }
-                            span.speed { @if data.last_second > 0 { (size(data.last_second)) "/s" } }
+                            @let link = in_use.map(|profile| profile.link(&[("app", app.as_str())]) + "#clicked");
+                            a.app href=[link] { (app.name()) }
+                            span.bar { i style={ "width:" (percent(*bytes, most)) "%" } {} }
+                            span.amount { (size(*bytes)) }
+                            @if period == Period::Today {
+                                span.speed { @if *speed > 0 { (size(*speed)) "/s" } }
+                            }
                         }
                     }
                 }
@@ -353,6 +381,7 @@ impl<D: Desktop> Pages<D> {
 const SCRIPT_NAME: &str = "pages.js";
 const SCRIPT: &str = include_str!("pages.js");
 const STYLE: Html = Html::from_already_escaped_const(include_str!("pages.css"));
+const DAYS_OF_HISTORY: u16 = 366;
 const EVERYTHING: Destination = Destination { host: Host::Any, port: None };
 const KINDS: [Kind; 3] = [Kind::BlockList, Kind::AllowList, Kind::Ask];
 
@@ -501,6 +530,143 @@ impl Profile {
             Serializer::new(String::new()).append_pair("profile", &self.name.to_string()).extend_pairs(change).finish()
         )
     }
+}
+
+/// What the data page adds up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Period {
+    Today,
+    /// An earlier day.
+    Day(Day),
+    /// The month that this day is in.
+    Month(Day),
+    /// This month and the eleven before it.
+    Year,
+}
+
+impl Period {
+    fn of(key: &str, today: Day) -> Self {
+        match key {
+            "month" => Self::month(today),
+            "year" => Self::Year,
+            _ => match (key.parse(), format!("{key}-01").parse()) {
+                (Ok(day), _) if day != today => Self::Day(day),
+                (_, Ok(month)) => Self::Month(month),
+                _ => Self::Today,
+            },
+        }
+    }
+
+    fn month(day: Day) -> Self {
+        Self::Month(Day { day: 1, ..day })
+    }
+
+    /// `of` reads it.
+    fn key(self) -> String {
+        match self {
+            Self::Today => String::new(),
+            Self::Day(day) => day.to_string(),
+            Self::Month(day) => format!("{:04}-{:02}", day.year, day.month),
+            Self::Year => "year".to_string(),
+        }
+    }
+
+    fn title(self) -> String {
+        match self {
+            Self::Today => "Data use".to_string(),
+            Self::Day(day) => format!("{} {} {}", day.day, day.month_name(), day.year),
+            Self::Month(day) => format!("{} {}", day.month_name(), day.year),
+            Self::Year => "Last 12 months".to_string(),
+        }
+    }
+
+    fn includes(self, day: Day, today: Day) -> bool {
+        match self {
+            Self::Today => day == today,
+            Self::Day(this) => day == this,
+            Self::Month(this) => (day.year, day.month) == (this.year, this.month),
+            Self::Year => (day.year, day.month) > (today.year - 1, today.month),
+        }
+    }
+
+    /// A day has the columns of its month, so that the days around it stay in reach.
+    fn columns(self, history: &[DayUse], today: Day) -> Vec<Column> {
+        let column = |period: Self, name: String, tick: String| {
+            let days = history.iter().filter(|data| period.includes(data.day, today));
+            Column {
+                address: period.key(),
+                name,
+                tick,
+                bytes: days.map(|data| data.bytes).sum(),
+                is_shown: period == self,
+            }
+        };
+        match self {
+            Self::Today => Vec::new(),
+            Self::Year => {
+                let months = (1..=12).map(|month| {
+                    let year = if month > today.month { today.year - 1 } else { today.year };
+                    Day { year, month, day: 1 }
+                });
+                let mut months: Vec<Day> = months.collect();
+                months.sort();
+                let column = |month: Day| {
+                    let period = Self::Month(month);
+                    column(period, period.title(), month.month_name()[..3].to_string())
+                };
+                months.into_iter().map(column).collect()
+            }
+            Self::Day(month) | Self::Month(month) => {
+                let column = |day| {
+                    let day = Day { day, ..month };
+                    let tick = if day.day % 7 == 1 { day.day.to_string() } else { String::new() };
+                    column(Self::Day(day), format!("{} {}", day.day, day.month_name()), tick)
+                };
+                (1..=month.end_of_month().day).map(column).collect()
+            }
+        }
+    }
+}
+
+struct Column {
+    /// Leads to the page for just this column.
+    address: String,
+    name: String,
+    tick: String,
+    bytes: u64,
+    is_shown: bool,
+}
+
+/// Columns on one scale. Each says its amount to whoever points at it.
+fn chart(columns: &[Column]) -> Html {
+    let top = round_up(columns.iter().map(|column| column.bytes).max().unwrap_or_default());
+    html! {
+        figure aria-label="Data use over time" {
+            div.scale { span { (round_size(top)) } span { (round_size(top / 2)) } }
+            ol.columns {
+                @for Column { address, name, tick, bytes, is_shown } in columns {
+                    @let amount = if *bytes == 0 { "nothing".to_string() } else { size(*bytes) };
+                    li {
+                        a aria-current=[is_shown.then_some("true")] aria-label={ (name) ": " (amount) } href={ "?data=" (address) } {
+                            i style={ "height:" (percent(*bytes, top)) "%" } {}
+                            span.tip { strong { (amount) } " " (name) }
+                        }
+                        small { (tick) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn round_size(bytes: u64) -> String {
+    size(bytes).replace(".00 ", " ").replace(".0 ", " ")
+}
+
+/// The next number that is easy to read: 1, 2 or 5 with zeros.
+fn round_up(number: u64) -> u64 {
+    let step = 10_u64.pow(number.max(1).ilog10());
+    [1, 2, 5, 10].into_iter().map(|factor| factor * step).find(|round| *round >= number).unwrap_or(number)
 }
 
 /// The part of the log that the connections page shows and exports.

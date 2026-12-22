@@ -4,12 +4,15 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Write};
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{AppPath, Day, Invalid};
+use crate::{AppPath, Day, Invalid, activity, records};
+
+/// A year, and the rest of the month in which it began.
+const DAYS_KEPT: u16 = 366;
 
 /// An app's data in bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +21,22 @@ pub struct DataUse {
     pub last_second: u64,
     pub today: u64,
     pub this_month: u64,
+}
+
+/// An app's data on one day.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DayUse {
+    pub day: Day,
+    pub bytes: u64,
+    pub app: AppPath,
+}
+
+impl DayUse {
+    /// Asks a running firewall for the last days, today included.
+    pub fn read(socket: impl AsRef<Path>, days: u16) -> io::Result<Vec<Self>> {
+        let history = activity::ask(socket.as_ref(), &format!("data {days}"))?;
+        Ok(history.lines().filter_map(|line| line.parse().ok()).collect())
+    }
 }
 
 /// Adds up what the firewall relays. A file for each day, such as `2026-12-22`, keeps the sums.
@@ -74,18 +93,33 @@ impl Meter {
     }
 
     pub(crate) fn save(&self) -> io::Result<()> {
-        let mut text = String::new();
-        for (app, sums) in self.apps.iter().filter(|(_, sums)| sums.today > 0) {
-            writeln!(text, "{} {app}", sums.today).expect("a string takes any text");
-        }
+        let text = self.today();
         if text.is_empty() {
             return Ok(());
         }
         let file = self.folder.join(self.day.to_string());
         let new = file.with_extension("new");
-        fs::create_dir_all(&self.folder)?;
+        if !file.exists() {
+            records::tidy(&self.folder, self.day, DAYS_KEPT)?;
+        }
         fs::write(&new, text)?;
         fs::rename(new, file)
+    }
+
+    /// What today's file holds once it is saved.
+    pub(crate) fn today(&self) -> String {
+        let mut text = String::new();
+        for (app, sums) in self.apps.iter().filter(|(_, sums)| sums.today > 0) {
+            writeln!(text, "{} {app}", sums.today).expect("a string takes any text");
+        }
+        text
+    }
+
+    /// The files of the days before today.
+    pub(crate) fn earlier_files(&self, days: u16) -> Vec<(Day, PathBuf)> {
+        let mut files = records::recent(&self.folder, self.day, days);
+        files.retain(|(day, _)| *day != self.day);
+        files
     }
 
     /// The apps that have used data this month.
@@ -113,6 +147,23 @@ pub fn size(bytes: u64) -> String {
     };
     let (unit, name, digits) = UNITS.iter().find(fits).unwrap_or(&UNITS[3]);
     format!("{:.digits$} {name}", bytes / unit)
+}
+
+impl FromStr for DayUse {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let mut parts = text.splitn(3, ' ');
+        let mut part = || parts.next().ok_or(Invalid);
+        let (day, bytes, app) = (part()?, part()?, part()?);
+        Ok(Self { day: day.parse()?, bytes: bytes.parse().map_err(|_| Invalid)?, app: app.parse()? })
+    }
+}
+
+impl fmt::Display for DayUse {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "{} {} {}", self.day, self.bytes, self.app)
+    }
 }
 
 impl FromStr for DataUse {

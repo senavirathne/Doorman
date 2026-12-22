@@ -65,7 +65,7 @@ sudo doorman profile Travel
 
 ## Data use
 
-The menu shows how much data your apps have used today. Click it for each app's share, today or this month, and for its speed right now. Click an app there to get to its switches. The same in Terminal:
+The menu shows how much data your apps have used today. Click it for each app's share and its speed right now. **This month** and **12 months** show a chart: point at a column for its amount, and click it for the apps of that day or month. Click an app to get to its switches. Today's numbers in Terminal:
 
 ```bash
 doorman data
@@ -77,7 +77,7 @@ This counts what apps send and receive over the internet. It leaves out:
 - what doesn't use TCP, such as DNS and most calls and games
 - the few percent that each network adds for sending data in packets
 
-The sums are in `/var/db/doorman`, in a file for each day.
+The sums are in `/var/db/doorman`, in a file for each day of the last year.
 
 ## Connections
 

@@ -20,7 +20,50 @@ pub struct Moment {
     pub second: u8,
 }
 
+impl Moment {
+    /// The local time.
+    pub fn now() -> Self {
+        // SAFETY: the time and the result outlive both calls, and all zeros are a valid `tm`.
+        let now = unsafe {
+            let mut now: libc::tm = std::mem::zeroed();
+            libc::localtime_r(&libc::time(std::ptr::null_mut()), &mut now);
+            now
+        };
+        let day = Day { year: (now.tm_year + 1900) as u16, month: (now.tm_mon + 1) as u8, day: now.tm_mday as u8 };
+        Self { day, hour: now.tm_hour as u8, minute: now.tm_min as u8, second: now.tm_sec as u8 }
+    }
+}
+
 impl Day {
+    pub(crate) fn month_name(self) -> &'static str {
+        const NAMES: [&str; 12] = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
+        NAMES[usize::from(self.month) - 1]
+    }
+
+    /// The last day of its month.
+    pub(crate) fn end_of_month(self) -> Self {
+        let first = Self { day: 1, ..self };
+        let next = if self.month == 12 {
+            Self { year: self.year + 1, month: 1, day: 1 }
+        } else {
+            Self { month: self.month + 1, ..first }
+        };
+        Self { day: (next.number() - first.number()) as u8, ..self }
+    }
+
     /// Days since the first of January 1970, for finding out how far two days are apart.
     pub(crate) fn number(self) -> i64 {
         // Counts from March, so that the day that leap years add comes last. 400 years have 146,097 days.

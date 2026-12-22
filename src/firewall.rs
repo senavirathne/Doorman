@@ -17,8 +17,8 @@ use crate::activity::Recent;
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::{
-    Action, Activity, App, AppPath, Connection, Destination, Host, Hostname, LoggedConnection, Moment, Rule, Rules,
-    RulesFile, http_path, requested_host,
+    Action, Activity, App, AppPath, Connection, Day, Destination, Host, Hostname, LoggedConnection, Moment, Rule,
+    Rules, RulesFile, http_path, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -130,7 +130,7 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
-    /// Answers `Activity::read` and `LoggedConnection::read`.
+    /// Answers `Activity::read`, `DayUse::read` and `LoggedConnection::read`.
     pub async fn answer_requests(self: Arc<Self>, listener: UnixListener) {
         loop {
             match listener.accept().await {
@@ -144,22 +144,31 @@ impl<M: Mac> Firewall<M> {
         let mut client = BufReader::new(client);
         let mut request = String::new();
         (&mut client).take(100).read_line(&mut request).await?;
-        let (files, rest) = match request.trim_end().split_once(' ') {
-            Some(("log", days)) => {
-                let days = days.parse().unwrap_or(1);
-                let today = self.mac.now().day;
+        let today = self.mac.now().day;
+        let (request, days) = request.trim_end().split_once(' ').unwrap_or((request.trim_end(), "1"));
+        let days = days.parse().unwrap_or(1);
+        let with_day = |day: Day, text: &str| text.lines().map(|line| format!("{day} {line}\n")).collect::<String>();
+        let (files, rest) = match request {
+            "log" => {
                 self.save_log(false);
                 let log = self.log.lock().unwrap();
                 (log.recent_files(today, days), log.open_connections())
+            }
+            "data" => {
+                let meter = self.meter.lock().unwrap();
+                (meter.earlier_files(days), with_day(today, &meter.today()))
             }
             _ => {
                 let recent = self.recent.lock().unwrap().list();
                 (Vec::new(), Activity { recent, data: self.meter.lock().unwrap().list() }.to_string())
             }
         };
-        for file in files {
-            let text = spawn_blocking(|| fs::read(file)).await??;
-            client.write_all(&text).await?;
+        for (day, file) in files {
+            let mut text = spawn_blocking(|| fs::read_to_string(file)).await??;
+            if request == "data" {
+                text = with_day(day, &text);
+            }
+            client.write_all(text.as_bytes()).await?;
         }
         client.write_all(rest.as_bytes()).await
     }
