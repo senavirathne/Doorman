@@ -1,16 +1,16 @@
 //! The page with the log of connections, as a list or on a map.
 
-use std::collections::BTreeSet;
 use std::io;
 
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
+use super::blocklists::title;
 use super::map;
 use super::{Desktop, Page, Pages, Query, navigation, problem_note};
 use crate::{
-    Action, Countries, Country, Hostname, LoggedConnection, Signer, Summary, csv, is_browser, question_for_ai,
-    short_names, size, summarize,
+    Action, Countries, Country, LoggedConnection, Signer, Summary, csv, is_browser, question_for_ai, short_names, size,
+    summarize,
 };
 
 impl<D: Desktop> Pages<D> {
@@ -34,9 +34,6 @@ impl<D: Desktop> Pages<D> {
             },
             _ => (None, None),
         };
-        let blocked = summaries.iter().take(LIMIT).filter(|summary| summary.latest.action == Action::Block);
-        let hosts: BTreeSet<Hostname> = blocked.filter_map(|summary| summary.latest.host.clone()).collect();
-        let listed = if hosts.is_empty() { Vec::new() } else { self.desktop.listed(&Vec::from_iter(hosts)) };
         let now_or = |browsers: bool| Selection { without_browsers: browsers, ..selection.clone() };
         Ok(html! {
             (navigation(&self.profiles.list()?, &Page::Connections))
@@ -93,7 +90,7 @@ impl<D: Desktop> Pages<D> {
                 table {
                     tr { th { "Program" } th { "Where to" } th.number { "Times" } th.number { "Data" } th.number { "Last" } }
                     @for summary in summaries.iter().take(LIMIT) {
-                        (connection_row(summary, &listed, countries.find(summary.latest.address.ip()), selection.days > 1))
+                        (connection_row(summary, countries.find(summary.latest.address.ip()), selection.days > 1))
                     }
                 }
                 @if summaries.len() > LIMIT { p { "The page shows the latest " (LIMIT) ". Search to find the others." } }
@@ -160,10 +157,9 @@ impl Selection {
     }
 }
 
-fn connection_row(summary: &Summary, listed: &[Hostname], country: Option<Country>, with_day: bool) -> Html {
+fn connection_row(summary: &Summary, country: Option<Country>, with_day: bool) -> Html {
     let Summary { latest, count, last, sent, received, .. } = summary;
     let port = latest.address.port();
-    let is_listed = latest.host.as_ref().is_some_and(|host| listed.contains(host));
     let place = latest.host.as_ref().map_or(latest.address.ip().to_string(), ToString::to_string);
     html! {
         tr {
@@ -177,7 +173,8 @@ fn connection_row(summary: &Summary, listed: &[Hostname], country: Option<Countr
             td {
                 (place) @if port != 443 && port != 80 { ":" (port) }
                 @if latest.action == Action::Block {
-                    " " span.blocked { @if is_listed { "Blocked by a list" } @else { "Blocked" } }
+                    @let by = latest.list.as_ref().map(|list| format!(" by {}", title(list))).unwrap_or_default();
+                    " " span.blocked { "Blocked" (by) }
                 }
                 @if latest.path.is_some() { small { (latest.url().unwrap_or_default()) } }
                 @if let Some(country) = country { small { (country.name()) } }

@@ -26,6 +26,13 @@ pub fn requested_host(bytes: &[u8]) -> Result<Option<Hostname>, Incomplete> {
 /// it can hold passwords.
 pub fn http_path(bytes: &[u8]) -> Option<String> {
     const LIMIT: usize = 200;
+    let request = http_request(bytes)?;
+    let path = request.split('?').next()?;
+    Some(path[..path.len().min(LIMIT)].to_string())
+}
+
+/// What a request in plain HTTP is for: the web address without its host.
+pub fn http_request(bytes: &[u8]) -> Option<String> {
     let line = str::from_utf8(bytes.split(|&byte| byte == b'\r').next()?).ok()?;
     let mut words = line.split(' ');
     let (method, target, version) = (words.next()?, words.next()?, words.next()?);
@@ -35,9 +42,9 @@ pub fn http_path(bytes: &[u8]) -> Option<String> {
     // Through a proxy, an app asks for the whole address.
     let target =
         target.strip_prefix("http://").map_or(target, |rest| rest.find('/').map_or("/", |slash| &rest[slash..]));
-    let path = target.split(['?', '#']).next()?;
-    let is_path = path.starts_with('/') && path.bytes().all(|byte| byte.is_ascii_graphic());
-    is_path.then(|| path[..path.len().min(LIMIT)].to_string())
+    let request = target.split('#').next()?;
+    let is_path = request.starts_with('/') && request.bytes().all(|byte| byte.is_ascii_graphic());
+    is_path.then(|| request.to_string())
 }
 
 /// Joins the TLS records that carry the ClientHello. None if they carry something else.

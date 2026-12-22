@@ -1,9 +1,11 @@
+use std::env;
 use std::fs;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Countries, DayUse, Desktop, Hostname,
-    LoggedConnection, Moment, PageAnswer, Pages, Profiles, RULES, Router,
+    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Connection, Countries, DayUse, Desktop,
+    LoggedConnection, Moment, PageAnswer, Pages, Profiles, RULES, Router, Subject,
 };
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject};
@@ -150,8 +152,8 @@ impl Desktop for Mac {
         BlocklistStatus::read(ACTIVITY_SOCKET).unwrap_or_default()
     }
 
-    fn listed(&self, hosts: &[Hostname]) -> Vec<Hostname> {
-        doorman::listed(ACTIVITY_SOCKET, hosts).unwrap_or_default()
+    fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>> {
+        doorman::listed(ACTIVITY_SOCKET, connections).unwrap_or_default()
     }
 
     fn routers(&self) -> Vec<Router> {
@@ -167,6 +169,26 @@ impl Desktop for Mac {
         clipboard.clearContents();
         // SAFETY: this is a constant of AppKit.
         clipboard.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
+    }
+
+    fn paste(&self) -> Option<String> {
+        // SAFETY: this is a constant of AppKit.
+        let text = NSPasteboard::generalPasteboard().stringForType(unsafe { NSPasteboardTypeString })?;
+        Some(text.to_string())
+    }
+
+    fn open_file(&self) -> Result<Option<String>, String> {
+        let panel = NSOpenPanel::openPanel(self.0);
+        if panel.runModal() != NSModalResponseOK {
+            return Ok(None);
+        }
+        let path = panel.URLs().firstObject().and_then(|url| url.path()).ok_or("There is no such file.")?;
+        let text = fs::read(path.to_string()).map_err(|error| error.to_string())?;
+        Ok(Some(String::from_utf8_lossy(&text).into_owned()))
+    }
+
+    fn folder(&self) -> PathBuf {
+        env::home_dir().unwrap_or_default().join("Library/Application Support/Doorman")
     }
 
     fn save(&self, name: &str, contents: &str) -> Result<bool, String> {

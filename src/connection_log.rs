@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use crate::{Action, AppPath, Day, Hostname, Invalid, Moment, Signer, activity, records};
+use crate::{Action, AppPath, Connection, Day, Hostname, Invalid, Moment, Signer, activity, records};
 
 const DAYS_KEPT: u16 = 30;
 
@@ -32,6 +32,8 @@ pub struct LoggedConnection {
     pub path: Option<String>,
     pub sent: u64,
     pub received: u64,
+    /// The blocklist that is the reason for blocking it.
+    pub list: Option<String>,
 }
 
 impl LoggedConnection {
@@ -39,6 +41,10 @@ impl LoggedConnection {
     pub fn read(socket: impl AsRef<Path>, days: u16) -> io::Result<Vec<Self>> {
         let log = activity::ask(socket.as_ref(), &format!("log {days}"))?;
         Ok(log.lines().filter_map(|line| line.parse().ok()).collect())
+    }
+
+    pub fn connection(&self) -> Connection {
+        Connection { app: self.program.clone(), host: self.host.clone(), address: self.address }
     }
 
     /// The web address. HTTPS hides everything but the host. None if it isn't for a web page.
@@ -190,6 +196,7 @@ impl FromStr for LoggedConnection {
             program: read(program)?,
             started_by: optional(started_by).unwrap_or_default(),
             signer: rest.first().copied().and_then(optional).map(|signer| read(&signer)).transpose()?,
+            list: rest.get(1).copied().and_then(optional),
             host: optional(host).map(|host| read(&host)).transpose()?,
             address: read(address)?,
             path: optional(path),
@@ -208,9 +215,10 @@ impl fmt::Display for LoggedConnection {
         let host = self.host.as_ref().map_or("-", Hostname::as_str);
         let path = self.path.as_deref().unwrap_or("-");
         let signer = self.signer.as_ref().map_or("-".to_string(), Signer::to_string);
+        let list = self.list.as_deref().unwrap_or("-");
         write!(
             formatter,
-            "{start}\t{seconds}\t{action}\t{program}\t{started_by}\t{host}\t{address}\t{path}\t{sent}\t{received}\t{signer}"
+            "{start}\t{seconds}\t{action}\t{program}\t{started_by}\t{host}\t{address}\t{path}\t{sent}\t{received}\t{signer}\t{list}"
         )
     }
 }

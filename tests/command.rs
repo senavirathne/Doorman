@@ -102,6 +102,10 @@ fn reads_the_commands_for_blocklists() {
     assert_eq!(command(&["blocklists"]), Command::Blocklists);
     assert_eq!(command(&["add-blocklist", address]), Command::AddBlocklist(address.parse().unwrap()));
     assert_eq!(command(&["remove-blocklist", address]), Command::RemoveBlocklist(address.parse().unwrap()));
+    assert_eq!(command(&["add-blocklist", "My ads"]), Command::AddBlocklist("My ads".parse().unwrap()));
+    let name = "My ads".parse().unwrap();
+    assert_eq!(command(&["import-blocklist", "My ads", "a.txt"]), Command::ImportBlocklist(name, "a.txt".into()));
+    assert_eq!(command(&["delete-blocklist", "My ads"]), Command::DeleteBlocklist("My ads".parse().unwrap()));
 }
 
 #[test]
@@ -128,7 +132,9 @@ fn rejects_wrong_arguments() {
         &["profile", "a/b"],
         &["log", "week"],
         &["schedule", "Travel"],
-        &["add-blocklist", "ads.txt"],
+        &["add-blocklist", "http://example.com/ads.txt"],
+        &["import-blocklist", "ads.txt"],
+        &["import-blocklist", "a/b", "ads.txt"],
         &["slow", "*", "*.example.com"],
         &["slow", "*", "to", "1.1", "Mbit/s"],
         &["slow", "*", "*.example.com", "to", "1.1"],

@@ -1,7 +1,9 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::{App, Destination, End, Kind, Limit, ListAddress, Moment, ProfileName, Router, Rule, Schedule, SpeedLimit};
+use crate::{
+    App, Destination, End, Kind, Limit, ListName, ListSource, Moment, ProfileName, Router, Rule, Schedule, SpeedLimit,
+};
 
 /// Only root may change it, so an app can't allow itself.
 pub const RULES: &str = "/etc/doorman.rules";
@@ -35,8 +37,12 @@ pub enum Command {
     AddNetwork(ProfileName, String, Option<Router>),
     RemoveNetwork(ProfileName, String),
     Blocklists,
-    AddBlocklist(ListAddress),
-    RemoveBlocklist(ListAddress),
+    /// Use a public list, or one that was imported before.
+    AddBlocklist(ListSource),
+    RemoveBlocklist(ListSource),
+    /// Add the list in this file, or replace the one with this name.
+    ImportBlocklist(ListName, PathBuf),
+    DeleteBlocklist(ListName),
     Data,
     /// The connections of so many days, today included.
     Log(u16),
@@ -88,8 +94,12 @@ impl Options {
                 Command::RemoveNetwork(name.parse().map_err(|_| Usage)?, (*network).to_string())
             }
             ["blocklists"] => Command::Blocklists,
-            ["add-blocklist", address] => Command::AddBlocklist(address.parse().map_err(|_| Usage)?),
-            ["remove-blocklist", address] => Command::RemoveBlocklist(address.parse().map_err(|_| Usage)?),
+            ["add-blocklist", list] => Command::AddBlocklist(list.parse().map_err(|_| Usage)?),
+            ["remove-blocklist", list] => Command::RemoveBlocklist(list.parse().map_err(|_| Usage)?),
+            ["import-blocklist", name, file] => {
+                Command::ImportBlocklist(name.parse().map_err(|_| Usage)?, PathBuf::from(file))
+            }
+            ["delete-blocklist", name] => Command::DeleteBlocklist(name.parse().map_err(|_| Usage)?),
             ["data"] => Command::Data,
             ["log"] => Command::Log(1),
             ["log", days] => Command::Log(days.parse().map_err(|_| Usage)?),
@@ -159,16 +169,19 @@ usage:
   doorman schedule <name> <times>          use it at times such as mon-fri 09:00-17:00, or never
   doorman add-network <name> <network>     use it on this network, which you give a name
   doorman remove-network <name> <network>  no longer use it there
-  doorman blocklists                       show the blocklists
-  doorman add-blocklist <address>          block the hosts on a public list
-  doorman remove-blocklist <address>       no longer block them
+  doorman blocklists                       show the blocklists in use
+  doorman add-blocklist <list>             use a public list by its https address, or an imported one by its name
+  doorman remove-blocklist <list>          no longer use it
+  doorman import-blocklist <name> <file>   add or replace a list of your own, such as from an AI, and use it
+  doorman delete-blocklist <name>          delete a list of your own
   doorman data                             show how much data each app has used
   doorman log [<days>]                     show the connections of today, or of the last days, as a table
   doorman run                              run the firewall (the installer sets this up)
 
 <app> is the full path of a program, an app or a folder, or \"*\" for every app.
-<destination> is example.com, \"*.example.com\", \"video*.example.com\" or an IP address, with or
+<destination> is example.com, \"*.example.com\" for all names below it too, or an IP address, with or
 without a port such as example.com:443. Leave it out for every destination.
+In both, * stands for any characters, such as \"/Applications/Adobe*\", \"ads*.example.com\" or \"203.0.113.*\".
 A rule can end: add \"until 18:00\", \"until quit\" (when the app quits) or \"until restart\" (of the Mac).
 <kind> is allow-list (only what you allow may connect), block-list (everything but what you block may
 connect) or ask (Doorman asks about each new app).

@@ -1,0 +1,17 @@
+# Name: Ads and trackers
+
+# Ads
+doubleclick.net                        # a domain, and every name below it
+ads*.example.com                       # * stands for any characters
+
+# Addresses
+203.0.113.7
+203.0.113.*                            # a range, also as 203.0.113.0/24
+example.com:8080                       # only this port
+
+# Web addresses, only for http
+http://example.com/ads/*
+
+# Programs
+/usr/local/bin/updater *               # everything it does
+/Applications/Example.app example.com  # only this destination

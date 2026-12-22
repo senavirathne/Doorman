@@ -96,6 +96,30 @@ fn adds_uses_and_removes_profiles() {
 }
 
 #[test]
+fn imports_uses_and_deletes_a_list() {
+    let folder = Folder::new("import");
+    let file = folder.0.join("answer.txt");
+    fs::write(&file, "ads.com  # ads\nhttps://example.com/ads\n203.0.113.*\n").unwrap();
+    let output = folder.doorman(&["import-blocklist", "My ads", file.to_str().unwrap()]);
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "My ads: 2 entries\n");
+    let mistake = "line 2: https://example.com/ads\n  HTTPS hides everything after the host. To block the whole site, write example.com.\n";
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), mistake);
+    let list = folder.0.join("rules.lists/My ads.txt");
+    assert_eq!(fs::read_to_string(&list).unwrap(), "# Name: My ads\nads.com  # ads\n203.0.113.*\n");
+    let in_use = || fs::read_to_string(folder.0.join("rules.blocklists")).unwrap();
+    assert_eq!(in_use(), "My ads\n");
+
+    assert!(folder.doorman(&["remove-blocklist", "My ads"]).status.success() && in_use().is_empty() && list.exists());
+    assert!(folder.doorman(&["add-blocklist", "My ads"]).status.success() && in_use() == "My ads\n");
+    assert!(folder.doorman(&["delete-blocklist", "My ads"]).status.success() && in_use().is_empty() && !list.exists());
+    let again = folder.doorman(&["add-blocklist", "My ads"]);
+    assert_eq!(String::from_utf8(again.stderr).unwrap(), "doorman: there is no list My ads\n");
+    fs::write(&file, "Sorry, I can't help with that.\n").unwrap();
+    assert!(!folder.doorman(&["import-blocklist", "My ads", file.to_str().unwrap()]).status.success());
+    assert!(!list.exists());
+}
+
+#[test]
 fn shows_the_usage_when_the_arguments_are_wrong() {
     let output = Folder::new("usage").doorman(&["allow", "curl"]);
     assert!(!output.status.success());

@@ -82,13 +82,36 @@ impl FromStr for ProfileName {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
-        let name = text.trim();
-        let is_file_name = !name.is_empty() && !name.starts_with('.') && name.chars().count() <= 64;
-        if is_file_name && !name.contains(|letter: char| letter.is_control() || matches!(letter, '/' | ':')) {
-            Ok(Self(name.to_string()))
-        } else {
-            Err(Invalid)
-        }
+        file_name(text).map(Self)
+    }
+}
+
+fn file_name(text: &str) -> Result<String, Invalid> {
+    let name = text.trim();
+    let is_file_name = !name.is_empty() && !name.starts_with('.') && name.chars().count() <= 64;
+    if is_file_name && !name.contains(|letter: char| letter.is_control() || matches!(letter, '/' | ':')) {
+        Ok(name.to_string())
+    } else {
+        Err(Invalid)
+    }
+}
+
+/// The name of an imported blocklist. It is also the name of a file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ListName(String);
+
+impl FromStr for ListName {
+    type Err = Invalid;
+
+    /// Where the names of lists are, a `#` starts a comment.
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        file_name(text).map(Self).and_then(|name| if name.0.starts_with('#') { Err(Invalid) } else { Ok(name) })
+    }
+}
+
+impl fmt::Display for ListName {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(&self.0)
     }
 }
 

@@ -28,6 +28,9 @@ fn reads_and_writes_one_line() {
         "allow /usr/bin/curl * until quit",
         "block * video*.fbcdn.net",
         "block * ads*.example.com:443",
+        "block * *tracker*.example.*",
+        "block * 203.0.113.0/24",
+        "block * 2001:db8::/32",
         "allow /usr/bin/curl *.example.com until restart",
         "block /Applications/Wait until quit *",
     ] {
@@ -50,10 +53,11 @@ fn rejects_lines_it_does_not_understand() {
         "allow curl *",
         "allow /usr/bin/curl example.com:http",
         "allow /usr/bin/curl example.com:99999",
-        "allow /usr/bin/curl a*b*.example.com",
-        "allow /usr/bin/curl *example",
-        "allow /usr/bin/curl video*",
         "allow /usr/bin/curl video*fbcdn..net",
+        "allow /usr/bin/curl 203.*.113.7",
+        "allow /usr/bin/curl 203.0.113.0/33",
+        "allow /usr/bin/curl 203.0.113.0/",
+        "allow /usr/bin/curl 300.0.113.*",
         "allow /usr/bin/curl http://example.com",
         "allow /usr/bin/curl * until 18:00",
         "allow * * until quit",
@@ -106,6 +110,77 @@ fn a_star_can_stand_for_the_middle_of_a_host() {
     let short =
         |host: &str| rule("block * aa*aa.example").matches(&connection("/usr/bin/curl", Some(host), "1.2.3.4:443"));
     assert!(short("aaaa.example") && !short("aaa.example"), "the two parts can't overlap");
+}
+
+#[test]
+fn a_host_can_have_many_stars() {
+    let matches = |pattern: &str, host: &str| {
+        rule(&format!("block * {pattern}")).matches(&connection("/usr/bin/curl", Some(host), "1.2.3.4:443"))
+    };
+    for (pattern, host) in [
+        ("*tracker*", "my-tracker-7.example.com"),
+        ("*tracker*", "tracker"),
+        ("ad*.example.*", "ads.example.org"),
+        ("*-ads-*.example.com", "eu-ads-3.example.com"),
+        ("a*b*c.example", "aXbXbc.example"),
+        ("*example.com", "myexample.com"),
+        ("ADS*.Example.com", "ads1.example.com"),
+    ] {
+        assert!(matches(pattern, host), "{pattern} {host}");
+    }
+    for (pattern, host) in [
+        ("*tracker*", "traker.example.com"),
+        ("ad*.example.*", "ads.example"),
+        ("*-ads-*.example.com", "eu-ads.example.com"),
+        ("a*b*c.example", "acb.example"),
+        ("a*bc*c.example", "abc.example"),
+    ] {
+        assert!(!matches(pattern, host), "{pattern} {host}");
+    }
+}
+
+#[test]
+fn a_star_can_stand_for_programs() {
+    let covers = |program: &str, app: &str| {
+        rule(&format!("block {program} *")).matches(&connection(app, Some("example.com"), "1.2.3.4:443"))
+    };
+    let photoshop = "/Applications/Adobe Photoshop 2026/Adobe Photoshop 2026.app/Contents/MacOS/Adobe Photoshop 2026";
+    for (program, app) in [
+        ("/Applications/Adobe*", photoshop),
+        ("/Applications/Adobe Photoshop*/Adobe Photoshop*.app", photoshop),
+        ("/opt/homebrew/*/python3*", "/opt/homebrew/Cellar/python@3.14/3.14.2/bin/python3.14"),
+        ("/Users/*/Downloads", "/Users/me/Downloads/tool"),
+    ] {
+        assert!(covers(program, app) && !covers(program, "/usr/bin/curl"), "{program}");
+        assert_eq!(rule(&format!("block {program} *")).to_string(), format!("block {program} *"));
+    }
+}
+
+#[test]
+fn a_range_covers_many_addresses() {
+    let covers = |range: &str, address: &str| {
+        rule(&format!("block * {range}")).matches(&connection("/usr/bin/curl", None, address))
+    };
+    for (range, inside, outside) in [
+        ("203.0.113.*", "203.0.113.255:443", "203.0.114.0:443"),
+        ("203.0.*", "203.0.7.1:443", "203.1.0.0:443"),
+        ("203.0.*.*", "203.0.7.1:443", "203.1.0.0:443"),
+        ("10.*", "10.200.3.4:80", "11.0.0.1:80"),
+        ("203.0.113.64/26", "203.0.113.127:443", "203.0.113.128:443"),
+        ("2001:db8::/32", "[2001:db8:7::1]:443", "[2001:db9::1]:443"),
+    ] {
+        assert!(covers(range, inside) && !covers(range, outside), "{range}");
+    }
+    assert!(covers("0.0.0.0/0", "8.8.8.8:53") && !covers("0.0.0.0/0", "[::1]:53"), "IPv4 only");
+    assert!(!covers("203.0.113.*:443", "203.0.113.7:80"));
+    for (text, normal) in [
+        ("203.0.113.*", "203.0.113.0/24"),
+        ("203.0.113.7/24", "203.0.113.0/24"),
+        ("203.0.113.*:443", "203.0.113.0/24:443"),
+        ("203.0.113.0/24:443", "203.0.113.0/24:443"),
+    ] {
+        assert_eq!(rule(&format!("block * {text}")).to_string(), format!("block * {normal}"));
+    }
 }
 
 #[test]

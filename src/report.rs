@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::{AppPath, Countries, Country, LoggedConnection, Moment};
+use crate::{AppPath, Countries, Country, LoggedConnection, Moment, format_for_ai};
 
 /// All connections of a program to one destination, unless something else started the program, or Doorman
 /// decided otherwise.
@@ -98,7 +98,9 @@ pub fn question_for_ai(summaries: &[Summary], countries: &Countries) -> String {
         1. Which connections are unusual or risky, and why? Look at what started a program, at who signed it, at \
         uploads, at addresses without a domain, and at uncommon ports.\n\
         2. What is each program that most people wouldn't know, and why does it connect there?\n\
-        3. What could I block without breaking anything?\n\n{}",
+        3. What could I block without breaking anything, such as ads, trackers and telemetry? Answer that with a \
+        block list.\n\n{}\n\nThe connections:\n\n{}",
+        format_for_ai(),
         csv(summaries, countries)
     )
 }

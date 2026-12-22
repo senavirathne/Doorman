@@ -63,7 +63,7 @@ fn entry(profile: &Profile, SpeedLimit { app, destination, speed }: &SpeedLimit)
     let place = if *destination == EVERYTHING { "every address" } else { &host };
     let (name, place) = match app {
         App::Any => (site.unwrap_or(place), site.map(|_| place)),
-        App::At(_) => (app.name(), Some(place)),
+        App::At(_) | App::Pattern(_) => (app.name(), Some(place)),
     };
     let remove = [("fast", ""), ("app", &app.to_string()), ("to", &host)];
     html! {

@@ -6,12 +6,12 @@ use std::io;
 use maud::{Html, html};
 
 use super::{
-    DAYS, Desktop, EVERYTHING, KINDS, Page, Pages, Query, brief, explanation, navigation, opposite, problem_note,
-    speed, state, title,
+    DAYS, Desktop, EVERYTHING, KINDS, Listed, Page, Pages, Query, brief, explanation, navigation, opposite,
+    problem_note, speed, state, title,
 };
 use crate::{
-    Action, Activity, App, DataUse, Destination, Hostname, Kind, LimitUse, Moment, Network, Period, Profile,
-    ProfileName, RecentConnection, Rules, size,
+    Action, Activity, App, DataUse, Destination, Kind, LimitUse, Moment, Network, Period, Profile, ProfileName,
+    RecentConnection, Rules, size,
 };
 
 impl<D: Desktop> Pages<D> {
@@ -33,7 +33,12 @@ impl<D: Desktop> Pages<D> {
         let (macos, apps): (Vec<_>, Vec<_>) =
             entries.iter().partition(|entry| matches!(&entry.app, App::At(app) if app.is_part_of_macos()));
         let now = self.desktop.now();
-        let listed = self.listed(entries.iter().flat_map(|entry| &entry.destinations));
+        let places = |entry: &'_ Entry| -> Vec<(App, Destination)> {
+            let destinations = entry.destinations.iter().cloned().chain([EVERYTHING]);
+            destinations.map(|destination| (entry.app.clone(), destination)).collect()
+        };
+        let places: Vec<_> = entries.iter().flat_map(places).collect();
+        let listed = self.listed(places.iter().map(|(app, destination)| (app, destination)));
         let last_clicked = query.get("app");
         let list = List { profile: shown, rules: &rules, data: &activity.data, listed: &listed, now, last_clicked };
         Ok(html! {
@@ -145,8 +150,7 @@ struct List<'a> {
     profile: &'a Profile,
     rules: &'a Rules,
     data: &'a [DataUse],
-    /// Those of the hosts that are on blocklists.
-    listed: &'a [Hostname],
+    listed: &'a Listed,
     now: Moment,
     /// Its details stay open.
     last_clicked: Option<App>,
@@ -162,9 +166,10 @@ impl List<'_> {
         let name = app.name();
         html! {
             li id=[self.was_clicked(entry).then_some("clicked")] {
-                @if let App::At(path) = app {
+                @if *app != App::Any {
                     (self.switch(app, &EVERYTHING, name))
-                    span.app { strong { (name) } small { (path) } }
+                    span.app { strong { (name) } @if let App::At(path) = app { small { (path) } } }
+                    @if self.is_listed(app, &EVERYTHING) { span.until { "on a blocklist" } }
                     @if let Some(until) = self.rules.find(app, &EVERYTHING).and_then(|rule| rule.until) {
                         span.until { "until " (brief(until, self.now)) }
                     } @else {
@@ -173,7 +178,7 @@ impl List<'_> {
                         a.quiet.brief aria-label={ (title) " " (name) " for an hour" }
                             href={ (self.address(app, &EVERYTHING, &action.to_string())) "&hour" } { (title) " for an hour" }
                     }
-                    @if let Some(data) = self.data.iter().find(|data| data.app == *path && data.today > 0) {
+                    @if let Some(data) = self.data.iter().find(|data| App::At(data.app.clone()) == *app && data.today > 0) {
                         span.amount { (size(data.today)) " today" }
                     }
                     @if self.profile.kind == Kind::Ask && self.rules.find(app, &EVERYTHING).is_some() {
@@ -203,7 +208,8 @@ impl List<'_> {
     /// Whether a list is the reason that the destination is blocked.
     fn is_listed(&self, app: &App, to: &Destination) -> bool {
         let blocked = Some(Action::Block);
-        state(self.rules, self.listed, app, to) == blocked && state(self.rules, &[], app, to) != blocked
+        let without_lists = state(self.rules, &Listed::default(), app, to);
+        state(self.rules, self.listed, app, to) == blocked && without_lists != blocked
     }
 
     fn switch(&self, app: &App, to: &Destination, label: &str) -> Html {

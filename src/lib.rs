@@ -15,6 +15,7 @@ mod networks;
 mod news;
 mod options;
 mod pages;
+mod pattern;
 mod profiles;
 mod quic;
 mod records;
@@ -30,23 +31,27 @@ mod throttle;
 
 pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
 pub use automatic::{Automatic, Schedule};
-pub use blocklists::{Blocklist, BlocklistStatus, Download, ListAddress, Subscriptions, listed};
+pub use blocklists::{
+    Blocklist, BlocklistStatus, Download, Entry, LIST_FORMAT, Line, ListAddress, ListSource, ListsInUse, Mistake,
+    OwnList, OwnLists, Subject, format_for_ai, listed,
+};
 pub use calendar::{Day, Moment};
 pub use connection_log::{LoggedConnection, script_of, short_names};
 pub use countries::{COUNTRIES, Countries, Country};
 pub use data_use::{DataUse, DayUse, size};
 pub use firewall::{Answer, Firewall, Mac, Origin, Scope};
 pub use limit::{Limit, LimitUse, Period};
-pub use names::{AppPath, Hostname, Invalid, ProfileName};
+pub use names::{AppPath, Hostname, Invalid, ListName, ProfileName};
 pub use networks::{Network, Router, routers};
 pub use news::BlockedApps;
 pub use options::{Command, Options, RULES, Usage};
 pub use pages::{Desktop, PageAnswer, Pages};
+pub use pattern::Pattern;
 pub use profiles::{Kind, Profile, Profiles, UnknownKind};
 pub use quic::refuse_quic;
 pub use report::{Summary, csv, is_browser, question_for_ai, summarize};
-pub use requested_host::{Incomplete, http_path, requested_host};
-pub use rule::{Action, App, Connection, Destination, End, Host, Rule};
+pub use requested_host::{Incomplete, http_path, http_request, requested_host};
+pub use rule::{Action, App, Connection, Destination, End, Host, Range, Rule};
 pub use rules::{InvalidLine, Rules};
 pub use rules_file::RulesFile;
 pub use signer::Signer;

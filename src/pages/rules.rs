@@ -5,7 +5,7 @@ use std::io;
 use maud::{Html, html};
 
 use super::{Desktop, EVERYTHING, Page, Pages, brief, navigation, problem_note};
-use crate::{App, Connection, Moment, ProfileName, Rule};
+use crate::{App, Moment, ProfileName, Rule};
 
 const DAYS_OF_LOG: u16 = 30;
 
@@ -17,8 +17,7 @@ impl<D: Desktop> Pages<D> {
         let shown = shown.ok_or_else(|| io::Error::other(format!("There is no profile {profile}.")))?;
         let mut uses: Vec<(&Rule, u64, Option<Moment>)> = rules.iter().map(|rule| (rule, 0, None)).collect();
         for logged in self.desktop.connections(DAYS_OF_LOG).unwrap_or_default() {
-            let connection = Connection { app: logged.program, host: logged.host, address: logged.address };
-            let Some(rule) = rules.deciding_rule(&connection) else { continue };
+            let Some(rule) = rules.deciding_rule(&logged.connection()) else { continue };
             if let Some((_, count, last)) = uses.iter_mut().find(|(other, ..)| std::ptr::eq(*other, rule)) {
                 *count += 1;
                 *last = (*last).max(Some(logged.start));

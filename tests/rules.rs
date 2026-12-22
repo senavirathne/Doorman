@@ -1,4 +1,4 @@
-use doorman::{Action, App, Connection, End, Kind, Rule, Rules};
+use doorman::{Action, App, Connection, End, Kind, Rule, Rules, Subject};
 
 fn rules(text: &str) -> Rules {
     text.parse().unwrap()
@@ -83,11 +83,20 @@ fn removes_the_rule_for_an_app_and_destination() {
 fn a_blocklist_comes_after_rules_that_name_the_host() {
     let connection = curl_to("ads.example.com");
     for text in ["", "allow * *\n", "allow /usr/bin/curl *\n", "allow * *:443\n"] {
-        assert_eq!(rules(text).decide_listed(&connection), Action::Block, "{text}");
+        assert_eq!(rules(text).decide_listed(&connection, Subject::Place), Action::Block, "{text}");
     }
     for text in ["allow * ads.example.com\n", "allow /usr/bin/curl *.example.com\n", "allow * 93.184.216.34\n"] {
-        assert_eq!(rules(text).decide_listed(&connection), Action::Allow, "{text}");
+        assert_eq!(rules(text).decide_listed(&connection, Subject::Place), Action::Allow, "{text}");
     }
+}
+
+/// Such as the entry `/usr/bin/curl *`.
+#[test]
+fn a_program_on_a_blocklist_comes_after_rules_that_name_the_program_or_the_host() {
+    let decide = |text: &str| rules(text).decide_listed(&curl_to("example.com"), Subject::Program);
+    assert_eq!(["", "allow * *\n", "allow * *:443\n"].map(decide), [Action::Block; 3]);
+    let named = ["allow /usr/bin/curl *\n", "allow /usr/bin/* *\n", "allow * example.com\n"];
+    assert_eq!(named.map(decide), [Action::Allow; 3]);
 }
 
 /// The one without an end applies again afterwards.

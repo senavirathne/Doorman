@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use doorman::{
-    Activity, AppPath, BlocklistStatus, Countries, DayUse, Desktop, Hostname, LoggedConnection, Moment, Pages,
-    Profiles, Router, csv, question_for_ai, summarize,
+    Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Desktop, LIST_FORMAT,
+    LoggedConnection, Moment, OwnList, Pages, Profiles, Router, Subject, csv, question_for_ai, summarize,
 };
 
 /// A stand-in for the Mac. It changes files in a folder of its own, and never asks for a password.
@@ -23,9 +23,12 @@ struct FakeDesktop {
     history: Vec<DayUse>,
     routers: Vec<Router>,
     blocklists: Vec<BlocklistStatus>,
-    /// The only host on them.
-    listed: Option<Hostname>,
+    /// What is on them.
+    listed: Blocklist,
     countries: Countries,
+    clipboard: Option<String>,
+    /// The text of the file that the user picks.
+    file: Option<String>,
 }
 
 impl Desktop for &FakeDesktop {
@@ -65,12 +68,24 @@ impl Desktop for &FakeDesktop {
         self.blocklists.clone()
     }
 
-    fn listed(&self, hosts: &[Hostname]) -> Vec<Hostname> {
-        hosts.iter().filter(|host| Some(*host) == self.listed.as_ref()).cloned().collect()
+    fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>> {
+        connections.iter().map(|connection| self.listed.find(connection, None)).collect()
     }
 
     fn routers(&self) -> Vec<Router> {
         self.routers.clone()
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.folder.clone()
+    }
+
+    fn paste(&self) -> Option<String> {
+        self.clipboard.clone()
+    }
+
+    fn open_file(&self) -> Result<Option<String>, String> {
+        Ok(self.file.clone())
     }
 
     fn copy(&self, text: &str) {
@@ -91,16 +106,33 @@ impl FakeDesktop {
         let activity = Some(activity.join("\n").parse().unwrap());
         let (choice, purposes, log) = (None, RefCell::default(), Vec::new());
         let (copied, saved, history, routers) = (RefCell::default(), RefCell::default(), Vec::new(), Vec::new());
-        let (blocklists, listed) = (Vec::new(), None);
+        let (blocklists, listed, clipboard, file) = (Vec::new(), Blocklist::default(), None, None);
         // Everything from 1.1.0.0 to 2.2.255.255 is in Sri Lanka.
         let countries = Countries::from(&b"\0\0\0\x02\x01\x01\0\0LK\x02\x03\0\0\0\0"[..]);
-        Self { folder, activity, choice, purposes, log, copied, saved, history, routers, blocklists, listed, countries }
+        Self {
+            folder,
+            activity,
+            choice,
+            purposes,
+            log,
+            copied,
+            saved,
+            history,
+            routers,
+            blocklists,
+            listed,
+            countries,
+            clipboard,
+            file,
+        }
+    }
+
+    fn pages(&self) -> Pages<&Self> {
+        Pages::new(Profiles::new(self.folder.join("doorman.rules")), self)
     }
 
     fn open(&self, address: &str) -> String {
-        let answer = Pages::new(Profiles::new(self.folder.join("doorman.rules")), self).open(address);
-        assert_eq!(answer.content_type, "text/html");
-        answer.body
+        open(&self.pages(), address)
     }
 
     /// Follows the link with this label, as shown on the page.
@@ -115,6 +147,12 @@ impl FakeDesktop {
     fn current_rules(&self) -> String {
         fs::read_to_string(self.folder.join("doorman.rules")).unwrap()
     }
+}
+
+fn open(pages: &Pages<&FakeDesktop>, address: &str) -> String {
+    let answer = pages.open(address);
+    assert_eq!(answer.content_type, "text/html");
+    answer.body
 }
 
 impl Drop for FakeDesktop {
@@ -510,11 +548,11 @@ fn a_blocklist_is_a_switch() {
     assert_eq!(state(&page, "Gambling"), "false");
     let page = mac.click(&page, "Gambling");
     assert_eq!((state(&page, "Gambling"), fs::read_to_string(&file).unwrap()), ("true", format!("{gambling}\n")));
-    assert_eq!(mac.purposes.borrow()[0], format!("Doorman will block the hosts on this list:\n{gambling}."));
+    assert_eq!(mac.purposes.borrow()[0], format!("Doorman will block what is on this list:\n{gambling}."));
 
     mac.blocklists = vec![format!("{gambling}\t6753\t2026-12-22 14:03:11\t-").parse().unwrap()];
     let page = mac.open("doorman://window/?blocklists");
-    assert!(texts(&page).contains(&"6,753 hosts".into()) && texts(&page).contains(&"updated 14:03".into()), "{page}");
+    assert!(texts(&page).contains(&"6,753 entries".into()) && texts(&page).contains(&"updated 14:03".into()), "{page}");
     let page = mac.click(&page, "Gambling");
     assert_eq!((state(&page, "Gambling"), fs::read_to_string(&file).unwrap()), ("false", String::new()));
 }
@@ -527,14 +565,15 @@ fn a_blocklist_can_come_from_anywhere() {
     assert_eq!(state(&page, address), "true");
     let page = mac.click(&page, address);
     assert!(tag(&page, address).is_none(), "it is gone: {page}");
-    let page = mac.open("doorman://window/?blocklists&add-list=ads.txt");
-    assert!(page.contains("“ads.txt” isn’t the address of a list. That starts with https://."), "{page}");
+    let page = mac.open("doorman://window/?blocklists&add-list=http://example.com/ads.txt");
+    let mistake = "“http://example.com/ads.txt” isn’t the address of a list. That starts with https://.";
+    assert!(page.contains(mistake), "{page}");
 }
 
 #[test]
 fn a_host_on_a_blocklist_is_off_until_a_rule_names_it() {
     let mut mac = FakeDesktop::new("listed", "allow * *\n", &["block /usr/bin/curl ads.com:443"]);
-    mac.listed = Some("ads.com".parse().unwrap());
+    mac.listed = "ads.com".into();
     let page = mac.open("doorman://window/");
     assert_eq!(state(&page, "curl to ads.com"), "false");
     assert!(texts(&page).contains(&"on a blocklist".to_string()), "{page}");
@@ -549,14 +588,116 @@ fn a_host_on_a_blocklist_is_off_until_a_rule_names_it() {
 }
 
 #[test]
-fn the_log_says_when_a_blocklist_blocked_a_connection() {
-    let mut mac = with_log("listed-log");
-    let count = |page: &str, text: &str| texts(page).iter().filter(|part| *part == text).count();
-    let page = mac.open("doorman://window/?connections&days=7");
-    assert_eq!((count(&page, "Blocked"), count(&page, "Blocked by a list")), (1, 0), "{page}");
-    mac.listed = Some("x.ads.com".parse().unwrap());
-    let page = mac.open("doorman://window/?connections&days=7");
-    assert_eq!((count(&page, "Blocked"), count(&page, "Blocked by a list")), (0, 1), "{page}");
+fn a_program_on_a_blocklist_is_off_until_a_rule_names_it() {
+    let mut mac = FakeDesktop::new("listed-program", "allow * *\n", &["block /usr/local/bin/updater ads.com:443"]);
+    mac.listed = OwnList::from("/usr/local/bin/updater *").entries();
+    let page = mac.open("doorman://window/");
+    assert_eq!((state(&page, "updater"), state(&page, "updater to ads.com")), ("false", "false"));
+    assert_eq!(texts(&page).iter().filter(|text| *text == "on a blocklist").count(), 2, "{page}");
+    let page = mac.click(&page, "updater");
+    assert_eq!((state(&page, "updater"), state(&page, "updater to ads.com")), ("true", "true"));
+    assert_eq!(mac.current_rules(), "allow * *\nallow /usr/local/bin/updater *\n");
+}
+
+#[test]
+fn the_log_says_which_blocklist_blocked_a_connection() {
+    let mut mac = FakeDesktop::new("listed-log", "allow * *\n", &[]);
+    let steven_black = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
+    for (host, list) in [("a.example", "My ads"), ("b.example", steven_black), ("c.example", "-")] {
+        let line = format!("2026-12-22 09:06:00|0|block|/usr/bin/curl|-|{host}|1.2.3.4:443|-|0|0|-|{list}");
+        mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
+    }
+    let page = mac.open("doorman://window/?connections");
+    let words: Vec<String> = texts(&page).into_iter().filter(|text| text.starts_with("Blocked")).collect();
+    assert_eq!(words.iter().filter(|text| *text == "Blocked").count(), 1, "{words:?}");
+    for expected in ["Blocked by My ads", "Blocked by Ads, trackers and malware"] {
+        assert!(words.contains(&expected.to_string()), "{words:?}");
+    }
+}
+
+/// What an AI could answer.
+const ANSWER: &str = "\
+Block these:
+
+```
+# Name: My ads
+ads.com                # ads
+https://bank.example/track
+*.telemetry.example    # reports about you
+/usr/bin/curl *        # downloads
+```
+";
+
+#[test]
+fn the_answer_of_an_ai_becomes_a_list() {
+    let mut mac = with_log("import");
+    mac.clipboard = Some(ANSWER.to_string());
+    let pages = mac.pages();
+    let click = |page: &str, label: &str| open(&pages, &link(page, label).unwrap_or_else(|| panic!("{label}: {page}")));
+    let preview = click(&open(&pages, "doorman://window/?blocklists"), "Import from the clipboard");
+    let words = texts(&preview);
+    for expected in ["ads.com", "ads", "*.telemetry.example", "reports about you", "/usr/bin/curl *"] {
+        assert!(words.contains(&expected.to_string()), "{expected} in {words:?}");
+    }
+    let uses: Vec<&str> = words.iter().map(String::as_str).filter(|text| ["1", "2", "never"].contains(text)).collect();
+    assert_eq!(uses, ["1", "never", "2"], "of the last 30 days: {preview}");
+    assert!(words.contains(&"It covers 2 of the 4 connections of the last 30 days.".to_string()), "{words:?}");
+    assert!(preview.contains("value=\"My ads\"") && preview.contains("Line 6"), "{preview}");
+    assert!(words.iter().any(|text| text.contains("To block the whole site, write bank.example.")), "{words:?}");
+    assert!(mac.purposes.borrow().is_empty(), "nothing has changed yet");
+
+    let page = open(&pages, "doorman://window/?blocklists&save=My+ads&line-5=on&line-7=on");
+    assert_eq!(*mac.purposes.borrow(), ["Doorman will block what is on the list My ads."]);
+    let file = mac.folder.join("doorman.lists/My ads.txt");
+    let list = "# Name: My ads\nads.com                # ads\n*.telemetry.example    # reports about you\n";
+    assert_eq!(fs::read_to_string(&file).unwrap(), list);
+    assert_eq!(fs::read_to_string(mac.folder.join("doorman.blocklists")).unwrap(), "My ads\n");
+    assert!(state(&page, "My ads") == "true" && texts(&page).contains(&"2 entries".to_string()), "{page}");
+
+    let page = click(&page, "My ads");
+    assert_eq!(state(&page, "My ads"), "false", "the switch leaves the list where it is");
+    let list = click(&page, "Show My ads");
+    assert!(texts(&list).contains(&"*.telemetry.example".to_string()), "{list}");
+    open(&pages, "doorman://window/?blocklists&save=My+ads&line-2=on");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "# Name: My ads\nads.com                # ads\n");
+    let again = open(&pages, "doorman://window/?blocklists&import=clipboard");
+    assert!(again.contains("value=\"My ads 2\""), "the first one stays: {again}");
+    let page = open(&pages, "doorman://window/?blocklists&save=My+ads&line-5=on");
+    assert!(page.contains("There already is a list My ads.") && page.contains("*.telemetry.example"), "{page}");
+    let page = click(&open(&pages, "doorman://window/?blocklists&list=My+ads"), "Delete this list");
+    assert!(tag(&page, "My ads").is_none() && !file.exists(), "{page}");
+    assert_eq!(fs::read_to_string(mac.folder.join("doorman.blocklists")).unwrap(), "");
+}
+
+#[test]
+fn a_list_can_come_from_a_file() {
+    let mut mac = FakeDesktop::new("import-file", "allow * *\n", &[]);
+    let page = mac.open("doorman://window/?blocklists");
+    assert!(mac.click(&page, "Import a file…").contains("<h1>Blocklists</h1>"), "nothing was picked");
+    mac.file = Some("0.0.0.0 ads.example.com\n0.0.0.0 track.example.com\n".to_string());
+    let page = mac.click(&page, "Import a file…");
+    assert!(texts(&page).contains(&"0.0.0.0 track.example.com".to_string()), "{page}");
+}
+
+#[test]
+fn says_when_the_clipboard_has_no_list() {
+    let mut mac = with_log("import-nothing");
+    let address = "doorman://window/?blocklists&import=clipboard";
+    assert!(mac.open(address).contains("There is no block list on the clipboard."));
+    mac.clipboard = Some("Sorry, I can't help with that.".to_string());
+    assert!(mac.open(address).contains("There is no block list on the clipboard."));
+    mac.click(&mac.open("doorman://window/?connections"), "Copy for an AI");
+    mac.clipboard = Some(mac.copied.borrow().clone());
+    let page = mac.open(address);
+    assert!(page.contains("This is the question for the AI. Copy its answer instead."), "{page}");
+}
+
+/// For a chat that doesn't know it yet.
+#[test]
+fn the_format_can_be_copied() {
+    let mac = FakeDesktop::new("format", "allow * *\n", &[]);
+    let page = mac.click(&mac.open("doorman://window/?blocklists"), "Copy the format for an AI");
+    assert!(mac.copied.borrow().contains(LIST_FORMAT) && page.contains("Copied. Paste it into a chat"), "{page}");
 }
 
 #[test]

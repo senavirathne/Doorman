@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use doorman::{
     Action, Activity, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse, Download,
-    Firewall, Kind, ListAddress, LoggedConnection, Mac, Moment, Network, Origin, Profiles, Router, RulesFile, Scope,
-    Signer, Subscriptions,
+    Firewall, Kind, ListAddress, ListName, ListsInUse, LoggedConnection, Mac, Moment, Network, Origin, OwnLists,
+    Profiles, Router, RulesFile, Scope, Signer, Subject,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -203,6 +203,7 @@ impl Drop for Setup {
         let _ = fs::remove_file(&self.rules);
         let _ = fs::remove_file(&self.socket);
         let _ = fs::remove_file(self.rules.with_extension("blocklists"));
+        let _ = fs::remove_dir_all(self.rules.with_extension("lists"));
         let _ = fs::remove_dir_all(&self.usage);
     }
 }
@@ -507,20 +508,90 @@ async fn blocks_the_hosts_on_a_list() {
     let setup = Setup::new("allow * *\nallow * good.ads.com\n", Some(echo_server().await), &[]).await;
     *setup.mac.blocklist.lock().unwrap() = Some(("ads.com\n".to_string(), 1));
     assert!(setup.reaches("x.ads.com").await);
-    Subscriptions::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
+    ListsInUse::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert!(!setup.reaches("x.ads.com").await && setup.reaches("good.ads.com").await);
     let status = setup.blocklists().await;
-    assert_eq!((status[0].address.to_string().as_str(), status[0].hosts), (LIST, 1));
+    assert_eq!((status[0].source.to_string().as_str(), status[0].entries), (LIST, 1));
     assert_eq!(status[0].updated, Some(on(LAST_OF_JANUARY)));
 
-    let (socket, hosts) = (setup.socket.clone(), ["x.ads.com", "example.com"].map(|host| host.parse().unwrap()));
-    let listed = spawn_blocking(move || doorman::listed(socket, &hosts)).await.unwrap().unwrap();
-    assert_eq!(listed, ["x.ads.com".parse().unwrap()]);
+    let connection = |host: &str| format!("/usr/bin/curl\t{host}\t1.2.3.4:443").parse::<Connection>().unwrap();
+    let (socket, connections) = (setup.socket.clone(), ["x.ads.com", "example.com"].map(connection));
+    let listed = spawn_blocking(move || doorman::listed(socket, &connections)).await.unwrap().unwrap();
+    assert_eq!(listed, [Some(Subject::Place), None]);
 
-    Subscriptions::new(&setup.rules).remove(&LIST.parse().unwrap()).unwrap();
+    ListsInUse::new(&setup.rules).remove(&LIST.parse().unwrap()).unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert!(setup.reaches("x.ads.com").await && setup.blocklists().await.is_empty());
+}
+
+impl Setup {
+    /// Uses this text as the imported list "Mine".
+    async fn import(&self, list: &str) {
+        let name: ListName = "Mine".parse().unwrap();
+        OwnLists::new(&self.rules).save(&name, list.into()).unwrap();
+        ListsInUse::new(&self.rules).add(&"Mine".parse().unwrap()).unwrap();
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+    }
+}
+
+#[tokio::test]
+async fn an_imported_list_applies_as_soon_as_it_changes() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    setup.import("ads*.example.com\n").await;
+    assert!(!setup.reaches("ads-7.example.com").await && setup.reaches("example.com").await);
+    let mut open = setup.connect().await;
+    open.write_all(b"hello").await.unwrap();
+    setup.import("example.org\n127.0.0.*\n").await;
+    assert!(open.read(&mut [0; 8]).await.is_err(), "the server's address is on the list now");
+    assert!(!setup.reaches("example.com").await);
+    setup.import("example.org\n").await;
+    assert!(setup.reaches("ads-7.example.com").await && !setup.reaches("example.org").await);
+    let lists: Vec<_> = setup.log(1).await.into_iter().map(|logged| logged.list).collect();
+    assert_eq!(lists.iter().flatten().collect::<Vec<_>>(), ["Mine"; 4], "for each connection that it blocked");
+    let status = &setup.blocklists().await[0];
+    assert_eq!((status.source.to_string().as_str(), status.entries, &status.updated), ("Mine", 1, &None));
+}
+
+#[tokio::test]
+async fn a_program_can_be_on_a_list() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    setup.import("/usr/bin/cu* *\n").await;
+    assert!(!setup.reaches("example.com").await);
+    fs::write(&setup.rules, "allow * *\nallow /usr/bin/curl *\n").unwrap();
+    assert!(setup.reaches("example.com").await, "a rule that names it comes first");
+}
+
+/// An app can ask for many web addresses on one connection.
+#[tokio::test]
+async fn a_list_can_block_single_web_addresses() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let setup = Setup::new("allow * *\n", Some(server.local_addr().unwrap()), &[]).await;
+    setup.import("http://example.com/ads/*\nhttp://*/*?*utm_id=*\n").await;
+    let request = |path: &str| format!("GET {path} HTTP/1.1\r\nHost: example.com\r\n\r\n");
+
+    let mut app = setup.connect().await;
+    app.write_all(request("/ads/1.js").as_bytes()).await.unwrap();
+    assert_eq!(app.read(&mut [0; 8]).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+
+    let mut app = setup.connect().await;
+    app.write_all(request("/news").as_bytes()).await.unwrap();
+    let (mut stream, _) = server.accept().await.unwrap();
+    let mut received = vec![0; 200];
+    let length = stream.read(&mut received).await.unwrap();
+    assert_eq!(received[..length], *request("/news").as_bytes());
+    stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n").await.unwrap();
+    assert!(app.read(&mut received).await.unwrap() > 0);
+    app.write_all(request("/page?a=1&utm_id=7").as_bytes()).await.unwrap();
+    assert_eq!(app.read(&mut received).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+    let rest = stream.read(&mut received).await;
+    assert!(rest.is_err() || rest.is_ok_and(|length| length == 0), "the server hears nothing of it");
+
+    let log = setup.log(1).await;
+    let blocked: Vec<_> = log.iter().filter(|logged| logged.action == Action::Block).collect();
+    let paths: Vec<_> = blocked.iter().map(|logged| logged.path.as_deref().unwrap()).collect();
+    assert_eq!(paths, ["/ads/1.js", "/page"], "without what follows the question mark");
+    assert!(blocked.iter().all(|logged| logged.list.as_deref() == Some("Mine")));
 }
 
 /// It only downloads a list again when the server has a new version.
@@ -535,7 +606,7 @@ async fn updates_a_list_once_a_day() {
             .collect::<Vec<_>>()
     };
     *setup.mac.blocklist.lock().unwrap() = Some(("ads.com\n".to_string(), 1));
-    Subscriptions::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
+    ListsInUse::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
     tokio::time::sleep(Duration::from_millis(2_200)).await;
     assert_eq!(asked(&setup), ["None"]);
 
@@ -553,10 +624,10 @@ async fn updates_a_list_once_a_day() {
 #[tokio::test]
 async fn a_list_stays_in_force_without_its_server() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
-    Subscriptions::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
+    ListsInUse::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     let status = &setup.blocklists().await[0];
-    assert_eq!((status.hosts, status.updated, status.problem.as_deref()), (0, None, Some("offline")));
+    assert_eq!((status.entries, status.updated, status.problem.as_deref()), (0, None, Some("offline")));
 
     *setup.mac.blocklist.lock().unwrap() = Some(("ads.com\n".to_string(), 1));
     let setup = setup.restart().await;
@@ -567,7 +638,7 @@ async fn a_list_stays_in_force_without_its_server() {
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert!(!setup.reaches("ads.com").await);
     let status = &setup.blocklists().await[0];
-    assert_eq!((status.hosts, status.updated), (1, Some(on(LAST_OF_JANUARY))));
+    assert_eq!((status.entries, status.updated), (1, Some(on(LAST_OF_JANUARY))));
 }
 
 /// Someone who hasn't decided about an app may wonder why it doesn't work.
@@ -757,9 +828,9 @@ async fn logs_each_connection_with_its_details() {
 
     let lines: Vec<String> = setup.log(1).await.iter().map(|line| line.to_string().replace('\t', " ")).collect();
     let expected = [
-        format!("2027-01-31 12:00:00 0 allow /usr/bin/curl /bin/zsh example.com {address} /api 47 47 Apple"),
-        format!("2027-01-31 12:00:00 0 block /usr/bin/curl /bin/zsh x.ads.com {address} / 0 0 Apple"),
-        format!("2027-01-31 12:00:00 - allow /usr/bin/curl /bin/zsh - {address} - 5 0 Apple"),
+        format!("2027-01-31 12:00:00 0 allow /usr/bin/curl /bin/zsh example.com {address} /api 47 47 Apple -"),
+        format!("2027-01-31 12:00:00 0 block /usr/bin/curl /bin/zsh x.ads.com {address} / 0 0 Apple -"),
+        format!("2027-01-31 12:00:00 - allow /usr/bin/curl /bin/zsh - {address} - 5 0 Apple -"),
     ];
     assert_eq!(lines, expected);
 }

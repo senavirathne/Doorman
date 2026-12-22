@@ -16,7 +16,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::activity::Recent;
-use crate::blocklists::Blocklists;
+use crate::blocklists::{Blocklists, Listed};
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::limit::Stage;
@@ -24,15 +24,15 @@ use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
     Action, Activity, App, AppPath, Automatic, BlockedApps, Connection, Day, Destination, Download, End, Host,
-    Hostname, Limit, LimitUse, ListAddress, LoggedConnection, Moment, Profiles, RecentConnection, Router, Rule, Rules,
-    RulesFile, Signer, Subscriptions, http_path, requested_host,
+    Hostname, Limit, LimitUse, ListAddress, ListsInUse, LoggedConnection, Moment, OwnLists, Profiles, RecentConnection,
+    Router, Rule, Rules, RulesFile, Signer, http_path, http_request, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
 const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(1);
 const FIRST_BYTES_LIMIT: usize = 64 * 1024;
-/// Enough to ask about every host on a page of the window.
-const MAX_REQUEST: u64 = 128 * 1024;
+/// Enough to ask about every connection on a page of the window.
+const MAX_REQUEST: u64 = 1024 * 1024;
 /// Apps rarely come alone, such as after a change of the profile. One message can be about all of them.
 const GATHERING_TIME: Duration = Duration::from_secs(2);
 /// The log of a whole month takes a while.
@@ -134,7 +134,7 @@ pub struct Firewall<M> {
     profiles: Profiles,
     automatic: Mutex<Automatic>,
     limit_stage: Mutex<Stage>,
-    subscriptions: Subscriptions,
+    lists_in_use: ListsInUse,
     blocklists: Mutex<Blocklists>,
     signers: Mutex<KnownSigners>,
     throttles: Mutex<Throttles>,
@@ -143,6 +143,13 @@ pub struct Firewall<M> {
     told: Mutex<(Day, HashSet<AppPath>)>,
     signer_questions: Questions<(AppPath, Signer), Action>,
     rule_changes: watch::Sender<()>,
+}
+
+/// What the rules and lists say about a connection.
+struct Decision {
+    action: Action,
+    /// The blocklist that is the reason for blocking it.
+    list: Option<String>,
 }
 
 /// The questions that nobody has answered yet. Connections with the same question share the answer.
@@ -167,14 +174,20 @@ impl<Question, Answer> Default for Questions<Question, Answer> {
     }
 }
 
+impl From<Action> for Decision {
+    fn from(action: Action) -> Self {
+        Self { action, list: None }
+    }
+}
+
 impl<M: Mac> Firewall<M> {
     /// Keeps the data use and the log of connections in the folder.
     pub fn new(mac: M, file: RulesFile, records: impl Into<PathBuf>) -> Self {
         let records = records.into();
         let log = Mutex::new(ConnectionLog::new(records.join("connections")));
         let signers = Mutex::new(KnownSigners::new(records.clone()));
-        let subscriptions = Subscriptions::new(file.path());
-        let blocklists = Mutex::new(Blocklists::new(records.join("blocklists")));
+        let lists_in_use = ListsInUse::new(file.path());
+        let blocklists = Mutex::new(Blocklists::new(records.join("blocklists"), OwnLists::new(file.path())));
         let told = Mutex::new((mac.now().day, HashSet::new()));
         let meter = Mutex::new(Meter::new(records, mac.now().day));
         let profiles = Profiles::new(file.path());
@@ -191,7 +204,7 @@ impl<M: Mac> Firewall<M> {
             profiles,
             automatic,
             limit_stage: Mutex::default(),
-            subscriptions,
+            lists_in_use,
             blocklists,
             signers,
             throttles: Mutex::default(),
@@ -270,9 +283,9 @@ impl<M: Mac> Firewall<M> {
                 (Vec::new(), lists.iter().map(|list| format!("{list}\n")).collect())
             }
             "listed" => {
-                let blocklists = self.blocklists.lock().unwrap();
-                let is_listed = |host: &&str| host.parse().is_ok_and(|host| blocklists.contains(&host));
-                (Vec::new(), arguments.split(' ').filter(is_listed).map(|host| format!("{host}\n")).collect())
+                let mut connections = String::new();
+                (&mut client).take(MAX_REQUEST).read_to_string(&mut connections).await?;
+                (Vec::new(), connections.lines().map(|line| format!("{}\n", self.subject_of(line))).collect())
             }
             "routers" => (Vec::new(), self.mac.routers().iter().map(|router| format!("{router}\n")).collect()),
             _ => {
@@ -290,6 +303,13 @@ impl<M: Mac> Firewall<M> {
             client.write_all(text.as_bytes()).await?;
         }
         client.write_all(rest.as_bytes()).await
+    }
+
+    /// What a list's entry is about, if one covers this connection.
+    fn subject_of(&self, connection: &str) -> String {
+        let blocklists = self.blocklists.lock().unwrap();
+        let listed = connection.parse().ok().and_then(|connection| blocklists.find(&connection, None));
+        listed.map_or("-".to_string(), |listed| listed.subject.to_string())
     }
 
     /// Once a second, adds up the apps' data, uses the profile that belongs to the time or the network, watches
@@ -322,7 +342,7 @@ impl<M: Mac> Firewall<M> {
     pub async fn keep_blocklists(self: Arc<Self>) {
         loop {
             // A mistake in the file changes nothing.
-            if let Ok(chosen) = self.subscriptions.list()
+            if let Ok(chosen) = self.lists_in_use.list()
                 && self.blocklists.lock().unwrap().choose(&chosen)
             {
                 self.rule_changes.send_replace(());
@@ -438,11 +458,14 @@ impl<M: Mac> Firewall<M> {
         let (first_bytes, host) = first_bytes(app).await?;
         let connection = Connection { app: origin.app.clone(), host, address: origin.address };
         let rule_changes = self.rule_changes.subscribe(); // before the decision, so none goes unnoticed
-        let action = match self.rule_for(&connection) {
-            Some(Action::Allow) if !self.is_genuine(&connection, &origin.signer).await => Action::Block,
-            Some(action) => action,
-            None => self.ask(&connection, &origin).await,
+        let decision = match self.decide(&connection, http_request(&first_bytes).as_deref()) {
+            Some(Decision { action: Action::Allow, .. }) if !self.is_genuine(&connection, &origin.signer).await => {
+                Decision::from(Action::Block)
+            }
+            Some(decision) => decision,
+            None => Decision::from(self.ask(&connection, &origin).await),
         };
+        let Decision { action, list } = decision;
         self.report(action, &connection, &origin.started_by);
         let logged = LoggedConnection {
             start: self.mac.now(),
@@ -456,14 +479,33 @@ impl<M: Mac> Firewall<M> {
             path: http_path(&first_bytes),
             sent: 0,
             received: 0,
+            list,
         };
         if action == Action::Block {
             self.log.lock().unwrap().add(&logged);
-            self.tell_about(&connection);
+            if logged.list.is_none() {
+                self.tell_about(&connection);
+            }
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let blocked = LoggedConnection { action: Action::Block, ..logged.clone() };
-        let open = self.log.lock().unwrap().open(LoggedConnection { seconds: None, ..logged });
+        let block = |path: Option<String>, list: Option<String>| {
+            self.report(Action::Block, &connection, &logged.started_by);
+            let blocked =
+                LoggedConnection { start: self.mac.now(), action: Action::Block, path, list, ..logged.clone() };
+            self.log.lock().unwrap().add(&blocked);
+        };
+        // An app can ask for several web addresses on one connection. Only plain HTTP shows them.
+        let may_send = |bytes: &[u8]| {
+            let Some(request) = http_request(bytes) else { return true };
+            match self.decide(&connection, Some(&request)) {
+                Some(Decision { action: Action::Block, list }) => {
+                    block(http_path(bytes), list);
+                    false
+                }
+                _ => true,
+            }
+        };
+        let open = self.log.lock().unwrap().open(LoggedConnection { seconds: None, ..logged.clone() });
         let total = if connection.is_local() {
             Arc::default() // that costs no mobile data
         } else {
@@ -473,10 +515,9 @@ impl<M: Mac> Firewall<M> {
         let pace = Pace::default();
         pace.set(self.throttle_for(&connection));
         let result = tokio::select! {
-            result = relay(app, app_end, &first_bytes, connection.address, count, &pace) => result,
-            () = self.follow_rules(&connection, rule_changes, &pace) => {
-                self.report(Action::Block, &connection, &blocked.started_by);
-                self.log.lock().unwrap().add(&LoggedConnection { start: self.mac.now(), ..blocked });
+            result = relay(app, app_end, &first_bytes, connection.address, count, &pace, may_send) => result,
+            list = self.follow_rules(&connection, rule_changes, &pace) => {
+                block(logged.path.clone(), list);
                 Err(io::ErrorKind::PermissionDenied.into())
             }
         };
@@ -502,13 +543,10 @@ impl<M: Mac> Firewall<M> {
 
     fn is_only_missing_on_the_list(&self, connection: &Connection) -> bool {
         let is_limited = *self.limit_stage.lock().unwrap() == Stage::Reached;
-        let is_listed = |host| self.blocklists.lock().unwrap().contains(host);
         let is_for_everything =
             |rule: &Rule| rule.app == App::Any && rule.destination == Destination { host: Host::Any, port: None };
         let rule = self.last_good.lock().unwrap().deciding_rule(connection).cloned();
-        !is_limited
-            && !connection.host.as_ref().is_some_and(is_listed)
-            && rule.is_some_and(|rule| rule.action == Action::Block && is_for_everything(&rule))
+        !is_limited && rule.is_some_and(|rule| rule.action == Action::Block && is_for_everything(&rule))
     }
 
     fn report(&self, action: Action, connection: &Connection, started_by: &str) {
@@ -518,11 +556,21 @@ impl<M: Mac> Firewall<M> {
         self.recent.lock().unwrap().add(RecentConnection { rule, started_by: started_by.to_string() });
     }
 
-    /// Keeps an open connection's speed up to date. Returns once the rules block the connection.
-    async fn follow_rules(&self, connection: &Connection, mut rule_changes: watch::Receiver<()>, pace: &Pace) {
-        while rule_changes.changed().await.is_ok() && self.rule_for(connection) != Some(Action::Block) {
-            pace.set(self.throttle_for(connection));
+    /// Keeps an open connection's speed up to date. Returns once the connection has become blocked, with the list
+    /// that is the reason.
+    async fn follow_rules(
+        &self,
+        connection: &Connection,
+        mut rule_changes: watch::Receiver<()>,
+        pace: &Pace,
+    ) -> Option<String> {
+        while rule_changes.changed().await.is_ok() {
+            match self.decide(connection, None) {
+                Some(Decision { action: Action::Block, list }) => return list,
+                _ => pace.set(self.throttle_for(connection)),
+            }
         }
+        None
     }
 
     /// None if the connection may be as fast as it can. That's always so within the local network.
@@ -532,10 +580,11 @@ impl<M: Mac> Firewall<M> {
         Some(self.throttles.lock().unwrap().get(limit))
     }
 
-    /// Reads the file each time, so an edit applies at once. A mistake in it leaves the last good rules in force.
-    fn rule_for(&self, connection: &Connection) -> Option<Action> {
+    /// None if someone has to be asked. Reads the rules each time, so an edit applies at once. A mistake in them
+    /// leaves the last good ones in force. The request is the web address without its host, if that is known.
+    fn decide(&self, connection: &Connection, request: Option<&str>) -> Option<Decision> {
         if *self.limit_stage.lock().unwrap() == Stage::Reached && !connection.is_local() {
-            return Some(Action::Block);
+            return Some(Action::Block.into());
         }
         let mut rules = self.last_good.lock().unwrap();
         match self.file.load() {
@@ -544,10 +593,11 @@ impl<M: Mac> Firewall<M> {
         }
         let now = self.mac.now();
         rules.remove_where(|rule| matches!(rule.until, Some(End::At(end)) if end <= now));
-        match &connection.host {
-            Some(host) if self.blocklists.lock().unwrap().contains(host) => Some(rules.decide_listed(connection)),
-            _ => rules.decide(connection),
-        }
+        let Some(Listed { subject, list }) = self.blocklists.lock().unwrap().find(connection, request) else {
+            return rules.decide(connection).map(Decision::from);
+        };
+        let action = rules.decide_listed(connection, subject);
+        Some(Decision { action, list: (action == Action::Block).then_some(list) })
     }
 
     /// Whether the app that a rule is about is still the one that it was made for. Asks if somebody else has
@@ -594,7 +644,7 @@ impl<M: Mac> Firewall<M> {
     async fn show_alert(self: &Arc<Self>, connection: &Connection, origin: &Origin) -> Action {
         let _turn = self.one_alert_at_a_time.lock().await;
         // The answer to the alert before this one may cover this connection too.
-        if let Some(action) = self.rule_for(connection) {
+        if let Some(Decision { action, .. }) = self.decide(connection, None) {
             return action;
         }
         let (firewall, about, origin) = (self.clone(), connection.clone(), origin.clone());
@@ -638,6 +688,7 @@ async fn relay(
     address: SocketAddr,
     count: Count<'_>,
     pace: &Pace,
+    may_send: impl Fn(&[u8]) -> bool,
 ) -> io::Result<()> {
     let socket = if address.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
     // The app's own address, so the traffic leaves through the network the app chose, such as a VPN.
@@ -651,8 +702,8 @@ async fn relay(
             sum.fetch_add(first_bytes.len() as u64, Ordering::Relaxed);
         }
         let ((from_app, to_app), (from_server, to_server)) = (app.split(), server.split());
-        let sending = pass(from_app, to_server, [count.total, count.sent], pace);
-        tokio::try_join!(sending, pass(from_server, to_app, [count.total, count.received], pace))
+        let sending = pass(from_app, to_server, [count.total, count.sent], pace, may_send);
+        tokio::try_join!(sending, pass(from_server, to_app, [count.total, count.received], pace, |_| true))
     };
     if let Err(error) = relayed.await {
         let _ = server.set_zero_linger();
@@ -667,6 +718,7 @@ async fn pass(
     mut to: impl AsyncWrite + Unpin,
     sums: [&AtomicU64; 2],
     pace: &Pace,
+    may_pass: impl Fn(&[u8]) -> bool,
 ) -> io::Result<()> {
     let mut buffer = vec![0; 16 * 1024];
     loop {
@@ -674,6 +726,9 @@ async fn pass(
         let length = from.read(&mut buffer[..portion]).await?;
         if length == 0 {
             return to.shutdown().await;
+        }
+        if !may_pass(&buffer[..length]) {
+            return Err(io::ErrorKind::PermissionDenied.into());
         }
         pace.pass(length).await;
         to.write_all(&buffer[..length]).await?;

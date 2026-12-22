@@ -90,6 +90,13 @@ td strong { font-weight: 500; }
 .search { display: block; max-width: none; margin-top: 12px; }
 input[type="search"] { box-sizing: border-box; width: 100%; padding: 5px 8px; border: 1px solid var(--off); border-radius: 6px; color: inherit; background: transparent; font: inherit; }
 .option { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 12px; }
+form.list { display: block; max-width: none; }
+.lines th:nth-child(1) { width: 30px; }
+.lines th:nth-child(2) { width: auto; }
+.lines th:nth-child(3) { width: 38%; }
+.lines .number small { white-space: normal; }
+.lines input { margin: 2px 0 0; accent-color: var(--accent); }
 p.note { padding: 8px 12px; border-radius: 8px; color: var(--text); background: var(--side); }
 header > p { flex: 1 1 260px; margin-top: 0; }
 

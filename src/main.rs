@@ -8,11 +8,12 @@ mod macos;
 
 use std::fs;
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Countries, LoggedConnection, Options,
-    Profiles, Router, Rule, RulesFile, SpeedLimit, Subscriptions, csv, size, summarize,
+    ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Countries, ListName, ListSource, ListsInUse,
+    LoggedConnection, Options, OwnList, OwnLists, Profiles, Router, Rule, RulesFile, SpeedLimit, csv, size, summarize,
 };
 
 fn main() -> ExitCode {
@@ -86,12 +87,22 @@ fn perform(options: Options) -> io::Result<()> {
             Err(io::Error::new(io::ErrorKind::NotFound, format!("{name} has no network {network}")))
         }
         Command::Blocklists => show_blocklists(),
-        Command::AddBlocklist(address) => Subscriptions::new(file.path()).add(&address),
-        Command::RemoveBlocklist(address) => {
-            if Subscriptions::new(file.path()).remove(&address)? {
+        Command::AddBlocklist(source) => {
+            if let ListSource::Own(name) = &source {
+                OwnLists::new(file.path()).read(name)?;
+            }
+            ListsInUse::new(file.path()).add(&source)
+        }
+        Command::RemoveBlocklist(source) => {
+            if ListsInUse::new(file.path()).remove(&source)? {
                 return Ok(());
             }
-            Err(io::Error::new(io::ErrorKind::NotFound, format!("there is no blocklist {address}")))
+            Err(io::Error::new(io::ErrorKind::NotFound, format!("the blocklist {source} isn't in use")))
+        }
+        Command::ImportBlocklist(name, list) => import_blocklist(name, &list, file.path()),
+        Command::DeleteBlocklist(name) => {
+            OwnLists::new(file.path()).delete(&name)?;
+            ListsInUse::new(file.path()).remove(&ListSource::Own(name)).map(|_| ())
         }
         Command::Data => show_data(),
         Command::Log(days) => {
@@ -104,11 +115,30 @@ fn perform(options: Options) -> io::Result<()> {
 
 fn show_blocklists() -> io::Result<()> {
     let lists = BlocklistStatus::read(ACTIVITY_SOCKET).map_err(explain_if_off)?;
-    lists.iter().try_for_each(|BlocklistStatus { address, hosts, updated, problem }| {
-        let updated = updated.map_or("never updated".to_string(), |updated| format!("updated {updated}"));
+    lists.iter().try_for_each(|BlocklistStatus { source, entries, updated, problem }| {
+        let updated = match (source, updated) {
+            (ListSource::Own(_), _) => String::new(),
+            (_, None) => ", never updated".to_string(),
+            (_, Some(updated)) => format!(", updated {updated}"),
+        };
         let problem = problem.as_ref().map_or(String::new(), |problem| format!(" ({problem})"));
-        writeln!(io::stdout(), "{address}: {hosts} hosts, {updated}{problem}")
+        writeln!(io::stdout(), "{source}: {entries} entries{updated}{problem}")
     })
+}
+
+/// Says which lines it leaves out.
+fn import_blocklist(name: ListName, list: &Path, rules: &Path) -> io::Result<()> {
+    let list = OwnList::from(fs::read_to_string(list)?.as_str());
+    for (number, line, mistake) in &list.mistakes {
+        eprintln!("line {number}: {line}\n  {mistake}");
+    }
+    let count = list.lines().count();
+    if count == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "there is nothing to block in this file"));
+    }
+    OwnLists::new(rules).save(&name, list)?;
+    ListsInUse::new(rules).add(&ListSource::Own(name.clone()))?;
+    writeln!(io::stdout(), "{name}: {count} {}", if count == 1 { "entry" } else { "entries" })
 }
 
 fn current_router() -> io::Result<Router> {

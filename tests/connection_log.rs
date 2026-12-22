@@ -10,9 +10,9 @@ fn logged(line: &str) -> LoggedConnection {
 }
 
 const CURL: &str = "2026-12-22 09:05:07 | 12 | allow | /usr/bin/curl | /Users/me/router.sh (/bin/bash) < /usr/sbin/cron \
-    | - | 192.168.8.1:80 | /api/status | 90 | 1200 | Apple";
+    | - | 192.168.8.1:80 | /api/status | 90 | 1200 | Apple | -";
 const CHROME: &str = "2026-12-22 09:06:00 | - | allow | /Applications/Google Chrome.app/Contents/MacOS/Google Chrome | - \
-    | www.google.com | 142.250.1.1:443 | - | 5 | 7 | Google LLC (EQHXZ8M8AV)";
+    | www.google.com | 142.250.1.1:443 | - | 5 | 7 | Google LLC (EQHXZ8M8AV) | -";
 
 /// Everything from 142.0.0.0 to 142.255.255.255 is in the United States.
 fn countries() -> Countries {
@@ -21,9 +21,11 @@ fn countries() -> Countries {
 
 #[test]
 fn a_connection_is_one_line_with_tabs() {
-    for line in [CURL, CHROME] {
+    let blocked = CURL.replace("allow", "block").replace("Apple | -", "Apple | My ads");
+    for line in [CURL, CHROME, &blocked] {
         assert_eq!(logged(line).to_string(), line.replace(" | ", "\t"));
     }
+    assert_eq!((logged(CURL).list, logged(&blocked).list.as_deref()), (None, Some("My ads")));
     let connection = logged(CURL);
     let day = Day { year: 2026, month: 12, day: 22 };
     assert_eq!(connection.start, Moment { day, hour: 9, minute: 5, second: 7 });
@@ -33,7 +35,7 @@ fn a_connection_is_one_line_with_tabs() {
     );
     assert_eq!(logged(CHROME).seconds, None, "it is still open");
     assert_eq!(logged(CURL).signer, Some(Signer::Apple));
-    let from_an_older_version = CURL.strip_suffix(" | Apple").unwrap();
+    let from_an_older_version = CURL.strip_suffix(" | Apple | -").unwrap();
     assert_eq!(logged(from_an_older_version).signer, None);
     assert!("2026-12-22 09:05:07\t12\tallow".parse::<LoggedConnection>().is_err());
 }
@@ -117,7 +119,7 @@ fn sums_up_what_a_program_does_at_a_destination() {
     let log = [CURL, &second, &blocked, &by_hand, CHROME].map(logged);
     let summaries = summarize(&log);
     assert_eq!(summaries.len(), 4);
-    let Summary { count, first, last, sent, received, is_open, latest } = &summaries[1];
+    let Summary { count, first, last, sent, received, is_open, latest, .. } = &summaries[1];
     assert_eq!((*count, *sent, *received, *is_open), (2, 100, 2400, true));
     assert_eq!((first.to_string().as_str(), last.to_string().as_str()), ("2026-12-22 09:05:07", "2026-12-22 10:00:00"));
     assert_eq!(latest.path.as_deref(), Some("/api/other"));

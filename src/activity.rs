@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::io::{self, Read, Write};
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::str::FromStr;
@@ -42,11 +43,12 @@ impl Activity {
     }
 }
 
-/// Sends a request of one line to a running firewall, and returns its answer.
+/// Sends a request to a running firewall, and returns its answer.
 pub(crate) fn ask(socket: &Path, request: &str) -> io::Result<String> {
     let mut firewall = UnixStream::connect(socket)?;
     firewall.set_read_timeout(Some(Duration::from_secs(5)))?;
     writeln!(firewall, "{request}")?;
+    firewall.shutdown(Shutdown::Write)?;
     let mut answer = String::new();
     firewall.read_to_string(&mut answer)?;
     Ok(answer)

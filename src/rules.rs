@@ -3,7 +3,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::rule::specificity;
-use crate::{Action, App, Connection, Destination, Host, Kind, Limit, Network, Rule, Schedule, SpeedLimit};
+use crate::{Action, App, Connection, Destination, Host, Kind, Limit, Network, Rule, Schedule, SpeedLimit, Subject};
 
 /// The text of a rules file, with its comments. The order of the rules doesn't matter.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -36,10 +36,12 @@ impl Rules {
         self.deciding_rule(connection).map(|rule| rule.action)
     }
 
-    /// What happens to a connection whose host is on a blocklist. Only a rule that names a host can allow it.
-    pub fn decide_listed(&self, connection: &Connection) -> Action {
-        let rule = self.deciding_rule(connection).filter(|rule| rule.destination.host != Host::Any);
-        rule.map_or(Action::Block, |rule| rule.action)
+    /// What happens to a connection that a blocklist covers. A rule comes first if it names a host, or the program
+    /// if that is what the list is about.
+    pub fn decide_listed(&self, connection: &Connection, subject: Subject) -> Action {
+        let names_program = |rule: &Rule| subject == Subject::Program && rule.app != App::Any;
+        let comes_first = |rule: &&Rule| rule.destination.host != Host::Any || names_program(rule);
+        self.deciding_rule(connection).filter(comes_first).map_or(Action::Block, |rule| rule.action)
     }
 
     /// The most specific rule that matches.

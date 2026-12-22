@@ -11,20 +11,22 @@ mod profile;
 mod rules;
 mod speed;
 
-use std::collections::{BTreeSet, HashMap};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use form_urlencoded::Serializer;
 use maud::{DOCTYPE, Html, html};
 
+use self::blocklists::Draft;
 use self::connections::Selection;
 use crate::{
-    Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, End, Host, Hostname,
-    Kind, Limit, ListAddress, LoggedConnection, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Speed,
-    Subscriptions,
+    Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, End, Host, Kind,
+    Limit, LoggedConnection, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Speed, Subject,
 };
 
 /// What the window needs from the Mac.
@@ -46,8 +48,8 @@ pub trait Desktop {
     /// What the firewall has of the blocklists in use. None if it is off.
     fn blocklists(&self) -> Vec<BlocklistStatus>;
 
-    /// Those of the hosts that are on a blocklist.
-    fn listed(&self, hosts: &[Hostname]) -> Vec<Hostname>;
+    /// What the entries of blocklists are about that cover each of these connections.
+    fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>>;
 
     /// Those that connect this Mac to the internet. None if the firewall is off.
     fn routers(&self) -> Vec<Router>;
@@ -60,6 +62,15 @@ pub trait Desktop {
 
     /// Puts the text on the clipboard.
     fn copy(&self, text: &str);
+
+    /// The text on the clipboard.
+    fn paste(&self) -> Option<String>;
+
+    /// Has the user pick a text file, and returns its text. None if they cancel.
+    fn open_file(&self) -> Result<Option<String>, String>;
+
+    /// Where Doorman keeps files for this user.
+    fn folder(&self) -> PathBuf;
 
     /// Has the user choose a place for the file. Returns false if they cancel.
     fn save(&self, name: &str, contents: &str) -> Result<bool, String>;
@@ -74,6 +85,8 @@ pub struct PageAnswer {
 pub struct Pages<D> {
     profiles: Profiles,
     desktop: D,
+    /// The blocklist that someone looks at, until they save it.
+    draft: RefCell<Option<Draft>>,
 }
 
 enum Page {
@@ -82,13 +95,16 @@ enum Page {
     New,
     Data,
     Connections,
-    Blocklists,
+    /// With a note about what was done.
+    Blocklists(Option<&'static str>),
+    /// The blocklist in the draft.
+    List,
     Rules(ProfileName),
 }
 
 impl<D: Desktop> Pages<D> {
     pub fn new(profiles: Profiles, desktop: D) -> Self {
-        Self { profiles, desktop }
+        Self { profiles, desktop, draft: RefCell::default() }
     }
 
     /// Makes the change that the address asks for, and returns the page to show next. `SCRIPT_NAME` is the
@@ -105,7 +121,8 @@ impl<D: Desktop> Pages<D> {
         let (page, problem) = match self.change(&query) {
             Ok(page) => (page, None),
             Err(problem) if query.has("add") => (Page::New, Some(problem)),
-            Err(problem) if query.has("blocklists") => (Page::Blocklists, Some(problem)),
+            Err(problem) if query.has("save") => (Page::List, Some(problem)),
+            Err(problem) if query.has("blocklists") => (Page::Blocklists(None), Some(problem)),
             Err(problem) if query.has("rules") => {
                 (query.get("profile").map_or(Page::Profile(None), Page::Rules), Some(problem))
             }
@@ -116,7 +133,8 @@ impl<D: Desktop> Pages<D> {
             Page::New => self.new_page(problem),
             Page::Data => self.data_page(query.text("data").unwrap_or_default()),
             Page::Connections => self.connections_page(&Selection::of(&query), query.text("do")),
-            Page::Blocklists => self.blocklists_page(problem),
+            Page::Blocklists(note) => self.blocklists_page(note, problem),
+            Page::List => self.list_page(problem),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
         let content = content.unwrap_or_else(|error| html! { main { (problem_note(&error.to_string())) } });
@@ -148,8 +166,7 @@ impl<D: Desktop> Pages<D> {
             return Ok(Page::Connections);
         }
         if query.has("blocklists") {
-            self.change_blocklists(query)?;
-            return Ok(Page::Blocklists);
+            return self.change_blocklists(query);
         }
         if let Some(name) = query.text("add") {
             let name: ProfileName = name.parse().map_err(|_| format!("“{name}” can’t be the name of a profile."))?;
@@ -224,27 +241,13 @@ impl<D: Desktop> Pages<D> {
         Ok(if query.has("rules") { Page::Rules(profile) } else { Page::Profile(Some(profile)) })
     }
 
-    fn change_blocklists(&self, query: &Query) -> Result<(), String> {
-        for (key, verb, purpose) in [
-            ("add-list", "add-blocklist", "block the hosts on this list"),
-            ("remove-list", "remove-blocklist", "no longer block the hosts on this list"),
-        ] {
-            if let Some(address) = query.text(key) {
-                let mistake = |_| format!("“{address}” isn’t the address of a list. That starts with https://.");
-                let address: ListAddress = address.parse().map_err(mistake)?;
-                self.change_profiles(&format!("{purpose}:\n{address}"), &[&verb, &address])?;
-            }
-        }
-        Ok(())
-    }
-
     /// Allows or blocks an app's connections to a destination, or has Doorman ask about them again. A rule is
     /// only there if it makes a difference.
     fn set(&self, profile: &ProfileName, app: &App, to: &Destination, wanted: Option<Action>) -> Result<(), String> {
         let rules = self.rules(profile).map_err(|error| error.to_string())?;
         let mut others = rules.clone();
         others.remove(app, to);
-        let listed = self.listed([to]);
+        let listed = self.listed([(app, to)]);
         let needed = wanted.filter(|_| state(&others, &listed, app, to) != wanted);
         match needed {
             _ if needed == rules.find(app, to).map(|rule| rule.action) => Ok(()),
@@ -257,7 +260,7 @@ impl<D: Desktop> Pages<D> {
     fn put_on_list(&self, profile: &ProfileName, app: &App) -> Result<(), String> {
         let mut others = self.rules(profile).map_err(|error| error.to_string())?;
         others.remove(app, &EVERYTHING);
-        self.set(profile, app, &EVERYTHING, Some(opposite(state(&others, &[], app, &EVERYTHING))))
+        self.set(profile, app, &EVERYTHING, Some(opposite(state(&others, &Listed::default(), app, &EVERYTHING))))
     }
 
     fn change_rules(&self, profile: &ProfileName, words: Vec<String>) -> Result<(), String> {
@@ -302,22 +305,12 @@ impl<D: Desktop> Pages<D> {
         })
     }
 
-    fn blocklists_page(&self, problem: Option<String>) -> io::Result<Html> {
-        let chosen = Subscriptions::new(self.profiles.file_in_use()).list()?;
-        Ok(html! {
-            (navigation(&self.profiles.list()?, &Page::Blocklists))
-            main {
-                @if let Some(problem) = &problem { (problem_note(problem)) }
-                (blocklists::page(&chosen, &self.desktop.blocklists(), self.desktop.now()))
-            }
-        })
-    }
-
-    /// Those of the hosts that are on blocklists.
-    fn listed<'a>(&self, destinations: impl IntoIterator<Item = &'a Destination>) -> Vec<Hostname> {
-        let host = |to: &Destination| if let Host::Name(name) = &to.host { Some(name.clone()) } else { None };
-        let hosts: BTreeSet<Hostname> = destinations.into_iter().filter_map(host).collect();
-        if hosts.is_empty() { Vec::new() } else { self.desktop.listed(&hosts.into_iter().collect::<Vec<_>>()) }
+    /// What blocklists have against connections of these apps to these destinations.
+    fn listed<'a>(&self, places: impl IntoIterator<Item = (&'a App, &'a Destination)>) -> Listed {
+        let connections: HashSet<Connection> = places.into_iter().filter_map(|(app, to)| example(app, to)).collect();
+        let connections = Vec::from_iter(connections);
+        let listed = if connections.is_empty() { Vec::new() } else { self.desktop.listed(&connections) };
+        connections.into_iter().zip(listed).filter_map(|(connection, subject)| Some((connection, subject?))).collect()
     }
 }
 
@@ -371,26 +364,37 @@ fn brief(end: End, now: Moment) -> String {
     if moment.day == now.day { time } else { format!("{} {} {time}", moment.day.day, moment.day.month_name()) }
 }
 
+/// What blocklists have against connections.
+type Listed = HashMap<Connection, Subject>;
+
 fn opposite(state: Option<Action>) -> Action {
     if state == Some(Action::Allow) { Action::Block } else { Action::Allow }
 }
 
-/// What Doorman does with an app's connections to a destination, given the hosts on blocklists. None if it asks.
-fn state(rules: &Rules, listed: &[Hostname], app: &App, to: &Destination) -> Option<Action> {
-    rules.find(app, to).map(|rule| rule.action).or_else(|| {
-        let App::At(app) = app else { return None };
-        let (host, address) = match &to.host {
-            Host::Any => (None, None),
-            Host::Name(name) | Host::Domain(name) => (Some(name.clone()), None),
-            Host::Pattern(start, end) => (format!("{start}0{end}").parse().ok(), None), // stands for the others
-            Host::Address(address) => (None, Some(*address)),
-        };
-        let address = address.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-        let address = SocketAddr::new(address, to.port.unwrap_or_default());
-        let is_listed = host.as_ref().is_some_and(|host| listed.contains(host));
-        let connection = Connection { app: app.clone(), host, address };
-        if is_listed { Some(rules.decide_listed(&connection)) } else { rules.decide(&connection) }
-    })
+/// What Doorman does with an app's connections to a destination. None if it asks.
+fn state(rules: &Rules, listed: &Listed, app: &App, to: &Destination) -> Option<Action> {
+    rules.find(app, to).map(|rule| rule.action).or_else(|| decide(rules, listed, &example(app, to)?))
+}
+
+fn decide(rules: &Rules, listed: &Listed, connection: &Connection) -> Option<Action> {
+    match listed.get(connection) {
+        Some(subject) => Some(rules.decide_listed(connection, *subject)),
+        None => rules.decide(connection),
+    }
+}
+
+/// Stands for all connections of an app to a destination.
+fn example(app: &App, to: &Destination) -> Option<Connection> {
+    let App::At(app) = app else { return None };
+    let (host, address) = match &to.host {
+        Host::Any => (None, None),
+        Host::Name(name) | Host::Domain(name) => (Some(name.clone()), None),
+        Host::Pattern(pattern) => (pattern.as_str().replace('*', "0").parse().ok(), None),
+        Host::Range(range) => (None, Some(range.start())),
+        Host::Address(address) => (None, Some(*address)),
+    };
+    let address = address.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    Some(Connection { app: app.clone(), host, address: SocketAddr::new(address, to.port.unwrap_or_default()) })
 }
 
 impl Profile {
@@ -409,7 +413,7 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
         nav {
             a aria-current=[matches!(page, Page::Data).then_some("page")] href="?data" { "Data use" }
             a aria-current=[matches!(page, Page::Connections).then_some("page")] href="?connections" { "Connections" }
-            a aria-current=[matches!(page, Page::Blocklists).then_some("page")] href="?blocklists" { "Blocklists" }
+            a aria-current=[matches!(page, Page::Blocklists(_) | Page::List).then_some("page")] href="?blocklists" { "Blocklists" }
             h2 { "Profiles" }
             @for profile in profiles {
                 a.in-use[profile.is_in_use] aria-current=[(shown == Some(&profile.name)).then_some("page")] href=(profile.link(&[])) {

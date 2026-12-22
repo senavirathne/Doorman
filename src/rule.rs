@@ -2,7 +2,7 @@ use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 
-use crate::{AppPath, Hostname, Invalid, Moment};
+use crate::{AppPath, Hostname, Invalid, Moment, Pattern};
 
 /// What happens to a connection. Between equally specific rules, the greater action wins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -12,7 +12,7 @@ pub enum Action {
 }
 
 /// An app that wants to reach an address.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Connection {
     pub app: AppPath,
     /// The host the app asked for, if its first bytes say so.
@@ -27,6 +27,25 @@ impl Connection {
             IpAddr::V4(address) => address.is_private() || address.is_link_local(),
             IpAddr::V6(address) => address.is_unique_local() || address.is_unicast_link_local(),
         }
+    }
+}
+
+/// One line with tabs between its parts, and a dash for an unknown host.
+impl fmt::Display for Connection {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        let host = self.host.as_ref().map_or("-", Hostname::as_str);
+        write!(formatter, "{}\t{host}\t{}", self.app, self.address)
+    }
+}
+
+impl FromStr for Connection {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let parts: Vec<&str> = text.split('\t').collect();
+        let [app, host, address] = parts[..] else { return Err(Invalid) };
+        let host = if host == "-" { None } else { Some(host.parse()?) };
+        Ok(Self { app: app.parse()?, host, address: address.parse().map_err(|_| Invalid)? })
     }
 }
 
@@ -51,11 +70,13 @@ pub enum End {
     Restart,
 }
 
-/// The apps a rule applies to: `*`, or everything at or inside a path.
+/// The apps a rule applies to: `*`, or everything at or inside a path such as `/Applications/Slack.app` or
+/// `/Applications/Adobe*`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum App {
     Any,
     At(AppPath),
+    Pattern(Pattern),
 }
 
 /// Where a rule applies: `*`, `example.com`, `*.example.com`, `video*.example.com` or an IP address, with or
@@ -71,10 +92,56 @@ pub enum Host {
     Any,
     /// A domain and every name below it.
     Domain(Hostname),
-    /// Every name with this start and this end, such as `video*.fbcdn.net`.
-    Pattern(String, String),
+    /// Such as `video*.fbcdn.net`.
+    Pattern(Pattern),
     Name(Hostname),
     Address(IpAddr),
+    Range(Range),
+}
+
+/// The addresses with the same start, such as `203.0.113.0/24`, which is also `203.0.113.*`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Range {
+    start: IpAddr,
+    /// How many bits they share.
+    length: u8,
+}
+
+impl Range {
+    /// None if an address doesn't have so many bits.
+    pub fn new(address: IpAddr, length: u8) -> Option<Self> {
+        let start = match address {
+            IpAddr::V4(address) if length <= 32 => {
+                let others = u32::MAX.checked_shr(length.into()).unwrap_or_default();
+                IpAddr::from((u32::from(address) & !others).to_be_bytes())
+            }
+            IpAddr::V6(address) if length <= 128 => {
+                let others = u128::MAX.checked_shr(length.into()).unwrap_or_default();
+                IpAddr::from((u128::from(address) & !others).to_be_bytes())
+            }
+            _ => return None,
+        };
+        Some(Self { start, length })
+    }
+
+    /// Its first address.
+    pub fn start(&self) -> IpAddr {
+        self.start
+    }
+
+    pub(crate) fn is_everything(&self) -> bool {
+        self.length == 0
+    }
+
+    pub fn contains(&self, address: IpAddr) -> bool {
+        address.is_ipv4() == self.start.is_ipv4() && Self::new(address, self.length) == Some(*self)
+    }
+}
+
+impl fmt::Display for Range {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "{}/{}", self.start, self.length)
+    }
 }
 
 impl Rule {
@@ -105,12 +172,14 @@ pub(crate) fn specificity(app: &App, destination: &Destination) -> Specificity {
     let host = match &destination.host {
         Host::Any => 0,
         Host::Domain(domain) => domain.as_str().len(),
-        Host::Pattern(start, end) => start.len() + end.len(),
+        Host::Pattern(pattern) => pattern.specificity(),
+        Host::Range(range) => range.length.into(),
         Host::Name(_) | Host::Address(_) => usize::MAX,
     };
     let app = match app {
         App::Any => 0,
         App::At(path) => path.as_str().len(),
+        App::Pattern(pattern) => pattern.specificity(),
     };
     (host, app, destination.port.is_some())
 }
@@ -121,6 +190,7 @@ impl App {
         match self {
             Self::Any => "Every app",
             Self::At(path) => path.name(),
+            Self::Pattern(pattern) => pattern.as_str(),
         }
     }
 
@@ -128,6 +198,10 @@ impl App {
         match self {
             Self::Any => true,
             Self::At(path) => path.contains(app),
+            Self::Pattern(pattern) => {
+                let mut folders = std::iter::successors(Some(app.as_str()), |path| Some(path.rsplit_once('/')?.0));
+                folders.any(|path| pattern.matches(path))
+            }
         }
     }
 }
@@ -147,9 +221,9 @@ impl Destination {
         let host_matches = match &self.host {
             Host::Any => true,
             Host::Domain(domain) => host.is_some_and(|host| host.is_within(domain)),
-            Host::Pattern(start, end) => host.is_some_and(|host| {
-                host.as_str().strip_prefix(start.as_str()).is_some_and(|rest| rest.ends_with(end.as_str()))
-            }),
+            Host::Pattern(pattern) => host.is_some_and(|host| pattern.matches(host.as_str())),
+            // The window asks about hosts whose address it doesn't know.
+            Host::Range(range) => !connection.address.ip().is_unspecified() && range.contains(connection.address.ip()),
             Host::Name(name) => host == Some(name),
             Host::Address(address) => *address == connection.address.ip(),
         };
@@ -206,7 +280,12 @@ impl FromStr for App {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
-        if text == "*" { Ok(Self::Any) } else { text.parse().map(Self::At) }
+        let path = || text.parse::<AppPath>();
+        match text {
+            "*" => Ok(Self::Any),
+            _ if text.contains('*') => path().map(|path| Self::Pattern(Pattern::new(path.as_str()))),
+            _ => path().map(Self::At),
+        }
     }
 }
 
@@ -221,22 +300,56 @@ impl FromStr for Destination {
             return Ok(Self { host: Host::Address(address.ip()), port: Some(address.port()) });
         }
         let (host, port) = match text.rsplit_once(':') {
-            Some((host, port)) => (host, Some(port.parse().map_err(|_| Invalid)?)),
-            None => (text, None),
+            // In a range such as 2001:db8::/32, the last colon belongs to the address.
+            Some((host, port)) if !port.contains('/') => (host, Some(port.parse().map_err(|_| Invalid)?)),
+            _ => (text, None),
         };
-        let host = match host.split_once('*') {
-            None => Host::Name(host.parse()?),
-            Some(("", "")) => Host::Any,
-            Some(("", domain)) => Host::Domain(domain.strip_prefix('.').ok_or(Invalid)?.parse()?),
-            // Without a dot after the star, it could stand for any domain.
-            Some((start, end)) if end.contains('.') => {
-                let example: Hostname = format!("{start}0{end}").parse()?;
-                let (start, end) = example.as_str().split_at(start.len());
-                Host::Pattern(start.to_string(), end[1..].to_string())
-            }
-            Some(_) => return Err(Invalid),
-        };
-        Ok(Self { host, port })
+        Ok(Self { host: host.parse()?, port })
+    }
+}
+
+impl FromStr for Host {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let is_range = text.starts_with(|letter: char| letter.is_ascii_digit())
+            && text.contains('*')
+            && text.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'*'));
+        if text == "*" {
+            Ok(Self::Any)
+        } else if is_range || text.contains('/') {
+            text.parse().map(Self::Range)
+        } else if !text.contains('*') {
+            text.parse().map(Self::Name)
+        } else if let Some(domain) = text.strip_prefix("*.").filter(|domain| !domain.contains('*')) {
+            domain.parse().map(Self::Domain)
+        } else {
+            text.replace('*', "0").parse::<Hostname>()?; // what it stands for has to be a name
+            Ok(Self::Pattern(Pattern::new(text.to_ascii_lowercase())))
+        }
+    }
+}
+
+impl FromStr for Range {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        if let Some((address, length)) = text.split_once('/') {
+            let (address, length) = (address.parse().map_err(|_| Invalid)?, length.parse().map_err(|_| Invalid)?);
+            return Self::new(address, length).ok_or(Invalid);
+        }
+        // Such as `203.0.113.*` or `203.0.*.*`. Only stars can follow a star.
+        let parts: Vec<&str> = text.split('.').collect();
+        let numbers: Vec<&str> = parts.iter().copied().take_while(|part| *part != "*").collect();
+        let is_range = (1..4).contains(&numbers.len()) && parts.len() <= 4;
+        if !is_range || parts[numbers.len()..].iter().any(|part| *part != "*") {
+            return Err(Invalid);
+        }
+        let mut address = [0; 4];
+        for (byte, number) in address.iter_mut().zip(&numbers) {
+            *byte = number.parse().map_err(|_| Invalid)?;
+        }
+        Self::new(IpAddr::from(address), 8 * numbers.len() as u8).ok_or(Invalid)
     }
 }
 
@@ -270,6 +383,7 @@ impl fmt::Display for App {
         match self {
             Self::Any => formatter.write_str("*"),
             Self::At(path) => path.fmt(formatter),
+            Self::Pattern(pattern) => pattern.fmt(formatter),
         }
     }
 }
@@ -289,7 +403,8 @@ impl fmt::Display for Host {
         match self {
             Self::Any => formatter.write_str("*"),
             Self::Domain(domain) => write!(formatter, "*.{domain}"),
-            Self::Pattern(start, end) => write!(formatter, "{start}*{end}"),
+            Self::Pattern(pattern) => pattern.fmt(formatter),
+            Self::Range(range) => range.fmt(formatter),
             Self::Name(name) => name.fmt(formatter),
             Self::Address(address) => address.fmt(formatter),
         }
