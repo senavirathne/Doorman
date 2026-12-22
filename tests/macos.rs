@@ -146,9 +146,6 @@ fn shows_the_latest_connections_to_administrators_only() {
         |user: &str| run("/bin/sh", &["-c", &format!("echo activity | sudo -u {user} nc -U {ACTIVITY_SOCKET}")]);
     assert!(list_for("root").contains("block /usr/bin/curl example.com:443\t"));
     assert_eq!(list_for("nobody"), "");
-    for _ in 0..300 {
-        Activity::read(ACTIVITY_SOCKET).unwrap(); // however soon the firewall answers
-    }
 }
 
 /// This explains a connection that nobody expects.

@@ -50,7 +50,8 @@ pub(crate) fn ask(socket: &Path, request: &str) -> io::Result<String> {
     let mut firewall = UnixStream::connect(socket)?;
     firewall.set_read_timeout(Some(Duration::from_secs(5)))?;
     writeln!(firewall, "{request}")?;
-    firewall.shutdown(Shutdown::Write)?;
+    // The firewall can have answered and closed its end already. macOS calls that an error, but the answer is there.
+    let _ = firewall.shutdown(Shutdown::Write);
     let mut answer = String::new();
     firewall.read_to_string(&mut answer)?;
     Ok(answer)
