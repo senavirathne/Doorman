@@ -1,33 +1,17 @@
 use std::io;
-use std::process::Command;
-use std::thread;
 
 use doorman::{Action, Answer, App, RECENT_SOCKET, Rule, Scope, recent_connections};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar,
     NSVariableStatusItemLength,
 };
-use objc2_foundation::{NSObjectProtocol, NSString};
+use objc2_foundation::{NSAppleScript, NSObjectProtocol, NSString};
 
 /// Only root can replace this file. The folder with the link to it, /usr/local/bin, may belong to the user.
 const DOORMAN: &str = "/Library/PrivilegedHelperTools/doorman";
-
-/// Has macOS ask for an administrator's password, so that an app can't allow itself. The dialog shows the
-/// rule. Error -128 means that the user cancelled.
-const ADD_RULE: &str = r#"
-on run {doorman_path, action_name, app_path, destination}
-    set the_rule to action_name & " " & app_path & " " & destination
-    set the_command to quoted form of doorman_path & " " & action_name & " " & quoted form of app_path & " " & quoted form of destination
-    try
-        do shell script the_command with prompt ("Doorman will add this rule:" & return & the_rule) with administrator privileges
-    on error reason number code
-        if code is not -128 then display alert "Doorman couldn't add the rule." message reason
-    end try
-end run
-"#;
 
 /// Shows the icon. Never returns.
 pub fn run() {
@@ -40,7 +24,7 @@ pub fn run() {
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory); // no icon in the Dock
     let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
     let button = status_item.button(main_thread).expect("a status item has a button");
-    button.setImage(symbol("door.left.hand.closed", "Doorman").as_deref());
+    button.setImage(symbol("door.left.hand.open", "Doorman").as_deref());
     status_item.setMenu(Some(&menu));
     app.run();
 }
@@ -74,7 +58,7 @@ define_class!(
         fn add_rule(&self, item: &NSMenuItem) {
             let rule = item.representedObject().and_then(|rule| rule.downcast::<NSString>().ok());
             if let Some(Ok(rule)) = rule.map(|rule| rule.to_string().parse()) {
-                thread::spawn(move || add(&rule)); // the menu stays usable while the dialog waits
+                add(&rule);
             }
         }
     }
@@ -141,7 +125,25 @@ fn symbol(name: &str, description: &str) -> Option<Retained<NSImage>> {
     NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, Some(&description))
 }
 
+/// Has macOS ask for an administrator's password, so that an app can't allow itself. The dialog shows the
+/// rule. Waits until it is closed. Error -128 means that the user cancelled.
 fn add(rule: &Rule) {
-    let rule = [rule.action.to_string(), rule.app.to_string(), rule.destination.to_string()];
-    let _ = Command::new("/usr/bin/osascript").args(["-e", ADD_RULE, DOORMAN]).args(rule).status();
+    let Rule { action, app, destination } = rule;
+    let [doorman, app, destination] = [DOORMAN, &app.to_string(), &destination.to_string()].map(applescript_text);
+    let prompt = applescript_text(&format!("Doorman will add this rule:\n{rule}"));
+    let source = format!(
+        r#"try
+            set command to quoted form of {doorman} & " {action} " & quoted form of {app} & " " & quoted form of {destination}
+            do shell script command with prompt {prompt} with administrator privileges
+        on error reason number code
+            if code is not -128 then display alert "Doorman couldn't add the rule." message reason
+        end try"#
+    );
+    let script = NSAppleScript::initWithSource(NSAppleScript::alloc(), &NSString::from_str(&source));
+    // SAFETY: this runs on the main thread, and the script handles its errors itself.
+    unsafe { script.expect("the source is text").executeAndReturnError(None) };
+}
+
+fn applescript_text(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', r"\\").replace('"', "\\\""))
 }
