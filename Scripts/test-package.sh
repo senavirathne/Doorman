@@ -89,9 +89,10 @@ EOS
 page() {  # page <label> [action]: finds something on the page in the window, and does something with it
     local action="${2:-get} part"
     if [[ "$2" == *" part "* ]]; then action="$2"; fi
+    local place="${container:-window \"Doorman\" of process \"Doorman\"}"
     perl -e 'alarm 60; exec @ARGV' osascript >/dev/null <<EOS  # a long page takes half a minute
         tell application "System Events"
-            repeat with part in (get entire contents of ${container:-window \"Doorman\" of process \"Doorman\"})
+            repeat with part in (get entire contents of $place)
                 try
                     if {name of part, description of part} contains "$1" then
                         $action
@@ -100,7 +101,7 @@ page() {  # page <label> [action]: finds something on the page in the window, an
                 end try
             end repeat
         end tell
-        error "the page has no $1"
+        error "there is no $1"
 EOS
 }
 
@@ -134,7 +135,9 @@ doorman_change() {  # asks for a change as another program would
     perl -MIO::Socket::UNIX -e '$s = IO::Socket::UNIX->new("/var/run/doorman.sock"); print $s "change block /usr/bin/true\n"; $s->flush; ($c) = <$s> =~ /repeat (.*)/; print $s "$c\n"; $s->flush; print <$s>'
 }
 
-menu() { container="pop over 1 of $icon" page "$@"; }  # the same for what opens below the door
+popover='pop over 1 of last menu bar of process "Doorman"'
+menu() { container="$popover" page "$@"; }  # the same for what opens below the door
+open_menu() { is_shown "$popover" || click "$icon"; }
 
 finish() {
     sleep 1
@@ -209,17 +212,22 @@ check "Block can be clicked, only for this time" alert 'click pop up button 1 of
 check "the app gets no page" refute wait $request
 check "this answer isn't remembered" refute grep example.org "$rules"
 
-click "$icon"
-check "the menu lists the apps" within 10 menu curl
-check "an app opens to show its connections" within 10 menu "example.org"
+open_menu
+check "the menu lists the apps" within 10 menu "Connections of curl"
+check "an app opens" menu "Connections of curl" click
+check "it shows its connections" within 10 menu example.org
+sudo security authorizationdb read system.privilege.admin >admin.plist 2>/dev/null
+check "a connection opens" menu example.org click
 sleep 1
 screencapture -x menu.png
-sudo security authorizationdb read system.privilege.admin >admin.plist 2>/dev/null
-check "a switch there needs no password" menu curl click
+check "it can be blocked for an hour, without a password" within 10 menu "For an hour" click
+check "that adds a rule" within 10 grep -q "^block /usr/bin/curl example.org until " "$rules"
+check "a switch needs no password either" menu curl click
+check "it allows the app" within 10 grep -qx "allow /usr/bin/curl \*" "$rules"
+check "it can be switched off" menu curl click
 check "it blocks the app" within 10 grep -qx "block /usr/bin/curl \*" "$rules"
-check "it applies without an alert" is_refused https://example.org
-check "it can be switched on again" menu curl click
-check "that takes effect" within 10 refute grep -qx "block /usr/bin/curl \*" "$rules"
+check "that applies without an alert" is_refused https://example.org
+sudo doorman remove /usr/bin/curl
 check "another program can't do that" grep -q "Only Doorman" <(doorman_change)
 check "nothing has changed" refute grep -q /usr/bin/true "$rules"
 sudo security authorizationdb write system.privilege.admin allow  # as if someone entered the password
@@ -244,8 +252,9 @@ allow_runner "$travel"
 sudo doorman allow /usr/bin/curl static.rust-lang.org
 fetch --limit-rate 20k $large_file & download=$!
 check "a download runs" within 10 logs "allow /usr/bin/curl static.rust-lang.org:443"
-click "$icon"
-check "the menu switches to another profile" within 10 menu Travel click
+open_menu
+check "the menu shows the profile" within 10 menu "Profile: Default" click
+check "it switches to another one" within 10 menu Travel click
 check "that ends the download" within 20 refute kill -0 $download  # it is slow, and only notices when it reads on
 check "apps that aren't on its list can't connect" is_refused https://www.iana.org
 launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist  # GitHub turns it off
@@ -254,8 +263,8 @@ screencapture -x permission.png
 check "Allow can be chosen" notification "“Doorman” Notifications" "Name:Allow"
 check "a notification tells about curl, and can be clicked" within 20 notification "can’t connect" AXPress
 check "that leads to the app" within 10 page curl
-click "$icon"
-menu "Open Doorman…" click
+open_menu
+check "it leads to the window" within 10 menu "Open Doorman…" click
 check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
 sleep 2
 check "a switch can be clicked there" page curl click
@@ -492,7 +501,6 @@ check "it ends when the app quits" within 10 refute grep -q "until quit" "$rules
 # Last, because the dialog stays on the screen.
 sudo security authorizationdb write system.privilege.admin <admin.plist
 fetch https://example.com
-click "$icon"
 doorman block /usr/bin/curl example.com & asking=$!
 check "macOS asks for the password" within 10 pgrep -qx SecurityAgent
 kill $asking

@@ -79,7 +79,7 @@ impl<D: Desktop> Pages<D> {
             main.menu data-live {
                 header {
                     details.profile data-key="profile" {
-                        summary { (in_use) }
+                        summary aria-label={ "Profile: " (in_use) } { (in_use) }
                         div {
                             @for profile in &profiles {
                                 a aria-current=[profile.is_in_use.then_some("true")] href=(link("use", &profile.name.to_string())) { (profile.name) }
@@ -146,7 +146,7 @@ impl Menu<'_> {
         let icon = Serializer::new(String::new()).append_pair("app", path.as_str()).finish();
         html! {
             details data-key=(path) {
-                summary title=(path) {
+                summary title=(path) aria-label={ "Connections of " (path.name()) } {
                     img src={ "icon?" (icon) } alt="" width="28" height="28";
                     span.app { strong { (path.name()) } small { @if *today > 0 { (size(*today)) } @else { "No data today" } @if *speed > 0 { " · " (size(*speed)) "/s" } } }
                     a.switch role="checkbox" aria-checked=(checked) aria-label=(path.name()) href={ "?menu&" (change) } {}
@@ -166,7 +166,7 @@ impl Menu<'_> {
         let slow = |speed: &str| shell_words::join(["slow", &app.to_string(), &to.to_string()]) + " " + speed;
         html! {
             details.place data-key=(to) {
-                summary { span.dot.blocked-dot[is_blocked] {} (to) @if is_blocked { small { "blocked" } } @else if let Some(speed) = speed { small { (speed) } } }
+                summary aria-label=(to) { span.dot.blocked-dot[is_blocked] {} (to) @if is_blocked { small { "blocked" } } @else if let Some(speed) = speed { small { (speed) } } }
                 div.choices {
                     small { (verb) " it" }
                     div {

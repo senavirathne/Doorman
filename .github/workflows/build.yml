@@ -33,7 +33,7 @@ jobs:
   mac:
     # GitHub retired its Ventura image. This is its oldest macOS for Intel.
     runs-on: macos-15-intel
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"  # Ventura
     steps:
@@ -75,7 +75,7 @@ jobs:
 
       - name: Test the package
         if: ${{ !cancelled() }}
-        timeout-minutes: 8
+        timeout-minutes: 11
         run: Scripts/test-package.sh Doorman
 
       - uses: actions/upload-artifact@v7
