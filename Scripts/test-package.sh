@@ -326,6 +326,9 @@ check "it is used there" within 10 in_use Travel
 sudo doorman remove-network Travel "GitHub's network"
 check "and only there" within 10 in_use Default
 check "the window has the profile" within 10 page Default click
+check "with its settings" within 10 page "Save these times" 'perform action "AXScrollToVisible" of'
+sleep 1
+screencapture -x settings.png
 check "it leads to its rules" within 10 page "All rules" click
 check "they can be removed there" within 10 page "Remove block /usr/bin/curl example.org"
 screencapture -x rules.png
@@ -333,8 +336,8 @@ screencapture -x rules.png
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
 for image in permission notification; do sips -c 420 960 --cropOffset 0 960 $image.png --out $image-crop.png >/dev/null; done
-for image in window data month connections map blocklists rules limit signer; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
-for image in menu permission notification window data month connections map blocklists rules limit signer; do
+for image in window data month connections map blocklists settings rules limit signer; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
+for image in menu permission notification window data month connections map blocklists settings rules limit signer; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done
