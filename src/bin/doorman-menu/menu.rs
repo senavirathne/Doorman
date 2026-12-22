@@ -14,7 +14,10 @@ use objc2_app_kit::{
     NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSObjectNSThreadPerformAdditions, NSObjectProtocol, NSString, ns_string};
-use objc2_user_notifications::{UNNotificationResponse, UNUserNotificationCenter, UNUserNotificationCenterDelegate};
+use objc2_user_notifications::{
+    UNNotification, UNNotificationPresentationOptions, UNNotificationResponse, UNUserNotificationCenter,
+    UNUserNotificationCenterDelegate,
+};
 
 use super::window::Window;
 use super::{administrator, news};
@@ -109,6 +112,17 @@ define_class!(
     }
 
     unsafe impl UNUserNotificationCenterDelegate for Controller {
+        /// Shows notifications also while Doorman is the app in front. Otherwise macOS keeps them back.
+        #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+        fn present_notification(
+            &self,
+            _: &UNUserNotificationCenter,
+            _: &UNNotification,
+            present: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+        ) {
+            present.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List,));
+        }
+
         /// Someone has clicked a notification.
         #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
         fn open_notification(&self, _: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &DynBlock<dyn Fn()>) {
