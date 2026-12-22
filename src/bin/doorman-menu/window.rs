@@ -1,14 +1,17 @@
-use std::fs;
+use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{LazyLock, OnceLock};
+use std::{fs, ptr, thread};
 
+use dispatch2::{DispatchQueue, MainThreadBound};
 use doorman::{
     ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Connection, Countries, DayUse, Desktop,
     LoggedConnection, Moment, PageAnswer, Pages, Profiles, RULES, Router, Subject,
 };
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, ProtocolObject};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSModalResponseOK, NSOpenPanel,
     NSPasteboard, NSPasteboardTypeString, NSSavePanel, NSWindow, NSWindowStyleMask, NSWorkspace,
@@ -78,74 +81,133 @@ pub fn load(web_view: &WKWebView, address: &str) {
     unsafe { web_view.loadRequest(&NSURLRequest::requestWithURL(&address)) };
 }
 
-/// The icon of the app in an address such as `doorman://window/icon?app=/Applications/Mail.app`, as a PNG.
-fn icon(address: &str) -> Option<Retained<NSData>> {
-    const POINTS: f64 = 64.0; // twice the size on the page, for sharp screens
+type Task = ProtocolObject<dyn WKURLSchemeTask>;
+
+/// Gives the web view what it has asked for.
+fn answer(task: &Task, content_type: &str, body: &NSData) {
+    // SAFETY: this is the main thread, the web view still waits, and the calls come in the order that WebKit asks for.
+    unsafe {
+        let Some(url) = task.request().URL() else { return };
+        let response = NSURLResponse::initWithURL_MIMEType_expectedContentLength_textEncodingName(
+            NSURLResponse::alloc(),
+            &url,
+            Some(&NSString::from_str(content_type)),
+            body.length().cast_signed(),
+            Some(ns_string!("utf-8")),
+        );
+        task.didReceiveResponse(&response);
+        task.didReceiveData(body);
+        task.didFinish();
+    }
+}
+
+/// The app in an address such as `doorman://window/icon?app=/Applications/Mail.app`.
+fn app_of_icon(address: &str) -> Option<String> {
     let (_, query) = address.split_once("/icon?")?;
-    let (_, app) = form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key == "app")?;
-    let image = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(&app));
+    form_urlencoded::parse(query.as_bytes()).find_map(|(key, app)| (key == "app").then(|| app.into_owned()))
+}
+
+/// An app's icon, as a PNG.
+fn icon(app: &str) -> Option<Vec<u8>> {
+    const POINTS: f64 = 64.0; // twice the size on the page, for sharp screens
+    let image = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(app));
     let mut frame = NSRect::new(NSPoint::ZERO, NSSize::new(POINTS, POINTS));
     // SAFETY: the frame outlives the call, and there are no hints or properties of a wrong type.
-    unsafe {
+    let png = unsafe {
         let image = image.CGImageForProposedRect_context_hints(&mut frame, None, None)?;
         let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &image);
-        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())?
+    };
+    Some(png.to_vec())
+}
+
+/// macOS can take long to draw an icon, or never answer, so another thread waits for it. The page appears meanwhile.
+static ICONS: LazyLock<Sender<IconRequest>> = LazyLock::new(|| {
+    let (sender, requests) = mpsc::channel();
+    thread::spawn(|| draw(requests));
+    sender
+});
+
+struct IconRequest {
+    app: String,
+    task: MainThreadBound<Retained<Task>>,
+    server: MainThreadBound<Retained<PageServer>>,
+}
+
+fn draw(requests: Receiver<IconRequest>) {
+    for request in requests {
+        let icon = autoreleasepool(|_| icon(&request.app)).unwrap_or_default();
+        DispatchQueue::main().exec_async(move || {
+            let main_thread = MainThreadMarker::new().expect("the main queue runs on the main thread");
+            let task = request.task.get(main_thread);
+            if request.server.get(main_thread).forget(task) {
+                answer(task, "image/png", &NSData::with_bytes(&icon));
+            }
+        });
     }
+}
+
+struct Server {
+    pages: Pages<Mac>,
+    /// The icons that the web view still waits for.
+    waiting: RefCell<Vec<Retained<Task>>>,
 }
 
 define_class!(
     // SAFETY: NSObject has no requirements for a subclass, and PageServer doesn't implement Drop.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = Pages<Mac>]
+    #[ivars = Server]
     struct PageServer;
 
     unsafe impl NSObjectProtocol for PageServer {}
 
     unsafe impl WKURLSchemeHandler for PageServer {
-        /// Answers at once, so the web view has no time to stop the request.
+        /// Answers at once, except for icons.
         #[unsafe(method(webView:startURLSchemeTask:))]
-        fn start(&self, _: &WKWebView, task: &ProtocolObject<dyn WKURLSchemeTask>) {
-            // SAFETY: this is the main thread, and the calls come in the order that WebKit asks for.
-            unsafe {
-                let Some(url) = task.request().URL() else { return };
-                let address = url.absoluteString().map(|address| address.to_string()).unwrap_or_default();
-                if address.ends_with("/open") {
-                    // The link in the menu. The app's delegate opens the window.
-                    let app = NSApplication::sharedApplication(self.mtm());
-                    app.sendAction_to_from(sel!(openWindow:), None, None);
-                }
-                let (content_type, body) = match icon(&address) {
-                    Some(icon) => ("image/png", icon),
-                    None => {
-                        let PageAnswer { content_type, body } = self.ivars().open(&address);
-                        (content_type, NSData::with_bytes(body.as_bytes()))
-                    }
-                };
-                let response = NSURLResponse::initWithURL_MIMEType_expectedContentLength_textEncodingName(
-                    NSURLResponse::alloc(),
-                    &url,
-                    Some(&NSString::from_str(content_type)),
-                    body.length().cast_signed(),
-                    Some(ns_string!("utf-8")),
-                );
-                task.didReceiveResponse(&response);
-                task.didReceiveData(&body);
-                task.didFinish();
+        fn start(&self, _: &WKWebView, task: &Task) {
+            // SAFETY: this is the main thread.
+            let url = unsafe { task.request() }.URL().and_then(|url| url.absoluteString());
+            let address = url.map(|url| url.to_string()).unwrap_or_default();
+            if address.ends_with("/open") {
+                // The link in the menu. The app's delegate opens the window.
+                let app = NSApplication::sharedApplication(self.mtm());
+                // SAFETY: the delegate has this method.
+                unsafe { app.sendAction_to_from(sel!(openWindow:), None, None) };
             }
+            if let Some(app) = app_of_icon(&address) {
+                self.ivars().waiting.borrow_mut().push(task.retain());
+                let task = MainThreadBound::new(task.retain(), self.mtm());
+                let server = MainThreadBound::new(self.retain(), self.mtm());
+                let _ = ICONS.send(IconRequest { app, task, server }); // that thread never ends
+                return;
+            }
+            let PageAnswer { content_type, body } = self.ivars().pages.open(&address);
+            answer(task, content_type, &NSData::with_bytes(body.as_bytes()));
         }
 
+        /// The web view no longer waits.
         #[unsafe(method(webView:stopURLSchemeTask:))]
-        fn stop(&self, _: &WKWebView, _: &ProtocolObject<dyn WKURLSchemeTask>) {}
+        fn stop(&self, _: &WKWebView, task: &Task) {
+            self.forget(task);
+        }
     }
 );
 
 impl PageServer {
     fn new(main_thread: MainThreadMarker) -> Retained<Self> {
         let pages = Pages::new(Profiles::new(RULES), Mac(main_thread));
-        let this = Self::alloc(main_thread).set_ivars(pages);
+        let this = Self::alloc(main_thread).set_ivars(Server { pages, waiting: RefCell::default() });
         // SAFETY: this is how an NSObject is created.
         unsafe { msg_send![super(this), init] }
+    }
+
+    /// Says whether the web view still waited for this icon.
+    fn forget(&self, task: &Task) -> bool {
+        let mut waiting = self.ivars().waiting.borrow_mut();
+        let before = waiting.len();
+        waiting.retain(|other| !ptr::eq(&raw const **other, task));
+        waiting.len() < before
     }
 }
 

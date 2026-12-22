@@ -184,6 +184,7 @@ dependencies = [
  "block2",
  "core-foundation",
  "core-foundation-sys",
+ "dispatch2",
  "form_urlencoded",
  "hkdf",
  "libc",
