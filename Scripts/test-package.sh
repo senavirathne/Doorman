@@ -45,6 +45,8 @@ redirects() { sudo pfctl -a com.apple/doorman -s rules 2>/dev/null | grep -q rou
 
 logs() { grep -q "$1" doorman.log; }
 
+lists() { nc -U /var/run/doorman.sock </dev/null | grep -q "$1"; }  # the latest connections
+
 identifies_every_app() {
     local process
     for process in $(sed -nE "s/.*can't tell.*process ([0-9]+).*/\1/p" doorman.log | sort -u); do
@@ -128,7 +130,7 @@ log stream --style compact --predicate 'process == "doorman"' >doorman.log & log
 
 check "every app may connect at first" fetch https://www.iana.org
 check "it is the right page" grep -q "Internet Assigned Numbers Authority" page.html
-check "Doorman saw it" within 10 logs "allow /usr/bin/curl www.iana.org:443"
+check "Doorman saw it" lists "allow /usr/bin/curl www.iana.org:443"
 if ((failures)); then finish; fi  # the runner may be offline too
 
 allow_runner() {  # allow_runner <rules>: its own programs can't wait for an answer
