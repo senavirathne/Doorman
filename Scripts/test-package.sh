@@ -70,9 +70,15 @@ icon='menu bar item 1 of last menu bar of process "doorman-menu"'
 
 is_shown() { osascript -e "tell application \"System Events\" to exists ($1)" | grep -q true; }
 
-click() {  # without waiting for an answer, because that would only come when a menu or a dialog closes
-    within 10 is_shown "$1" &&
-        osascript -e 'ignoring application responses' -e "tell application \"System Events\" to click ($1)" -e 'end ignoring'
+click() {
+    within 10 is_shown "$1" && osascript <<EOS
+        tell application "System Events"
+            set wanted to $1
+            ignoring application responses  -- the answer would only come when the menu or the dialog closes
+                click wanted
+            end ignoring
+        end tell
+EOS
 }
 
 entry() {  # entry <app> <host>: what the menu says about a connection
@@ -138,8 +144,10 @@ screencapture -x menu.png
 osascript -e "tell application \"System Events\" to get name of every menu item of menu 1 of $icon"
 check "the menu lists the connections" is_shown "$(entry curl example.com)"
 check "it says what happened" is_shown "menu item \"Blocked: /usr/bin/curl to example.org:443\" of menu 1 of ($(entry curl example.org))"
+pgrep -lx SecurityAgent  # Temporary: does it run before it has anything to ask?
 check "a rule can be chosen there" click "$always_block"
-sleep 3
+check "macOS asks for the password" within 10 pgrep -x SecurityAgent
+sleep 2
 screencapture -x password.png
 check "nothing changes without the password" refute grep example.org "$rules"
 menu_process=$(pgrep -x doorman-menu)
