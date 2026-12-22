@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>doorman-menu</string>
+    <string>Doorman</string>
     <key>CFBundleIconFile</key>
     <string>Doorman</string>
     <key>CFBundleIdentifier</key>

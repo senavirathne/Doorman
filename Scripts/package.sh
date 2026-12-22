@@ -9,7 +9,7 @@ app="$folder/Doorman.app"
 mkdir -p "$app"/Contents/{MacOS,Resources}
 cp App/Info.plist "$app/Contents/"
 cp App/Doorman.icns "$app/Contents/Resources/"
-cp target/release/doorman-menu "$app/Contents/MacOS/"
+cp target/release/doorman-menu "$app/Contents/MacOS/Doorman"  # macOS shows this name
 
 # Where addresses are, from https://github.com/sapics/ip-location-db, in the public domain
 lists=https://github.com/sapics/ip-location-db/releases/download

@@ -113,9 +113,9 @@ notification() {  # notification <label> [action]: finds a notification, and doe
                     if name of actions of part contains "AXPress" then set box to contents of part  -- its texts come next
                     if label contains "$1" then
                         if "$2" is "" then return label
-                        repeat with number from 1 to count of actions of box
-                            if name of action number of box contains "$2" then
-                                perform action number of box
+                        repeat with n from 1 to count of actions of box
+                            if name of action n of box contains "$2" then
+                                perform action n of box
                                 return label
                             end if
                         end repeat
@@ -140,7 +140,7 @@ finish() {
     check "it identified every app" identifies_every_app
     check "it uninstalls" bash "$package/uninstall.sh"
     check "the program is gone" test ! -e /usr/local/bin/doorman
-    check "the icon is gone" refute pgrep -x doorman-menu
+    check "the icon is gone" refute pgrep -x Doorman
     check "the rules stay" test -e "$rules"
     check "the data use is gone" refute sudo test -e /var/db/doorman
     check "the redirect is gone" refute redirects
@@ -151,7 +151,7 @@ finish() {
 xattr -r -w com.apple.quarantine "0081;00000000;Safari;" "$package"  # as a browser does
 check "it installs" bash "$package/install.sh"
 check "launchd starts it" within 10 redirects
-check "the icon appears" within 10 pgrep -x doorman-menu
+check "the icon appears" within 10 pgrep -x Doorman
 log stream --style compact --predicate 'process == "doorman"' >doorman.log & log_stream=$!
 
 check "every app may connect at first" fetch https://www.iana.org
@@ -400,11 +400,11 @@ system_firewall --setglobalstate off
 check "it decides after that is off again" within 10 decides
 
 check "the icon can be hidden" launchctl bootout "gui/$(id -u)/com.local.doorman.menu"
-check "it is hidden" within 10 refute pgrep -x doorman-menu
+check "it is hidden" within 10 refute pgrep -x Doorman
 check "a newer version installs over it" bash "$package/install.sh"
 check "the rules stay" grep -qx "allow /usr/bin/curl example.com" "$rules"
 check "it runs again" within 10 redirects
-check "the icon is back" within 10 pgrep -x doorman-menu
+check "the icon is back" within 10 pgrep -x Doorman
 sudo doorman block /usr/bin/nc until restart
 check "it can be turned off" sudo launchctl bootout system/com.local.doorman
 check "the redirect is gone meanwhile" within 10 refute redirects
@@ -432,9 +432,9 @@ click "$icon"
 click "menu item \"Always block, for example.com\" of menu 1 of ($(entry curl example.com))"
 check "macOS asks for the password" within 10 pgrep -qx SecurityAgent
 check "nothing changes without the password" refute grep -qx "block /usr/bin/curl example.com" "$rules"
-menu_process=$(pgrep -x doorman-menu)
+menu_process=$(pgrep -x Doorman)
 kill "$menu_process"
-is_restarted() { pgrep -x doorman-menu | grep -qvx "$menu_process"; }
+is_restarted() { pgrep -x Doorman | grep -qvx "$menu_process"; }
 check "launchd brings the icon back" within 20 is_restarted
 
 finish

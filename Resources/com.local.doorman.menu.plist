@@ -4,11 +4,9 @@
 <dict>
     <key>Label</key>
     <string>com.local.doorman.menu</string>
-    <key>AssociatedBundleIdentifiers</key>
-    <string>com.local.doorman.menu</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Applications/Doorman.app/Contents/MacOS/doorman-menu</string>
+        <string>/Applications/Doorman.app/Contents/MacOS/Doorman</string>
     </array>
     <key>RunAtLoad</key>
     <true/>

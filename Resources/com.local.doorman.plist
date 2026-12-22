@@ -4,8 +4,6 @@
 <dict>
     <key>Label</key>
     <string>com.local.doorman</string>
-    <key>AssociatedBundleIdentifiers</key>
-    <string>com.local.doorman.menu</string>
     <key>ProgramArguments</key>
     <array>
         <string>/Library/PrivilegedHelperTools/doorman</string>

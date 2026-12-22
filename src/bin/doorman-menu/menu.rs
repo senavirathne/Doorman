@@ -29,6 +29,7 @@ pub fn run() {
     let app = NSApplication::sharedApplication(main_thread);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory); // no icon in the Dock
     app.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
+    app.setMainMenu(Some(&shortcuts(main_thread)));
     let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
     let button = status_item.button(main_thread).expect("a status item has a button");
     button.setImage(symbol("door.left.hand.open", "Doorman").as_deref());
@@ -38,6 +39,33 @@ pub fn run() {
         center.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
     }
     app.run();
+}
+
+/// A menu that nobody sees, because the app has no icon in the Dock. The window's shortcuts come from it.
+fn shortcuts(main_thread: MainThreadMarker) -> Retained<NSMenu> {
+    let edit = NSMenu::new(main_thread);
+    for (title, method, key) in [
+        ("Undo", sel!(undo:), "z"),
+        ("Cut", sel!(cut:), "x"),
+        ("Copy", sel!(copy:), "c"),
+        ("Paste", sel!(paste:), "v"),
+        ("Select All", sel!(selectAll:), "a"),
+        ("Close", sel!(performClose:), "w"),
+    ] {
+        // SAFETY: these methods of AppKit take the item as their argument.
+        unsafe {
+            edit.addItemWithTitle_action_keyEquivalent(
+                &NSString::from_str(title),
+                Some(method),
+                &NSString::from_str(key),
+            );
+        }
+    }
+    let menu = NSMenu::new(main_thread);
+    let item = NSMenuItem::new(main_thread);
+    item.setSubmenu(Some(&edit));
+    menu.addItem(&item);
+    menu
 }
 
 define_class!(
