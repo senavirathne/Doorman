@@ -2,7 +2,7 @@
 # Stops and removes Doorman. The rules stay in /etc/doorman.rules in case you install it again.
 set -eo pipefail
 
-[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+[ "$(id -u)" = 0 ] || exec sudo bash "$0" "$@"
 
 label=com.local.doorman
 launchctl bootout "system/$label" 2>/dev/null || true

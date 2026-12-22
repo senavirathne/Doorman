@@ -31,7 +31,7 @@ jobs:
   mac:
     # GitHub retired its Ventura image. This is its oldest macOS for Intel.
     runs-on: macos-15-intel
-    timeout-minutes: 25
+    timeout-minutes: 15
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"  # Ventura
     steps:
@@ -56,7 +56,10 @@ jobs:
         timeout-minutes: 6
         env:
           CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER: sudo
-        run: cargo test --test macos -- --ignored --test-threads 1 --nocapture
+        run: |
+          firewall_tests() { cargo test --test macos -- --ignored --test-threads 1 --nocapture "$@"; }
+          firewall_tests a_change_applies  # if this fails, the runner is about to lose GitHub too
+          firewall_tests
 
       - name: Build
         if: ${{ !cancelled() }}

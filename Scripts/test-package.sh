@@ -19,7 +19,7 @@ within_10_seconds() {
     return 1
 }
 
-fetch() { curl --silent --show-error --max-time 90 "$1" >"$2"; }
+fetch() { curl --silent --show-error --max-time 40 "$1" >"$2"; }
 
 redirects() { sudo pfctl -a com.apple/doorman -s rules 2>/dev/null | grep -q route-to; }
 
@@ -42,12 +42,18 @@ EOS
 # The runner's own programs, so they don't wait for an answer.
 { cat "$package/doorman.rules"; printf 'allow %s *\n' /Users /opt /private /usr/local /Library /Applications; } |
     sudo tee /etc/doorman.rules >/dev/null
-check "it installs" "$package/install.sh"
+xattr -w com.apple.quarantine "0081;00000000;Safari;" "$package"/*  # as a browser does
+check "it installs" bash "$package/install.sh"
 check "launchd starts it" within_10_seconds redirects
 
 check "the command changes the rules" sudo doorman allow /usr/bin/curl www.iana.org
 check "a page that a rule allows loads" fetch https://www.iana.org page.html
 check "it is the right page" grep -q "Internet Assigned Numbers Authority" page.html
+if ((failures)); then  # the runner may be offline too
+    doorman_log | tail -20
+    bash "$package/uninstall.sh"
+    exit 1
+fi
 
 # The firewall in System Settings blocks incoming connections, and a redirected one is incoming to Doorman.
 system_firewall=/usr/libexec/ApplicationFirewall/socketfilterfw
@@ -82,7 +88,7 @@ check "the rule applies to Safari" within_10_seconds logs "block .*/Safari.app/C
 echo "--- log"
 doorman_log | tail -60
 
-check "it uninstalls" "$package/uninstall.sh"
+check "it uninstalls" bash "$package/uninstall.sh"
 check "the program is gone" test ! -e /usr/local/bin/doorman
 check "the redirect is gone" refute redirects
 check "apps connect directly again" fetch https://example.org page.html

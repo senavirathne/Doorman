@@ -3,7 +3,7 @@
 # stops. Running this again replaces the program and keeps the rules.
 set -eo pipefail
 
-[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+[ "$(id -u)" = 0 ] || exec sudo bash "$0" "$@"
 
 label=com.local.doorman
 here="$(cd "$(dirname "$0")" && pwd)"
