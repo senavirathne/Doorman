@@ -41,12 +41,7 @@ jobs:
       - name: Show the Mac
         run: |
           sw_vers
-          sysctl machdep.cpu.brand_string hw.ncpu hw.memsize kern.hv_support net.inet.tcp.tso
-          csrutil status
-          ifconfig en0
-          sudo pfctl -s info 2>/dev/null | head -1
-          sudo pfctl -s nat 2>/dev/null
-          sudo pfctl -s rules 2>/dev/null
+          sysctl machdep.cpu.brand_string
 
       - name: Test
         if: ${{ !cancelled() }}
