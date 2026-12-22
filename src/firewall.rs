@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener};
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 
@@ -16,6 +16,7 @@ use crate::{Action, App, AppPath, Connection, Destination, Host, Hostname, Rule,
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
 const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(1);
 const FIRST_BYTES_LIMIT: usize = 64 * 1024;
+const RULES_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 /// Accepting a connection most likely fails for lack of file descriptors, until other connections close.
 const RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -74,6 +75,7 @@ pub struct Firewall<M> {
     one_alert_at_a_time: tokio::sync::Mutex<()>,
     questions: Mutex<Questions>,
     recent: Mutex<Recent>,
+    rule_changes: watch::Sender<()>,
 }
 
 /// The questions nobody has answered yet. Connections with the same question share the answer.
@@ -88,6 +90,7 @@ impl<M: Mac> Firewall<M> {
             one_alert_at_a_time: tokio::sync::Mutex::default(),
             questions: Mutex::default(),
             recent: Mutex::default(),
+            rule_changes: watch::Sender::default(),
         }
     }
 
@@ -117,6 +120,21 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
+    /// Ends open connections soon after a change that blocks them, such as another profile. Never returns.
+    pub async fn watch_rules(self: Arc<Self>) {
+        let mut last = None;
+        loop {
+            // A mistake in the file changes nothing.
+            if let Ok(rules) = self.file.load()
+                && last.as_ref() != Some(&rules)
+            {
+                last = Some(rules);
+                self.rule_changes.send_replace(());
+            }
+            sleep(RULES_CHECK_INTERVAL).await;
+        }
+    }
+
     async fn handle(self: Arc<Self>, mut app: TcpStream) {
         if self.serve(&mut app).await.is_err() {
             // Tells the app that the connection failed. A normal close would look like the end of the data.
@@ -131,17 +149,32 @@ impl<M: Mac> Firewall<M> {
         })?;
         let (first_bytes, host) = first_bytes(app).await?;
         let connection = Connection { app: origin.app, host, address: origin.address };
+        let rule_changes = self.rule_changes.subscribe(); // before the decision, so none goes unnoticed
         let action = match self.rule_for(&connection) {
             Some(action) => action,
             None => self.ask(&connection).await,
         };
-        let destination = Destination::of(&connection);
+        self.report(action, &connection);
+        if action == Action::Block {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        tokio::select! {
+            result = relay(app, app_end, &first_bytes, connection.address) => result,
+            () = self.becomes_blocked(&connection, rule_changes) => {
+                self.report(Action::Block, &connection);
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        }
+    }
+
+    fn report(&self, action: Action, connection: &Connection) {
+        let destination = Destination::of(connection);
         self.mac.log(&format!("{action} {} {destination}", connection.app));
         self.recent.lock().unwrap().add(Rule { action, app: App::At(connection.app.bundle()), destination });
-        match action {
-            Action::Allow => relay(app, app_end, &first_bytes, connection.address).await,
-            Action::Block => Err(io::ErrorKind::PermissionDenied.into()),
-        }
+    }
+
+    async fn becomes_blocked(&self, connection: &Connection, mut rule_changes: watch::Receiver<()>) {
+        while rule_changes.changed().await.is_ok() && self.rule_for(connection) != Some(Action::Block) {}
     }
 
     /// Reads the file each time, so an edit applies at once. A mistake in it leaves the last good rules in force.

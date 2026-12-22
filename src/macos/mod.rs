@@ -71,7 +71,8 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     tokio::select! {
         () = firewall.clone().guard(tcp_v4) => {}
         () = firewall.clone().guard(tcp_v6) => {}
-        () = firewall.show_recent(recent) => {}
+        () = firewall.clone().show_recent(recent) => {}
+        () = firewall.watch_rules() => {}
         result = refuse_quic(quic_v4) => result?,
         result = refuse_quic(quic_v6) => result?,
         () = redirect.maintain() => {}

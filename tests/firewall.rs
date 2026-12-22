@@ -60,6 +60,7 @@ impl Setup {
         let address = listener.local_addr().unwrap();
         let firewall = Arc::new(Firewall::new(mac.clone(), RulesFile::new(&path)));
         tokio::spawn(firewall.clone().show_recent(recent_listener));
+        tokio::spawn(firewall.clone().watch_rules());
         tokio::spawn(firewall.guard(listener));
         Self { mac, rules: path, recent, address }
     }
@@ -246,6 +247,25 @@ async fn a_mistake_in_the_file_keeps_the_last_good_rules() {
     fs::write(&setup.rules, "alow * *\n").unwrap();
     assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap(), b"hello");
     assert!(setup.mac.log.lock().unwrap().iter().any(|line| line.contains("line 1: expected")));
+}
+
+/// Someone who switches to a stricter profile doesn't want a download to go on.
+#[tokio::test]
+async fn a_change_ends_the_open_connections_that_it_blocks() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let mut apps = [setup.connect().await, setup.connect().await];
+    for (app, host) in apps.iter_mut().zip(["example.com", "x.ads.com"]) {
+        app.write_all(format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes()).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await; // until both are open
+    fs::write(&setup.rules, "allow * *\nblock * *.ads.com\n").unwrap();
+    let [mut allowed, mut blocked] = apps;
+    let end = tokio::time::timeout(Duration::from_secs(3), blocked.read(&mut [0; 8])).await;
+    assert_eq!(end.expect("it ends").unwrap_err().kind(), ErrorKind::ConnectionReset);
+    allowed.shutdown().await.unwrap();
+    assert!(allowed.read(&mut [0; 8]).await.unwrap() > 0, "the other one goes on");
+    let port = setup.mac.server.unwrap().port();
+    assert_eq!(setup.recent().await[0], format!("block /usr/bin/curl x.ads.com:{port}"));
 }
 
 #[tokio::test]
