@@ -278,7 +278,7 @@ Everything that you can click has a command:
 | Speed limits | `doorman slow "*" YouTube to 1.1 Mbit/s` |
 | All rules, and how often they were used | `doorman rules --uses` |
 
-An alert closes by itself when a command answers it. This and `--by-country` need version 0.2. Only one question needs someone at the screen: whether an app may keep its rules although somebody else has signed it now.
+An alert closes by itself when a command answers it. Only one question needs someone at the screen: whether an app may keep its rules although somebody else has signed it now.
 
 ## How it works
 
@@ -320,7 +320,7 @@ Your rules stay in `/etc/doorman.rules` and `/etc/doorman.profiles`, and your bl
 
 ## Credits
 
-- Doorman has the [MIT license](../LICENSE). From version 0.2 on, its folder has the licenses of all the libraries that are built into it, under `Licenses`. The installed app has them too, in `/Applications/Doorman.app/Contents/Resources/Licenses`.
+- Doorman has the [MIT license](../LICENSE). Its folder has the licenses of all the libraries that are built into it, under `Licenses`. The installed app has them too, in `/Applications/Doorman.app/Contents/Resources/Licenses`.
 - The list of public suffixes is [Mozilla's](https://publicsuffix.org), under the Mozilla Public License 2.0.
 - The table of countries is from [ip-location-db](https://github.com/sapics/ip-location-db), and the map from [Natural Earth](https://www.naturalearthdata.com). Both are in the public domain.
 - The suggested blocklists are [Steven Black's](https://github.com/StevenBlack/hosts), under the MIT license. Doorman downloads them when you switch them on.

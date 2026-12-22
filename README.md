@@ -108,7 +108,7 @@ A door appears in your menu bar. That's all.
 It filters TCP, which carries websites, mail and downloads. Most calls, games and DNS pass by it. iCloud Private Relay doesn't work while it runs. All of its limits are [in the guide](docs/guide.md#limits).
 
 **Can I trust it?**<br>
-You don't have to: the code is all here. Before you can download a version, it is installed on a real Intel Mac and has to pass more than 130 checks, from blocking a site to removing itself. That Mac has macOS 15. On macOS 13 and 14, Doorman is still untested.
+You don't have to: the code is all here. Before you can download a version, it is installed on a real Intel Mac and has to pass more than 150 checks, from blocking a site to removing itself. That Mac has macOS 15. On macOS 13 and 14, Doorman is still untested.
 
 <div align="center">
 
@@ -120,6 +120,6 @@ You don't have to: the code is all here. Before you can download a version, it i
 
 [Guide](docs/guide.md) · [How it works](docs/guide.md#how-it-works) · [Build it yourself](docs/guide.md#development)
 
-<sub>The pictures show example data. Doorman has the [MIT license](LICENSE).</sub>
+<sub>The pictures show example data. Doorman has the [MIT license](LICENSE). The licenses of the libraries in it come with the download.</sub>
 
 </div>
