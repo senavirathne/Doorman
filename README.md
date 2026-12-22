@@ -8,9 +8,9 @@
 
 Free, for Intel Macs. Built for macOS 13 and later, tested on macOS 15.
 
-<a href="https://github.com/senavirathne/Doorman/releases/download/v0.1.0/Doorman.tar.gz"><img src="docs/images/download.svg" height="48" alt="Download Doorman"></a>
+<a href="https://github.com/senavirathne/Doorman/releases/latest/download/Doorman.tar.gz"><img src="docs/images/download.svg" height="48" alt="Download Doorman"></a>
 
-<sub>Version 0.1, 4 MB. Then [two more steps](#get-it-in-a-minute).</sub>
+<sub>One file, 4 MB. Then [two more steps](#get-it-in-a-minute).</sub>
 
 [Your first day](#your-first-day) · [Fair questions](#fair-questions) · [Guide](docs/guide.md)
 
@@ -85,7 +85,7 @@ macOS shows you every change and asks for your password. An AI can prepare a cha
 
 ## Get it in a minute
 
-1. [Download **Doorman.tar.gz**](https://github.com/senavirathne/Doorman/releases/download/v0.1.0/Doorman.tar.gz).
+1. [Download **Doorman.tar.gz**](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman.tar.gz).
 2. Double-click the file to unpack it.
 3. Paste this into Terminal, and enter your password:
 
@@ -114,9 +114,9 @@ You don't have to: the code is all here. Before you can download a version, it i
 
 ### Somebody should be at the door.
 
-<a href="https://github.com/senavirathne/Doorman/releases/download/v0.1.0/Doorman.tar.gz"><img src="docs/images/download.svg" height="48" alt="Download Doorman"></a>
+<a href="https://github.com/senavirathne/Doorman/releases/latest/download/Doorman.tar.gz"><img src="docs/images/download.svg" height="48" alt="Download Doorman"></a>
 
-<sub>Version 0.1, 4 MB. Then [two more steps](#get-it-in-a-minute).</sub>
+<sub>One file, 4 MB. Then [two more steps](#get-it-in-a-minute).</sub>
 
 [Guide](docs/guide.md) · [How it works](docs/guide.md#how-it-works) · [Build it yourself](docs/guide.md#development)
 
