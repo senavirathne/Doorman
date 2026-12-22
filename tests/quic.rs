@@ -9,6 +9,7 @@ use tokio::time::timeout;
 
 /// The start of an app's first packet: version 1, the server's connection id and the app's own.
 const HELLO: &[u8] = b"\xc3\x00\x00\x00\x01\x08serverid\x05appid, and the encrypted rest";
+const NO_REAL_VERSION: [u8; 16] = [0x0a; 16];
 
 /// An app's socket, connected to one where QUIC is refused.
 async fn app() -> UdpSocket {
@@ -31,7 +32,16 @@ async fn next_answer(app: &UdpSocket) -> Vec<u8> {
 async fn offers_only_a_version_that_nobody_speaks() {
     let app = app().await;
     app.send(HELLO).await.unwrap();
-    assert_eq!(next_answer(&app).await, b"\xc0\x00\x00\x00\x00\x05appid\x08serverid\x0a\x0a\x0a\x0a");
+    let expected = [b"\xc0\x00\x00\x00\x00\x05appid\x08serverid", &NO_REAL_VERSION[..]].concat();
+    assert_eq!(next_answer(&app).await, expected);
+}
+
+/// macOS drops QUIC packets with fewer than 21 bytes.
+#[tokio::test]
+async fn the_shortest_answer_is_long_enough_for_macos() {
+    let app = app().await;
+    app.send(b"\xc0\x00\x00\x00\x01\x00\x00").await.unwrap(); // without ids
+    assert!(next_answer(&app).await.len() >= 21);
 }
 
 #[tokio::test]
@@ -43,5 +53,5 @@ async fn answers_only_the_start_of_a_connection() {
         app.send(packet).await.unwrap();
     }
     app.send(b"\xc0\x00\x00\x00\x01\x00\x03end").await.unwrap();
-    assert_eq!(next_answer(&app).await, b"\xc0\x00\x00\x00\x00\x03end\x00\x0a\x0a\x0a\x0a");
+    assert!(next_answer(&app).await.starts_with(b"\xc0\x00\x00\x00\x00\x03end\x00"));
 }

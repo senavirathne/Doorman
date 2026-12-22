@@ -104,8 +104,7 @@ fn refuses_quic(address: &str) -> bool {
     socket.connect(address).unwrap();
     socket.send(b"\xc0\x00\x00\x00\x01\x00\x00").unwrap(); // version 1, without connection ids
     let mut answer = [0; 100];
-    let length = socket.recv(&mut answer).unwrap_or(0);
-    answer[..length] == *b"\xc0\x00\x00\x00\x00\x00\x00\x0a\x0a\x0a\x0a"
+    socket.recv(&mut answer).is_ok() && answer.starts_with(b"\xc0\x00\x00\x00\x00") // version 0: no version fits
 }
 
 fn wait_until(condition: impl Fn() -> bool) {

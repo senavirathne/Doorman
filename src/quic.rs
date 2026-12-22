@@ -4,8 +4,9 @@ use std::io;
 
 use tokio::net::UdpSocket;
 
-/// Reserved, so nobody speaks it. A list without any version would be ignored.
-const NO_REAL_VERSION: [u8; 4] = [0x0a; 4];
+/// A reserved version, which nobody speaks. It is there four times because macOS drops packets with fewer
+/// than 21 bytes.
+const NO_REAL_VERSION: [u8; 16] = [0x0a; 16];
 
 /// Tells every app that starts a connection that the server has none of its versions. The app then gives
 /// up at once. Some would wait for half a minute if their packets were dropped, or refused by the network.
