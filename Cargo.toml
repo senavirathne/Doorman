@@ -1,0 +1,16 @@
+[package]
+name = "doorman"
+version = "0.1.0"
+edition = "2024"
+description = "Asks before a Mac app connects to the internet, and remembers the answer."
+license = "MIT"
+publish = false
+
+[dependencies]
+tokio = { version = "1.55", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,81 @@
+use doorman::{Action, Connection, Rules};
+
+fn rules(text: &str) -> Rules {
+    text.parse().unwrap()
+}
+
+fn curl_to(host: &str) -> Connection {
+    Connection {
+        app: "/usr/bin/curl".parse().unwrap(),
+        host: Some(host.parse().unwrap()),
+        address: "93.184.216.34:443".parse().unwrap(),
+    }
+}
+
+#[test]
+fn no_matching_rule_means_no_decision() {
+    assert_eq!(rules("allow /usr/bin/ssh *\n").decide(&curl_to("example.com")), None);
+}
+
+#[test]
+fn the_most_specific_destination_wins_in_any_order() {
+    let connection = curl_to("ads.example.com");
+    for text in [
+        "allow /usr/bin/curl *\nblock * *.example.com\n",
+        "block * *.example.com\nallow /usr/bin/curl *\n",
+        "allow * *.com\nblock * *.example.com\n",
+        "allow * *.example.com\nblock * ads.example.com\n",
+        "allow * ads.example.com\nblock * ads.example.com:443\n",
+    ] {
+        assert_eq!(rules(text).decide(&connection), Some(Action::Block), "{text}");
+    }
+}
+
+#[test]
+fn then_the_most_specific_app_wins() {
+    let connection = curl_to("example.com");
+    assert_eq!(rules("block * *\nallow /usr/bin/curl *\n").decide(&connection), Some(Action::Allow));
+    assert_eq!(rules("block /usr *\nallow /usr/bin/curl *\n").decide(&connection), Some(Action::Allow));
+    assert_eq!(
+        rules("block * example.com\nallow /usr/bin/curl example.com\n").decide(&connection),
+        Some(Action::Allow)
+    );
+}
+
+#[test]
+fn block_wins_a_tie() {
+    let connection = curl_to("example.com");
+    assert_eq!(rules("block * *\nallow * *\n").decide(&connection), Some(Action::Block));
+    assert_eq!(rules("allow * *\nblock * *\n").decide(&connection), Some(Action::Block));
+}
+
+#[test]
+fn keeps_comments_and_blank_lines() {
+    let text = "# macOS itself\nallow /System *\n\n# mine\nblock /usr/bin/curl *\n";
+    assert_eq!(rules(text).to_string(), text);
+}
+
+#[test]
+fn adding_a_rule_replaces_the_opposite_one() {
+    let mut rules = rules("# mine\nblock /usr/bin/curl example.com\nblock /usr/bin/curl *\n");
+    rules.add("allow /usr/bin/curl example.com".parse().unwrap());
+    assert_eq!(rules.to_string(), "# mine\nblock /usr/bin/curl *\nallow /usr/bin/curl example.com\n");
+}
+
+#[test]
+fn removes_the_rule_for_an_app_and_destination() {
+    let mut rules = rules("block /usr/bin/curl example.com\nblock /usr/bin/curl *\n");
+    let (app, any) = ("/usr/bin/curl".parse().unwrap(), "*".parse().unwrap());
+    assert!(rules.remove(&app, &any));
+    assert_eq!(rules.to_string(), "block /usr/bin/curl example.com\n");
+    assert!(!rules.remove(&app, &any));
+}
+
+#[test]
+fn names_the_line_with_the_mistake() {
+    let error = "allow /System *\n\ndeny /usr/bin/curl *\n".parse::<Rules>().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "line 3: expected \"allow|block <app> <destination>\", found \"deny /usr/bin/curl *\""
+    );
+}

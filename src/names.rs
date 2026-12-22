@@ -1,0 +1,92 @@
+//! Names that come from apps. They end up in alerts and in the rules file, which holds one rule per
+//! line, so they are checked once, here, and can't hold a line break.
+
+use std::error::Error;
+use std::fmt;
+use std::net::Ipv4Addr;
+use std::str::FromStr;
+
+/// The text isn't a rule, or isn't the part of a rule it was read as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Invalid;
+
+impl fmt::Display for Invalid {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("expected \"allow|block <app> <destination>\"")
+    }
+}
+
+impl Error for Invalid {}
+
+/// The full path of a program, an app bundle or a folder.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AppPath(String);
+
+impl AppPath {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The outermost app bundle around a program, or the program itself. An app's helpers count as the app.
+    pub fn bundle(&self) -> Self {
+        let end = self.0.find(".app/").map_or(self.0.len(), |start| start + ".app".len());
+        Self(self.0[..end].to_string())
+    }
+
+    pub fn contains(&self, other: &Self) -> bool {
+        other.0.strip_prefix(&self.0).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+}
+
+impl FromStr for AppPath {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let path = text.strip_suffix('/').unwrap_or(text);
+        if path.starts_with('/') && !path.contains(char::is_control) {
+            Ok(Self(path.to_string()))
+        } else {
+            Err(Invalid)
+        }
+    }
+}
+
+impl fmt::Display for AppPath {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// A host name in lower case, such as `example.com`. An IP address isn't one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Hostname(String);
+
+impl Hostname {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether this is `domain` or a name below it.
+    pub fn is_within(&self, domain: &Self) -> bool {
+        self.0.strip_suffix(&domain.0).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    }
+}
+
+impl FromStr for Hostname {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let name = text.strip_suffix('.').unwrap_or(text).to_ascii_lowercase();
+        let is_label = |label: &str| {
+            !label.is_empty() && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        };
+        let is_name = name.len() <= 253 && name.split('.').all(is_label) && name.parse::<Ipv4Addr>().is_err();
+        if is_name { Ok(Self(name)) } else { Err(Invalid) }
+    }
+}
+
+impl fmt::Display for Hostname {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}

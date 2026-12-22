@@ -1,0 +1,78 @@
+use std::error::Error;
+use std::fmt;
+use std::str::FromStr;
+
+use crate::{Action, App, Connection, Destination, Rule};
+
+/// The text of a rules file, with its comments. The order of the rules doesn't matter.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rules(Vec<Line>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Line {
+    Rule(Rule),
+    /// A comment or a blank line.
+    Note(String),
+}
+
+/// A line that is neither a rule, a comment nor blank.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InvalidLine {
+    number: usize,
+    text: String,
+}
+
+impl Rules {
+    /// What the most specific matching rule says, or None if no rule matches.
+    pub fn decide(&self, connection: &Connection) -> Option<Action> {
+        let matching = self.0.iter().filter_map(|line| match line {
+            Line::Rule(rule) if rule.matches(connection) => Some((rule.specificity(), rule.action)),
+            _ => None,
+        });
+        matching.max().map(|(_, action)| action)
+    }
+
+    /// Adds a rule, in place of any other for the same app and destination.
+    pub fn add(&mut self, rule: Rule) {
+        self.remove(&rule.app, &rule.destination);
+        self.0.push(Line::Rule(rule));
+    }
+
+    /// Removes the rule for exactly this app and destination. Says whether there was one.
+    pub fn remove(&mut self, app: &App, destination: &Destination) -> bool {
+        let before = self.0.len();
+        self.0.retain(|line| !matches!(line, Line::Rule(rule) if rule.app == *app && rule.destination == *destination));
+        self.0.len() < before
+    }
+}
+
+impl FromStr for Rules {
+    type Err = InvalidLine;
+
+    fn from_str(text: &str) -> Result<Self, InvalidLine> {
+        let line = |(index, text): (usize, &str)| {
+            if text.trim().is_empty() || text.trim_start().starts_with('#') {
+                return Ok(Line::Note(text.to_string()));
+            }
+            text.parse().map(Line::Rule).map_err(|_| InvalidLine { number: index + 1, text: text.to_string() })
+        };
+        text.lines().enumerate().map(line).collect::<Result<_, _>>().map(Self)
+    }
+}
+
+impl fmt::Display for Rules {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        self.0.iter().try_for_each(|line| match line {
+            Line::Rule(rule) => writeln!(formatter, "{rule}"),
+            Line::Note(text) => writeln!(formatter, "{text}"),
+        })
+    }
+}
+
+impl fmt::Display for InvalidLine {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "line {}: {}, found {:?}", self.number, crate::Invalid, self.text)
+    }
+}
+
+impl Error for InvalidLine {}

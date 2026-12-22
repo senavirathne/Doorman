@@ -1,0 +1,79 @@
+use std::fmt;
+use std::path::PathBuf;
+
+use crate::{App, Destination, Rule};
+
+/// Only root may change it, so an app can't allow itself.
+const RULES: &str = "/etc/doorman.rules";
+
+/// The command line: `doorman [--rules <file>] <command>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Options {
+    pub rules: PathBuf,
+    pub command: Command,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    Run,
+    Rules,
+    Add(Rule),
+    Remove(App, Destination),
+}
+
+/// The arguments were wrong. Displays the usage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usage;
+
+impl Options {
+    pub fn parse<I, S>(arguments: I) -> Result<Self, Usage>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let arguments: Vec<S> = arguments.into_iter().collect();
+        let arguments: Vec<&str> = arguments.iter().map(AsRef::as_ref).collect();
+        let (rules, words) = match arguments.as_slice() {
+            ["--rules", rules, words @ ..] => (*rules, words),
+            words => (RULES, words),
+        };
+        let command = match words {
+            ["run"] => Command::Run,
+            ["rules"] => Command::Rules,
+            [verb, app] => about(verb, app, "*")?,
+            [verb, app, destination] => about(verb, app, destination)?,
+            _ => return Err(Usage),
+        };
+        Ok(Self { rules: rules.into(), command })
+    }
+}
+
+fn about(verb: &str, app: &str, destination: &str) -> Result<Command, Usage> {
+    let app = app.parse().map_err(|_| Usage)?;
+    let destination = destination.parse().map_err(|_| Usage)?;
+    if verb == "remove" {
+        return Ok(Command::Remove(app, destination));
+    }
+    let action = verb.parse().map_err(|_| Usage)?;
+    Ok(Command::Add(Rule { action, app, destination }))
+}
+
+impl fmt::Display for Usage {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(
+            "\
+usage:
+  doorman rules                         show the rules
+  doorman allow <app> [<destination>]   let an app connect
+  doorman block <app> [<destination>]   stop an app from connecting
+  doorman remove <app> [<destination>]  remove a rule, so Doorman asks again
+  doorman run                           run the firewall (the installer sets this up)
+
+<app> is the full path of a program, an app or a folder, or \"*\" for every app.
+<destination> is example.com, \"*.example.com\" or an IP address, with or without a port such as
+example.com:443. Leave it out for every destination.
+
+example: sudo doorman block \"/Applications/Google Chrome.app\" \"*.doubleclick.net\"",
+        )
+    }
+}

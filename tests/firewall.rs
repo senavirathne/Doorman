@@ -1,0 +1,216 @@
+//! The firewall's decisions and relaying, with real sockets on this machine and a stand-in for macOS.
+
+use std::collections::VecDeque;
+use std::fs;
+use std::io::ErrorKind;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use doorman::{Action, Answer, Connection, Firewall, Mac, Origin, RulesFile, Scope};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+/// Every connection comes from curl and wants to reach `server`.
+#[derive(Clone)]
+struct FakeMac {
+    server: Option<SocketAddr>,
+    answers: Arc<Mutex<VecDeque<Option<Answer>>>>,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+impl Mac for FakeMac {
+    fn origin(&self, _client: SocketAddr) -> Option<Origin> {
+        Some(Origin { app: "/usr/bin/curl".parse().unwrap(), address: self.server? })
+    }
+
+    fn ask(&self, connection: &Connection) -> Option<Answer> {
+        self.log(&format!("asked about {}", connection.address.port()));
+        std::thread::sleep(Duration::from_millis(200)); // long enough for others to queue up
+        self.answers.lock().unwrap().pop_front().expect("one answer for each alert")
+    }
+
+    fn log(&self, message: &str) {
+        self.log.lock().unwrap().push(message.to_string());
+    }
+}
+
+struct Setup {
+    mac: FakeMac,
+    rules: PathBuf,
+    address: SocketAddr,
+}
+
+impl Setup {
+    async fn new(rules: &str, server: Option<SocketAddr>, answers: &[Option<Answer>]) -> Self {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let name = format!("doorman-firewall-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+        let path = std::env::temp_dir().join(name);
+        fs::write(&path, rules).unwrap();
+        let answers = Arc::new(Mutex::new(answers.iter().copied().collect()));
+        let mac = FakeMac { server, answers, log: Arc::default() };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(Arc::new(Firewall::new(mac.clone(), RulesFile::new(&path))).guard(listener));
+        Self { mac, rules: path, address }
+    }
+
+    async fn connect(&self) -> TcpStream {
+        TcpStream::connect(self.address).await.unwrap()
+    }
+
+    fn rules(&self) -> String {
+        fs::read_to_string(&self.rules).unwrap()
+    }
+
+    fn alerts(&self) -> usize {
+        self.mac.log.lock().unwrap().iter().filter(|line| line.starts_with("asked")).count()
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.rules);
+    }
+}
+
+/// Answers each connection with everything it received, once the app has finished sending.
+async fn echo_server() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut received = Vec::new();
+                stream.read_to_end(&mut received).await.unwrap();
+                stream.write_all(&received).await.unwrap();
+            });
+        }
+    });
+    address
+}
+
+async fn exchange(mut stream: TcpStream, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut received = Vec::new();
+    stream.write_all(bytes).await?;
+    stream.shutdown().await?;
+    stream.read_to_end(&mut received).await?;
+    Ok(received)
+}
+
+fn answer(action: Action, scope: Scope) -> Option<Answer> {
+    Some(Answer { action, scope })
+}
+
+#[tokio::test]
+async fn relays_an_allowed_connection_unchanged() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let sent: Vec<u8> = (0..8_000_000u32).map(|number| (number % 251) as u8).collect();
+    assert!(exchange(setup.connect().await, &sent).await.unwrap() == sent);
+}
+
+#[tokio::test]
+async fn resets_a_blocked_connection_and_never_contacts_the_server() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let setup = Setup::new("block * *\n", Some(server.local_addr().unwrap()), &[]).await;
+    let mut app = setup.connect().await;
+    app.write_all(b"hello").await.unwrap();
+    assert_eq!(app.read(&mut [0; 8]).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+    assert!(tokio::time::timeout(Duration::from_millis(200), server.accept()).await.is_err());
+}
+
+#[tokio::test]
+async fn lets_the_server_speak_first() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let setup = Setup::new("allow * *\n", Some(server.local_addr().unwrap()), &[]).await;
+    let mut app = setup.connect().await;
+    let (mut stream, _) = server.accept().await.unwrap();
+    stream.write_all(b"220 ready").await.unwrap();
+    let mut greeting = [0; 9];
+    app.read_exact(&mut greeting).await.unwrap();
+    assert_eq!(&greeting, b"220 ready");
+}
+
+#[tokio::test]
+async fn decides_by_the_host_the_app_asks_for() {
+    let setup = Setup::new("allow * *\nblock * *.ads.com\n", Some(echo_server().await), &[]).await;
+    let page = b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
+    assert_eq!(exchange(setup.connect().await, page).await.unwrap(), page);
+    assert!(exchange(setup.connect().await, b"GET / HTTP/1.1\r\nHost: x.ads.com\r\n\r\n").await.is_err());
+    let log = setup.mac.log.lock().unwrap().clone();
+    let port = setup.mac.server.unwrap().port();
+    assert_eq!(
+        log,
+        [format!("allow /usr/bin/curl example.com:{port}"), format!("block /usr/bin/curl x.ads.com:{port}")]
+    );
+}
+
+#[tokio::test]
+async fn asks_once_and_remembers_the_answer() {
+    let server = Some(echo_server().await);
+    let setup = Setup::new("# mine\n", server, &[answer(Action::Allow, Scope::Host)]).await;
+    for _ in 0..2 {
+        assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap(), b"hello");
+    }
+    assert_eq!(setup.alerts(), 1);
+    assert_eq!(setup.rules(), "# mine\nallow /usr/bin/curl 127.0.0.1\n");
+}
+
+#[tokio::test]
+async fn an_answer_can_cover_everything_the_app_does() {
+    let setup = Setup::new("", Some(echo_server().await), &[answer(Action::Block, Scope::Everything)]).await;
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
+    assert_eq!(setup.rules(), "block /usr/bin/curl *\n");
+}
+
+/// A browser opens several connections to a host at once.
+#[tokio::test]
+async fn one_answer_covers_every_connection_that_waits_for_it() {
+    let answers = [answer(Action::Allow, Scope::Now), None];
+    let setup = Setup::new("", Some(echo_server().await), &answers).await;
+    let (first, second, third) = tokio::join!(setup.connect(), setup.connect(), setup.connect());
+    let (first, second, third) = tokio::join!(exchange(first, b"1"), exchange(second, b"2"), exchange(third, b"3"));
+    assert_eq!((first.unwrap(), second.unwrap(), third.unwrap()), (b"1".to_vec(), b"2".to_vec(), b"3".to_vec()));
+    assert_eq!((setup.alerts(), setup.rules().as_str()), (1, ""));
+    assert!(exchange(setup.connect().await, b"4").await.is_err(), "a later connection asks again");
+    assert_eq!(setup.alerts(), 2);
+}
+
+#[tokio::test]
+async fn no_answer_blocks_only_this_time() {
+    let setup = Setup::new("", Some(echo_server().await), &[None]).await;
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
+    assert_eq!(setup.rules(), "");
+}
+
+#[tokio::test]
+async fn a_mistake_in_the_file_keeps_the_last_good_rules() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    exchange(setup.connect().await, b"hello").await.unwrap();
+    fs::write(&setup.rules, "alow * *\n").unwrap();
+    assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap(), b"hello");
+    assert!(setup.mac.log.lock().unwrap().iter().any(|line| line.contains("line 1: expected")));
+}
+
+#[tokio::test]
+async fn a_failed_server_looks_like_a_failure_to_the_app() {
+    let unused = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+    let setup = Setup::new("allow * *\n", Some(unused), &[]).await;
+    assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let setup = Setup::new("allow * *\n", Some(server.local_addr().unwrap()), &[]).await;
+    let mut app = setup.connect().await;
+    app.write_all(b"hello").await.unwrap();
+    server.accept().await.unwrap().0.set_zero_linger().unwrap();
+    assert_eq!(app.read(&mut [0; 8]).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+}
+
+#[tokio::test]
+async fn an_app_that_cannot_be_identified_is_refused() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+}
