@@ -19,7 +19,7 @@ Doorman asks before an app on your Mac connects to the internet, and remembers y
 bash ~/Downloads/Doorman/install.sh
 ```
 
-Doorman now runs in the background and starts with your Mac. Programs that are part of macOS, including Safari, may connect from the start. Everything else asks the first time. To install a newer version, do the same again. Your rules stay.
+Doorman now runs in the background and starts with your Mac. Programs that are part of macOS, including Safari, may connect from the start. Everything else asks the first time. To install a newer version, first move the old `Doorman` folder and `Doorman.tar.gz` from Downloads to the Trash, then do the same again. Your rules stay.
 
 ## Rules
 
