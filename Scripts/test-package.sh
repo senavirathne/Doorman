@@ -130,15 +130,6 @@ system_firewall --setblockall off
 system_firewall --setglobalstate off
 check "it decides after that is off again" within_10_seconds decides
 
-# Temporary, for one run: does an alert close after a minute without an answer? In an earlier run, a program
-# that Doorman couldn't identify came back every 30 seconds, and may do so meanwhile.
-start=$SECONDS
-check "an alert without an answer blocks the app" refute fetch --max-time 90 https://example.org
-echo "after $((SECONDS - start)) seconds"
-alert_windows() { osascript -e 'tell application "System Events" to count windows of process "UserNotificationCenter"'; }
-echo "alerts still on screen: $(alert_windows)"
-sleep 10
-
 check "a newer version installs over it" bash "$package/install.sh"
 check "the rules stay" grep -qx "allow /usr/bin/curl example.com" "$rules"
 check "it runs again" within_10_seconds redirects
