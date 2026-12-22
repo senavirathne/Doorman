@@ -2,7 +2,12 @@
 
 use std::ffi::CStr;
 use std::io::{self, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use tokio::net::UdpSocket;
+use tokio::time::timeout;
 
 use super::address_changes::AddressChanges;
 use super::{check, log};
@@ -15,6 +20,11 @@ const ANCHOR: &str = "com.apple/doorman";
 /// Marks Doorman's own connections, so they aren't redirected again. No account has this group.
 const EXEMPT_GROUP: libc::gid_t = 28462;
 
+const CHECK_INTERVAL: Duration = Duration::from_secs(5);
+/// Nobody has these addresses. They are for documentation.
+const CHECK_ADDRESSES: [IpAddr; 2] =
+    [IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1))];
+
 /// Has the sockets that this process opens from now on belong to the exempt group.
 pub fn join_exempt_group() -> io::Result<()> {
     // SAFETY: the call has no memory effects.
@@ -25,55 +35,97 @@ pub fn join_exempt_group() -> io::Result<()> {
 pub struct PacketFilter {
     rules: String,
     address_changes: AddressChanges,
-    /// pf stays on while anyone holds a token.
-    token: String,
+    token: Token,
     _small_packets: SmallPackets,
 }
 
 impl PacketFilter {
     /// Sends new connections to Doorman's ports for IPv4 and IPv6. Open connections continue as they are.
     pub fn redirect(v4: u16, v6: u16) -> io::Result<Self> {
-        require_anchor()?;
         let filter = Self {
             rules: rules(v4, v6),
             address_changes: AddressChanges::new()?,
             _small_packets: SmallPackets::new()?,
-            token: enable()?,
+            token: Token::new()?,
         };
         filter.load()?;
         Ok(filter)
     }
 
-    /// Never ends. The rules list this Mac's addresses, so a change means loading them again.
-    pub async fn follow_address_changes(&self) {
+    /// Never ends. The rules list this Mac's addresses, so a change means loading them again. They can also
+    /// go missing, because other programs use pf too.
+    pub async fn maintain(&mut self) {
         loop {
-            self.address_changes.next().await;
-            if let Err(error) = self.load() {
+            let result = match timeout(CHECK_INTERVAL, self.address_changes.next()).await {
+                Ok(()) => self.load(),
+                Err(_) if rules_apply().await => Ok(()),
+                Err(_) => {
+                    log("another program has reset the packet filter");
+                    self.restore()
+                }
+            };
+            if let Err(error) = result {
                 log(&error.to_string());
             }
         }
     }
 
+    fn restore(&mut self) -> io::Result<()> {
+        self.token = Token::new()?;
+        self.load()
+    }
+
     fn load(&self) -> io::Result<()> {
+        require_anchor()?;
         pfctl(&["-a", ANCHOR, "-f", "-"], &self.rules).map(drop)
     }
 }
 
 impl Drop for PacketFilter {
     fn drop(&mut self) {
-        for arguments in [&["-a", ANCHOR, "-F", "all"][..], &["-X", &self.token]] {
-            if let Err(error) = pfctl(arguments, "") {
-                log(&error.to_string());
-            }
+        if let Err(error) = pfctl(&["-a", ANCHOR, "-F", "all"], "") {
+            log(&error.to_string());
         }
     }
 }
 
-/// Turns pf on and returns the token that lets go of it.
-fn enable() -> io::Result<String> {
-    let output = pfctl(&["-E"], "")?;
-    let token = output.lines().find_map(|line| line.strip_prefix("Token : "));
-    token.map(|token| token.trim().to_string()).ok_or_else(|| io::Error::other(format!("pf gave no token: {output}")))
+/// The rules refuse QUIC at once, so silence means that a packet left this Mac.
+async fn rules_apply() -> bool {
+    for address in CHECK_ADDRESSES {
+        if timeout(Duration::from_secs(1), send_quic((address, 443).into())).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Fails if the packet is refused, or if this Mac has no route for it.
+async fn send_quic(address: SocketAddr) -> io::Result<()> {
+    let any_address: IpAddr =
+        if address.is_ipv4() { Ipv4Addr::UNSPECIFIED.into() } else { Ipv6Addr::UNSPECIFIED.into() };
+    let socket = UdpSocket::bind((any_address, 0)).await?;
+    socket.connect(address).await?;
+    socket.send(&[0]).await?;
+    socket.recv(&mut [0]).await.map(drop)
+}
+
+/// pf stays on while anyone holds a token.
+struct Token(String);
+
+impl Token {
+    fn new() -> io::Result<Self> {
+        let output = pfctl(&["-E"], "")?;
+        let token = output.lines().find_map(|line| line.strip_prefix("Token : "));
+        token
+            .map(|token| Self(token.trim().into()))
+            .ok_or_else(|| io::Error::other(format!("pf gave no token: {output}")))
+    }
+}
+
+impl Drop for Token {
+    fn drop(&mut self) {
+        let _ = pfctl(&["-X", &self.0], ""); // fails if another program has switched pf off, which ends every token
+    }
 }
 
 /// Keeps macOS from leaving it to the network card to split data into packets (TSO). It would hand over

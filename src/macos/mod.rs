@@ -55,13 +55,13 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
 
-    let redirect = PacketFilter::redirect(v4.local_addr()?.port(), v6.local_addr()?.port())?;
+    let mut redirect = PacketFilter::redirect(v4.local_addr()?.port(), v6.local_addr()?.port())?;
     let firewall = Arc::new(Firewall::new(ThisMac, rules));
     log("started");
     tokio::select! {
         () = firewall.clone().guard(v4) => {}
         () = firewall.guard(v6) => {}
-        () = redirect.follow_address_changes() => {}
+        () = redirect.maintain() => {}
         _ = hangup.recv() => {}
         _ = interrupt.recv() => {}
         _ = terminate.recv() => {}
