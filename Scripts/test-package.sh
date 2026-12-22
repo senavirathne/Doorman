@@ -89,7 +89,7 @@ EOS
 page() {  # page <label> [action]: finds something on the page in the window, and does something with it
     local action="${2:-get} part"
     if [[ "$2" == *" part "* ]]; then action="$2"; fi
-    perl -e 'alarm 30; exec @ARGV' osascript >/dev/null <<EOS
+    perl -e 'alarm 60; exec @ARGV' osascript >/dev/null <<EOS  # a long page takes half a minute
         tell application "System Events"
             repeat with part in (get entire contents of window "Doorman" of process "Doorman")
                 try
@@ -247,6 +247,8 @@ screencapture -x permission.png
 check "Allow can be chosen" notification "Doorman" "Name:Allow"
 check "a notification tells about the app" within 20 notification "Chatty can’t connect"
 screencapture -x notification.png
+notification "Chatty" >/dev/null 2>&1 || log show --last 1m --style compact --predicate \
+    'process in {"Doorman", "usernoted", "NotificationCenter"}' | grep -i "local.doorman" | cut -c1-300 | tail -40
 check "it can be clicked" notification "Chatty can’t connect" AXPress
 check "that leads to the app" within 10 page "Chatty"
 click "$icon"
@@ -321,8 +323,11 @@ check "a rule that names a host comes first" visit_listed
 check "a list can be removed" sudo doorman remove-blocklist $gambling
 
 printf https://example.com/pasted.txt | pbcopy
+osascript -e 'tell application "System Events" to set frontmost of process "Doorman" to true'
 check "a field can have the focus" within 10 page "Another list" "set focused of part to true"
 osascript -e 'tell application "System Events" to keystroke "v" using command down'
+sleep 1
+screencapture -x pasted.png
 check "an address can be pasted" page "Add this list" click
 check "that adds the list" within 10 grep -qx https://example.com/pasted.txt /etc/doorman.blocklists
 sudo doorman remove-blocklist https://example.com/pasted.txt
@@ -400,8 +405,8 @@ screencapture -x rules.png
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
 for image in permission notification; do sips -c 420 960 --cropOffset 0 960 $image.png --out $image-crop.png >/dev/null; done
-for image in window data month connections map blocklists import settings rules limit signer; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
-for image in menu permission notification window data month connections map blocklists import settings rules limit signer; do
+for image in window data month connections map blocklists pasted import settings rules limit signer; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
+for image in menu permission notification window data month connections map blocklists pasted import settings rules limit signer; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done
