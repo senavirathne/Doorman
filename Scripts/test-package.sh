@@ -6,27 +6,15 @@
 #   Scripts/test-package.sh Doorman
 
 package="$1"
+rules=/etc/doorman.rules
 failures=0
 
 check() {  # check <description> <command...>
     if "${@:2}"; then echo "ok: $1"; return; fi
     echo "::error::FAILED: $1"
     failures=$((failures + 1))
-    show_state
-    return 1
-}
-
-show_state() {
     show_filter
     tail -3 doorman.log | cut -c1-200
-    osascript -l JavaScript <<'EOS'  # the windows on screen, and whose they are
-        ObjC.import("CoreGraphics")
-        const windows = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID)
-        ObjC.deepUnwrap(ObjC.castRefToObject(windows))
-            .map(window => `${window.kCGWindowOwnerName} ${window.kCGWindowOwnerPID} ${JSON.stringify(window.kCGWindowBounds)}`)
-            .join("\n")
-EOS
-    ps -axo user,pid,command | grep "[U]serNotificationCenter"
 }
 
 show_filter() {
@@ -72,25 +60,6 @@ alert() {  # runs AppleScript on the alert, once it is on screen
 EOS
 }
 
-# Temporary: is it the alert service, or the session that the daemon runs in?
-explain_missing_alert() {
-    grep -l UNCUserNotification /System/Library/Launch{Daemons,Agents}/*.plist | while read -r plist; do
-        echo "$plist"; plutil -p "$plist"
-    done
-    perl -e 'alarm 40; exec @ARGV' log show --last 1m --info --debug --style compact --predicate \
-        'process == "UserNotificationCenter" || eventMessage CONTAINS "UserNotificationCenter"' | tail -40 | cut -c1-250
-    echo "--- the same alert from the user's session"
-    sudo launchctl bootout system/com.local.doorman
-    sleep 1
-    sudo /Library/PrivilegedHelperTools/doorman run & sleep 1
-    fetch --max-time 12 https://example.com/session & sleep 6
-    show_state
-    screencapture -x alert.png
-    sudo pkill -x doorman
-    sleep 1
-    sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
-}
-
 finish() {
     sleep 1
     kill $log_stream
@@ -100,6 +69,7 @@ finish() {
     check "it identified every app" identifies_every_app
     check "it uninstalls" bash "$package/uninstall.sh"
     check "the program is gone" test ! -e /usr/local/bin/doorman
+    check "the rules stay" test -e "$rules"
     check "the redirect is gone" refute redirects
     check "apps connect directly again" fetch https://example.org
     exit $((failures > 0))
@@ -107,7 +77,7 @@ finish() {
 
 # The runner's own programs, so they don't wait for an answer.
 { cat "$package/doorman.rules"; printf 'allow %s *\n' /Users /opt /private /usr/local /Library /Applications; } |
-    sudo tee /etc/doorman.rules >/dev/null
+    sudo tee "$rules" >/dev/null
 xattr -w com.apple.quarantine "0081;00000000;Safari;" "$package"/*  # as a browser does
 check "it installs" bash "$package/install.sh"
 check "launchd starts it" within_10_seconds redirects
@@ -119,20 +89,23 @@ check "it is the right page" grep -q "Internet Assigned Numbers Authority" page.
 if ((failures)); then finish; fi  # the runner may be offline too
 
 fetch https://example.com & request=$!
-check "an alert asks about an app without a rule" alert 'get entire contents of window 1' &&
-    screencapture -x alert.png || explain_missing_alert
+check "an alert asks about an app without a rule" alert 'get entire contents of window 1'
+screencapture -x alert.png
 check "Allow can be clicked" alert 'click button "Allow" of window 1'
 check "the app gets its page" wait $request
 check "it is the right page" grep -q "Example Domain" page.html
-check "the answer is remembered" grep -qx "allow /usr/bin/curl example.com" /etc/doorman.rules
+check "the answer is remembered" grep -qx "allow /usr/bin/curl example.com" "$rules"
 check "it isn't asked again" fetch https://example.com
 
 fetch https://example.org & request=$!
 check "Block can be clicked, only for this time" alert 'click pop up button 1 of window 1
     click menu item "Only this time" of menu 1 of pop up button 1 of window 1
+    repeat until value of pop up button 1 of window 1 is "Only this time"
+        delay 0.1
+    end repeat
     click button "Block" of window 1'
 check "the app gets no page" refute wait $request
-check "this answer isn't remembered" refute grep -q example.org /etc/doorman.rules
+check "this answer isn't remembered" refute grep example.org "$rules"
 
 # Another process, WebKit's, makes Safari's connections.
 check "a rule can name Safari" sudo doorman block /Applications/Safari.app example.net
@@ -156,5 +129,22 @@ check "it decides while that blocks all incoming connections" within_10_seconds 
 system_firewall --setblockall off
 system_firewall --setglobalstate off
 check "it decides after that is off again" within_10_seconds decides
+
+# Temporary, for one run: does an alert close after a minute without an answer? In an earlier run, a program
+# that Doorman couldn't identify came back every 30 seconds, and may do so meanwhile.
+start=$SECONDS
+check "an alert without an answer blocks the app" refute fetch --max-time 90 https://example.org
+echo "after $((SECONDS - start)) seconds"
+alert_windows() { osascript -e 'tell application "System Events" to count windows of process "UserNotificationCenter"'; }
+echo "alerts still on screen: $(alert_windows)"
+sleep 10
+
+check "a newer version installs over it" bash "$package/install.sh"
+check "the rules stay" grep -qx "allow /usr/bin/curl example.com" "$rules"
+check "it runs again" within_10_seconds redirects
+check "it can be turned off" sudo launchctl bootout system/com.local.doorman
+check "the redirect is gone meanwhile" within_10_seconds refute redirects
+check "it can be turned on again" sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
+check "the redirect is back" within_10_seconds redirects
 
 finish
