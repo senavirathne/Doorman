@@ -8,7 +8,9 @@
 
 Free, for Intel Macs. Built for macOS 13 and later, tested on macOS 15.
 
-<a href="#get-it-in-a-minute"><img src="docs/images/get.svg" height="48" alt="Get Doorman"></a>
+<a href="https://github.com/senavirathne/Doorman/releases/download/v0.1.0/Doorman.tar.gz"><img src="docs/images/download.svg" height="48" alt="Download Doorman"></a>
+
+<sub>Version 0.1, 4 MB. Then [two more steps](#get-it-in-a-minute).</sub>
 
 [Your first day](#your-first-day) · [Fair questions](#fair-questions) · [Guide](docs/guide.md)
 
@@ -42,12 +44,12 @@ An ad blocker in your browser ends at its window. Doorman works for the whole Ma
 
 ### Mobile data lasts longer
 
-| An hour of YouTube | Up to |
+| An hour of video | Up to |
 | --- | --- |
-| At the speed that [YouTube recommends](https://support.google.com/youtube/answer/78358) for 1080p | 2.3 GB |
+| At 5 Mbit/s, for about 1080p | 2.3 GB |
 | **With Doorman's limit of 1.1 Mbit/s, for about 480p** | **0.5 GB** |
 
-You set the limit once, and the site picks the smaller video by itself. For a journey, make a profile: only the apps you need, and 500 MB a day.
+You set the limit once, and streaming sites pick the smaller video by themselves. For a journey, make a profile: only the apps you need, and 500 MB a day.
 
 <p align="center">
   <picture>
@@ -67,9 +69,9 @@ Nobody wants to look up 300 host names. Copy the log into any AI chat. It explai
   </picture>
 </p>
 
-Or say it to [Claude Code on your Mac](docs/guide.md#terminal-and-ai):
+Or say it to an AI that [works in your Terminal](docs/guide.md#terminal-and-ai):
 
-> Block ads in my apps, but leave YouTube alone.
+> Block ads in my apps, but leave my music player alone.
 
 macOS shows you every change and asks for your password. An AI can prepare a change. Only you can approve it.
 
@@ -83,7 +85,7 @@ macOS shows you every change and asks for your password. An AI can prepare a cha
 
 ## Get it in a minute
 
-1. Open the latest run with a green check mark [on this page](https://github.com/senavirathne/Doorman/actions/workflows/build.yml?query=is%3Asuccess), and download **Doorman.tar.gz** at the bottom of it.
+1. [Download **Doorman.tar.gz**](https://github.com/senavirathne/Doorman/releases/download/v0.1.0/Doorman.tar.gz).
 2. Double-click the file to unpack it.
 3. Paste this into Terminal, and enter your password:
 
@@ -102,9 +104,6 @@ A door appears in your menu bar. That's all.
 
 ## Fair questions
 
-**Why not Little Snitch?**<br>
-It's the classic, and it does more, such as filter UDP. But [version 7](https://obdev.at/en/shop/) costs 59 dollars and needs macOS 15.4. Doorman is free, and starts at macOS 13.
-
 **What can't it do?**<br>
 It filters TCP, which carries websites, mail and downloads. Most calls, games and DNS pass by it. iCloud Private Relay doesn't work while it runs. All of its limits are [in the guide](docs/guide.md#limits).
 
@@ -115,10 +114,12 @@ You don't have to: the code is all here. Before you can download a version, it i
 
 ### Somebody should be at the door.
 
-<a href="#get-it-in-a-minute"><img src="docs/images/get.svg" height="48" alt="Get Doorman"></a>
+<a href="https://github.com/senavirathne/Doorman/releases/download/v0.1.0/Doorman.tar.gz"><img src="docs/images/download.svg" height="48" alt="Download Doorman"></a>
+
+<sub>Version 0.1, 4 MB. Then [two more steps](#get-it-in-a-minute).</sub>
 
 [Guide](docs/guide.md) · [How it works](docs/guide.md#how-it-works) · [Build it yourself](docs/guide.md#development)
 
-<sub>The pictures show example data. Doorman has the [MIT license](LICENSE). The licenses of the libraries in it come with each download.</sub>
+<sub>The pictures show example data. Doorman has the [MIT license](LICENSE).</sub>
 
 </div>

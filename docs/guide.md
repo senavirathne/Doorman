@@ -7,7 +7,7 @@
 
 ## Install
 
-1. Open the latest run under [**Actions**](https://github.com/senavirathne/Doorman/actions/workflows/build.yml?query=is%3Asuccess) that has a green check mark, and download `Doorman.tar.gz` at the bottom of its page. GitHub deletes it after 90 days. To get a new one, open **Build** under **Actions** and choose **Run workflow**.
+1. Download [`Doorman.tar.gz`](https://github.com/senavirathne/Doorman/releases/download/v0.1.0/Doorman.tar.gz).
 2. Double-click the file to unpack it.
 3. Paste this into Terminal. It asks for your password, because only an administrator may change the Mac's packet filter.
 
@@ -320,7 +320,7 @@ Your rules stay in `/etc/doorman.rules` and `/etc/doorman.profiles`, and your bl
 
 ## Credits
 
-- Doorman has the [MIT license](../LICENSE). Its folder has the licenses of all the libraries that are built into it, under `Licenses`. The installed app has them too, in `/Applications/Doorman.app/Contents/Resources/Licenses`.
+- Doorman has the [MIT license](../LICENSE). From version 0.2 on, its folder has the licenses of all the libraries that are built into it, under `Licenses`. The installed app has them too, in `/Applications/Doorman.app/Contents/Resources/Licenses`.
 - The list of public suffixes is [Mozilla's](https://publicsuffix.org), under the Mozilla Public License 2.0.
 - The table of countries is from [ip-location-db](https://github.com/sapics/ip-location-db), and the map from [Natural Earth](https://www.naturalearthdata.com). Both are in the public domain.
 - The suggested blocklists are [Steven Black's](https://github.com/StevenBlack/hosts), under the MIT license. Doorman downloads them when you switch them on.
