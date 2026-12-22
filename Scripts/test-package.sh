@@ -13,6 +13,7 @@ check() {  # check <description> <command...>
     echo "::error::FAILED: $1"
     failures=$((failures + 1))
     show_state
+    return 1
 }
 
 show_state() {
@@ -43,11 +44,20 @@ within_10_seconds() {
     done
 }
 
-fetch() { curl --silent --show-error --max-time 40 --output page.html "$@"; }
+# Apple's curl. The runner's PATH finds Homebrew's first, and a rule below allows that one everything.
+fetch() { /usr/bin/curl --silent --show-error --max-time 40 --output page.html "$@"; }
 
 redirects() { sudo pfctl -a com.apple/doorman -s rules 2>/dev/null | grep -q route-to; }
 
 logs() { grep -q "$1" doorman.log; }
+
+identifies_every_app() {
+    local process
+    for process in $(sed -nE "s/.*can't tell.*process ([0-9]+).*/\1/p" doorman.log | sort -u); do
+        ps -o pid,ppid,user,lstart,command -p "$process"
+    done
+    refute logs "can't tell"
+}
 
 alert() {  # runs AppleScript on the alert, once it is on screen
     perl -e 'alarm 20; exec @ARGV' osascript <<EOS
@@ -62,12 +72,32 @@ alert() {  # runs AppleScript on the alert, once it is on screen
 EOS
 }
 
+# Temporary: is it the alert service, or the session that the daemon runs in?
+explain_missing_alert() {
+    grep -l UNCUserNotification /System/Library/Launch{Daemons,Agents}/*.plist | while read -r plist; do
+        echo "$plist"; plutil -p "$plist"
+    done
+    perl -e 'alarm 40; exec @ARGV' log show --last 1m --info --debug --style compact --predicate \
+        'process == "UserNotificationCenter" || eventMessage CONTAINS "UserNotificationCenter"' | tail -40 | cut -c1-250
+    echo "--- the same alert from the user's session"
+    sudo launchctl bootout system/com.local.doorman
+    sleep 1
+    sudo /Library/PrivilegedHelperTools/doorman run & sleep 1
+    fetch --max-time 12 https://example.com/session & sleep 6
+    show_state
+    screencapture -x alert.png
+    sudo pkill -x doorman
+    sleep 1
+    sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
+}
+
 finish() {
     sleep 1
     kill $log_stream
     echo "--- log"
-    cut -c1-200 doorman.log
+    cut -c1-300 doorman.log
 
+    check "it identified every app" identifies_every_app
     check "it uninstalls" bash "$package/uninstall.sh"
     check "the program is gone" test ! -e /usr/local/bin/doorman
     check "the redirect is gone" refute redirects
@@ -89,8 +119,8 @@ check "it is the right page" grep -q "Internet Assigned Numbers Authority" page.
 if ((failures)); then finish; fi  # the runner may be offline too
 
 fetch https://example.com & request=$!
-check "an alert asks about an app without a rule" alert 'get entire contents of window 1'
-screencapture -x alert.png
+check "an alert asks about an app without a rule" alert 'get entire contents of window 1' &&
+    screencapture -x alert.png || explain_missing_alert
 check "Allow can be clicked" alert 'click button "Allow" of window 1'
 check "the app gets its page" wait $request
 check "it is the right page" grep -q "Example Domain" page.html
@@ -111,7 +141,7 @@ check "the rule applies to Safari" within_10_seconds logs "block .*/Safari.app/C
 
 # The firewall in System Settings blocks incoming connections, and a redirected one is incoming to Doorman.
 # It can block the replies to name lookups too, so curl gets the address.
-address=$(curl --silent --output /dev/null --write-out '%{remote_ip}' http://www.iana.org)
+address=$(/usr/bin/curl --silent --output /dev/null --write-out '%{remote_ip}' http://www.iana.org)
 sudo doorman block /usr/bin/curl blocked.test
 decides() {  # whether an allowed page loads and a blocked one doesn't
     fetch --max-time 5 --resolve "www.iana.org:80:$address" http://www.iana.org &&
