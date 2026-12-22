@@ -701,6 +701,53 @@ fn the_format_can_be_copied() {
 }
 
 #[test]
+fn an_export_can_leave_out_what_repeats() {
+    let mut mac = FakeDesktop::new("repeats", "allow * *\nblock * *.ads.com\n", &[]);
+    let helper = "/Applications/Chat.app/Contents/Helpers/Chat Helper.app/Contents/MacOS/Chat Helper";
+    for (time, action, program, started_by, host, address) in [
+        ("08:00", "allow", "/Applications/Chat.app/Contents/MacOS/Chat", "-", "a.chat.example.co.uk", "1.2.3.4:443"),
+        ("08:01", "allow", helper, "/Applications/Chat.app/Contents/MacOS/Chat", "b.chat.example.co.uk", "1.2.3.5:80"),
+        ("08:02", "allow", "/usr/bin/curl", "/bin/zsh", "other.co.uk", "1.2.3.6:443"),
+        ("08:03", "allow", "/usr/bin/curl", "/bin/zsh", "x.ads.com", "1.2.3.7:443"),
+        ("08:04", "allow", "/usr/bin/curl", "/bin/zsh", "-", "9.9.9.8:4000"),
+        ("08:05", "allow", "/usr/bin/curl", "/bin/zsh", "-", "9.9.9.9:4000"),
+        ("08:06", "allow", "/usr/bin/curl", "/tmp/run.sh (/bin/sh)", "-", "9.9.9.9:4000"),
+        ("08:07", "block", "/usr/bin/curl", "/bin/zsh", "x.tracker.com", "1.2.3.7:443"),
+    ] {
+        let line = format!("2026-12-22 {time}:00|1|{action}|{program}|{started_by}|{host}|{address}|-|10|20");
+        mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
+    }
+    let all = mac.open("doorman://window/?connections");
+    assert_eq!(rows(&all).len(), 8, "{all}");
+
+    let combined = mac.click(&all, "One line for each app and domain");
+    let shown = rows(&combined);
+    assert_eq!(shown.len(), 6, "{combined}");
+    assert!(shown[5].contains("*.example.co.uk") && shown[5].contains("20 B") && shown[5].contains("40 B"));
+    assert!(!shown[5].contains("started by"), "the app started its helper itself: {}", shown[5]);
+    assert!(shown[2].contains("9.9.9.0/24:4000") && shown[1].contains("9.9.9.9:4000"), "only one address: {combined}");
+
+    let allowed = mac.click(&combined, "Leave out what is blocked");
+    assert!(rows(&allowed).len() == 4 && !allowed.contains("x.tracker.com"), "{allowed}");
+    assert!(!allowed.contains("x.ads.com"), "a rule blocks it now: {allowed}");
+    let new = mac.click(&allowed, "Leave out what you exported before");
+    assert_eq!(rows(&new).len(), 4, "there was no export yet");
+    let copied = mac.click(&new, "Copy for an AI");
+    assert_eq!(rows(&copied).len(), 4, "still there: {copied}");
+    let line = "\n/Applications/Chat.app,,,allow,*.example.co.uk,1.2.3.5,Sri Lanka,80 443,";
+    assert!(mac.copied.borrow().contains(line), "{}", mac.copied.borrow());
+
+    let file = mac.folder.join("exported");
+    assert!(!fs::read_to_string(&file).unwrap().contains("example"), "every program can read this file");
+    let line = "2026-12-22 09:00:00|1|allow|/usr/bin/curl|/bin/zsh|new.example|1.2.3.8:443|-|10|20";
+    mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
+    let new = mac.open("doorman://window/?connections&exported=no");
+    let shown = rows(&new);
+    let expected = ["new.example", "x.tracker.com", "x.ads.com"];
+    assert!(shown.len() == 3 && shown.iter().zip(expected).all(|(row, host)| row.contains(host)), "{new}");
+}
+
+#[test]
 fn the_connections_can_be_on_a_map() {
     let mac = with_log("map");
     let list = mac.click(&mac.open("doorman://window/?connections"), "7 days");

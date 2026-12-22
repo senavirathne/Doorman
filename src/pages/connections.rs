@@ -9,8 +9,8 @@ use super::blocklists::title;
 use super::map;
 use super::{Desktop, Page, Pages, Query, navigation, problem_note};
 use crate::{
-    Action, Countries, Country, LoggedConnection, Signer, Summary, csv, is_browser, question_for_ai, short_names, size,
-    summarize,
+    Action, Connection, Country, Destination, Exported, Filter, Host, RulesFile, Signer, Summary, csv, question_for_ai,
+    short_names, size,
 };
 
 impl<D: Desktop> Pages<D> {
@@ -19,29 +19,38 @@ impl<D: Desktop> Pages<D> {
         const LIMIT: usize = 300;
         let log = self.desktop.connections(selection.days);
         let is_off = log.is_none();
-        let mut summaries = summarize(&log.unwrap_or_default());
         let countries = self.desktop.countries();
-        summaries.retain(|summary| selection.includes(summary, countries));
+        let exported = Exported::new(self.desktop.folder());
+        let rules = RulesFile::new(self.profiles.file_in_use()).load()?;
+        let are_blocked = |connections: &[Connection]| rules.block(connections, &self.desktop.listed(connections));
+        let summaries = selection.filter.summarize(&log.unwrap_or_default(), countries, &exported, are_blocked);
         let question = question_for_ai(&summaries, countries);
-        let (note, problem) = match export {
+        let is_exported = match export {
             Some("copy") => {
                 self.desktop.copy(&question);
-                (Some("Copied, together with a question. Paste it into a chat with an AI."), None)
+                Ok(true)
             }
-            Some("save") => match self.desktop.save("Doorman connections.csv", &csv(&summaries, countries)) {
-                Ok(is_saved) => (is_saved.then_some("Saved."), None),
-                Err(problem) => (None, Some(problem)),
-            },
-            _ => (None, None),
+            Some("save") => self.desktop.save("Doorman connections.csv", &csv(&summaries, countries)),
+            _ => Ok(false),
         };
-        let now_or = |browsers: bool| Selection { without_browsers: browsers, ..selection.clone() };
+        let is_exported = is_exported.and_then(|is_exported| {
+            let result = if is_exported { exported.add(&summaries) } else { Ok(()) };
+            result.map(|()| is_exported).map_err(|error| error.to_string())
+        });
+        let note = match export {
+            Some("copy") => "Copied, together with a question. Paste it into a chat with an AI.",
+            _ => "Saved.",
+        };
         Ok(html! {
             (navigation(&self.profiles.list()?, &Page::Connections))
             main {
                 h1 { "Connections" }
                 @if is_off { (problem_note("Doorman is off, so it can’t show them.")) }
-                @if let Some(problem) = &problem { (problem_note(problem)) }
-                @if let Some(note) = note { p.note role="status" { (note) } }
+                @match &is_exported {
+                    Ok(true) => { p.note role="status" { (note) } }
+                    Ok(false) => {}
+                    Err(problem) => { (problem_note(problem)) }
+                }
                 div.controls {
                     div.kinds role="radiogroup" aria-label="Time" {
                         @for (days, title) in [(1, "Today"), (7, "7 days"), (30, "30 days")] {
@@ -60,17 +69,20 @@ impl<D: Desktop> Pages<D> {
                     @for (key, value) in selection.fields() {
                         @if key != "search" { input type="hidden" name=(key) value=(value); }
                     }
-                    input type="search" name="search" value=(selection.search) placeholder="Search programs and destinations";
+                    input type="search" name="search" value=(selection.filter.search) placeholder="Search programs and destinations";
                 }
-                label.option {
-                    a.switch role="checkbox" aria-checked=(selection.without_browsers) aria-label="Leave out web browsers"
-                        href=(now_or(!selection.without_browsers).address(None)) {}
-                    "Leave out web browsers"
+                div.options {
+                    @for (label, is_on, other) in selection.options() {
+                        label.option {
+                            a.switch role="checkbox" aria-checked=(is_on) aria-label=(label) href=(other.address(None)) {}
+                            (label)
+                        }
+                    }
                 }
-                @if let Some(country) = selection.country {
+                @if let Some(country) = selection.filter.country {
                     p {
                         "Only connections to " (country.name()) ". "
-                        a.quiet href=(Selection { country: None, ..selection.clone() }.address(None)) { "Show all countries" }
+                        a.quiet href=(selection.with(Filter { country: None, ..selection.filter.clone() }).address(None)) { "Show all countries" }
                     }
                 }
                 @if selection.is_map {
@@ -104,47 +116,77 @@ impl<D: Desktop> Pages<D> {
 #[derive(Clone)]
 pub(super) struct Selection {
     days: u16,
-    search: String,
-    without_browsers: bool,
-    country: Option<Country>,
+    filter: Filter,
     /// Shows a map instead of a list.
     is_map: bool,
 }
 
 impl Selection {
     pub(super) fn of(query: &Query) -> Self {
-        let search = query.text("search").unwrap_or_default().trim().to_string();
-        Self {
-            days: query.get("days").unwrap_or(1),
-            search,
-            without_browsers: query.text("browsers") == Some("no"),
+        let filter = Filter {
+            search: query.text("search").unwrap_or_default().trim().to_string(),
             country: query.get("country"),
-            is_map: query.text("view") == Some("map"),
-        }
+            without_browsers: query.text("browsers") == Some("no"),
+            without_blocked: query.text("blocked") == Some("no"),
+            without_exported: query.text("exported") == Some("no"),
+            by_domain: query.text("by") == Some("domain"),
+        };
+        Self { days: query.get("days").unwrap_or(1), filter, is_map: query.text("view") == Some("map") }
     }
 
-    fn includes(&self, summary: &Summary, countries: &Countries) -> bool {
-        let LoggedConnection { program, started_by, host, address, .. } = &summary.latest;
-        let host = host.as_ref().map(ToString::to_string).unwrap_or_default();
-        let texts = [program.to_string(), started_by.clone(), host, address.to_string()];
-        let search = self.search.to_lowercase();
-        texts.iter().any(|text| text.to_lowercase().contains(&search))
-            && !(self.without_browsers && is_browser(program))
-            && (self.country.is_none() || self.country == countries.find(address.ip()))
+    fn with(&self, filter: Filter) -> Self {
+        Self { filter, ..self.clone() }
+    }
+
+    /// The switches: what each does, whether it is on, and the selection with it the other way.
+    fn options(&self) -> [(&'static str, bool, Self); 4] {
+        let filter = &self.filter;
+        let option = |label, is_on: bool, other| (label, is_on, self.with(other));
+        [
+            option(
+                "Leave out web browsers",
+                filter.without_browsers,
+                Filter { without_browsers: !filter.without_browsers, ..filter.clone() },
+            ),
+            option(
+                "Leave out what is blocked",
+                filter.without_blocked,
+                Filter { without_blocked: !filter.without_blocked, ..filter.clone() },
+            ),
+            option(
+                "Leave out what you exported before",
+                filter.without_exported,
+                Filter { without_exported: !filter.without_exported, ..filter.clone() },
+            ),
+            option(
+                "One line for each app and domain",
+                filter.by_domain,
+                Filter { by_domain: !filter.by_domain, ..filter.clone() },
+            ),
+        ]
     }
 
     fn fields(&self) -> Vec<(&'static str, String)> {
+        let Filter { search, country, without_browsers, without_blocked, without_exported, by_domain } = &self.filter;
         let mut fields = vec![("connections", String::new()), ("days", self.days.to_string())];
-        fields.extend((!self.search.is_empty()).then(|| ("search", self.search.clone())));
-        fields.extend(self.without_browsers.then(|| ("browsers", "no".to_string())));
-        fields.extend(self.country.map(|country| ("country", country.to_string())));
-        fields.extend(self.is_map.then(|| ("view", "map".to_string())));
+        fields.extend((!search.is_empty()).then(|| ("search", search.clone())));
+        fields.extend(country.map(|country| ("country", country.to_string())));
+        for (is_on, key, value) in [
+            (*without_browsers, "browsers", "no"),
+            (*without_blocked, "blocked", "no"),
+            (*without_exported, "exported", "no"),
+            (*by_domain, "by", "domain"),
+            (self.is_map, "view", "map"),
+        ] {
+            fields.extend(is_on.then(|| (key, value.to_string())));
+        }
         fields
     }
 
     /// Leads to the list for one country.
     pub(super) fn list_of(&self, country: Country) -> String {
-        Self { country: Some(country), is_map: false, ..self.clone() }.address(None)
+        let list = Self { is_map: false, ..self.clone() };
+        list.with(Filter { country: Some(country), ..self.filter.clone() }).address(None)
     }
 
     fn address(&self, export: Option<&str>) -> String {
@@ -158,9 +200,9 @@ impl Selection {
 }
 
 fn connection_row(summary: &Summary, country: Option<Country>, with_day: bool) -> Html {
-    let Summary { latest, count, last, sent, received, .. } = summary;
-    let port = latest.address.port();
-    let place = latest.host.as_ref().map_or(latest.address.ip().to_string(), ToString::to_string);
+    let Summary { latest, place, ports, count, last, sent, received, .. } = summary;
+    let unusual: Vec<String> = ports.iter().filter(|port| ![80, 443].contains(port)).map(u16::to_string).collect();
+    let is_one_place = matches!(place, Host::Name(_) | Host::Address(_));
     html! {
         tr {
             td {
@@ -171,11 +213,12 @@ fn connection_row(summary: &Summary, country: Option<Country>, with_day: bool) -
                 @if latest.signer == Some(Signer::Nobody) { small { "not signed" } }
             }
             td {
-                (place) @if port != 443 && port != 80 { ":" (port) }
+                (place) @if !unusual.is_empty() { ":" (unusual.join(", ")) }
                 @if latest.action == Action::Block {
                     @let by = latest.list.as_ref().map(|list| format!(" by {}", title(list))).unwrap_or_default();
                     " " span.blocked { "Blocked" (by) }
                 }
+                @if !is_one_place { small { "such as " (Destination::of(&latest.connection()).host) } }
                 @if latest.path.is_some() { small { (latest.url().unwrap_or_default()) } }
                 @if let Some(country) = country { small { (country.name()) } }
             }

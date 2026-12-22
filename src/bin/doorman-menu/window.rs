@@ -1,4 +1,3 @@
-use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -188,7 +187,7 @@ impl Desktop for Mac {
     }
 
     fn folder(&self) -> PathBuf {
-        env::home_dir().unwrap_or_default().join("Library/Application Support/Doorman")
+        doorman::user_folder()
     }
 
     fn save(&self, name: &str, contents: &str) -> Result<bool, String> {

@@ -89,7 +89,8 @@ td strong { font-weight: 500; }
 .blocked { display: inline-block; padding: 0 6px; border-radius: 6px; color: #fff; background: #c93a2e; font-size: 11px; }
 .search { display: block; max-width: none; margin-top: 12px; }
 input[type="search"] { box-sizing: border-box; width: 100%; padding: 5px 8px; border: 1px solid var(--off); border-radius: 6px; color: inherit; background: transparent; font: inherit; }
-.option { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.options { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 16px; margin-top: 12px; }
+.option { display: flex; align-items: center; gap: 10px; }
 .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 12px; }
 form.list { display: block; max-width: none; }
 .lines th:nth-child(1) { width: 30px; }

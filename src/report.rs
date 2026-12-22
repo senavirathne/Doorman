@@ -1,8 +1,10 @@
 //! What becomes of the log of connections, for a person, an AI or a spreadsheet.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
-use crate::{AppPath, Countries, Country, LoggedConnection, Moment, format_for_ai};
+use crate::{
+    Action, AppPath, Connection, Countries, Country, Exported, Host, LoggedConnection, Moment, Range, format_for_ai,
+};
 
 /// All connections of a program to one destination, unless something else started the program, or Doorman
 /// decided otherwise.
@@ -10,12 +12,66 @@ use crate::{AppPath, Countries, Country, LoggedConnection, Moment, format_for_ai
 pub struct Summary {
     /// The latest connection. What it says about itself holds for all, except the address and path.
     pub latest: LoggedConnection,
+    /// The host, or else the address. With one line for each domain, it can be the domain or a range.
+    pub place: Host,
+    pub ports: BTreeSet<u16>,
     pub count: u64,
     pub first: Moment,
     pub last: Moment,
     pub sent: u64,
     pub received: u64,
     pub is_open: bool,
+}
+
+/// Which connections a report is about, and how it puts them together.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filter {
+    /// Only programs and destinations with this text.
+    pub search: String,
+    pub country: Option<Country>,
+    pub without_browsers: bool,
+    /// Leaves out what Doorman blocked, or would block now.
+    pub without_blocked: bool,
+    /// Leaves out what was in an export before.
+    pub without_exported: bool,
+    /// Has one line for each app and domain.
+    pub by_domain: bool,
+}
+
+impl Filter {
+    /// The report's lines, the latest first. `are_blocked` says for each connection whether Doorman would block it.
+    pub fn summarize(
+        &self,
+        log: &[LoggedConnection],
+        countries: &Countries,
+        exported: &Exported,
+        are_blocked: impl FnOnce(&[Connection]) -> Vec<bool>,
+    ) -> Vec<Summary> {
+        let mut summaries = summarize(log);
+        summaries.retain(|summary| self.includes(&summary.latest, countries));
+        if self.without_exported {
+            exported.leave_out(&mut summaries);
+        }
+        if self.without_blocked {
+            let connections: Vec<Connection> = summaries.iter().map(|summary| summary.latest.connection()).collect();
+            let mut are_blocked = are_blocked(&connections).into_iter();
+            summaries.retain(|summary| {
+                let is_blocked = are_blocked.next().unwrap_or_default();
+                !is_blocked && summary.latest.action == Action::Allow
+            });
+        }
+        if self.by_domain { by_domain(summaries) } else { summaries }
+    }
+
+    fn includes(&self, connection: &LoggedConnection, countries: &Countries) -> bool {
+        let LoggedConnection { program, started_by, host, address, .. } = connection;
+        let host = host.as_ref().map(ToString::to_string).unwrap_or_default();
+        let texts = [program.to_string(), started_by.clone(), host, address.to_string()];
+        let search = self.search.to_lowercase();
+        texts.iter().any(|text| text.to_lowercase().contains(&search))
+            && !(self.without_browsers && is_browser(program))
+            && (self.country.is_none() || self.country == countries.find(address.ip()))
+    }
 }
 
 /// The latest comes first.
@@ -25,11 +81,13 @@ pub fn summarize(log: &[LoggedConnection]) -> Vec<Summary> {
     for connection in log {
         let LoggedConnection { start, action, program, started_by, host, address, sent, received, .. } = connection;
         // A host can have many addresses.
-        let destination = host.as_ref().map_or(address.ip().to_string(), ToString::to_string);
-        let place = places.entry((action, program, started_by, destination, address.port())).or_insert_with(|| {
+        let place = host.clone().map_or(Host::Address(address.ip()), Host::Name);
+        let index = places.entry((action, program, started_by, place.clone(), address.port())).or_insert_with(|| {
             let (first, last) = (*start, *start);
             summaries.push(Summary {
                 latest: connection.clone(),
+                place,
+                ports: BTreeSet::from([address.port()]),
                 count: 0,
                 first,
                 last,
@@ -39,7 +97,7 @@ pub fn summarize(log: &[LoggedConnection]) -> Vec<Summary> {
             });
             summaries.len() - 1
         });
-        let summary = &mut summaries[*place];
+        let summary = &mut summaries[*index];
         if *start >= summary.last {
             (summary.latest, summary.last) = (connection.clone(), *start);
         }
@@ -53,22 +111,84 @@ pub fn summarize(log: &[LoggedConnection]) -> Vec<Summary> {
     summaries
 }
 
+/// Puts each app's hosts of one domain on one line, whichever of its helpers connected.
+fn by_domain(summaries: Vec<Summary>) -> Vec<Summary> {
+    let mut places = HashMap::new();
+    let mut lines: Vec<Summary> = Vec::new();
+    for mut summary in summaries {
+        let (app, started_by) = summary.origin();
+        (summary.latest.program, summary.latest.started_by) = (app.clone(), started_by.clone());
+        let key = (summary.latest.action, app, started_by, surroundings(&summary.place));
+        match places.get(&key) {
+            None => {
+                places.insert(key, lines.len());
+                lines.push(summary);
+            }
+            Some(&index) => {
+                let line = &mut lines[index];
+                if line.place != summary.place {
+                    line.place = key.3;
+                }
+                line.ports.extend(summary.ports);
+                line.count += summary.count;
+                line.first = line.first.min(summary.first);
+                line.sent += summary.sent;
+                line.received += summary.received;
+                line.is_open |= summary.is_open;
+            }
+        }
+    }
+    lines
+}
+
+/// The domain that a host belongs to, or the range of an address. A domain is what someone can register, so it is
+/// `example.co.uk` rather than `co.uk`, and a customer of a large network has one too.
+pub(crate) fn surroundings(place: &Host) -> Host {
+    match place {
+        Host::Name(name) => {
+            psl::domain_str(name.as_str()).and_then(|domain| domain.parse().ok()).map_or(place.clone(), Host::Domain)
+        }
+        // The smallest networks on the internet
+        Host::Address(address) => {
+            Range::new(*address, if address.is_ipv4() { 24 } else { 48 }).map_or(place.clone(), Host::Range)
+        }
+        place => place.clone(),
+    }
+}
+
+impl Summary {
+    /// Whose connections they are, and what started that. A helper counts as its app.
+    pub(crate) fn origin(&self) -> (AppPath, String) {
+        let app = self.latest.program.bundle();
+        let is_inside = |part: &&str| part.parse().is_ok_and(|program| app.contains(&program));
+        let started_by: Vec<&str> = self.latest.started_by.split(" < ").skip_while(is_inside).collect();
+        let started_by = started_by.join(" < ");
+        (app, started_by)
+    }
+}
+
 /// A table for a spreadsheet, with commas between its columns.
 pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
     let mut table =
         "program,started by,signed by,decision,domain,address,country,port,URL,connections,first,last,sent bytes,\
         received bytes,still open\n"
             .to_string();
-    for Summary { latest, count, first, last, sent, received, is_open } in summaries {
+    for Summary { latest, place, ports, count, first, last, sent, received, is_open } in summaries {
+        let address = latest.address.ip();
+        let (domain, address) = match place {
+            Host::Range(range) => (String::new(), range.to_string()),
+            Host::Address(_) => (String::new(), address.to_string()),
+            host => (host.to_string(), address.to_string()),
+        };
         let row = [
             latest.program.to_string(),
             latest.started_by.clone(),
             latest.signer.as_ref().map(ToString::to_string).unwrap_or_default(),
             latest.action.to_string(),
-            latest.host.as_ref().map(ToString::to_string).unwrap_or_default(),
-            latest.address.ip().to_string(),
+            domain,
+            address,
             countries.find(latest.address.ip()).map_or("", Country::name).to_string(),
-            latest.address.port().to_string(),
+            ports.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "),
             latest.url().unwrap_or_default(),
             count.to_string(),
             first.to_string(),
@@ -94,7 +214,8 @@ pub fn question_for_ai(summaries: &[Summary], countries: &Countries) -> String {
         Doorman. Each line is one program and one destination. \"started by\" names the programs and scripts \
         that led to it, the nearest first, and is empty if macOS started it. \"signed by\" is the developer whose \
         certificate the program has. \"country\" comes from public records about the address, and can be the \
-        company's rather than the server's. HTTPS hides everything of a URL but the host.\n\n\
+        company's rather than the server's. HTTPS hides everything of a URL but the host. If a line is about several \
+        hosts, such as *.example.com or 203.0.113.0/24, the other columns are about the latest.\n\n\
         1. Which connections are unusual or risky, and why? Look at what started a program, at who signed it, at \
         uploads, at addresses without a domain, and at uncommon ports.\n\
         2. What is each program that most people wouldn't know, and why does it connect there?\n\

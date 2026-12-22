@@ -99,6 +99,14 @@ fn a_program_on_a_blocklist_comes_after_rules_that_name_the_program_or_the_host(
     assert_eq!(named.map(decide), [Action::Allow; 3]);
 }
 
+#[test]
+fn says_which_connections_would_be_blocked_now() {
+    let rules = rules("allow * *\nblock * *.ads.com\nallow * good.example.com\n");
+    let connections = ["x.ads.com", "example.com", "good.example.com"].map(curl_to);
+    assert_eq!(rules.block(&connections, &[]), [true, false, false], "without the firewall, only the rules count");
+    assert_eq!(rules.block(&connections, &[None, Some(Subject::Place), Some(Subject::Place)]), [true, true, false]);
+}
+
 /// The one without an end applies again afterwards.
 #[test]
 fn a_rule_that_ends_comes_on_top() {

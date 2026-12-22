@@ -1,0 +1,55 @@
+//! What someone has exported from the log, so that the next export can leave it out.
+
+use std::collections::HashSet;
+use std::env;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+
+use crate::report::surroundings;
+use crate::{Host, Summary};
+
+/// Where Doorman keeps files for the current user.
+pub fn user_folder() -> PathBuf {
+    env::home_dir().unwrap_or_default().join("Library/Application Support/Doorman")
+}
+
+/// The lines of all exports. The file holds only their hashes, because every program of the user can read it.
+pub struct Exported {
+    file: PathBuf,
+}
+
+impl Exported {
+    pub fn new(folder: impl AsRef<Path>) -> Self {
+        Self { file: folder.as_ref().join("exported") }
+    }
+
+    /// Remembers these lines.
+    pub fn add(&self, summaries: &[Summary]) -> io::Result<()> {
+        let known = self.lines();
+        let new: HashSet<String> = summaries.iter().map(|summary| line(summary, &summary.place)).collect();
+        let new: String = new.difference(&known).map(|line| format!("{line}\n")).collect();
+        self.file.parent().map_or(Ok(()), fs::create_dir_all)?;
+        OpenOptions::new().append(true).create(true).open(&self.file)?.write_all(new.as_bytes())
+    }
+
+    /// Leaves out the lines that were in an export, alone or as a part of their domain.
+    pub(crate) fn leave_out(&self, summaries: &mut Vec<Summary>) {
+        let known = self.lines();
+        let is_known = |summary: &Summary, place: &Host| known.contains(&line(summary, place));
+        summaries
+            .retain(|summary| !is_known(summary, &summary.place) && !is_known(summary, &surroundings(&summary.place)));
+    }
+
+    fn lines(&self) -> HashSet<String> {
+        fs::read_to_string(&self.file).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+}
+
+fn line(summary: &Summary, place: &Host) -> String {
+    let (app, started_by) = summary.origin();
+    let hash = Sha256::digest(format!("{app}\t{started_by}\t{place}"));
+    hash.iter().take(8).map(|byte| format!("{byte:02x}")).collect()
+}

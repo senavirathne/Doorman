@@ -36,6 +36,17 @@ impl Rules {
         self.deciding_rule(connection).map(|rule| rule.action)
     }
 
+    /// Whether each of the connections would be blocked now, given what the entries of blocklists are about that cover
+    /// them.
+    pub fn block(&self, connections: &[Connection], listed: &[Option<Subject>]) -> Vec<bool> {
+        let listed = listed.iter().copied().chain(std::iter::repeat(None));
+        let decide = |(connection, subject): (&Connection, Option<Subject>)| match subject {
+            Some(subject) => Some(self.decide_listed(connection, subject)),
+            None => self.decide(connection),
+        };
+        connections.iter().zip(listed).map(decide).map(|action| action == Some(Action::Block)).collect()
+    }
+
     /// What happens to a connection that a blocklist covers. A rule comes first if it names a host, or the program
     /// if that is what the list is about.
     pub fn decide_listed(&self, connection: &Connection, subject: Subject) -> Action {
