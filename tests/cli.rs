@@ -112,6 +112,14 @@ Line 2 can't be used: https://example.com/ads
     let in_use = || fs::read_to_string(folder.0.join("rules.blocklists")).unwrap();
     assert_eq!(in_use(), "My ads\n");
 
+    assert!(folder.doorman(&["remove-from-blocklist", "My ads", "ads.com"]).status.success());
+    assert_eq!(fs::read_to_string(&list).unwrap(), "# Name: My ads\n203.0.113.*\n");
+    for (entry, mistake) in [("ads.com", "ads.com isn't on the list My ads"), ("203.0.113.*", "it is the last entry")] {
+        let output = folder.doorman(&["remove-from-blocklist", "My ads", entry]);
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(!output.status.success() && text.contains(mistake), "{text}");
+    }
+
     assert!(folder.doorman(&["remove-blocklist", "My ads"]).status.success() && in_use().is_empty() && list.exists());
     assert!(folder.doorman(&["add-blocklist", "My ads"]).status.success() && in_use() == "My ads\n");
     assert!(folder.doorman(&["delete-blocklist", "My ads"]).status.success() && in_use().is_empty() && !list.exists());

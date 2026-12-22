@@ -67,6 +67,8 @@ pub enum Command {
     /// Add the list in this file, or replace the one with this name.
     ImportBlocklist(ListName, PathBuf),
     ShowBlocklist(ListName),
+    /// Remove one entry, as `ShowBlocklist` shows it.
+    RemoveFromBlocklist(ListName, String),
     DeleteBlocklist(ListName),
     Data,
     /// On each of so many days, today included.
@@ -81,8 +83,17 @@ pub struct LogRequest {
     /// Today included.
     pub days: u16,
     pub filter: Filter,
-    /// With a question, rather than as a table alone.
-    pub for_ai: bool,
+    pub form: LogForm,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LogForm {
+    #[default]
+    Table,
+    /// The table, with a question.
+    ForAi,
+    /// A table of the countries.
+    ByCountry,
 }
 
 /// Says what is wrong with the arguments, so that whoever wrote them can correct them.
@@ -207,6 +218,9 @@ impl Command {
             ["check-blocklist", file] => Self::CheckBlocklist(file.into()),
             ["import-blocklist", name, file] => Self::ImportBlocklist(read(name, LIST_NAME)?, file.into()),
             ["show-blocklist", name] => Self::ShowBlocklist(read(name, LIST_NAME)?),
+            ["remove-from-blocklist", name, entry] => {
+                Self::RemoveFromBlocklist(read(name, LIST_NAME)?, entry.to_string())
+            }
             ["delete-blocklist", name] => Self::DeleteBlocklist(read(name, LIST_NAME)?),
             ["do", ref steps @ ..] if !steps.is_empty() => {
                 Self::Do(steps.iter().map(|step| Step::parse_text(step)).collect::<Result<_>>()?)
@@ -241,7 +255,7 @@ const EVERYTHING: Destination = Destination { host: crate::Host::Any, port: None
 
 impl LogRequest {
     fn parse(words: &[&str]) -> Result<Self> {
-        let (mut days, mut filter, mut for_ai) = (1, Filter::default(), false);
+        let (mut days, mut filter, mut form) = (1, Filter::default(), LogForm::default());
         let mut words = words.iter();
         while let Some(&word) = words.next() {
             let mut value = || words.next().copied().ok_or_else(|| needs_value(word));
@@ -252,11 +266,12 @@ impl LogRequest {
                 "--no-blocked" => filter.without_blocked = true,
                 "--new" => filter.without_exported = true,
                 "--by-domain" => filter.by_domain = true,
-                "--for-ai" => for_ai = true,
+                "--for-ai" => form = LogForm::ForAi,
+                "--by-country" => form = LogForm::ByCountry,
                 _ => days = read(word, DAYS_OR_FILTER)?,
             }
         }
-        Ok(Self { days, filter, for_ai })
+        Ok(Self { days, filter, form })
     }
 }
 

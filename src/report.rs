@@ -1,6 +1,7 @@
 //! What becomes of the log of connections, for a person, an AI or a spreadsheet.
 
-use std::collections::{BTreeSet, HashMap};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::{
     Action, AppPath, Connection, Countries, Country, Exported, Host, LoggedConnection, Moment, Range, Rule, Rules,
@@ -122,8 +123,34 @@ pub fn summarize(log: &[LoggedConnection]) -> Vec<Summary> {
         summary.received += received;
         summary.is_open |= connection.seconds.is_none();
     }
-    summaries.sort_by_key(|summary| std::cmp::Reverse(summary.last));
+    summaries.sort_by_key(|summary| Reverse(summary.last));
     summaries
+}
+
+/// The connections to a country.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CountrySummary<'a> {
+    pub country: Country,
+    pub programs: BTreeSet<&'a str>,
+    pub connections: u64,
+    pub bytes: u64,
+}
+
+/// The country with the most connections comes first. Addresses that aren't in any, such as at home, are left out.
+pub fn by_country<'a>(summaries: &'a [Summary], countries: &Countries) -> Vec<CountrySummary<'a>> {
+    let mut places = BTreeMap::<Country, CountrySummary>::new();
+    for Summary { latest, count, sent, received, .. } in summaries {
+        if let Some(country) = countries.find(latest.address.ip()) {
+            let new = CountrySummary { country, programs: BTreeSet::new(), connections: 0, bytes: 0 };
+            let place = places.entry(country).or_insert(new);
+            place.programs.insert(latest.program.name());
+            place.connections += count;
+            place.bytes += sent + received;
+        }
+    }
+    let mut places: Vec<CountrySummary> = places.into_values().collect();
+    places.sort_by_key(|place| Reverse(place.connections));
+    places
 }
 
 /// Puts each app's hosts of one domain on one line, whichever of its helpers connected.

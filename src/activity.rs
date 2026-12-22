@@ -19,6 +19,8 @@ const LIMIT: usize = 30;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Activity {
+    /// Rules that would answer the open alerts, if someone wants to allow all of that.
+    pub questions: Vec<Rule>,
     /// The latest connections, newest first.
     pub recent: Vec<RecentConnection>,
     /// The apps that have used data this month.
@@ -61,6 +63,7 @@ impl FromStr for Activity {
         let mut activity = Self::default();
         for line in text.lines() {
             match line.split_once(' ') {
+                Some(("asks", rule)) => activity.questions.push(rule.parse()?),
                 Some(("used", data)) => activity.data.push(data.parse()?),
                 Some(("limit", limit)) => activity.limit = Some(limit.parse()?),
                 _ => activity.recent.push(line.parse()?),
@@ -72,6 +75,7 @@ impl FromStr for Activity {
 
 impl fmt::Display for Activity {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        self.questions.iter().try_for_each(|rule| writeln!(formatter, "asks {rule}"))?;
         self.recent.iter().try_for_each(|recent| writeln!(formatter, "{recent}"))?;
         self.data.iter().try_for_each(|data| writeln!(formatter, "used {data}"))?;
         self.limit.iter().try_for_each(|limit| writeln!(formatter, "limit {limit}"))

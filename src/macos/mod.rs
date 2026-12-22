@@ -40,8 +40,8 @@ impl Mac for ThisMac {
         processes::origin(app_end)
     }
 
-    fn ask(&self, connection: &Connection, origin: &Origin) -> Option<Answer> {
-        alert::ask(connection, origin)
+    fn ask(&self, connection: &Connection, origin: &Origin, is_settled: &dyn Fn() -> bool) -> Option<Answer> {
+        alert::ask(connection, origin, is_settled)
     }
 
     fn ask_about_signer(&self, app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action> {

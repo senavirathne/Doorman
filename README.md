@@ -253,7 +253,7 @@ doorman help
 
 It is written for AIs as well as for people:
 
-- **An AI that runs commands,** such as Claude Code: tell it to read `doorman help`, and then what you want.
+- **Another AI that runs commands:** tell it to read `doorman help`, and then what you want.
 - **An AI in a chat:** open **Terminal and AI** in the window and copy the guide into the chat. The AI answers with commands, which you paste into Terminal.
 
 When a command changes something, macOS shows the change and asks for an administrator's password. So an AI can prepare a change, but only you can approve it. For several changes with one question:
@@ -263,6 +263,23 @@ doorman do "add-profile Travel ask" "limit Travel 500 MB a day" "profile Travel"
 ```
 
 With `sudo` in front, Terminal asks for the password instead. That also works over SSH.
+
+Everything that you can click has a command:
+
+| In the window or the menu | In Terminal |
+| --- | --- |
+| The latest connections, and an alert that waits for an answer | `doorman status` |
+| Allow or block, always or for a while | `doorman allow`, `doorman block`, `doorman remove` |
+| Data use | `doorman data`, `doorman data 30` |
+| Connections, with their filters | `doorman log 7 --search curl --no-browsers` |
+| Copy for an AI | `doorman log --for-ai` |
+| Map | `doorman log --by-country` |
+| Blocklists, and your own lists | `doorman blocklists`, `doorman check-blocklist`, `doorman import-blocklist` |
+| Profiles, their kind, limits, times and networks | `doorman profiles`, `doorman kind`, `doorman limit`, `doorman schedule`, `doorman add-network` |
+| Speed limits | `doorman slow "*" YouTube to 1.1 Mbit/s` |
+| All rules, and how often they were used | `doorman rules --uses` |
+
+An alert closes by itself when a command answers it. Only one question needs someone at the screen: whether an app may keep its rules although somebody else has signed it now.
 
 ## How it works
 

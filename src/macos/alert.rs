@@ -16,9 +16,11 @@ use core_foundation_sys::user_notification::*;
 use doorman::{Action, Answer, AppPath, Connection, Destination, Origin, Scope, Signer, short_names};
 
 const SECONDS_TO_ANSWER: f64 = 60.0;
+/// How often it looks whether the question is settled.
+const SECONDS_BETWEEN_LOOKS: f64 = 0.5;
 
-/// Asks about a connection that no rule covers. None if nobody answers in time.
-pub fn ask(connection: &Connection, origin: &Origin) -> Option<Answer> {
+/// Asks about a connection that no rule covers. None if nobody answers in time, or once the question is settled.
+pub fn ask(connection: &Connection, origin: &Origin, is_settled: &dyn Fn() -> bool) -> Option<Answer> {
     let host = Destination::of(connection).host;
     let choices = [
         (format!("Always, for {host}"), Scope::Host),
@@ -34,7 +36,8 @@ pub fn ask(connection: &Connection, origin: &Origin) -> Option<Answer> {
         text += &format!("\nStarted by {}", short_names(&origin.started_by));
     }
     text += &format!("\nSigned by {}\n\n{}", origin.signer, connection.address);
-    let (action, choice) = ask_person(&title, &text, &choices.each_ref().map(|(title, _)| title.as_str()))?;
+    let titles = choices.each_ref().map(|(title, _)| title.as_str());
+    let (action, choice) = ask_person(&title, &text, &titles, is_settled)?;
     Some(Answer { action, scope: choices.get(choice)?.1 })
 }
 
@@ -45,11 +48,11 @@ pub fn ask_about_signer(app: &AppPath, expected: &Signer, found: &Signer) -> Opt
         "{app}\nIt was signed by {expected}, and now by {found}.\n\nAnother program may have taken its place. If you \
          allow it, it can use the rules for the old one."
     );
-    ask_person(&title, &text, &[]).map(|(action, _)| action)
+    ask_person(&title, &text, &[], &|| false).map(|(action, _)| action)
 }
 
 /// Shows a question and waits. Returns the answer and the position of the choice, or None if nobody answers.
-fn ask_person(title: &str, text: &str, choices: &[&str]) -> Option<(Action, usize)> {
+fn ask_person(title: &str, text: &str, choices: &[&str], is_settled: &dyn Fn() -> bool) -> Option<(Action, usize)> {
     let choices: Vec<CFString> = choices.iter().map(|title| CFString::new(title)).collect();
     let string = |text: &str| CFString::new(text).as_CFType();
     // SAFETY: these are constants of the CoreFoundation framework.
@@ -66,7 +69,7 @@ fn ask_person(title: &str, text: &str, choices: &[&str]) -> Option<(Action, usiz
         let titles = CFArray::from_CFTypes(&choices).as_CFType();
         contents.push((key(unsafe { kCFUserNotificationPopUpTitlesKey }), titles));
     }
-    let response = show(&CFDictionary::from_CFType_pairs(&contents))?;
+    let response = show(&CFDictionary::from_CFType_pairs(&contents), is_settled)?;
     let action = match response & 0b11 {
         kCFUserNotificationDefaultResponse => Action::Block,
         kCFUserNotificationAlternateResponse => Action::Allow,
@@ -96,7 +99,7 @@ pub fn tell(title: &str, text: &str) {
     }
 }
 
-fn show(contents: &CFDictionary<CFString, CFType>) -> Option<usize> {
+fn show(contents: &CFDictionary<CFString, CFType>, is_settled: &dyn Fn() -> bool) -> Option<usize> {
     let mut error = 0;
     let mut response = 0;
     // SAFETY: the dictionary outlives the notification, which is released once.
@@ -112,8 +115,15 @@ fn show(contents: &CFDictionary<CFString, CFType>) -> Option<usize> {
             super::log(&format!("can't show an alert: error {error}"));
             return None;
         }
-        let result = CFUserNotificationReceiveResponse(notification, 0.0, &mut response);
+        // It isn't 0 while nobody has answered. When the time is up, that counts as an answer too.
+        while CFUserNotificationReceiveResponse(notification, SECONDS_BETWEEN_LOOKS, &mut response) != 0 {
+            if is_settled() {
+                CFUserNotificationCancel(notification);
+                response = kCFUserNotificationCancelResponse;
+                break;
+            }
+        }
         CFRelease(notification.cast());
-        (result == 0).then_some(response)
+        Some(response)
     }
 }

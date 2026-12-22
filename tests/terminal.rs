@@ -1,11 +1,13 @@
 //! What the `doorman` command shows.
 
 use doorman::{
-    Activity, BlocklistStatus, DayUse, ListSource, LoggedConnection, OwnList, Profiles, Router, Rules, Status,
-    blocklists_text, coverage_text, data_of_days_csv, data_text, rule_uses, rule_uses_text,
+    Activity, BlocklistStatus, Countries, DayUse, ListSource, LoggedConnection, OwnList, Profiles, Router, Rules,
+    Status, blocklists_text, by_country, countries_csv, coverage_text, data_of_days_csv, data_text, rule_uses,
+    rule_uses_text, summarize,
 };
 
 const ACTIVITY: &str = "\
+asks allow /Applications/Google Chrome.app example.com
 block /Applications/Google Chrome.app ad.doubleclick.net:443
 allow /usr/bin/curl 192.168.8.1:80\t/Users/me/router.sh (/bin/bash) < /usr/sbin/cron
 used 1100000 210300000 1254000000 /Applications/Google Chrome.app
@@ -28,6 +30,9 @@ Data: 210.3 MB today, 1.1 MB/s now
 Limit: 210.3 MB of 500.0 MB used today
 Blocklists: My ads, https://example.com/ads.txt
 Network: a4:91:b1:00:11:22
+
+Doorman waits for an answer. Allow or block it in the alert on the screen, or with a command such as:
+  doorman allow '/Applications/Google Chrome.app' example.com
 
 The latest connections, the newest first:
   block /Applications/Google Chrome.app ad.doubleclick.net:443
@@ -58,6 +63,21 @@ fn log() -> Vec<LoggedConnection> {
         "2026-12-22 11:00:00|1|allow|/Applications/Mail.app/Contents/MacOS/Mail|-|example.com|1.2.3.6:443|-|0|0",
     ];
     lines.iter().map(|line| line.replace('|', "\t").parse().unwrap()).collect()
+}
+
+/// The numbers of the map.
+#[test]
+fn shows_the_countries() {
+    // Everything from 1.0.0.0 to 1.2.3.5 is in Sri Lanka, and the rest up to 1.255.255.255 in Germany.
+    let countries = Countries::from(&b"\0\0\0\x03\x01\0\0\0LK\x01\x02\x03\x06DE\x02\0\0\0\0\0"[..]);
+    let mut log = log();
+    (log[3].sent, log[3].received) = (1_000, 200);
+    let expected = "\
+country,programs,connections,bytes
+Sri Lanka,\"curl, nsurlsessiond\",3,0
+Germany,Mail,1,1200
+";
+    assert_eq!(countries_csv(&by_country(&summarize(&log), &countries)), expected);
 }
 
 #[test]

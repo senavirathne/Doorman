@@ -49,12 +49,12 @@ pub use limit::{Limit, LimitUse, Period};
 pub use names::{AppPath, Hostname, Invalid, ListName, ProfileName};
 pub use networks::{Network, Router, routers};
 pub use news::BlockedApps;
-pub use options::{Command, HELP, LogRequest, Options, RULES, Step, WrongArguments};
+pub use options::{Command, HELP, LogForm, LogRequest, Options, RULES, Step, WrongArguments};
 pub use pages::{Desktop, PageAnswer, Pages};
 pub use pattern::Pattern;
 pub use profiles::{Kind, Profile, Profiles, UnknownKind};
 pub use quic::refuse_quic;
-pub use report::{Filter, Summary, csv, is_browser, question_for_ai, rule_uses, summarize};
+pub use report::{CountrySummary, Filter, Summary, by_country, csv, is_browser, question_for_ai, rule_uses, summarize};
 pub use requested_host::{Incomplete, http_path, http_request, requested_host};
 pub use rule::{Action, App, Connection, Destination, End, Host, Range, Rule};
 pub use rules::{InvalidLine, Rules};
@@ -62,4 +62,6 @@ pub use rules_file::RulesFile;
 pub use signer::Signer;
 pub use sockets::{Socket, sockets};
 pub use speed::{Speed, SpeedLimit};
-pub use terminal::{Status, blocklists_text, coverage_text, data_of_days_csv, data_text, rule_uses_text};
+pub use terminal::{
+    Status, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_text, rule_uses_text,
+};

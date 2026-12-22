@@ -6,8 +6,8 @@ use std::fmt;
 use crate::blocklists::SUGGESTIONS;
 use crate::report::cell;
 use crate::{
-    Activity, BlocklistStatus, Coverage, DayUse, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, Period,
-    Profile, Router, Rule, short_names, size,
+    Activity, BlocklistStatus, CountrySummary, Coverage, DayUse, LimitUse, LineCoverage, ListName, ListSource, Moment,
+    OwnList, Period, Profile, Router, Rule, short_names, size,
 };
 
 /// What is in use, and what has just happened.
@@ -24,7 +24,7 @@ impl fmt::Display for Status<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let profile = self.profile.to_string();
         let profile = profile.trim_start_matches(['*', ' ']);
-        let Some(Activity { recent, data, limit }) = self.activity else {
+        let Some(Activity { questions, recent, data, limit }) = self.activity else {
             return writeln!(
                 formatter,
                 "Doorman is off, so every app can connect. It would use the profile {profile}."
@@ -39,6 +39,15 @@ impl fmt::Display for Status<'_> {
         }
         writeln!(formatter, "Blocklists: {}", list_or(self.blocklists, "none"))?;
         writeln!(formatter, "Network: {}", list_or(self.routers, "none"))?;
+        if !questions.is_empty() {
+            writeln!(
+                formatter,
+                "\nDoorman waits for an answer. Allow or block it in the alert on the screen, or with a command such as:"
+            )?;
+            questions
+                .iter()
+                .try_for_each(|rule| writeln!(formatter, "  doorman {}", shell_words::join(rule.words())))?;
+        }
         writeln!(formatter, "\nThe latest connections, the newest first:")?;
         recent.iter().try_for_each(|connection| {
             write!(formatter, "  {}", connection.rule)?;
@@ -65,6 +74,15 @@ pub fn data_text(activity: &Activity) -> String {
 pub fn data_of_days_csv(days: &[DayUse]) -> String {
     let lines = days.iter().map(|DayUse { day, app, bytes }| format!("{day},{},{bytes}\n", cell(app.to_string())));
     ["day,app,bytes\n".to_string()].into_iter().chain(lines).collect()
+}
+
+/// The result of `by_country`.
+pub fn countries_csv(countries: &[CountrySummary]) -> String {
+    let lines = countries.iter().map(|CountrySummary { country, programs, connections, bytes }| {
+        let programs: Vec<&str> = programs.iter().copied().collect();
+        format!("{},{},{connections},{bytes}\n", country.name(), cell(programs.join(", ")))
+    });
+    ["country,programs,connections,bytes\n".to_string()].into_iter().chain(lines).collect()
 }
 
 /// The result of `rule_uses`.

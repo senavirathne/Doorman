@@ -49,8 +49,8 @@ pub trait Mac: Send + Sync + 'static {
     /// The app that has this end of a connection, and the address it wants.
     fn origin(&self, app_end: SocketAddr) -> io::Result<Origin>;
 
-    /// Shows an alert and waits for the answer. None if nobody answers.
-    fn ask(&self, connection: &Connection, origin: &Origin) -> Option<Answer>;
+    /// Shows an alert and waits for the answer. None if nobody answers, or once a rule has settled the question.
+    fn ask(&self, connection: &Connection, origin: &Origin, is_settled: &dyn Fn() -> bool) -> Option<Answer>;
 
     /// Asks whether an app may go on using its rules although somebody else has signed it now. None if nobody
     /// answers.
@@ -292,7 +292,8 @@ impl<M: Mac> Firewall<M> {
                 let recent = self.recent.lock().unwrap().list();
                 let data = self.meter.lock().unwrap().list();
                 let limit = self.file.load().ok().and_then(|rules| self.use_of(rules.limit()?));
-                (Vec::new(), Activity { recent, data, limit }.to_string())
+                let questions = self.open_questions();
+                (Vec::new(), Activity { questions, recent, data, limit }.to_string())
             }
         };
         for (day, file) in files {
@@ -303,6 +304,16 @@ impl<M: Mac> Firewall<M> {
             client.write_all(text.as_bytes()).await?;
         }
         client.write_all(rest.as_bytes()).await
+    }
+
+    /// Rules that would answer the alerts on the screen and those that wait for their turn.
+    fn open_questions(&self) -> Vec<Rule> {
+        let questions = self.questions.0.lock().unwrap();
+        let rule = |(app, Destination { host, .. }): &(AppPath, Destination)| {
+            let destination = Destination { host: host.clone(), port: None };
+            Rule { action: Action::Allow, app: App::At(app.clone()), destination, until: None }
+        };
+        questions.keys().map(rule).collect()
     }
 
     /// What a list's entry is about, if one covers this connection.
@@ -648,8 +659,10 @@ impl<M: Mac> Firewall<M> {
             return action;
         }
         let (firewall, about, origin) = (self.clone(), connection.clone(), origin.clone());
-        let answer = spawn_blocking(move || firewall.mac.ask(&about, &origin)).await.ok().flatten();
-        let Some(answer) = answer else { return Action::Block };
+        let ask = move || firewall.mac.ask(&about, &origin, &|| firewall.decide(&about, None).is_some());
+        let Some(answer) = spawn_blocking(ask).await.ok().flatten() else {
+            return self.decide(connection, None).map_or(Action::Block, |decision| decision.action);
+        };
         if let Some(rule) = answer.rule(&connection.app, &Destination::of(connection).host, self.mac.now())
             && let Err(error) = self.file.change(|rules| rules.add(rule))
         {

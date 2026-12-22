@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use doorman::{Command, End, Filter, HELP, Kind, LogRequest, Moment, Options, Step};
+use doorman::{Command, End, Filter, HELP, Kind, LogForm, LogRequest, Moment, Options, Step};
 
 fn command(arguments: &[&str]) -> Command {
     Options::parse(arguments).unwrap().step.command
@@ -32,7 +32,7 @@ fn reads_each_command() {
 
 #[test]
 fn reads_the_filters_of_the_log() {
-    let log = |days, filter| Command::Log(LogRequest { days, filter, for_ai: false });
+    let log = |days, filter| Command::Log(LogRequest { days, filter, form: LogForm::Table });
     assert_eq!(command(&["log"]), log(1, Filter::default()));
     assert_eq!(command(&["log", "7"]), log(7, Filter::default()));
     let search = Filter { search: "google".into(), country: Some("LK".parse().unwrap()), ..Filter::default() };
@@ -46,8 +46,9 @@ fn reads_the_filters_of_the_log() {
     };
     let words = ["log", "30", "--no-browsers", "--no-blocked", "--new", "--by-domain"];
     assert_eq!(command(&words), log(30, filter));
-    let for_ai = LogRequest { days: 1, filter: Filter::default(), for_ai: true };
-    assert_eq!(command(&["log", "--for-ai"]), Command::Log(for_ai));
+    for (word, form) in [("--for-ai", LogForm::ForAi), ("--by-country", LogForm::ByCountry)] {
+        assert_eq!(command(&["log", word]), Command::Log(LogRequest { days: 1, filter: Filter::default(), form }));
+    }
 }
 
 #[test]
@@ -146,6 +147,8 @@ fn reads_the_commands_for_blocklists() {
     assert_eq!(command(&["show-blocklist", "My ads"]), Command::ShowBlocklist("My ads".parse().unwrap()));
     assert_eq!(command(&["check-blocklist", "a.txt"]), Command::CheckBlocklist("a.txt".into()));
     assert_eq!(command(&["blocklist-format"]), Command::BlocklistFormat);
+    let entry = Command::RemoveFromBlocklist("My ads".parse().unwrap(), "*.ads.com".to_string());
+    assert_eq!(command(&["remove-from-blocklist", "My ads", "*.ads.com"]), entry);
 }
 
 #[test]
@@ -262,6 +265,7 @@ fn the_help_shows_every_command() {
         "check-blocklist",
         "import-blocklist",
         "show-blocklist",
+        "remove-from-blocklist",
         "delete-blocklist",
         "do",
         "help",

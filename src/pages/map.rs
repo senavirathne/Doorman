@@ -1,52 +1,34 @@
 //! The map with the countries that the apps connect to.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use maud::{Html, html};
 
 use super::connections::Selection;
 use crate::countries::world;
-use crate::{Countries, Country, Summary, size};
+use crate::{Countries, CountrySummary, Summary, by_country, size};
 
-#[derive(Default)]
-struct Place<'a> {
-    programs: BTreeSet<&'a str>,
-    connections: u64,
-    bytes: u64,
-}
-
-impl Place<'_> {
+impl CountrySummary<'_> {
     /// How dark the country is: from 1 for a few connections to 4 for a thousand or more.
     fn level(&self) -> u32 {
         self.connections.max(1).ilog10().min(3) + 1
     }
 
-    fn connections(&self) -> String {
+    fn times(&self) -> String {
         format!("{} {}", self.connections, if self.connections == 1 { "connection" } else { "connections" })
     }
 }
 
 /// The map, and then the same as a table.
 pub(super) fn map(summaries: &[Summary], countries: &Countries, selection: &Selection) -> Html {
-    let mut places = BTreeMap::<Country, Place>::new();
-    for Summary { latest, count, sent, received, .. } in summaries {
-        if let Some(country) = countries.find(latest.address.ip()) {
-            let place = places.entry(country).or_default();
-            place.programs.insert(latest.program.name());
-            place.connections += count;
-            place.bytes += sent + received;
-        }
-    }
-    let mut ranking: Vec<(&Country, &Place)> = places.iter().collect();
-    ranking.sort_by_key(|(_, place)| Reverse(place.connections));
+    let places = by_country(summaries, countries);
     html! {
         figure.map {
             svg viewBox="0 0 1000 440" role="group" aria-label="Connections by country" {
                 @for (country, name, outline) in world().filter(|(.., outline)| !outline.is_empty()) {
-                    @match country.and_then(|country| Some((country, places.get(&country)?))) {
-                        Some((country, place)) => {
-                            a href=(selection.list_of(country)) aria-label={ (name) ": " (place.connections()) } {
+                    @match places.iter().find(|place| Some(place.country) == country) {
+                        Some(place) => {
+                            a href=(selection.list_of(place.country)) aria-label={ (name) ": " (place.times()) } {
                                 path.{ "level-" (place.level()) } d=(outline) {}
                             }
                         }
@@ -64,9 +46,9 @@ pub(super) fn map(summaries: &[Summary], countries: &Countries, selection: &Sele
         }
         table.countries {
             tr { th { "Country" } th { "Programs" } th.number { "Times" } th.number { "Data" } }
-            @for (country, place) in ranking {
+            @for place in &places {
                 tr {
-                    td { a.quiet href=(selection.list_of(*country)) { (country.name()) } }
+                    td { a.quiet href=(selection.list_of(place.country)) { (place.country.name()) } }
                     td { (programs(&place.programs)) }
                     td.number { (place.connections) }
                     td.number { (size(place.bytes)) }

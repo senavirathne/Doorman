@@ -13,9 +13,9 @@ use std::process::ExitCode;
 
 use doorman::{
     ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Connection, Countries, DayUse, Exported, HELP,
-    ListName, ListSource, ListsInUse, LogRequest, LoggedConnection, Options, OwnList, OwnLists, Profiles, Router, Rule,
-    RulesFile, SpeedLimit, Status, Step, blocklists_text, coverage_text, csv, data_of_days_csv, data_text,
-    format_for_ai, listed, question_for_ai, rule_uses, rule_uses_text, user_folder,
+    ListName, ListSource, ListsInUse, LogForm, LogRequest, LoggedConnection, Options, OwnList, OwnLists, Profiles,
+    Router, Rule, RulesFile, SpeedLimit, Status, Step, blocklists_text, by_country, countries_csv, coverage_text, csv,
+    data_of_days_csv, data_text, format_for_ai, listed, question_for_ai, rule_uses, rule_uses_text, user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -138,6 +138,14 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             show(&text)
         }
         Command::ShowBlocklist(name) => show_coverage(&own_lists.read(&name)?),
+        Command::RemoveFromBlocklist(name, entry) => {
+            let mut list = own_lists.read(&name)?;
+            let numbers: Vec<usize> = list.lines().filter(|line| line.text == entry).map(|line| line.number).collect();
+            expect(!numbers.is_empty(), || format!("{entry} isn't on the list {name}"))?;
+            numbers.into_iter().for_each(|number| list.remove_line(number));
+            expect(list.lines().next().is_some(), || format!("it is the last entry, so delete the list {name}"))?;
+            own_lists.save(&name, list)
+        }
         Command::DeleteBlocklist(name) => {
             own_lists.delete(&name)?;
             lists.remove(&ListSource::Own(name)).map(|_| ())
@@ -183,7 +191,7 @@ fn show_status(profiles: &Profiles, lists: &ListsInUse) -> io::Result<()> {
     show(&status.to_string())
 }
 
-fn show_log(LogRequest { days, filter, for_ai }: &LogRequest, rules: &RulesFile) -> io::Result<()> {
+fn show_log(LogRequest { days, filter, form }: &LogRequest, rules: &RulesFile) -> io::Result<()> {
     // SAFETY: this only returns a number.
     if filter.without_exported && unsafe { libc::geteuid() } == 0 {
         return Err(io::Error::other("leave out sudo, because --new remembers for each user what they have seen"));
@@ -195,7 +203,11 @@ fn show_log(LogRequest { days, filter, for_ai }: &LogRequest, rules: &RulesFile)
         rules.block(connections, &listed(ACTIVITY_SOCKET, connections).unwrap_or_default())
     };
     let summaries = filter.summarize(&log, &countries, &exported, are_blocked);
-    show(&if *for_ai { question_for_ai(&summaries, &countries) } else { csv(&summaries, &countries) })?;
+    show(&match form {
+        LogForm::Table => csv(&summaries, &countries),
+        LogForm::ForAi => question_for_ai(&summaries, &countries),
+        LogForm::ByCountry => countries_csv(&by_country(&summaries, &countries)),
+    })?;
     if filter.without_exported { exported.add(&summaries) } else { Ok(()) }
 }
 

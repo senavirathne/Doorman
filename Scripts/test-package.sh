@@ -184,6 +184,14 @@ check "it is the right page" grep -q "Example Domain" page.html
 check "the answer is remembered" grep -qx "allow /usr/bin/curl example.com" "$rules"
 check "it isn't asked again" fetch https://example.com
 
+fetch https://www.example.com & request=$!
+waits_for_answer() { doorman status | grep -qx "  doorman allow /usr/bin/curl www.example.com"; }
+check "the command shows what waits for an answer" within 10 waits_for_answer
+sudo doorman allow /usr/bin/curl www.example.com
+check "a command answers the alert" wait $request
+has_no_alert() { refute is_shown 'window 1 of process "UserNotificationCenter"'; }
+check "then the alert closes" within 5 has_no_alert
+
 fetch https://example.org & request=$!
 check "Block can be clicked, only for this time" alert 'click pop up button 1 of window 1
     click menu item "Only this time" of menu 1 of pop up button 1 of window 1
@@ -361,6 +369,7 @@ check "the log can have one line for each domain" \
     grep -Eq "^/usr/bin/curl,.*,allow,,[*a-z.]*iana.org," <(doorman log --by-domain --no-blocked --search curl)
 check "the log leaves out what an earlier one had" test "$(doorman log --new | wc -l)" -gt "$(doorman log --new | wc -l)"
 check "it has a question for an AI" grep -q "# Name: Ads and trackers" <(doorman log --for-ai)
+check "it sums up the countries" grep -q "^United States," <(doorman log --by-country)
 genuine="$HOME/Genuine.app/Contents/MacOS/genuine"
 mkdir -p "$(dirname "$genuine")"
 cp "$(find "$RUNNER_TOOL_CACHE/node" -path "*/bin/node" | sort | tail -1)" "$genuine"  # signed by its developer

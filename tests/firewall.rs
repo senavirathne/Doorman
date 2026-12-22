@@ -41,11 +41,20 @@ impl Mac for FakeMac {
         Ok(Origin { app, started_by: "/bin/zsh".into(), signer, address })
     }
 
-    fn ask(&self, connection: &Connection, origin: &Origin) -> Option<Answer> {
+    fn ask(&self, connection: &Connection, origin: &Origin, is_settled: &dyn Fn() -> bool) -> Option<Answer> {
         let Origin { started_by, signer, .. } = origin;
         self.log(&format!("asked about {}, started by {started_by}, signed by {signer}", connection.address.port()));
         std::thread::sleep(Duration::from_millis(200)); // long enough for others to queue up
-        self.answers.lock().unwrap().pop_front().expect("one answer for each alert")
+        if let Some(answer) = self.answers.lock().unwrap().pop_front() {
+            return answer;
+        }
+        // Nobody is at the Mac.
+        let start = Instant::now();
+        while !is_settled() {
+            assert!(start.elapsed() < Duration::from_secs(5), "one answer for each alert");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        None
     }
 
     fn ask_about_signer(&self, app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action> {
@@ -318,6 +327,23 @@ async fn asks_once_and_remembers_the_answer() {
     }
     assert_eq!(setup.alerts(), 1);
     assert_eq!(setup.rules(), "# mine\nallow /usr/bin/curl 127.0.0.1\n");
+}
+
+/// Such as with the command in Terminal, when nobody is at the screen.
+#[tokio::test]
+async fn a_rule_answers_an_open_alert() {
+    for (rule, is_allowed) in [("allow /usr/bin/curl *\n", true), ("block * *\n", false)] {
+        let setup = Setup::new("", Some(echo_server().await), &[]).await;
+        let app = setup.connect().await;
+        let request = tokio::spawn(async move { exchange(app, b"hello").await });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let questions: Vec<String> = setup.activity().await.questions.iter().map(ToString::to_string).collect();
+        assert_eq!(questions, ["allow /usr/bin/curl 127.0.0.1"]);
+        assert!(!request.is_finished());
+        fs::write(&setup.rules, rule).unwrap();
+        assert_eq!(request.await.unwrap().is_ok(), is_allowed, "{rule}");
+        assert_eq!((setup.alerts(), setup.activity().await.questions.len()), (1, 0));
+    }
 }
 
 #[tokio::test]

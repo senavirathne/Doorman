@@ -1,7 +1,7 @@
 Doorman is a firewall. It decides which apps on this Mac may connect to the internet.
 
 SEE WHAT HAPPENS
-  doorman status                            what is in use, and the latest connections
+  doorman status                            what is in use, what waits for an answer, the latest connections
   doorman log [<days>] [<filter>...]        the connections of today, or of the last days, as a table (CSV)
   doorman data                              how much data each app has used today and this month
   doorman data <days>                       how much on each of the last days, as a table (CSV)
@@ -39,6 +39,8 @@ They are for every app and every profile.
   doorman check-blocklist <file>            show what a list would have blocked in the last 30 days
   doorman import-blocklist <name> <file>    add a list of your own, or replace it, and use it
   doorman show-blocklist <name>             show a list of your own, and what it would have blocked
+  doorman remove-from-blocklist <name> <entry>
+                                            remove an entry, written as show-blocklist shows it
   doorman delete-blocklist <name>           delete a list of your own
 
 OTHERS
@@ -67,12 +69,13 @@ WHAT THE WORDS MEAN
                  --by-domain        one line for each app and domain
                  --new              without what an export or an earlier --new had
                  --for-ai           with a question for an AI about unusual connections
+                 --by-country       how many connections each country had, instead of the log
 
 HOW DOORMAN DECIDES
   The rule with the most specific destination counts, then the one with the most specific app. Between equals,
   "block" counts. A blocklist comes before the rules, except for those that name the host or its domain.
   When a rule ends, the one without an end for the same app and destination applies again.
-  Changes apply at once, also to open connections.
+  Changes apply at once, also to open connections, and to an alert that is on the screen.
 
 WHO CAN CHANGE THIS
   Only an administrator. Without sudo, macOS shows the change and asks for the password. An AI can run the
