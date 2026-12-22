@@ -1,0 +1,65 @@
+name: Windows trial
+
+# Can Doorman steer connections on Windows? This tries the two free drivers that are signed. It goes away again.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  drivers:
+    strategy:
+      fail-fast: false
+      matrix:
+        windows: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.windows }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Show Windows
+        run: |
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' | Format-List ProductName, DisplayVersion, CurrentBuild, UBR
+          citool.exe --list-policies | Select-String 'Friendly Name|Enforced|Is Currently' | Select-Object -First 40
+
+      - name: Wintun
+        run: |
+          curl.exe -fsSLO https://www.wintun.net/builds/wintun-0.14.1.zip
+          Expand-Archive wintun-0.14.1.zip .
+          $chip = if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -eq 'Arm64') { 'arm64' } else { 'amd64' }
+          $dll = (Resolve-Path "wintun\bin\$chip\wintun.dll").Path
+          "signed by: $((Get-AuthenticodeSignature $dll).SignerCertificate.Subject)"
+          Add-Type -Namespace Trial -Name Wintun -MemberDefinition (@'
+          [DllImport(@"DLL", CharSet = CharSet.Unicode, SetLastError = true)]
+          public static extern IntPtr WintunCreateAdapter(string name, string type, ref Guid guid);
+          [DllImport(@"DLL")] public static extern uint WintunGetRunningDriverVersion();
+          '@.Replace('DLL', $dll))
+          $guid = [guid]::NewGuid()
+          $adapter = [Trial.Wintun]::WintunCreateAdapter('Doorman', 'Doorman', [ref]$guid)
+          $problem = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+          "adapter: $adapter, error: $problem, driver version: $([Trial.Wintun]::WintunGetRunningDriverVersion())"
+          Get-NetAdapter | Format-Table Name, InterfaceDescription, Status
+          pnputil /enum-drivers | Select-String -Context 1, 6 'wintun'
+
+      - name: WinDivert
+        if: ${{ !cancelled() && matrix.windows != 'windows-11-arm' }}
+        run: |
+          curl.exe -fsSLO https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip
+          Expand-Archive WinDivert-2.2.2-A.zip .
+          $dump = Start-Process WinDivert-2.2.2-A\x64\netdump.exe '"outbound and tcp.DstPort == 443"' -PassThru -NoNewWindow `
+            -RedirectStandardOutput dump.txt -RedirectStandardError problems.txt
+          Start-Sleep 3
+          curl.exe -s -o NUL https://example.com
+          Start-Sleep 2
+          "ended by itself: $($dump.HasExited)"
+          if (!$dump.HasExited) { $dump.Kill() }
+          "packets seen: $((Select-String -Path dump.txt -Pattern 'DstPort=443').Count)"
+          Get-Content problems.txt -TotalCount 5
+
+      - name: What Windows says about the drivers
+        if: ${{ !cancelled() }}
+        run: |
+          Get-WinEvent -LogName Microsoft-Windows-CodeIntegrity/Operational -MaxEvents 500 |
+            Where-Object Message -Match 'divert|wintun|netdump' | Format-List TimeCreated, Id, LevelDisplayName, Message
+          'end of the list'
