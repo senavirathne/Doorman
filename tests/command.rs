@@ -236,6 +236,18 @@ fn rejects_wrong_arguments() {
     }
 }
 
+/// An AI would only find out when it fails.
+#[test]
+fn the_skill_names_commands_that_exist() {
+    let skill = include_str!("../Resources/SKILL.md");
+    let commands: Vec<&str> = skill.split('`').filter(|part| part.starts_with("doorman ")).collect();
+    assert!(commands.len() >= 8);
+    for command in commands {
+        let words = shell_words::split(&command.replace("<command>", "rules").replace(['<', '>'], "")).unwrap();
+        assert!(Options::parse(&words[1..]).is_ok(), "{command}");
+    }
+}
+
 /// Everything in the help works as it says.
 #[test]
 fn the_help_shows_every_command() {

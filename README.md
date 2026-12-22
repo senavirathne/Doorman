@@ -253,6 +253,12 @@ doorman help
 
 It is written for AIs as well as for people:
 
+- **Claude Code:** the download has a skill, so that Claude knows Doorman by itself. This installs it. Then say what you want, such as "block ads in my apps" or "why does this app connect all the time?"
+
+```bash
+mkdir -p ~/.claude/skills/doorman && cp ~/Downloads/Doorman/SKILL.md ~/.claude/skills/doorman/
+```
+
 - **Another AI that runs commands:** tell it to read `doorman help`, and then what you want.
 - **An AI in a chat:** open **Terminal and AI** in the window and copy the guide into the chat. The AI answers with commands, which you paste into Terminal.
 
