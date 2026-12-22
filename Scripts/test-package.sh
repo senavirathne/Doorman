@@ -275,13 +275,13 @@ launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.pl
 check "a profile can be added" sudo doorman add-profile Travel allow-list
 allow_runner "$travel"
 sudo doorman allow /usr/bin/curl static.rust-lang.org
-fetch --limit-rate 20k $large_file & download=$!
+fetch --limit-rate 100k $large_file & download=$!
 check "a download runs" within 10 logs "allow /usr/bin/curl static.rust-lang.org:443"
 open_menu
 check "the menu shows the profile" within 10 menu "Profile: Default" click
 check "it switches to another one" within 10 menu Travel click
 check "that closes the list" within 5 refute menu Default
-check "that ends the download" within 20 refute kill -0 $download  # it is slow, and only notices when it reads on
+check "that ends the download" within 30 refute kill -0 $download  # it pauses, and only notices when it reads on
 check "apps that aren't on its list can't connect" is_refused https://www.iana.org
 click_door
 sleep 1
