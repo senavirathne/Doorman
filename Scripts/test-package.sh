@@ -56,7 +56,7 @@ identifies_every_app() {
 }
 
 alert() {  # runs AppleScript on the alert, once it is on screen
-    perl -e 'alarm 20; exec @ARGV' osascript <<EOS
+    perl -e 'alarm 60; exec @ARGV' osascript <<EOS  # the first one takes half a minute on some Macs
         tell application "System Events"
             repeat until exists window 1 of process "UserNotificationCenter"
                 delay 0.2

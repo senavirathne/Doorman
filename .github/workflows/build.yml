@@ -29,19 +29,14 @@ jobs:
           cargo clippy --all-targets --target x86_64-apple-darwin --target aarch64-apple-darwin -- -D warnings
           Scripts/licenses.py >/dev/null  # stops if a library has no license text
 
-  # Each version comes from its own kind of Mac. The steps run even after one fails, so that a run shows all there is
-  # to fix.
-  build:
+  # The steps run even after one fails, so that a run shows all there is to fix.
+  test:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { chip: Intel, mac: macos-15-intel }
-          - { chip: Apple-silicon, mac: macos-15 }
+        mac: [macos-15-intel, macos-26]  # the second one has Apple silicon
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 15
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - uses: actions/checkout@v6
 
@@ -63,31 +58,44 @@ jobs:
           firewall_tests a_change_applies  # if this fails, the runner is about to lose GitHub too
           firewall_tests
 
-      - name: Build
-        if: ${{ !cancelled() }}
-        run: |
-          cargo build --release
-          for program in target/release/doorman{,-menu}; do
-            lipo -info $program
-            vtool -show-build $program | grep "minos 13.0"
-          done
+  # One Mac builds both versions, so that they come from the same Xcode.
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@v6
 
-      - name: Package
-        if: ${{ !cancelled() }}
+      - name: Build
         run: |
-          Scripts/package.sh Doorman
-          tar -czf Doorman-${{ matrix.chip }}.tar.gz Doorman  # it keeps the execute bit, which an upload drops
+          rustup target add aarch64-apple-darwin
+          build() {  # build <version> <target>
+              cargo build --release --target "$2"
+              for program in target/"$2"/release/doorman{,-menu}; do
+                  lipo -info "$program"
+                  vtool -show-build "$program" | grep "minos 13.0"
+              done
+              rm -rf Doorman
+              Scripts/package.sh Doorman "$2"
+              tar -czf "Doorman-$1.tar.gz" Doorman  # it keeps the execute bit, which an upload drops
+          }
+          build Intel x86_64-apple-darwin
+          build Apple-silicon aarch64-apple-darwin
 
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
         with:
-          path: Doorman-${{ matrix.chip }}.tar.gz
+          path: Doorman-Intel.tar.gz
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: Doorman-Apple-silicon.tar.gz
           archive: false
 
   # The files that people download, on every macOS that GitHub has. macOS 26 is the last one for Intel Macs.
   package:
     needs: build
-    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:

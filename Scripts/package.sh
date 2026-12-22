@@ -1,15 +1,17 @@
 #!/bin/bash
 # Puts the built programs and all they need into a folder, for people to download.
 #
-#   cargo build --release && Scripts/package.sh Doorman
+#   target=aarch64-apple-darwin  # or x86_64-apple-darwin
+#   cargo build --release --target $target && Scripts/package.sh Doorman $target
 set -eo pipefail
 
 folder="$1"
+programs="target/$2/release"
 app="$folder/Doorman.app"
 mkdir -p "$app"/Contents/{MacOS,Resources}
 cp App/Info.plist "$app/Contents/"
 cp App/Doorman.icns "$app/Contents/Resources/"
-cp target/release/doorman-menu "$app/Contents/MacOS/Doorman"  # macOS shows this name
+cp "$programs/doorman-menu" "$app/Contents/MacOS/Doorman"  # macOS shows this name
 
 # Where addresses are, from https://github.com/sapics/ip-location-db, in the public domain
 lists=https://github.com/sapics/ip-location-db/releases/download
@@ -31,4 +33,4 @@ cp -R "$licenses" "$app/Contents/Resources/"
 # Without a signature, macOS shows no notifications. The hardened runtime keeps other programs from running code in the
 # app, which may change rules without a password.
 codesign --force --options runtime --sign - "$app"
-cp target/release/doorman Resources/* Scripts/{install,uninstall}.sh "$folder/"
+cp "$programs/doorman" Resources/* Scripts/{install,uninstall}.sh "$folder/"
