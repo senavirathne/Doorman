@@ -24,11 +24,15 @@ Doorman now runs in the background and starts with your Mac. Programs that are p
 
 ## Menu bar
 
-Click the door to see the latest connections, with the newest at the top. Point at one to change what happens from now on, such as *Always block, for example.com*. macOS then asks for an administrator's password, so that an app can't allow itself.
+Click the door to see the latest connections, with the newest at the top. A check mark means allowed, a stop sign blocked. Point at one to change what happens from now on, such as *Always block, for example.com*. macOS then asks for an administrator's password, so that an app can't allow itself.
 
 - The list is as it was when you opened the menu. Open it again to see what's new.
 - Only administrators can see it, because it says which sites you visit.
-- To hide the door, turn off `doorman-menu` in **System Settings → General → Login Items**. Doorman keeps working without it.
+- This hides the door until you next log in. Doorman keeps working without it.
+
+```bash
+launchctl bootout gui/$(id -u)/com.local.doorman.menu
+```
 
 ## Rules
 

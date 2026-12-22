@@ -71,7 +71,7 @@ icon='menu bar item 1 of last menu bar of process "doorman-menu"'
 is_shown() { osascript -e "tell application \"System Events\" to exists ($1)" | grep -q true; }
 
 click() {
-    within 10 is_shown "$1" && osascript <<EOS
+    within 10 is_shown "$1" && osascript >/dev/null <<EOS
         tell application "System Events"
             set wanted to $1
             try
@@ -140,21 +140,13 @@ check "this answer isn't remembered" refute grep example.org "$rules"
 
 always_block="menu item \"Always block, for example.org\" of menu 1 of ($(entry curl example.org))"
 click "$icon"
-screencapture -x open.png  # Temporary
 osascript -e 'tell application "System Events" to key code {125, 124}'  # down and right open the first submenu
 sleep 1
 screencapture -x menu.png
-osascript -e "tell application \"System Events\" to get name of every menu item of menu 1 of $icon"
 check "the menu lists the connections" is_shown "$(entry curl example.com)"
 check "it says what happened" is_shown "menu item \"Blocked: /usr/bin/curl to example.org:443\" of menu 1 of ($(entry curl example.org))"
 check "a rule can be chosen there" click "$always_block"
-check "macOS asks for the password" within 10 pgrep -x SecurityAgent
-if ! pgrep -qx SecurityAgent; then  # Temporary
-    log show --last 1m --style compact --predicate 'process == "doorman-menu"' | tail -25 | cut -c1-260
-    sample doorman-menu 1 2>/dev/null | sed -n '/^Call graph/,/^Total number/p' | head -70 | cut -c1-200
-fi
-sleep 2
-screencapture -x password.png
+check "macOS asks for the password" within 10 pgrep -qx SecurityAgent
 check "nothing changes without the password" refute grep example.org "$rules"
 menu_process=$(pgrep -x doorman-menu)
 kill "$menu_process"  # closes the dialog
@@ -174,16 +166,6 @@ app_entry=$(entry "It's" example.net)
 click "$icon"
 click "menu item \"Always block, for example.net\" of menu 1 of ($app_entry)"
 check "an app can have any name" within 10 grep -Fqx "block $app example.net" "$rules"
-
-# Temporary: a run's downloads can't be opened from where this is written.
-sips -c 560 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
-sips -c 24 240 --cropOffset 0 1640 menu.png --out icon-crop.png >/dev/null; sips -z 192 1920 icon-crop.png >/dev/null
-sips -c 360 420 --cropOffset 170 750 password.png --out password-crop.png >/dev/null
-sips -c 560 960 --cropOffset 0 960 open.png --out open-crop.png >/dev/null
-for image in open menu icon password; do
-    sips -s format jpeg -s formatOptions 80 $image-crop.png --out $image.jpg >/dev/null
-    echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
-done
 
 # Another process, WebKit's, makes Safari's connections.
 check "a rule can name Safari" sudo doorman block /Applications/Safari.app example.net
@@ -208,12 +190,17 @@ system_firewall --setblockall off
 system_firewall --setglobalstate off
 check "it decides after that is off again" within 10 decides
 
+check "the icon can be hidden" launchctl bootout "gui/$(id -u)/com.local.doorman.menu"
+check "it is hidden" within 10 refute pgrep -x doorman-menu
 check "a newer version installs over it" bash "$package/install.sh"
 check "the rules stay" grep -qx "allow /usr/bin/curl example.com" "$rules"
 check "it runs again" within 10 redirects
-check "so does the icon" within 10 pgrep -x doorman-menu
+check "the icon is back" within 10 pgrep -x doorman-menu
 check "it can be turned off" sudo launchctl bootout system/com.local.doorman
 check "the redirect is gone meanwhile" within 10 refute redirects
+click "$icon"
+check "the menu says so" is_shown "menu item \"Doorman is off\" of menu 1 of $icon"
+osascript -e 'tell application "System Events" to key code 53'  # Escape closes it
 check "it can be turned on again" sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
 check "the redirect is back" within 10 redirects
 

@@ -77,7 +77,7 @@ impl Controller {
         };
         let (icon, happened) = match action {
             Action::Allow => ("checkmark.circle", "Allowed"),
-            Action::Block => ("nosign", "Blocked"),
+            Action::Block => ("xmark.octagon.fill", "Blocked"),
         };
         let host = &destination.host;
         let submenu = NSMenu::new(self.mtm());
