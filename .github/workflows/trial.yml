@@ -13,15 +13,26 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install
+      - name: Build
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
         run: |
-          curl -fsSL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest/download/Doorman.tar.gz" | tar -xzf -
+          cargo build --release
+          Scripts/package.sh Doorman
           swiftc -o mouse Scripts/mouse.swift
           cat >try.sh <<'END'
-          web() { pgrep -lf "WebKit.WebContent" | cut -c1-20 | tr '\n' ' '; echo "<- processes that draw pages"; }
-          tree() {
-              osascript -e 'tell application "System Events" to tell process "Doorman"' -e 'set found to "menu bars " & (count of menu bars) & ", windows " & (count of windows)' \
-                  -e 'try' -e 'set found to found & ", " & (role of every UI element as text)' -e 'end try' -e 'return found' -e 'end tell' 2>&1
+          describe() {  # describe <what>: all that other programs see in it
+              perl -e 'alarm 60; exec @ARGV' osascript <<EOS
+                  tell application "System Events"
+                      set found to ""
+                      repeat with part in (get entire contents of $1)
+                          try
+                              set found to found & role of part & " | " & name of part & " | " & description of part & " | " & class of part & linefeed
+                          end try
+                      end repeat
+                      return found
+                  end tell
+          EOS
           }
           door() {
               ./mouse $(osascript -e 'tell application "System Events"' -e 'set part to menu bar item 1 of last menu bar of process "Doorman"' \
@@ -29,23 +40,22 @@ jobs:
                   -e 'return "" & ((x + w / 2) as integer) & " " & ((y + h / 2) as integer)' -e 'end tell')
           }
           picture() {
-              screencapture -x $1.png; sips -Z 960 $1.png --out $1-small.png >/dev/null
-              sips -s format jpeg -s formatOptions 60 $1-small.png --out $1.jpg >/dev/null
+              screencapture -x $1.png; sips -c 620 960 --cropOffset 0 960 $1.png --out $1-small.png >/dev/null
+              sips -s format jpeg -s formatOptions 65 $1-small.png --out $1.jpg >/dev/null
               echo "--- begin $1.jpg"; base64 <$1.jpg | fold -w 200; echo "--- end $1.jpg"
           }
-          restart() { launchctl kickstart -k "gui/$(id -u)/com.local.doorman.menu"; sleep 3; }
           END
-          bash Doorman/install.sh; sleep 3
 
-      - name: The white menu
+      - name: Open the menu
         run: |
-          source try.sh; restart; door; sleep 2; picture white; tree
-          sample Doorman 2 -file sample.txt >/dev/null 2>&1
-          sed -n '/^Call graph/,/^Total number in stack/p' sample.txt | cut -c1-210 | head -150
-          log show --last 40s --style compact --info --debug --predicate 'process == "Doorman" OR process CONTAINS "com.apple.WebKit"' 2>/dev/null |
-              grep -v "CFPrefs\|User Defaults\|TransactionLog\|ResourceLoadStatistics" | cut -c1-260 | tail -170
+          source try.sh; bash Doorman/install.sh; sleep 5
+          /usr/bin/curl -s -o /dev/null https://example.org
+          door; sleep 2; picture opened
+          echo "=== Doorman"; describe 'process "Doorman"' | head -90
+          echo "=== its windows"; osascript -e 'tell application "System Events" to get {name, role, subrole} of windows of process "Doorman"'
+          echo "=== Control Center"; describe 'process "ControlCenter"' | head -40
 
-      - name: Does another click help?
+      - name: Open it with a click on an app
         if: ${{ !cancelled() }}
         run: |
-          source try.sh; ./mouse 1710 300; sleep 2; picture clicked; tree
+          source try.sh; ./mouse 1650 115; sleep 1; picture app; door; sleep 1; picture closed
