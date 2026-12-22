@@ -17,8 +17,8 @@ pub fn origin(app_end: SocketAddr) -> Option<Origin> {
     let sockets = sockets(&socket_table().ok()?);
     let mut found = sockets.iter().filter(|socket| socket.local == app_end && !socket.remote.ip().is_unspecified());
     let (Some(socket), None) = (found.next(), found.next()) else { return None };
-    // pf redirects nothing that stays on this Mac, so this one came straight to Doorman's own port.
-    if socket.remote.ip().is_loopback() {
+    // pf redirects neither of these. The first came straight to Doorman's port, and the second would go in circles.
+    if socket.remote.ip().is_loopback() || socket.process == std::process::id().cast_signed() {
         return None;
     }
     let app = socket.acting_for.and_then(program).or_else(|| program(socket.process))?;

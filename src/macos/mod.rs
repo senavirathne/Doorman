@@ -1,6 +1,7 @@
 //! The firewall on macOS: pf redirects new connections here, the kernel says which app made them, and
 //! an alert asks about the ones no rule covers.
 
+mod address_changes;
 mod alert;
 mod packet_filter;
 mod processes;
@@ -54,12 +55,13 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
 
-    let _redirect = PacketFilter::redirect(v4.local_addr()?.port(), v6.local_addr()?.port())?;
+    let redirect = PacketFilter::redirect(v4.local_addr()?.port(), v6.local_addr()?.port())?;
     let firewall = Arc::new(Firewall::new(ThisMac, rules));
     log("started");
     tokio::select! {
         () = firewall.clone().guard(v4) => {}
         () = firewall.guard(v6) => {}
+        () = redirect.follow_address_changes() => {}
         _ = hangup.recv() => {}
         _ = interrupt.recv() => {}
         _ = terminate.recv() => {}

@@ -7,11 +7,12 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::iter;
 use std::net::{IpAddr, TcpListener, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const RULES: &str = "/var/run/doorman-test.rules";
 
@@ -41,9 +42,9 @@ impl Doorman {
 
     /// Waits for a line in the log, skipping the ones about other apps.
     fn expect(&self, expected: &str) {
-        while self.log.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("no {expected:?} in the log"))
-            != expected
-        {}
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let next_line = || self.log.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok();
+        assert!(iter::from_fn(next_line).any(|line| line == expected), "no {expected:?} in the log");
     }
 }
 
@@ -62,13 +63,16 @@ fn doorman(arguments: &[&str]) -> Command {
     command
 }
 
+/// Shows and returns what a program prints.
 fn run(program: &str, arguments: &[&str]) -> String {
     let output = Command::new(program).args(arguments).output().unwrap();
-    [output.stdout, output.stderr].map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).concat()
+    let text = [output.stdout, output.stderr].map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).concat();
+    eprintln!("{program} {}: {:.200}", arguments.join(" "), text.trim());
+    text
 }
 
 fn curl(arguments: &[&str]) -> String {
-    run("/usr/bin/curl", &[&["--silent", "--show-error", "--max-time", "60"], arguments].concat())
+    run("/usr/bin/curl", &[&["--silent", "--show-error", "--max-time", "15"], arguments].concat())
 }
 
 fn loads_with_curl(url: &str) -> bool {
@@ -146,7 +150,7 @@ fn refuses_quic_and_no_other_udp() {
 #[test]
 #[ignore = "takes over the network"]
 fn leaves_connections_within_this_mac_alone() {
-    let _doorman = Doorman::start("block /usr/bin/curl *");
+    let doorman = Doorman::start("block /usr/bin/curl *");
     let server = TcpListener::bind("0.0.0.0:0").unwrap();
     let port = server.local_addr().unwrap().port();
     thread::spawn(move || {
@@ -157,6 +161,17 @@ fn leaves_connections_within_this_mac_alone() {
     });
     assert!(loads_with_curl(&format!("http://127.0.0.1:{port}")));
     assert!(loads_with_curl(&format!("http://{}:{port}", own_address())));
+
+    // An address that the Mac gets later, as on another network, and one that it no longer has.
+    let url = format!("http://198.51.100.7:{port}");
+    run("/sbin/ifconfig", &["lo0", "alias", "198.51.100.7/32"]);
+    thread::sleep(Duration::from_secs(1));
+    let loads = loads_with_curl(&url);
+    run("/sbin/ifconfig", &["lo0", "-alias", "198.51.100.7"]);
+    thread::sleep(Duration::from_secs(1));
+    assert!(loads);
+    assert!(!loads_with_curl(&url));
+    doorman.expect(&format!("block /usr/bin/curl 198.51.100.7:{port}"));
 }
 
 /// The runner has no IPv6 internet, so this gives it an address and a route. The connection never leaves the Mac.
@@ -179,7 +194,7 @@ fn a_large_download_arrives_intact() {
     let _doorman = Doorman::start("");
     let url = "https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-apple-darwin.tar.xz";
     let file = "/var/run/doorman-test.download";
-    println!("{}", curl(&["--output", file, "--write-out", "%{size_download} bytes, %{speed_download} bytes/s", url]));
+    transfer(&["--output", file, url]);
     let expected = curl(&[&format!("{url}.sha256")]);
     let actual = run("/usr/bin/shasum", &["-a", "256", file]);
     fs::remove_file(file).unwrap();
@@ -193,13 +208,17 @@ fn a_large_upload_goes_through() {
     let _doorman = Doorman::start("");
     let file = "/var/run/doorman-test.upload";
     fs::write(file, vec![7; 30_000_000]).unwrap();
-    let format = "%{http_code} %{size_upload} %{speed_upload}";
     let data = format!("@{file}");
-    let url = "https://speed.cloudflare.com/__up";
-    let result = curl(&["--data-binary", &data, "--output", "/dev/null", "--write-out", format, url]);
+    let result = transfer(&["--data-binary", &data, "--output", "/dev/null", "https://speed.cloudflare.com/__up"]);
     fs::remove_file(file).unwrap();
-    println!("{result}");
-    assert!(result.starts_with("200 30000000 "), "{result}");
+    assert!(result.starts_with("200, 30000000 bytes up"), "{result}");
+}
+
+/// Gives curl a minute, and returns how much it moved and how fast.
+fn transfer(arguments: &[&str]) -> String {
+    let report =
+        "%{http_code}, %{size_upload} bytes up at %{speed_upload}/s, %{size_download} down at %{speed_download}/s";
+    curl(&[&["--max-time", "60", "--write-out", report], arguments].concat())
 }
 
 #[test]

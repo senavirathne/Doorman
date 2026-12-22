@@ -4,6 +4,7 @@ use std::ffi::CStr;
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
 
+use super::address_changes::AddressChanges;
 use super::{check, log};
 
 /// Where Doorman's rules go. `/etc/pf.conf` evaluates everything below `com.apple`, so that file stays
@@ -22,6 +23,8 @@ pub fn join_exempt_group() -> io::Result<()> {
 
 /// The redirect lasts as long as this value.
 pub struct PacketFilter {
+    rules: String,
+    address_changes: AddressChanges,
     /// pf stays on while anyone holds a token.
     token: String,
     _small_packets: SmallPackets,
@@ -31,9 +34,28 @@ impl PacketFilter {
     /// Sends new connections to Doorman's ports for IPv4 and IPv6. Open connections continue as they are.
     pub fn redirect(v4: u16, v6: u16) -> io::Result<Self> {
         require_anchor()?;
-        let filter = Self { _small_packets: SmallPackets::new()?, token: enable()? };
-        pfctl(&["-a", ANCHOR, "-f", "-"], &rules(v4, v6))?;
+        let filter = Self {
+            rules: rules(v4, v6),
+            address_changes: AddressChanges::new()?,
+            _small_packets: SmallPackets::new()?,
+            token: enable()?,
+        };
+        filter.load()?;
         Ok(filter)
+    }
+
+    /// Never ends. The rules list this Mac's addresses, so a change means loading them again.
+    pub async fn follow_address_changes(&self) {
+        loop {
+            self.address_changes.next().await;
+            if let Err(error) = self.load() {
+                log(&error.to_string());
+            }
+        }
+    }
+
+    fn load(&self) -> io::Result<()> {
+        pfctl(&["-a", ANCHOR, "-f", "-"], &self.rules).map(drop)
     }
 }
 
@@ -87,20 +109,22 @@ fn set_offload(mut offload: libc::c_int) -> io::Result<libc::c_int> {
     Ok(previous)
 }
 
-/// The first rule for each IP version sends a packet to the loopback interface, and the second one turns
-/// it to Doorman's port there. The tag keeps connections within this Mac out of it.
+/// The `pass` rules send new connections to the loopback interface, and the `rdr` rules turn them to
+/// Doorman's port there. A packet on that interface with an address that isn't this Mac's own can only be
+/// one of those.
 ///
 /// Forwarded packets, such as a virtual machine's, have no user on this Mac and pass. Link-local IPv6
 /// addresses only reach devices nearby. QUIC runs over UDP, so it is refused: apps then use TCP instead.
 fn rules(v4: u16, v6: u16) -> String {
     format!(
         "\
-rdr pass on lo0 inet proto tcp all tagged doorman -> 127.0.0.1 port {v4}
-rdr pass on lo0 inet6 proto tcp all tagged doorman -> ::1 port {v6}
+table <own> {{ self, 127.0.0.0/8, fe80::/10 }}
+rdr pass on lo0 inet proto tcp from any to ! <own> -> 127.0.0.1 port {v4}
+rdr pass on lo0 inet6 proto tcp from any to ! <own> -> ::1 port {v6}
 pass out quick on ! lo0 route-to (lo0 127.0.0.1) inet proto tcp all \
-user != unknown group != {EXEMPT_GROUP} flags S/SA keep state tag doorman
+user != unknown group != {EXEMPT_GROUP} flags S/SA keep state
 pass out quick on ! lo0 route-to (lo0 ::1) inet6 proto tcp from any to ! fe80::/10 \
-user != unknown group != {EXEMPT_GROUP} flags S/SA keep state tag doorman
+user != unknown group != {EXEMPT_GROUP} flags S/SA keep state
 block return out quick on ! lo0 proto udp from any to any port 443 user != unknown
 "
     )
