@@ -1,0 +1,25 @@
+name: Trial
+
+# Does the new check find the old fault? It goes away again.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  race:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - name: With the fix
+        run: for n in 1 2 3; do cargo test -q --test activity 2>&1 | grep -E "test result|panicked|os error"; done
+      - name: Without the fix
+        run: |
+          sed -i '' 's/let _ = firewall.shutdown(Shutdown::Write);/firewall.shutdown(Shutdown::Write)?;/' src/activity.rs
+          git diff --stat
+          for n in 1 2 3; do cargo test -q --test activity 2>&1 | grep -E "test result|panicked|os error" || true; done
