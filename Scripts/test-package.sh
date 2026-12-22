@@ -104,7 +104,7 @@ page() {  # page <label> [action]: finds something on the page in the window, an
 EOS
 }
 
-notification() {  # notification <label> [action]: finds a notification, and does something with it
+notification() {  # notification <label> [action]: finds a notification, takes a picture, and does something with it
     perl -e 'alarm 30; exec @ARGV' osascript <<EOS
         set seen to ""
         tell application "System Events" to tell process "NotificationCenter"
@@ -115,6 +115,7 @@ notification() {  # notification <label> [action]: finds a notification, and doe
                     if name of actions of part contains "AXPress" then set box to contents of part  -- its texts come next
                     if label contains "$1" then
                         if "$2" is "" then return label
+                        tell me to do shell script "screencapture -x " & quoted form of "$PWD/notification.png"
                         repeat with n from 1 to count of actions of box
                             if name of action n of box contains "$2" then
                                 perform action n of box
@@ -238,19 +239,11 @@ check "the menu switches to another profile" click "menu item \"Travel\" of menu
 check "that ends the download" within 20 refute kill -0 $download  # it is slow, and only notices when it reads on
 check "apps that aren't on its list can't connect" is_refused https://www.iana.org
 launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist  # GitHub turns it off
-chatty="$HOME/Chatty.app/Contents/MacOS/chatty"
-mkdir -p "$(dirname "$chatty")"
-cp /usr/local/opt/curl/bin/curl "$chatty"
-"$chatty" --silent --max-time 10 --output /dev/null https://example.net
-check "macOS asks whether Doorman may show notifications" within 20 notification "Doorman"
+check "macOS asks whether Doorman may show notifications" within 20 notification "“Doorman” Notifications"
 screencapture -x permission.png
-check "Allow can be chosen" notification "Doorman" "Name:Allow"
-check "a notification tells about the app" within 20 notification "Chatty can’t connect"
-screencapture -x notification.png
-notification "Chatty" >/dev/null 2>&1 || log show --last 1m --style compact --predicate \
-    'process in {"Doorman", "usernoted", "NotificationCenter"}' | grep -i "local.doorman" | cut -c1-300 | tail -40
-check "it can be clicked" notification "Chatty can’t connect" AXPress
-check "that leads to the app" within 10 page "Chatty"
+check "Allow can be chosen" notification "“Doorman” Notifications" "Name:Allow"
+check "a notification tells about curl, and can be clicked" within 20 notification "can’t connect" AXPress
+check "that leads to the app" within 10 page curl
 click "$icon"
 click "first menu item of menu 1 of $profiles whose name contains \"Edit\""
 check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
@@ -324,7 +317,7 @@ check "a list can be removed" sudo doorman remove-blocklist $gambling
 
 printf https://example.com/pasted.txt | pbcopy
 osascript -e 'tell application "System Events" to set frontmost of process "Doorman" to true'
-check "a field can have the focus" within 10 page "Another list" "set focused of part to true"
+check "a field can have the focus" within 10 page "Another list, by its address" "set focused of part to true"
 osascript -e 'tell application "System Events" to keystroke "v" using command down'
 sleep 1
 screencapture -x pasted.png
@@ -405,7 +398,7 @@ screencapture -x rules.png
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
 for image in permission notification; do sips -c 420 960 --cropOffset 0 960 $image.png --out $image-crop.png >/dev/null; done
-for image in window data month connections map blocklists pasted import settings rules limit signer; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
+for image in window data month connections map blocklists pasted import settings rules limit signer; do sips -c 620 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
 for image in menu permission notification window data month connections map blocklists pasted import settings rules limit signer; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"

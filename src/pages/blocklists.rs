@@ -158,7 +158,7 @@ impl<D: Desktop> Pages<D> {
                 form {
                     input type="hidden" name="blocklists" value="";
                     label for="add-list" { "Another list" }
-                    input id="add-list" type="text" name="add-list" required placeholder="https://";
+                    input id="add-list" type="text" name="add-list" aria-label="Another list, by its address" required placeholder="https://";
                     button.button { "Add this list" }
                 }
                 p { "Doorman reads hosts files, lists of domains, and the rules of ad blockers that are about whole domains, such as ||example.com^." }
