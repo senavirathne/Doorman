@@ -37,24 +37,15 @@ jobs:
           END
           bash Doorman/install.sh; sleep 3
 
-      - name: 1. The menu
+      - name: The white menu
         run: |
-          source try.sh; tree; door; sleep 4; web; tree; picture menu
+          source try.sh; restart; door; sleep 2; picture white; tree
+          sample Doorman 2 -file sample.txt >/dev/null 2>&1
+          sed -n '/^Call graph/,/^Total number in stack/p' sample.txt | cut -c1-210 | head -150
+          log show --last 40s --style compact --info --debug --predicate 'process == "Doorman" OR process CONTAINS "com.apple.WebKit"' 2>/dev/null |
+              grep -v "CFPrefs\|User Defaults\|TransactionLog\|ResourceLoadStatistics" | cut -c1-260 | tail -170
 
-      - name: 2. The window
+      - name: Does another click help?
         if: ${{ !cancelled() }}
         run: |
-          source try.sh; restart; open /Applications/Doorman.app; sleep 5; web; tree; picture window
-
-      - name: 3. The menu without the hardened runtime
-        if: ${{ !cancelled() }}
-        run: |
-          source try.sh; sudo codesign --force --sign - /Applications/Doorman.app; restart; door; sleep 4; web; tree; picture unhardened
-
-      - name: What macOS says
-        if: ${{ !cancelled() }}
-        run: |
-          log show --last 3m --style compact --info --predicate '(eventMessage CONTAINS[c] "WebContent" OR eventMessage CONTAINS "WebProcessProxy"
-              OR eventMessage CONTAINS "WebPageProxy" OR eventMessage CONTAINS "doorman.menu") AND NOT eventMessage CONTAINS "CFPrefs"
-              AND NOT process == "log" AND NOT process == "tccd"' 2>/dev/null | cut -c1-330 | head -230
-          ls -la ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null
+          source try.sh; ./mouse 1710 300; sleep 2; picture clicked; tree
