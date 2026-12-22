@@ -4,6 +4,7 @@ Doorman decides which apps on your Mac may connect to the internet. It is a smal
 
 - **Everything may connect at first.** Switch off what shouldn't. Or turn it around, so that nothing may connect except what you switch on.
 - **Profiles** hold such lists for different occasions, such as home, or a journey with little mobile data.
+- **Data use** shows how much each app has sent and received, today and this month, and how fast it is right now.
 - **The door in the menu bar** switches between profiles and lists the latest connections: which app, where to, and whether it was allowed or blocked.
 - **Doorman can also ask** when an app first connects, and remember your answer.
 - Nothing to approve in System Settings, no kernel extension and no account.
@@ -60,6 +61,22 @@ sudo doorman add-profile Travel allow-list
 ```bash
 sudo doorman profile Travel
 ```
+
+## Data use
+
+The menu shows how much data your apps have used today. Click it for each app's share, today or this month, and for its speed right now. Click an app there to get to its switches. The same in Terminal:
+
+```bash
+doorman data
+```
+
+This counts what apps send and receive over the internet. It leaves out:
+
+- your own network, such as a printer or a NAS
+- what doesn't use TCP, such as DNS and most calls and games
+- the few percent that each network adds for sending data in packets
+
+The sums are in `/var/db/doorman`, in a file for each day. Only an administrator can read them.
 
 ## Rules
 

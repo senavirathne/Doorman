@@ -86,13 +86,13 @@ click() {
 EOS
 }
 
-click_page() {  # click_page <label>: clicks something on the page in the window
+page() {  # page <label> [click]: finds something on the page in the window
     perl -e 'alarm 30; exec @ARGV' osascript >/dev/null <<EOS
         tell application "System Events"
             repeat with part in (get entire contents of window "Doorman" of process "doorman-menu")
                 try
                     if {name of part, description of part} contains "$1" then
-                        click part
+                        ${2:-get} part
                         return
                     end if
                 end try
@@ -117,6 +117,7 @@ finish() {
     check "the program is gone" test ! -e /usr/local/bin/doorman
     check "the icon is gone" refute pgrep -x doorman-menu
     check "the rules stay" test -e "$rules"
+    check "the data use is gone" refute sudo test -e /var/db/doorman
     check "the redirect is gone" refute redirects
     check "apps connect directly again" fetch https://example.org
     exit $((failures > 0))
@@ -162,7 +163,7 @@ check "this answer isn't remembered" refute grep example.org "$rules"
 
 always_block="menu item \"Always block, for example.org\" of menu 1 of ($(entry curl example.org))"
 click "$icon"
-osascript -e 'tell application "System Events" to key code {125, 125, 124}'  # to the first connection, and into its submenu
+osascript -e 'tell application "System Events" to key code {125, 125, 125, 124}'  # to the first connection, and into its submenu
 sleep 1
 screencapture -x menu.png
 check "the menu lists the connections" is_shown "$(entry curl example.com)"
@@ -199,32 +200,28 @@ fetch --limit-rate 20k $large_file & download=$!
 check "a download runs" within 10 logs "allow /usr/bin/curl static.rust-lang.org:443"
 click "$icon"
 check "the menu switches to another profile" click "menu item \"Travel\" of menu 1 of $profiles"
-check "that ends the download" within 5 refute kill -0 $download
+check "that ends the download" within 20 refute kill -0 $download  # it is slow, and only notices when it reads on
 check "apps that aren't on its list can't connect" is_refused https://www.iana.org
 click "$icon"
 click "first menu item of menu 1 of $profiles whose name contains \"Edit\""
 check "the window opens" within 10 is_shown 'window "Doorman" of process "doorman-menu"'
 sleep 2
-osascript <<'EOS' | cut -c1-3000  # Temporary: what a script can see of the page
-    set seen to ""
-    tell application "System Events"
-        repeat with part in (get entire contents of window "Doorman" of process "doorman-menu")
-            try
-                set seen to seen & (role of part) & "/" & (name of part) & "/" & (description of part) & "; "
-            end try
-        end repeat
-    end tell
-    seen
-EOS
-check "a switch can be clicked there" click_page curl
+check "a switch can be clicked there" page curl click
 check "it puts the app on the list" within 10 grep -qx "allow /usr/bin/curl \*" "$travel"
 check "the app can connect now" fetch https://www.iana.org
 screencapture -x window.png
+click "$icon"
+click "first menu item of menu 1 of $icon whose name contains \"Used Today\""
+check "the menu leads to the data use" within 10 page "This month"
+sleep 2
+screencapture -x data.png
+check "so does the command" grep -Eq "[MK]B today .* /usr/bin/curl$" <(doorman data)
 sudo doorman profile Default
 
-# Temporary: a run's downloads can't be opened from where this is written.
-sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null; sips -c 760 1000 --cropOffset 120 460 window.png --out window-crop.png >/dev/null
-for image in menu window; do
+# The screenshots go into the log too, for whoever can't open a run's downloads.
+sips -c 420 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
+for image in window data; do sips -c 600 720 --cropOffset 110 600 $image.png --out $image-crop.png >/dev/null; done
+for image in menu window data; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done
