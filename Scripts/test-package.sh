@@ -74,9 +74,12 @@ click() {
     within 10 is_shown "$1" && osascript <<EOS
         tell application "System Events"
             set wanted to $1
-            ignoring application responses  -- the answer would only come when the menu or the dialog closes
-                click wanted
-            end ignoring
+            try
+                with timeout of 2 seconds  -- the answer only comes when the menu or the dialog closes
+                    click wanted
+                end timeout
+            on error number -1712  -- no answer yet
+            end try
         end tell
 EOS
 }
@@ -137,16 +140,19 @@ check "this answer isn't remembered" refute grep example.org "$rules"
 
 always_block="menu item \"Always block, for example.org\" of menu 1 of ($(entry curl example.org))"
 click "$icon"
-sleep 1
+screencapture -x open.png  # Temporary
 osascript -e 'tell application "System Events" to key code {125, 124}'  # down and right open the first submenu
 sleep 1
 screencapture -x menu.png
 osascript -e "tell application \"System Events\" to get name of every menu item of menu 1 of $icon"
 check "the menu lists the connections" is_shown "$(entry curl example.com)"
 check "it says what happened" is_shown "menu item \"Blocked: /usr/bin/curl to example.org:443\" of menu 1 of ($(entry curl example.org))"
-pgrep -lx SecurityAgent  # Temporary: does it run before it has anything to ask?
 check "a rule can be chosen there" click "$always_block"
 check "macOS asks for the password" within 10 pgrep -x SecurityAgent
+if ! pgrep -qx SecurityAgent; then  # Temporary
+    log show --last 1m --style compact --predicate 'process == "doorman-menu"' | tail -25 | cut -c1-260
+    sample doorman-menu 1 2>/dev/null | sed -n '/^Call graph/,/^Total number/p' | head -70 | cut -c1-200
+fi
 sleep 2
 screencapture -x password.png
 check "nothing changes without the password" refute grep example.org "$rules"
@@ -173,7 +179,8 @@ check "an app can have any name" within 10 grep -Fqx "block $app example.net" "$
 sips -c 560 960 --cropOffset 0 960 menu.png --out menu-crop.png >/dev/null
 sips -c 24 240 --cropOffset 0 1640 menu.png --out icon-crop.png >/dev/null; sips -z 192 1920 icon-crop.png >/dev/null
 sips -c 360 420 --cropOffset 170 750 password.png --out password-crop.png >/dev/null
-for image in menu icon password; do
+sips -c 560 960 --cropOffset 0 960 open.png --out open-crop.png >/dev/null
+for image in open menu icon password; do
     sips -s format jpeg -s formatOptions 80 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done
