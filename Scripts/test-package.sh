@@ -314,6 +314,14 @@ sudo doorman allow "$HOME/Genuine.app"
 check "a signed app can connect" \
     "$genuine" -e 'require("https").get("https://www.iana.org", () => process.exit(0)).on("error", () => process.exit(1))'
 check "the log says who signed it" grep -Eq "Genuine.app.*Node.js Foundation \(HX7739G8FX\),allow,www.iana.org" <(doorman log)
+sudo launchctl kickstart -k system/com.local.doorman  # forgets which code it has seen
+within 10 redirects
+"$genuine" -e 'setTimeout(() => require("https").get("https://www.iana.org", () => process.exit(0)), 3000)' & request=$!
+sleep 1
+rm "$genuine"
+cp "$(find "$RUNNER_TOOL_CACHE/node" -path "*/bin/node" | sort | head -1)" "$genuine"  # another version
+check "an app can update itself while it runs" wait $request
+rm "$genuine"
 cp /usr/local/opt/curl/bin/curl "$genuine"  # signed by nobody
 "$genuine" --silent --max-time 40 --output /dev/null https://www.iana.org & request=$!
 check "an alert says that another program has its place" \

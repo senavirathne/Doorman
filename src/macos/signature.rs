@@ -57,10 +57,17 @@ unsafe extern "C" {
         guest: *mut CFTypeRef,
     ) -> OSStatus;
     fn SecCodeCheckValidity(code: CFTypeRef, flags: u32, requirement: CFTypeRef) -> OSStatus;
+    fn SecCodeCopyStaticCode(code: CFTypeRef, flags: u32, file: *mut CFTypeRef) -> OSStatus;
+    fn SecStaticCodeCheckValidity(file: CFTypeRef, flags: u32, requirement: CFTypeRef) -> OSStatus;
     fn SecCodeCopySigningInformation(code: CFTypeRef, flags: u32, information: *mut CFDictionaryRef) -> OSStatus;
     fn SecRequirementCreateWithString(text: CFStringRef, flags: u32, requirement: *mut CFTypeRef) -> OSStatus;
     fn SecCertificateCopySubjectSummary(certificate: CFTypeRef) -> CFStringRef;
 }
+
+// From <Security/CSCommon.h> and <Security/SecCode.h>
+const errSecCSStaticCodeChanged: OSStatus = -67034;
+const kSecCSBasicValidateOnly: u32 = 1 << 1 | 1 << 2;
+const kSecCSSigningInformation: u32 = 1 << 1;
 
 fn read(process: i32) -> Option<Signer> {
     // SAFETY: this is a constant of the framework.
@@ -70,19 +77,27 @@ fn read(process: i32) -> Option<Signer> {
     let code = created(|code| unsafe {
         SecCodeCopyGuestWithAttributes(ptr::null(), attributes.as_concrete_TypeRef(), 0, code)
     })?;
-    if meets(&code, "anchor apple") {
+    // SAFETY: the code outlives the call, and null stands for no requirement.
+    let status = unsafe { SecCodeCheckValidity(code.as_CFTypeRef(), 0, ptr::null()) };
+    // An app can update itself while it runs. Then the framework has found the new file intact, and that says who
+    // it is from.
+    if status != 0 && status != errSecCSStaticCodeChanged {
+        return None;
+    }
+    // SAFETY: the code outlives the call.
+    let file = created(|file| unsafe { SecCodeCopyStaticCode(code.as_CFTypeRef(), 0, file) })?;
+    if meets(&file, "anchor apple") {
         return Some(Signer::Apple);
     }
     // Anybody can make a certificate, but only Apple can confirm who somebody is. The framework itself compares
     // the certificate's team with the one in the signature.
-    if !meets(&code, "anchor apple generic") {
+    if !meets(&file, "anchor apple generic") {
         return None;
     }
 
-    const SIGNING_INFORMATION: u32 = 1 << 1; // from <Security/SecCode.h>
     let mut details: CFDictionaryRef = ptr::null();
-    // SAFETY: the code outlives the call.
-    let status = unsafe { SecCodeCopySigningInformation(code.as_CFTypeRef(), SIGNING_INFORMATION, &mut details) };
+    // SAFETY: the file outlives the call.
+    let status = unsafe { SecCodeCopySigningInformation(file.as_CFTypeRef(), kSecCSSigningInformation, &mut details) };
     if status != 0 || details.is_null() {
         return None;
     }
@@ -102,15 +117,15 @@ fn read(process: i32) -> Option<Signer> {
     Some(Signer::developer(&title.to_string(), &team))
 }
 
-/// Whether the code is still as it was signed, and the signature meets a requirement in Apple's language.
-fn meets(code: &CFType, requirement: &str) -> bool {
+/// Whether the file's signature meets a requirement in Apple's language.
+fn meets(file: &CFType, requirement: &str) -> bool {
     let text = CFString::new(requirement);
     // SAFETY: the text outlives the call.
     let requirement =
         created(|requirement| unsafe { SecRequirementCreateWithString(text.as_concrete_TypeRef(), 0, requirement) });
     // SAFETY: both outlive the call.
     requirement.is_some_and(|requirement| unsafe {
-        SecCodeCheckValidity(code.as_CFTypeRef(), 0, requirement.as_CFTypeRef()) == 0
+        SecStaticCodeCheckValidity(file.as_CFTypeRef(), kSecCSBasicValidateOnly, requirement.as_CFTypeRef()) == 0
     })
 }
 
