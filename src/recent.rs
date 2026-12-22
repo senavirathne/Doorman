@@ -19,7 +19,8 @@ const LIMIT: usize = 30;
 /// decide it the same way again, such as `block /usr/bin/curl example.com:443`.
 pub fn recent_connections(socket: impl AsRef<Path>) -> io::Result<Vec<Rule>> {
     let mut firewall = UnixStream::connect(socket)?;
-    firewall.set_read_timeout(Some(Duration::from_secs(1)))?;
+    // macOS refuses this once the firewall has answered and hung up, but then there is nothing to wait for.
+    let _ = firewall.set_read_timeout(Some(Duration::from_secs(1)));
     let mut text = String::new();
     firewall.read_to_string(&mut text)?;
     let rules = text.lines().map(str::parse).collect::<Result<_, _>>();
