@@ -34,7 +34,9 @@ pub struct Window {
 impl Window {
     pub fn new(main_thread: MainThreadMarker) -> Self {
         let frame = NSRect::new(NSPoint::ZERO, NSSize::new(780.0, 580.0));
-        let web_view = web_view(frame, main_thread);
+        // SAFETY: this is the main thread.
+        let web_view =
+            unsafe { WKWebView::initWithFrame_configuration(main_thread.alloc(), frame, &configuration(main_thread)) };
         let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable;
         // SAFETY: the window isn't released when it closes, so this can keep it.
         let window = unsafe {
@@ -62,15 +64,15 @@ impl Window {
     }
 }
 
-/// Shows Doorman's pages. They come from this program, not from the internet.
-pub fn web_view(frame: NSRect, main_thread: MainThreadMarker) -> Retained<WKWebView> {
+/// For a web view that shows Doorman's pages. They come from this program, not from the internet.
+pub fn configuration(main_thread: MainThreadMarker) -> Retained<WKWebViewConfiguration> {
     let server = PageServer::new(main_thread);
     // SAFETY: this is the main thread, and WebKit has no scheme of this name.
     unsafe {
         let configuration = WKWebViewConfiguration::new(main_thread);
         let handler = ProtocolObject::from_ref(&*server);
         configuration.setURLSchemeHandler_forURLScheme(Some(handler), ns_string!("doorman"));
-        WKWebView::initWithFrame_configuration(main_thread.alloc(), frame, &configuration)
+        configuration
     }
 }
 

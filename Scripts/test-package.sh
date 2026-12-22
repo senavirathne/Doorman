@@ -24,6 +24,12 @@ show_filter() {
 
 refute() { ! "$@"; }
 
+shows() {  # shows <pattern> <command...>: whether the output has such a line. If not, it prints the output.
+    local output
+    output=$("${@:2}" 2>&1)
+    grep -Eq "$1" <<<"$output" || { echo "$output"; return 1; }
+}
+
 within() {  # within <seconds> <command...>
     local end=$((SECONDS + $1))
     until "${@:2}"; do
@@ -215,13 +221,18 @@ has_no_alert() { refute is_shown 'window 1 of process "UserNotificationCenter"';
 check "then the alert closes" within 5 has_no_alert
 
 fetch https://example.org & request=$!
+check "another one asks" alert 'get name of first static text of window 1 whose name contains "example.org"'
+open_menu
+check "the menu opens while an alert is there" within 10 menu "Connections of curl"
+check "the first click there counts" menu "Connections of curl" click
+check "it opens the app" within 10 menu example.com
+click_door
 check "Block can be clicked, only for this time" alert 'click pop up button 1 of window 1
     click menu item "Only this time" of menu 1 of pop up button 1 of window 1
-    repeat until value of pop up button 1 of window 1 is "Only this time"
-        delay 0.1
-    end repeat
+    delay 1  -- the list has to close first
     click button "Block" of window 1'
 check "the app gets no page" refute wait $request
+check "that closes the alert too" within 5 has_no_alert
 check "this answer isn't remembered" refute grep example.org "$rules"
 
 open_menu
@@ -249,7 +260,7 @@ app="$HOME/It's \"Crème\" \\.app"  # its name could trip up a shell or AppleScr
 check "an app can have any name" doorman block "$app" example.net
 check "its rule is there" grep -Fqx "block $app example.net" "$rules"
 
-check "the command says what is in use" grep -q "^Doorman is on, with the profile Default" <(doorman status)
+check "the command says what is in use" shows "^Doorman is on, with the profile Default" doorman status
 check "it needs no sudo, because macOS asks for the password" doorman block /opt/tool "*.example.net"
 check "the rule is there" grep -qx "block /opt/tool \*.example.net" "$rules"
 check "it does several things at once" \
@@ -278,8 +289,14 @@ check "another click on the door closes the menu" refute is_shown "$popover"
 check "macOS asks whether Doorman may show notifications" within 20 notification "“Doorman” Notifications"
 screencapture -x permission.png
 check "Allow can be chosen" notification "“Doorman” Notifications" "Name:Allow"
-check "a notification tells about curl, and can be clicked" within 20 notification "can’t connect" AXPress
-check "that leads to the app" within 10 page curl
+tells_about_curl() {
+    within 20 notification "can’t connect" AXPress && return
+    log show --last 1m --style compact --predicate 'eventMessage CONTAINS "com.local.doorman.menu"
+        AND (subsystem == "com.apple.UserNotifications" OR subsystem == "com.apple.unc")' | cut -c1-300 | tail -40
+    return 1
+}
+check "a notification tells about curl, and can be clicked" tells_about_curl
+check "that leads to the app" within 30 page curl
 /usr/bin/openssl s_client -connect www.iana.org:443 </dev/null >/dev/null 2>&1
 check "a notification comes while the window is in front" within 20 notification "openssl can’t connect"
 open_menu

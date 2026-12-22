@@ -5,8 +5,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSImage, NSMenu, NSMenuItem, NSPopover,
-    NSPopoverBehavior, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSViewController,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEvent, NSImage, NSMenu, NSMenuItem,
+    NSPopover, NSPopoverBehavior, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSViewController,
 };
 use objc2_foundation::{
     NSObjectNSThreadPerformAdditions, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
@@ -18,7 +18,7 @@ use objc2_user_notifications::{
 use objc2_web_kit::WKWebView;
 
 use super::news;
-use super::window::{Window, load, web_view};
+use super::window::{Window, configuration, load};
 
 /// Wide enough for a name, a switch and the options of a connection.
 const SIZE: NSSize = NSSize::new(360.0, 500.0);
@@ -36,6 +36,30 @@ pub fn run() {
         center.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
     }
     app.run();
+}
+
+define_class!(
+    // SAFETY: WKWebView has no requirements for a subclass, and MenuView doesn't implement Drop.
+    #[unsafe(super(WKWebView))]
+    #[thread_kind = MainThreadOnly]
+    struct MenuView;
+
+    impl MenuView {
+        /// The first click counts, even while something else has the focus, such as an alert.
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _: Option<&NSEvent>) -> bool {
+            true
+        }
+    }
+);
+
+impl MenuView {
+    fn new(main_thread: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(main_thread).set_ivars(());
+        let frame = NSRect::new(NSPoint::ZERO, SIZE);
+        // SAFETY: this is how a WKWebView is created.
+        unsafe { msg_send![super(this), initWithFrame: frame, configuration: &*configuration(main_thread)] }
+    }
 }
 
 /// What belongs to the icon.
@@ -144,7 +168,7 @@ define_class!(
 impl Controller {
     fn new(main_thread: MainThreadMarker) -> Retained<Self> {
         let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-        let web_view = web_view(NSRect::new(NSPoint::ZERO, SIZE), main_thread);
+        let web_view = MenuView::new(main_thread).into_super();
         let content = NSViewController::new(main_thread);
         content.setView(&web_view);
         let popover = NSPopover::new(main_thread);
