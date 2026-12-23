@@ -138,9 +138,10 @@ impl Blocklists {
         public.for_each(|(_, list)| list.waits = true);
     }
 
-    /// The lists whose servers have to be asked now, with the versions of the copies.
-    pub(crate) fn due(&self, now: Moment) -> Vec<(ListAddress, Option<String>)> {
-        let is_due = |list: &List| {
+    /// The lists whose servers have to be asked now, with the versions of the copies. Without a time, these are only the
+    /// ones that someone has asked for.
+    pub(crate) fn due(&self, now: Option<Moment>) -> Vec<(ListAddress, Option<String>)> {
+        let is_due = |list: &List, now: Moment| {
             let version = list.version.as_ref();
             let is_old = version.is_none_or(|version| version.updated.in_minutes(MINUTES_BETWEEN_UPDATES) <= now);
             is_old && list.last_failure.is_none_or(|last| last.elapsed() >= RETRY_INTERVAL)
@@ -148,7 +149,7 @@ impl Blocklists {
         let mut due = Vec::new();
         for (source, list) in &mut *self.lists.lock().unwrap() {
             let ListSource::Address(address) = source else { continue };
-            list.waits |= is_due(list);
+            list.waits |= now.is_some_and(|now| is_due(list, now));
             if list.waits {
                 due.push((address.clone(), list.version.as_ref().and_then(|version| version.tag.clone())));
             }

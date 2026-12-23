@@ -212,6 +212,22 @@ fn explains_everything() {
     }
 }
 
+#[test]
+fn no_profile_means_that_doorman_is_off() {
+    let folder = Folder::new("off");
+    let doorman = |words: &[&str]| {
+        let output = folder.doorman(words);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    doorman(&["allow", "*"]);
+    assert_eq!(doorman(&["off"]), "");
+    let profiles = "No profile is in use, so Doorman is off.\n  Default (block-list)\n";
+    assert_eq!(doorman(&["profiles"]), profiles);
+    doorman(&["on"]);
+    assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n");
+}
+
 /// Whatever the window can do. It uses these commands itself.
 #[test]
 fn sets_up_another_profile_in_one_go() {

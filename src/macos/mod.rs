@@ -6,6 +6,7 @@ mod administrator;
 mod alert;
 mod blocklists;
 mod curl;
+mod launchd;
 mod networks;
 mod own_app;
 mod packet_filter;
@@ -14,6 +15,7 @@ mod processes;
 mod signature;
 
 pub use administrator::ask_administrator;
+pub use launchd::{quit, start};
 
 use std::ffi::{CString, c_int, c_void};
 use std::fs::{self, File, Permissions};
@@ -33,6 +35,7 @@ use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::watch;
 
 /// The data use and the log of connections go here.
 const RECORDS: &str = "/var/db/doorman";
@@ -128,8 +131,9 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
 
-    let mut redirect = PacketFilter::redirect(&ports)?;
     let firewall = Arc::new(Firewall::new(ThisMac, rules, RECORDS));
+    let switch = firewall.switch();
+    let filter = redirect(&ports, *switch.borrow())?;
     log("started");
     tokio::select! {
         () = firewall.clone().guard(tcp_v4) => {}
@@ -139,7 +143,7 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
         () = firewall.clone().keep_blocklists() => {}
         result = refuse_quic(quic_v4) => result?,
         result = refuse_quic(quic_v6) => result?,
-        () = redirect.maintain() => {}
+        result = maintain(filter, &ports, switch) => result?,
         _ = hangup.recv() => {}
         _ = interrupt.recv() => {}
         _ = terminate.recv() => {}
@@ -147,6 +151,30 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     firewall.save();
     log("stopped");
     Ok(())
+}
+
+/// Only while a profile is in use. Without one, it is as if Doorman weren't there.
+fn redirect(ports: &Ports, is_on: bool) -> io::Result<Option<PacketFilter>> {
+    is_on.then(|| PacketFilter::redirect(ports)).transpose()
+}
+
+/// Never ends. Follows the switch.
+async fn maintain(
+    mut filter: Option<PacketFilter>,
+    ports: &Ports,
+    mut switch: watch::Receiver<bool>,
+) -> io::Result<()> {
+    loop {
+        match &mut filter {
+            Some(filter) => tokio::select! {
+                () = filter.maintain() => {}
+                _ = switch.wait_for(|is_on| !is_on) => {}
+            },
+            None => drop(switch.wait_for(|is_on| *is_on).await),
+        }
+        drop(filter.take()); // first, because it would take the rules of the next one with it
+        filter = redirect(ports, *switch.borrow())?;
+    }
 }
 
 /// Whether the Mac has restarted since Doorman's last run. The kernel has a new ID each time.

@@ -13,6 +13,7 @@ type Command = Vec<String>;
 impl<D: Desktop> Pages<D> {
     /// Does what someone has clicked or chosen, if the address says so.
     pub(super) fn change_at_once(&self, query: &Query) -> Result<(), String> {
+        self.quit_or_start(query)?;
         query.text("menu-data").map_or(Ok(()), |data| self.change_setting("menu-data", data))?;
         self.commands(query)?.iter().try_for_each(|command| self.desktop.change(command))
     }
@@ -27,6 +28,8 @@ impl<D: Desktop> Pages<D> {
         } else if let (Some(app), Some(to), Some(number)) = (&app, &to, query.text("speed")) {
             let speed = speed_of(number, self.settings().speed_unit)?;
             vec![[words(&[&"slow", app, to, &"to"]), split(&speed.to_string())].concat()]
+        } else if query.text("use") == Some("") {
+            vec![words(&[&"off"])]
         } else if let Some(name) = query.get::<ProfileName>("use") {
             vec![words(&[&"profile", &name])]
         } else if let (Some(app), Some(wanted)) = (&app, query.get::<Action>("set")) {

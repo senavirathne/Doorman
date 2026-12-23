@@ -6,34 +6,38 @@ use maud::{Html, html};
 
 use super::overview::{Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, icon, is_high, usage};
 use super::speed::QUALITIES;
-use super::{EVERYTHING, brief, example, mode_switch, opposite, problem_note, state};
+use super::{EVERYTHING, brief, example, mode_switch, opposite, problem_note, quit_link, state};
 use crate::{Action, App, Connection, End, Mode, Rule, Speed, size};
 
 impl Overview<'_> {
     pub(super) fn menu(&self, problem: Option<&str>) -> Html {
-        let Overview { profiles, settings, now, is_off, limit, bytes, speed, apps, macos, .. } = self;
+        let Overview { profiles, settings, now, off, limit, bytes, speed, apps, macos, .. } = self;
         let (data, unit) = (settings.menu_data, settings.speed_unit);
-        let in_use = profiles.iter().find(|profile| profile.is_in_use).map(|profile| &profile.name);
+        let in_use = profiles.iter().find(|profile| profile.is_in_use).map(|profile| profile.name.to_string());
+        let in_use = in_use.as_deref().unwrap_or("Off");
         html! {
             main.menu data-live="?menu" {
-                header {
-                    details.profile data-key="profile" {
-                        @if let Some(in_use) = in_use { summary aria-label={ "Profile: " (in_use) } { (in_use) } }
-                        div {
-                            @for profile in *profiles {
-                                a aria-current=[profile.is_in_use.then_some("true")] href=(link("use", &profile.name.to_string())) { (profile.name) }
+                @if !self.is_stopped() {
+                    header {
+                        details.profile data-key="profile" {
+                            summary aria-label={ "Profile: " (in_use) } { (in_use) }
+                            div {
+                                @for profile in *profiles {
+                                    a aria-current=[profile.is_in_use.then_some("true")] href=(link("use", &profile.name.to_string())) { (profile.name) }
+                                }
+                                a.off aria-current=[(!profiles.iter().any(|profile| profile.is_in_use)).then_some("true")] href=(link("use", "")) { "Off" }
                             }
                         }
-                    }
-                    @let other = data.next();
-                    a.total href={ "?menu&menu-data=" (other) } aria-label={ "Show the data of " (other.when()) } {
-                        (size(*bytes)) small { (data.when()) @if let Some(speed) = unit.text(*speed) { " · " (speed) } }
+                        @let other = data.next();
+                        a.total href={ "?menu&menu-data=" (other) } aria-label={ "Show the data of " (other.when()) } {
+                            (size(*bytes)) small { (data.when()) @if let Some(speed) = unit.text(*speed) { " · " (speed) } }
+                        }
                     }
                 }
-                @if *is_off { (problem_note("Doorman is off, so every app can connect.")) }
+                @if let Some(off) = off { (off.note(true)) }
                 @if let Some(problem) = problem { (problem_note(problem)) }
                 @if let Some(limit) = limit { (usage(limit, *now)) }
-                @if !is_off && apps.is_empty() && macos.is_empty() { p { "No app has connected yet." } }
+                @if off.is_none() && apps.is_empty() && macos.is_empty() { p { "No app has connected yet." } }
                 div.apps data-list { @for entry in apps { (self.app(entry)) } }
                 @if !macos.is_empty() {
                     details.system data-key="macos" {
@@ -43,6 +47,7 @@ impl Overview<'_> {
                 }
                 footer {
                     a href="open" { "Open Doorman…" }
+                    (quit_link(true, "Quit…"))
                     (mode_switch(Mode::Advanced, true))
                 }
             }

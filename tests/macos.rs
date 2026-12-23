@@ -350,6 +350,22 @@ fn network_settings() -> (bool, String) {
     (filter_is_on, run("/usr/sbin/sysctl", &["net.inet.tcp.tso"]))
 }
 
+/// Then apps connect directly, as if it weren't there.
+#[test]
+#[ignore = "takes over the network"]
+fn someone_can_switch_it_off_and_on() {
+    let before = network_settings();
+    let firewall = Doorman::start("block /usr/bin/curl *");
+    assert!(!loads_with_curl("https://example.com"));
+    assert!(doorman(&["off"]).status().unwrap().success());
+    firewall.expect("off");
+    wait_until(|| anchor().is_empty() && network_settings() == before);
+    assert!(loads_with_curl("https://example.com"));
+    assert!(doorman(&["on"]).status().unwrap().success());
+    firewall.expect("on");
+    wait_until(|| !loads_with_curl("https://example.com"));
+}
+
 /// VPN apps and the firewall in System Settings use pf too.
 #[test]
 #[ignore = "takes over the network"]

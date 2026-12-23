@@ -49,3 +49,4 @@ launchctl bootstrap system "/Library/LaunchDaemons/$firewall.plist"
 launchctl bootstrap "gui/$user" "/Library/LaunchAgents/$menu.plist" || echo "The icon appears when you next log in."
 echo "Installed. Doorman is running and will start with your Mac."
 echo "The door in the menu bar shows the latest connections and your profiles."
+if [ -e /etc/doorman.off ]; then echo "Doorman is still off. Choose a profile in its menu to turn it on."; fi

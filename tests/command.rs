@@ -135,6 +135,8 @@ fn reads_the_commands_for_profiles() {
     let travel = || "Travel light".parse().unwrap();
     assert_eq!(command(&["profiles"]), Command::Profiles);
     assert_eq!(command(&["profile", "Travel light"]), Command::UseProfile(travel()));
+    assert_eq!((command(&["off"]), command(&["on"])), (Command::Off, Command::On));
+    assert_eq!((command(&["quit"]), command(&["start"])), (Command::Quit, Command::Start));
     assert_eq!(command(&["add-profile", "Travel light", "allow-list"]), Command::AddProfile(travel(), Kind::AllowList));
     assert_eq!(command(&["remove-profile", "Travel light"]), Command::RemoveProfile(travel()));
     assert_eq!(command(&["kind", "Travel light", "ask"]), Command::ChangeKind(travel(), Kind::Ask));
@@ -272,7 +274,7 @@ fn can_do_several_things() {
 #[test]
 fn says_what_is_wrong() {
     for (arguments, part) in [
-        (&["start"][..], "There is no command “start”."),
+        (&["begin"][..], "There is no command “begin”."),
         (&["allow", "curl"], "“curl” isn’t an app."),
         (&["allow", "/usr/bin/curl", "http://example.com"], "“http://example.com” isn’t a destination such as"),
         (&["allow", "/usr/bin/curl", "until", "soon"], "“soon” isn’t a time such as 18:00"),

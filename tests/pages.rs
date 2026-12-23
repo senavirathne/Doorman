@@ -89,6 +89,61 @@ fn adds_a_profile_uses_it_and_removes_it() {
     assert!(page.contains("<h1>Default</h1>") && link(&page, "Zug nach Zürich").is_none());
 }
 
+/// That is one of the choices, wherever there are profiles.
+#[test]
+fn no_profile_means_that_doorman_is_off() {
+    let mac = FakeDesktop::new("off", "allow * *\n", &DATA);
+    let menu = mac.click(&mac.open("doorman://window/?menu"), "Off");
+    let note = "Doorman is off, so every app can connect. Choose a profile to turn it on.".to_string();
+    assert!(texts(&menu).contains(&note) && !menu.contains("role=\"checkbox\""), "{menu}");
+    assert!(menu.contains("aria-label=\"Profile: Off\"") && mac.purposes.borrow().is_empty());
+
+    let page = mac.open("doorman://window/");
+    assert!(page.contains("<h1>Off</h1>") && link(&page, "Turn Doorman off").is_none(), "{page}");
+    assert!(texts(&mac.open("doorman://window/?data")).contains(&"Doorman is off, so it can’t count.".into()));
+    let page = mac.click(&page, "Use Default again");
+    assert!(page.contains("<h1>Default</h1>") && page.contains("In use"), "{page}");
+    let page = mac.click(&page, "Off");
+    let page = mac.click(&page, "Turn Doorman off");
+    assert!(page.contains("<h1>Off</h1>") && link(&page, "Use Default again").is_some(), "{page}");
+    let purposes =
+        ["Doorman will use the profile Default.", "Doorman will turn itself off, so that every app can connect."];
+    assert_eq!(*mac.purposes.borrow(), purposes);
+
+    let page = mac.click(&page, "Default");
+    assert!(texts(&page).contains(&note), "{page}");
+    assert!(link(&page, "Remove this profile").is_none(), "Doorman goes back to it");
+    assert!(mac.click(&page, "Use this profile").contains("In use"));
+}
+
+/// macOS asks for the password first, because nothing protects the Mac afterwards.
+#[test]
+fn doorman_can_quit_and_start_again() {
+    let mac = FakeDesktop::new("quit", "allow * *\n", &DATA);
+    let quit = "Doorman will quit. Then every app can connect, until you open Doorman again or restart this Mac.";
+    mac.cancels.set(true);
+    mac.click(&mac.open("doorman://window/?off"), "Quit Doorman…");
+    assert!(!mac.has_quit.get() && mac.purposes.take() == [quit], "someone has cancelled that");
+    mac.cancels.set(false);
+    for mode in ["advanced", "simple"] {
+        mac.open(&format!("doorman://window/?mode={mode}"));
+        for address in ["doorman://window/", "doorman://window/?menu"] {
+            mac.click(&mac.open("doorman://window/?menu"), "Quit Doorman…");
+            assert!(mac.has_quit.take(), "{mode}");
+            let page = mac.open(address);
+            assert!(texts(&page).contains(&"Doorman is off, so every app can connect.".into()), "{page}");
+            let is_simple_or_menu = mode == "simple" || address.ends_with("menu");
+            assert!(
+                !is_simple_or_menu || !page.contains("0 B") && !page.contains("Data limit"),
+                "it can't know: {page}"
+            );
+            let page = mac.click(&page, "Start Doorman…");
+            assert!(link(&page, "Start Doorman…").is_none() && !page.contains("role=\"alert\""), "{page}");
+            assert_eq!(mac.purposes.take(), [quit, "Doorman will start its firewall."]);
+        }
+    }
+}
+
 #[test]
 fn changes_the_kind_of_a_profile() {
     let mac = FakeDesktop::new("kind", "allow * *\nblock /usr/bin/curl *\n", &[]);

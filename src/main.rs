@@ -88,6 +88,8 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
     match command {
         Command::Help => show(HELP),
         Command::Run => run_firewall(file),
+        Command::Quit => quit(),
+        Command::Start => start(),
         Command::Status => show_status(&profiles, &lists),
         Command::Rules => show(&file.load()?.to_string()),
         Command::RuleUses => show(&rule_uses_text(&rule_uses(&file.load()?, &read_log(DAYS_OF_LOG)?))),
@@ -142,9 +144,16 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             expect(count > 0, || "there is nothing to take back".to_string())?;
             show(&format!("Taken back: {count} {}\n", if count == 1 { "change" } else { "changes" }))
         }
-        Command::Profiles => show(&profiles.list()?.iter().map(|profile| format!("{profile}\n")).collect::<String>()),
+        Command::Profiles => {
+            let off = profiles.is_off().then(|| "No profile is in use, so Doorman is off.\n".to_string());
+            let list = profiles.list()?;
+            let lines = off.into_iter().chain(list.iter().map(|profile| format!("{profile}\n")));
+            show(&lines.collect::<String>())
+        }
         Command::AddProfile(name, kind) => profiles.add(&name, kind),
         Command::UseProfile(name) => profiles.switch_to(&name),
+        Command::Off => profiles.switch_off(),
+        Command::On => profiles.switch_on(),
         Command::RemoveProfile(name) => profiles.remove(&name),
         Command::ChangeKind(name, kind) => profiles.rules(&name)?.change(|rules| rules.set_kind(kind)),
         Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
@@ -257,8 +266,8 @@ fn in_step(number: usize, error: &io::Error) -> io::Error {
 }
 
 fn show_status(profiles: &Profiles, lists: &ListsInUse) -> io::Result<()> {
-    let list = profiles.list()?;
-    let profile = list.iter().find(|profile| profile.is_in_use);
+    let (list, current) = (profiles.list()?, profiles.current()?);
+    let profile = list.iter().find(|profile| profile.name == current);
     let profile = profile.ok_or_else(|| io::Error::other("the profile in use is missing"))?;
     let activity = match Activity::read(ACTIVITY_SOCKET) {
         Err(error) if error.kind() == ErrorKind::PermissionDenied => return Err(error),
@@ -339,11 +348,21 @@ fn explain_if_off(error: io::Error) -> io::Error {
 }
 
 #[cfg(target_os = "macos")]
-use macos::{ask_administrator, run as run_firewall};
+use macos::{ask_administrator, quit, run as run_firewall, start};
 
 #[cfg(not(target_os = "macos"))]
 fn run_firewall(_: RulesFile) -> io::Result<()> {
     Err(io::Error::new(ErrorKind::Unsupported, "the firewall runs only on macOS"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn quit() -> io::Result<()> {
+    Err(ErrorKind::Unsupported.into())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn start() -> io::Result<()> {
+    Err(ErrorKind::Unsupported.into())
 }
 
 #[cfg(not(target_os = "macos"))]

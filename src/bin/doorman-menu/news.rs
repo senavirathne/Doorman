@@ -14,16 +14,20 @@ use objc2_user_notifications::{
 /// The part of the window with what an AI has changed.
 const AI_CHANGES: &str = "?terminal#changes";
 /// While the firewall is off.
-const RETRY_INTERVAL: Duration = Duration::from_secs(10);
+const RETRY_INTERVAL: Duration = Duration::from_secs(3);
 
-/// Listens to the firewall for as long as this app runs. Does nothing if someone runs just the program, because
-/// macOS has notifications only for apps. Says whether it listens.
-pub fn listen() -> bool {
+/// Listens to the firewall for as long as this app runs, and shows whether a profile is in use. Does nothing if someone
+/// runs just the program, because macOS has notifications only for apps. Says whether it listens.
+pub fn listen(show_state: impl Fn(bool) + Send + 'static) -> bool {
     let is_app = NSBundle::mainBundle().bundleIdentifier().is_some();
     if is_app {
-        thread::spawn(|| {
+        thread::spawn(move || {
             loop {
-                let _ = News::watch(ACTIVITY_SOCKET, show);
+                let _ = News::watch(ACTIVITY_SOCKET, |news| match news {
+                    News::Switched(is_on) => show_state(is_on),
+                    news => show(news),
+                });
+                show_state(false); // because the firewall has stopped
                 thread::sleep(RETRY_INTERVAL);
             }
         });
@@ -45,6 +49,7 @@ fn show(news: News) {
 /// A click on the notification leads to its identifier, which is an app or the address of a page.
 fn post(news: &News) {
     let (app, title, text) = match news {
+        News::Switched(_) => return,
         News::Blocked(apps @ BlockedApps(list)) => {
             let (Some(first), Ok(profile)) = (list.first(), Profiles::new(RULES).current()) else { return };
             (first.to_string(), apps.title(), apps.text(&profile))

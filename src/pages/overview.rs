@@ -7,7 +7,7 @@ use std::io;
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
-use super::{Desktop, EVERYTHING, Listed, Pages, percent};
+use super::{Desktop, EVERYTHING, Listed, Off, Pages, percent};
 use crate::{
     Action, Activity, App, AppPath, Destination, Host, LimitUse, MenuData, Moment, Period, PlaceUse, Profile, Rules,
     Settings, Site, Speed, SpeedLimit, SpeedUnit, StreamingAddress, size,
@@ -31,7 +31,8 @@ pub(super) struct Overview<'a> {
     pub(super) listed: &'a Listed,
     pub(super) settings: Settings,
     pub(super) now: Moment,
-    pub(super) is_off: bool,
+    /// Why nothing applies now.
+    pub(super) off: Option<Off>,
     pub(super) limit: Option<LimitUse>,
     /// All apps together, in the time that the user has chosen.
     pub(super) bytes: u64,
@@ -62,6 +63,13 @@ pub(super) struct PlaceEntry {
     pub(super) to: Destination,
     pub(super) bytes: u64,
     pub(super) speed: u64,
+}
+
+impl Overview<'_> {
+    /// Then nobody knows how much data apps use, and nothing can change.
+    pub(super) fn is_stopped(&self) -> bool {
+        self.off == Some(Off::NoFirewall)
+    }
 }
 
 impl Entry {
@@ -123,11 +131,16 @@ impl<D: Desktop> Pages<D> {
         let profiles = self.profiles.list()?;
         let rules = self.rules(&self.profiles.current()?)?;
         let activity = self.desktop.activity();
-        let is_off = activity.is_none();
+        let has_profile = profiles.iter().any(|profile| profile.is_in_use);
+        let off = match activity {
+            None => Some(Off::NoFirewall),
+            Some(_) if !has_profile => Some(Off::NoProfile),
+            Some(_) => None,
+        };
         let activity = activity.unwrap_or_default();
         let settings = self.settings();
         let data = settings.menu_data;
-        let entries = entries(&rules, &activity, data);
+        let entries = if off.is_none() { entries(&rules, &activity, data) } else { Vec::new() };
         let apps: Vec<App> = entries.iter().map(|entry| App::At(entry.app.clone())).collect();
         let places = |entry: &'_ Entry| -> Vec<Destination> {
             let hosts = entry.sites.iter().flat_map(|site| &site.hosts).chain(&entry.addresses);
@@ -145,8 +158,8 @@ impl<D: Desktop> Pages<D> {
             listed: &listed,
             settings,
             now: self.desktop.now(),
-            is_off,
-            limit: activity.limit,
+            off,
+            limit: activity.limit.filter(|_| has_profile),
             bytes: activity.data.iter().map(|app| data.of(app)).sum(),
             speed: activity.data.iter().map(|app| app.speed).sum(),
             apps,

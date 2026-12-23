@@ -58,15 +58,16 @@ impl Profiles {
         Self { folder: in_use.with_extension("profiles"), in_use }
     }
 
-    /// The name of the profile in use.
+    /// The name of the profile in use. While Doorman is off, it is the one to go back to.
     pub fn current(&self) -> io::Result<ProfileName> {
         Ok(self.in_use()?.unwrap_or_else(default_name))
     }
 
-    /// All profiles, sorted by name.
+    /// All profiles, sorted by name. None of them is in use while Doorman is off.
     pub fn list(&self) -> io::Result<Vec<Profile>> {
+        let is_on = !self.is_off();
         let Some(in_use) = self.in_use()? else {
-            return Ok(vec![Profile::new(default_name(), &RulesFile::new(&self.in_use).load()?, true)]);
+            return Ok(vec![Profile::new(default_name(), &RulesFile::new(&self.in_use).load()?, is_on)]);
         };
         let mut profiles = Vec::new();
         for entry in fs::read_dir(&self.folder)? {
@@ -74,7 +75,7 @@ impl Profiles {
             if file.extension().is_some_and(|extension| extension == "rules")
                 && let Some(Ok(name)) = file.file_stem().and_then(|name| name.to_str()).map(str::parse)
             {
-                let (rules, is_in_use) = (RulesFile::new(self.path(&name)).load()?, name == in_use);
+                let (rules, is_in_use) = (RulesFile::new(self.path(&name)).load()?, is_on && name == in_use);
                 profiles.push(Profile::new(name, &rules, is_in_use));
             }
         }
@@ -108,7 +109,26 @@ impl Profiles {
         self.adopt_rules()?;
         self.find(name)?;
         self.link(name)?;
-        self.take_one_before().map(drop) // this choice stays
+        self.take_one_before()?; // this choice stays
+        self.switch_on()
+    }
+
+    /// Whether no profile is in use. Then Doorman does nothing.
+    pub fn is_off(&self) -> bool {
+        self.off_marker().exists()
+    }
+
+    /// Uses no profile, until someone chooses one.
+    pub fn switch_off(&self) -> io::Result<()> {
+        fs::write(self.off_marker(), "")
+    }
+
+    /// Goes back to a profile: the one from before, or the one that belongs to the time or the network now.
+    pub fn switch_on(&self) -> io::Result<()> {
+        match fs::remove_file(self.off_marker()) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 
     /// Uses a profile until `switch_back`, or until someone picks one. Returns it if that is a change.
@@ -184,7 +204,8 @@ impl Profiles {
     }
 
     pub fn remove(&self, name: &ProfileName) -> io::Result<()> {
-        if self.find(name)?.is_in_use {
+        self.find(name)?;
+        if self.current()? == *name {
             return Err(io::Error::other(format!("the profile {name} is in use, so switch to another one first")));
         }
         fs::remove_file(self.path(name))
@@ -197,6 +218,11 @@ impl Profiles {
 
     fn path(&self, name: &ProfileName) -> PathBuf {
         self.folder.join(format!("{name}.rules"))
+    }
+
+    /// Such as `/etc/doorman.off`. It is there while Doorman is off.
+    fn off_marker(&self) -> PathBuf {
+        self.in_use.with_extension("off")
     }
 
     /// The profile that the link leads to. None if the rules are still a file of their own.

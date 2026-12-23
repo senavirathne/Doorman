@@ -93,6 +93,9 @@ pub trait Desktop {
 
     /// Has the user choose a place for the file. Returns false if they cancel.
     fn save(&self, name: &str, contents: &str) -> Result<bool, String>;
+
+    /// Ends this app.
+    fn quit(&self);
 }
 
 /// What the web view gets for an address.
@@ -112,6 +115,8 @@ enum Page {
     /// Without a name, the profile in use.
     Profile(Option<ProfileName>),
     New,
+    /// About having no profile.
+    Off,
     Data,
     Connections,
     /// With a note about what was done.
@@ -161,6 +166,7 @@ impl<D: Desktop> Pages<D> {
             Err(problem) if query.has("streaming") => (Page::Streaming, Some(problem)),
             Err(problem) if query.has("terminal") => (Page::Terminal, Some(problem)),
             Err(problem) if query.has("add") => (Page::New, Some(problem)),
+            Err(problem) if query.has("off") => (Page::Off, Some(problem)),
             Err(problem) if query.has("settings") => (Page::Settings, Some(problem)),
             Err(problem) if query.has("save") => (Page::List, Some(problem)),
             Err(problem) if query.has("blocklists") => (Page::Blocklists(None), Some(problem)),
@@ -170,8 +176,10 @@ impl<D: Desktop> Pages<D> {
             Err(problem) => (Page::Profile(query.get("profile")), Some(problem)),
         };
         let content = match page {
+            Page::Profile(None) if self.profiles.is_off() => self.off_page(problem),
             Page::Profile(name) => self.profile_page(name, &query, problem),
             Page::New => self.new_page(problem),
+            Page::Off => self.off_page(problem),
             Page::Data => self.data_page(query.text("data").unwrap_or_default()),
             Page::Connections => {
                 self.connections_page(&Selection::of(&query, self.settings().speed_unit), query.text("do"))
@@ -188,8 +196,15 @@ impl<D: Desktop> Pages<D> {
 
     /// Without a change to make, this only says which page the address is for.
     fn change(&self, query: &Query) -> Result<Page, String> {
+        self.quit_or_start(query)?;
         if query.has("new") {
             return Ok(Page::New);
+        }
+        if query.has("off") {
+            if query.has("use") {
+                self.change_profiles("turn itself off, so that every app can connect", &[&"off"])?;
+            }
+            return Ok(Page::Off);
         }
         if query.has("data") {
             return Ok(Page::Data);
@@ -293,6 +308,22 @@ impl<D: Desktop> Pages<D> {
         Ok(if query.has("rules") { Page::Rules(profile) } else { Page::Profile(Some(profile)) })
     }
 
+    /// Closes Doorman completely, or starts its firewall after that. macOS asks for the password first.
+    fn quit_or_start(&self, query: &Query) -> Result<(), String> {
+        if query.has("start") {
+            self.change_profiles("start its firewall", &[&"start"])?;
+        }
+        if query.has("quit") {
+            let purpose = "quit. Then every app can connect, until you open Doorman again or restart this Mac";
+            self.change_profiles(purpose, &[&"quit"])?;
+            // Unless someone has cancelled that.
+            if self.desktop.activity().is_none() {
+                self.desktop.quit();
+            }
+        }
+        Ok(())
+    }
+
     /// Allows or blocks an app's connections to a destination, or has Doorman ask about them again. A rule is
     /// only there if it makes a difference.
     fn set(&self, profile: &ProfileName, app: &App, to: &Destination, wanted: Option<Action>) -> Result<(), String> {
@@ -369,7 +400,32 @@ impl<D: Desktop> Pages<D> {
         })
     }
 
-    /// Says how an AI can do what this window does.
+    fn off_page(&self, problem: Option<String>) -> io::Result<Html> {
+        let (profiles, last) = (self.profiles.list()?, self.profiles.current()?);
+        let last = profiles.iter().find(|profile| profile.name == last);
+        let is_off = self.profiles.is_off();
+        Ok(html! {
+            (navigation(&profiles, &Page::Off))
+            main {
+                header {
+                    h1 { "Off" }
+                    @match last.filter(|_| is_off) {
+                        Some(last) => { a.button href=(last.link(&[("use", "")])) { "Use " (last.name) " again" } }
+                        None => { a.button href="?off&use" { "Turn Doorman off" } }
+                    }
+                }
+                @if let Some(problem) = &problem { (problem_note(problem)) }
+                @if is_off { (Off::NoProfile.note(false)) }
+                p { "Without a profile, Doorman does nothing. It doesn’t block, slow down or ask about any app. Data limits and blocklists don’t apply, and it counts no data." }
+                p { "It stays off, also after this Mac restarts, until you choose a profile." }
+                h2.section { "Quit" }
+                p { "This closes Doorman completely, and its door leaves the menu bar. macOS asks for your password. Doorman is back when you open it from the Applications folder, or when this Mac restarts." }
+                div.buttons { (quit_link(false, "Quit Doorman…")) }
+                (mode_switch(Mode::Advanced, false))
+            }
+        })
+    }
+
     /// What blocklists have against connections of these apps to these destinations.
     fn listed<'a>(&self, places: impl IntoIterator<Item = (&'a App, &'a Destination)>) -> Listed {
         let connections: HashSet<Connection> = places.into_iter().filter_map(|(app, to)| example(app, to)).collect();
@@ -408,6 +464,34 @@ const STYLE: Html = Html::from_already_escaped_const(include_str!("pages.css"));
 const DAYS: [(&str, &str); 7] =
     [("mon", "Mon"), ("tue", "Tue"), ("wed", "Wed"), ("thu", "Thu"), ("fri", "Fri"), ("sat", "Sat"), ("sun", "Sun")];
 const EVERYTHING: Destination = Destination::EVERYTHING;
+
+/// Why Doorman does nothing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Off {
+    /// It has quit, or is about to start.
+    NoFirewall,
+    NoProfile,
+}
+
+impl Off {
+    /// With what turns it on, unless that is on the page anyway.
+    fn note(self, is_menu: bool) -> Html {
+        let address = if is_menu { "?menu&start" } else { "?start" };
+        html! {
+            @match self {
+                Self::NoFirewall => {
+                    (problem_note("Doorman is off, so every app can connect."))
+                    div.buttons { a.button href=(address) { "Start Doorman…" } }
+                }
+                Self::NoProfile => { (problem_note("Doorman is off, so every app can connect. Choose a profile to turn it on.")) }
+            }
+        }
+    }
+}
+
+fn quit_link(is_menu: bool, title: &str) -> Html {
+    html! { a.button[!is_menu] aria-label="Quit Doorman…" href=(if is_menu { "?menu&quit" } else { "?off&quit" }) { (title) } }
+}
 const KINDS: [Kind; 3] = [Kind::BlockList, Kind::AllowList, Kind::Ask];
 
 /// What the rule for everything says in a profile of this kind.
@@ -512,6 +596,7 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
                     (profile.name)
                 }
             }
+            a.off.in-use[!profiles.iter().any(|profile| profile.is_in_use)] aria-current=[matches!(page, Page::Off).then_some("page")] href="?off" { "Off" }
             a.quiet href="?new" { "New profile" }
         }
     }

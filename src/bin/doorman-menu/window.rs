@@ -324,6 +324,10 @@ impl Desktop for Mac {
         doorman::user_folder()
     }
 
+    fn quit(&self) {
+        NSApplication::sharedApplication(self.0).terminate(None);
+    }
+
     fn save(&self, name: &str, contents: &str) -> Result<bool, String> {
         let panel = NSSavePanel::savePanel(self.0);
         panel.setNameFieldStringValue(&NSString::from_str(name));

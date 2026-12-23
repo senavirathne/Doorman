@@ -52,8 +52,9 @@ fn it_is_one_line_with_tabs() {
     assert_eq!((apps.0.len(), apps.to_string().as_str()), (2, line));
     assert!("Dropbox".parse::<BlockedApps>().is_err() && "".parse::<BlockedApps>().is_err());
     let paused = "paused /usr/bin/curl example.com until 2026-12-23 15:30";
-    for news in [line, paused] {
+    for news in [line, paused, "on", "off"] {
         assert_eq!(news.parse::<News>().unwrap().to_string(), news);
     }
+    assert_eq!(["on", "off"].map(|state| state.parse()), [Ok(News::Switched(true)), Ok(News::Switched(false))]);
     assert!(matches!(line.parse(), Ok(News::Blocked(_))) && matches!(paused.parse(), Ok(News::Paused(_))));
 }

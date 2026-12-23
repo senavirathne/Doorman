@@ -5,7 +5,7 @@
 > [!NOTE]
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 >
-> This guide is ahead of version 0.3. Data limits that end, the sites of an app with their data, blocklists for more than ads, the page for streaming sites, and the apps that an AI may restrict come with version 0.4.
+> This guide is ahead of version 0.3. Data limits that end, the sites of an app with their data, blocklists for more than ads, the page for streaming sites, and the apps that an AI may restrict come with version 0.4. **Off** in the list of profiles, and **Quit** in the menu, come with version 0.5.
 
 ## Install
 
@@ -31,7 +31,7 @@ Doorman has two designs. The switch between them is at the top right of the wind
 - **Block ads and trackers** in every app.
 - **Video quality** for YouTube, Facebook, Netflix and others. Doorman slows them down, so they send smaller videos.
 - **Data limit,** such as 1 GB for 24 hours. It counts from the moment you choose it. At the limit, every app stops. **1 GB more** starts the same limit again.
-- **Profile,** once you have more than one.
+- **Profile,** at the top. One of the choices is **Off,** which [turns Doorman off](#turn-off).
 
 **Advanced** has everything else in this guide: single connections, your own blocklists and rules, times, networks, large downloads and the log. What you set there also applies in the simple mode.
 
@@ -48,10 +48,11 @@ Click the door to see your apps, with the ones that use the most data first. The
 - **Orange** marks what downloads at 1 Mbit/s or more. The app names the site that makes up most of it.
 - **Click a site** in the advanced mode to see its hosts, each with its data and its speed right now. A green dot means allowed, a red one blocked.
 - **Click a host** to block or allow it: always, for an hour, until the app quits, until the Mac restarts, or for every app. You can also limit its speed.
-- **The profile** in use is at the top. Click it to choose another one.
+- **The profile** in use is at the top. Click it to choose another one, or [**Off**](#turn-off). The door in the menu bar is dim while Doorman is off.
+- **Quit…** at the bottom [closes Doorman completely](#turn-off).
 - Only administrators can see the apps, because they say which sites you visit.
 
-The menu and the simple mode need no password. The firewall takes such changes only from Doorman's own app. The advanced window and the command `doorman` still ask for a password. A program that you let control your Mac, in System Settings under Accessibility, could click the switches too.
+The menu and the simple mode need no password, except to quit. The firewall takes such changes only from Doorman's own app. The advanced window and the command `doorman` still ask for a password. A program that you let control your Mac, in System Settings under Accessibility, could click the switches too.
 
 - This hides the door until you next log in. Doorman keeps working without it.
 
@@ -463,6 +464,7 @@ Everything that you can click has a command:
 | Map | `doorman log --by-country` |
 | Blocklists, and your own lists | `doorman blocklists`, `doorman add-blocklist Gambling`, `doorman update-blocklists`, `doorman check-blocklist`, `doorman import-blocklist` |
 | Profiles, their kind, limits, times and networks | `doorman profiles`, `doorman kind`, `doorman limit`, `doorman schedule`, `doorman add-network` |
+| Off, and Quit | `doorman off`, `doorman on`, `doorman quit`, `doorman start` |
 | Streaming sites | `doorman slow streaming to 1.1 Mbit/s`, `doorman streaming-sites`, `doorman add-streaming-site` |
 | Speed limits | `doorman slow "*" example.com to 1.1 Mbit/s` |
 | Apps for an AI, and what it has changed | `doorman ai-apps`, `doorman add-ai-app`, `doorman ai-changes`, `doorman undo` |
@@ -490,16 +492,32 @@ An alert closes by itself when a command answers it. Only one question needs som
 
 ## Turn off
 
-This lets everything through until your Mac restarts:
+There are two ways, depending on whether you want the door to stay.
+
+**Off** is in every list of profiles: at the top of the menu, at the top of the simple window, and below the profiles in the advanced window. Without a profile, Doorman does nothing. No app is blocked, slowed down or asked about, data limits and blocklists don't apply, and connections don't even pass Doorman. So it counts no data either.
+
+- It stays off, also after your Mac restarts and when a profile's time comes, until you choose a profile.
+- The door in the menu bar is dim meanwhile.
+- What connects while Doorman is off stays unfiltered until that connection ends, also once Doorman is on again.
 
 ```bash
-sudo launchctl bootout system/com.local.doorman
+doorman off
 ```
 
-This turns Doorman on again without a restart:
+This goes back to the profile from before:
 
 ```bash
-sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
+doorman on
+```
+
+**Quit…** at the bottom of the menu closes Doorman completely, with its firewall and the door. macOS asks for your password first, because afterwards nothing shows that your Mac is without it. Doorman is back when your Mac restarts. To have it back earlier, open it from the Applications folder, and choose **Start Doorman…**.
+
+```bash
+doorman quit
+```
+
+```bash
+doorman start
 ```
 
 ## Remove

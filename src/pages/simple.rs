@@ -9,7 +9,9 @@ use super::blocklists::grouped;
 use super::overview::{Entry, Overview, SiteEntry, icon, is_high, usage};
 use super::speed::QUALITIES;
 use super::terminal::undo;
-use super::{Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, state};
+use super::{
+    Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, quit_link, state,
+};
 use crate::{
     Action, App, BlocklistStatus, Destination, Limit, ListSource, ListsInUse, MenuData, Mode, Period, Profile, Purpose,
     Speed, size,
@@ -61,11 +63,12 @@ impl Simple<'_> {
     pub(super) fn menu(&self) -> Html {
         html! {
             main.menu.simple data-live="?menu" {
-                header { (self.total()) (self.profiles()) }
+                @if !self.overview.is_stopped() { header { (self.total()) (self.profiles()) } }
                 (self.notes())
                 (self.apps())
                 footer {
                     a href="open" { "Open Doorman…" }
+                    (quit_link(true, "Quit…"))
                     (mode_switch(Mode::Simple, true))
                 }
             }
@@ -75,30 +78,38 @@ impl Simple<'_> {
     fn window(&self, ads: &Html, ai_changes: &Html) -> Html {
         html! {
             main.simple data-live="?" {
-                header { (self.total()) }
+                @if self.overview.is_stopped() {
+                    h1 { "Doorman" }
+                } @else {
+                    header { (self.total()) div.profiles { "Profile" (self.profiles()) } }
+                }
                 (self.notes())
                 (ai_changes)
-                div.parts {
-                    section { h2 { "Apps" } (self.apps()) }
-                    section {
-                        h2 { "Save data" }
-                        ul.card {
-                            li { (ads) }
-                            li {
-                                span.app { strong { "Video quality" } small { "On streaming sites" } }
-                                (self.qualities())
-                            }
-                            li {
-                                span.app { strong { "Data limit" } small { "Then every app stops" } }
-                                (self.limits())
-                            }
-                            @if self.overview.profiles.len() > 1 {
-                                li { span.app { strong { "Profile" } small { "With its own switches" } } (self.profiles()) }
-                            }
+                @if self.overview.off.is_none() { (self.parts(ads)) }
+                (mode_switch(Mode::Simple, false))
+            }
+        }
+    }
+
+    /// What applies while a profile is in use.
+    fn parts(&self, ads: &Html) -> Html {
+        html! {
+            div.parts {
+                section { h2 { "Apps" } (self.apps()) }
+                section {
+                    h2 { "Save data" }
+                    ul.card {
+                        li { (ads) }
+                        li {
+                            span.app { strong { "Video quality" } small { "On streaming sites" } }
+                            (self.qualities())
+                        }
+                        li {
+                            span.app { strong { "Data limit" } small { "Then every app stops" } }
+                            (self.limits())
                         }
                     }
                 }
-                (mode_switch(Mode::Simple, false))
             }
         }
     }
@@ -113,7 +124,7 @@ impl Simple<'_> {
 
     fn notes(&self) -> Html {
         html! {
-            @if self.overview.is_off { (problem_note("Doorman is off, so every app can connect.")) }
+            @if let Some(off) = self.overview.off { (off.note(self.is_menu)) }
             @if let Some(problem) = &self.problem { (problem_note(problem)) }
             @if let Some(use_of_limit) = &self.overview.limit {
                 div.limit-use {
@@ -127,12 +138,12 @@ impl Simple<'_> {
     }
 
     fn apps(&self) -> Html {
-        let Overview { apps, macos, is_off, .. } = self.overview;
+        let Overview { apps, macos, off, .. } = self.overview;
         let most = apps.iter().map(|entry| entry.bytes).max().unwrap_or_default().max(1);
         let macos: u64 = macos.iter().map(|entry| entry.bytes).sum();
         html! {
-            @if !is_off && apps.is_empty() { p { "No app has connected yet." } }
-            div.apps.card data-list { @for entry in apps { (self.app(entry, most)) } }
+            @if off.is_none() && apps.is_empty() { p { "No app has connected yet." } }
+            @if !apps.is_empty() { div.apps.card data-list { @for entry in apps { (self.app(entry, most)) } } }
             @if macos > 0 { p.macos { "Parts of macOS" span.amount { (size(macos)) } } }
         }
     }
@@ -214,14 +225,18 @@ impl Simple<'_> {
         }
     }
 
-    /// Only if there is a choice.
+    /// Without one, Doorman is off.
     fn profiles(&self) -> Html {
         let choice = |profile: &Profile| {
             let name = profile.name.to_string();
             Choice::new(&name, &name, profile.is_in_use)
         };
-        let profiles = self.overview.profiles;
-        html! { @if profiles.len() > 1 { (self.list("use", "Profile", profiles.iter().map(choice).collect())) } }
+        let off = Choice::new("", "Off", !self.has_profile());
+        self.list("use", "Profile", self.overview.profiles.iter().map(choice).chain([off]).collect())
+    }
+
+    fn has_profile(&self) -> bool {
+        self.overview.profiles.iter().any(|profile| profile.is_in_use)
     }
 
     /// One for the videos of every site.

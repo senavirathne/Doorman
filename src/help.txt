@@ -29,6 +29,11 @@ In the profile in use, or in another one with --profile <name>.
 PROFILES
   doorman profiles                          show them, with a star at the one in use
   doorman profile <name>                    use another profile
+  doorman off                               use no profile, so that every app can connect. It stays off.
+  doorman on                                go back to the profile from before
+  doorman quit                              stop the firewall and close the door in the menu bar.
+                                            Both are back when this Mac restarts.
+  doorman start                             start the firewall again
   doorman add-profile <name> <kind>         add a profile
   doorman remove-profile <name>             remove a profile
   doorman kind <name> <kind>                change what happens to apps without a rule

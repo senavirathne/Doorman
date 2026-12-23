@@ -132,6 +132,17 @@ fn a_choice_by_hand_stays_until_the_next_change() {
     assert_eq!(folder.check(&mut automatic, &["22 06:00", "22 12:00"]), ["Work", "Work"]);
 }
 
+#[test]
+fn doorman_stays_off_when_a_time_begins() {
+    let folder = Folder::new("off");
+    let mut automatic = Automatic::new(folder.profiles());
+    folder.profiles().switch_off().unwrap();
+    automatic.check(at("2026-12-21 09:00"), &[]).unwrap();
+    assert!(folder.profiles().is_off());
+    folder.profiles().switch_on().unwrap();
+    assert_eq!(folder.profiles().current().unwrap(), profile("Work"), "it is time for that now");
+}
+
 /// The Mac can be off when a time ends.
 #[test]
 fn a_restart_changes_nothing() {

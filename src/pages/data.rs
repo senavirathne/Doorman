@@ -54,7 +54,7 @@ impl<D: Desktop> Pages<D> {
             (navigation(&profiles, &Page::Data))
             main data-live=[is_live.then(|| format!("?data={}", span.key()))] {
                 h1 { (span.title()) }
-                @if is_off { (problem_note("Doorman is off, so it can’t count.")) }
+                @if is_off || self.profiles.is_off() { (problem_note("Doorman is off, so it can’t count.")) }
                 div.kinds role="radiogroup" {
                     @for (choice, title) in [
                         (Span::Session, "Current session"), (Span::Today, "Today"),

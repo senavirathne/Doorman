@@ -10,6 +10,8 @@ use crate::{AiChange, AppPath, End, Invalid, LimitUse, Moment, ProfileName, Rule
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
+    /// Whether a profile is in use. This comes first, and then each time that it changes.
+    Switched(bool),
     /// Once a day about each app.
     Blocked(BlockedApps),
     Paused(Paused),
@@ -113,7 +115,9 @@ impl FromStr for News {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
-        if let Some(paused) = text.strip_prefix("paused ") {
+        if let "on" | "off" = text {
+            Ok(Self::Switched(text == "on"))
+        } else if let Some(paused) = text.strip_prefix("paused ") {
             paused.parse().map(Self::Paused)
         } else if let Some(usage) = text.strip_prefix("limit-ended ") {
             Ok(Self::LimitEnded(LimitEnded(usage.parse()?)))
@@ -129,6 +133,7 @@ impl FromStr for News {
 impl fmt::Display for News {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         match self {
+            Self::Switched(is_on) => formatter.write_str(if *is_on { "on" } else { "off" }),
             Self::Blocked(apps) => apps.fmt(formatter),
             Self::Paused(paused) => write!(formatter, "paused {paused}"),
             Self::LimitEnded(LimitEnded(usage)) => write!(formatter, "limit-ended {usage}"),

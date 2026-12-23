@@ -1,15 +1,19 @@
 use std::cell::OnceCell;
+use std::env;
+use std::sync::Arc;
 
 use block2::DynBlock;
+use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEvent, NSEventMask, NSImage, NSMenu,
-    NSMenuItem, NSPopover, NSPopoverBehavior, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSViewController,
+    NSMenuItem, NSPopover, NSPopoverBehavior, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
+    NSViewController,
 };
 use objc2_foundation::{
-    NSObjectNSThreadPerformAdditions, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
+    NSNotification, NSObjectNSThreadPerformAdditions, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
 };
 use objc2_user_notifications::{
     UNNotification, UNNotificationPresentationOptions, UNNotificationResponse, UNUserNotificationCenter,
@@ -23,6 +27,9 @@ use super::window::{Window, configuration, load};
 /// Wide enough for a name, a switch and the options of a connection.
 const SIZE: NSSize = NSSize::new(380.0, 500.0);
 
+/// What launchd calls this program.
+const SERVICE: &str = "com.local.doorman.menu";
+
 /// Shows the icon. Never returns.
 pub fn run() {
     let main_thread = MainThreadMarker::new().expect("main runs on the main thread");
@@ -31,7 +38,7 @@ pub fn run() {
     let controller = Controller::new(main_thread);
     app.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
     app.setMainMenu(Some(&shortcuts(main_thread)));
-    if news::listen() {
+    if news::listen(controller.door(main_thread)) {
         let center = UNUserNotificationCenter::currentNotificationCenter();
         center.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
     }
@@ -107,6 +114,14 @@ define_class!(
     unsafe impl NSObjectProtocol for Controller {}
 
     unsafe impl NSApplicationDelegate for Controller {
+        /// launchd starts only the door. Someone who opens the app, such as after it has quit, wants to see something.
+        #[unsafe(method(applicationDidFinishLaunching:))]
+        fn did_launch(&self, _: &NSNotification) {
+            if env::var("XPC_SERVICE_NAME").as_deref() != Ok(SERVICE) {
+                self.show_window("");
+            }
+        }
+
         /// Someone has opened the app although it runs already.
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn reopen(&self, _: &NSApplication, _: bool) -> bool {
@@ -185,7 +200,7 @@ impl Controller {
         // SAFETY: this is how an NSObject is created.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         let button = this.ivars().status_item.button(main_thread).expect("a status item has a button");
-        button.setImage(symbol("door.left.hand.open", "Doorman").as_deref());
+        show_state(&button, true);
         // SAFETY: this object lives as long as the app, and the method takes the button that calls it.
         unsafe {
             button.setTarget(Some(&this));
@@ -196,10 +211,30 @@ impl Controller {
         this
     }
 
+    /// From any thread, shows whether a profile is in use.
+    fn door(&self, main_thread: MainThreadMarker) -> impl Fn(bool) + Send + 'static {
+        let status_item = Arc::new(MainThreadBound::new(self.ivars().status_item.clone(), main_thread));
+        move |is_on| {
+            let status_item = status_item.clone();
+            DispatchQueue::main().exec_async(move || {
+                let main_thread = MainThreadMarker::new().expect("the main queue runs on the main thread");
+                if let Some(button) = status_item.get(main_thread).button(main_thread) {
+                    show_state(&button, is_on);
+                }
+            });
+        }
+    }
+
     fn show_window(&self, address: &str) {
         self.ivars().popover.close();
         self.ivars().window.get_or_init(|| Window::new(self.mtm())).show(address);
     }
+}
+
+/// The door is dim while Doorman is off, so that nobody forgets it.
+fn show_state(door: &NSStatusBarButton, is_on: bool) {
+    door.setImage(symbol("door.left.hand.open", if is_on { "Doorman" } else { "Doorman is off" }).as_deref());
+    door.setAppearsDisabled(!is_on);
 }
 
 /// One of the symbols that come with macOS.

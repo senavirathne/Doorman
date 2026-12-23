@@ -1,8 +1,8 @@
 //! What the `doorman` command shows.
 
 use doorman::{
-    Activity, BlocklistStatus, Countries, DayUse, ListSource, LoggedConnection, OwnList, Profiles, Purpose, Router,
-    Rules, SpeedUnit, Status, blocklists_text, by_country, countries_csv, coverage_text, data_of_days_csv,
+    Activity, BlocklistStatus, Countries, DayUse, ListSource, LoggedConnection, OwnList, Profile, Profiles, Purpose,
+    Router, Rules, SpeedUnit, Status, blocklists_text, by_country, countries_csv, coverage_text, data_of_days_csv,
     data_of_hosts_text, data_text, rule_uses, rule_uses_text, summarize,
 };
 
@@ -48,6 +48,10 @@ The latest connections, the newest first:
     assert_eq!(status.to_string(), expected);
     let off = Status { activity: None, ..status }.to_string();
     assert!(off.starts_with("Doorman is off, so every app can connect."), "{off}");
+    let not_in_use = Profile { is_in_use: false, ..profile.clone() };
+    let off = Status { profile: &not_in_use, ..status }.to_string();
+    let expected = "Doorman is off, because no profile is in use. Every app can connect. “doorman on” uses the profile Default (block-list, 500 MB a day) again.\n";
+    assert_eq!(off, expected);
 }
 
 #[test]

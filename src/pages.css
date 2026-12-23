@@ -38,6 +38,7 @@ nav h2 { padding: 16px 8px 6px; color: var(--soft); font-size: 11px; }
 nav a { display: block; padding: 5px 8px; border-radius: 6px; overflow-wrap: anywhere; }
 nav a[aria-current] { background: var(--button); }
 nav a.in-use::after { content: ""; float: right; width: 8px; height: 8px; margin: 5px 0 0 6px; border-radius: 50%; background: var(--on); }
+nav a.off.in-use::after { background: var(--busy); }
 nav a.quiet { margin-top: 8px; }
 span.in-use { color: var(--on); font-weight: 600; }
 
@@ -257,6 +258,8 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .simple .total { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 400; }
 .simple .total strong { font-size: 30px; line-height: 1; letter-spacing: -.02em; white-space: nowrap; }
 .simple.menu .total strong { font-size: 22px; }
+.simple .profiles { display: flex; align-items: center; gap: 8px; margin-right: 12px; color: var(--soft); }
+.simple .profiles select { color: var(--text); }
 .simple form { display: block; flex: none; margin: 0; }
 .simple .card select { width: 128px; }
 .simple .card select + select { display: block; margin-top: 6px; }

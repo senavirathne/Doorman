@@ -52,6 +52,14 @@ pub enum Command {
     Profiles,
     AddProfile(ProfileName, Kind),
     UseProfile(ProfileName),
+    /// Use no profile, so that Doorman does nothing.
+    Off,
+    /// Go back to the profile from before.
+    On,
+    /// Stop the firewall, and close the door in the menu bar.
+    Quit,
+    /// Start the firewall again.
+    Start,
     RemoveProfile(ProfileName),
     ChangeKind(ProfileName, Kind),
     Schedule(ProfileName, Option<Schedule>),
@@ -252,6 +260,10 @@ impl Command {
             }
             ["profiles"] => Self::Profiles,
             ["profile", name] => Self::UseProfile(read(name, PROFILE)?),
+            ["off"] => Self::Off,
+            ["on"] => Self::On,
+            ["quit"] => Self::Quit,
+            ["start"] => Self::Start,
             ["add-profile", name, kind] => Self::AddProfile(read(name, PROFILE)?, read(kind, KIND)?),
             ["remove-profile", name] => Self::RemoveProfile(read(name, PROFILE)?),
             ["kind", name, kind] => Self::ChangeKind(read(name, PROFILE)?, read(kind, KIND)?),

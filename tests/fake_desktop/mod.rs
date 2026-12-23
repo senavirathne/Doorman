@@ -33,15 +33,27 @@ pub struct FakeDesktop {
     pub clipboard: Option<String>,
     /// The text of the file that the user picks.
     pub file: Option<String>,
+    /// Whether the firewall runs.
+    pub runs: Cell<bool>,
+    pub has_quit: Cell<bool>,
+    /// Whether the user cancels when macOS asks for the password.
+    pub cancels: Cell<bool>,
 }
 
 impl Desktop for &FakeDesktop {
     fn activity(&self) -> Option<Activity> {
-        self.activity.clone()
+        self.activity.clone().filter(|_| self.runs.get())
     }
 
     fn run_as_administrator(&self, purpose: &str, arguments: &[&str]) -> Result<(), String> {
         self.purposes.borrow_mut().push(purpose.to_string());
+        if self.cancels.get() {
+            return Ok(());
+        }
+        if let [.., command @ ("quit" | "start")] = arguments {
+            self.runs.set(*command == "start");
+            return Ok(());
+        }
         let output = Command::new(env!("CARGO_BIN_EXE_doorman")).args(arguments).output().unwrap();
         if output.status.success() { Ok(()) } else { Err(String::from_utf8(output.stderr).unwrap()) }
     }
@@ -51,6 +63,10 @@ impl Desktop for &FakeDesktop {
         let output =
             Command::new(env!("CARGO_BIN_EXE_doorman")).arg("--rules").arg(rules).args(words).output().unwrap();
         if output.status.success() { Ok(()) } else { Err(String::from_utf8(output.stderr).unwrap()) }
+    }
+
+    fn quit(&self) {
+        self.has_quit.set(true);
     }
 
     fn choose_app(&self) -> Option<AppPath> {
@@ -152,6 +168,9 @@ impl FakeDesktop {
             countries,
             clipboard,
             file,
+            runs: Cell::new(true),
+            has_quit: Cell::default(),
+            cancels: Cell::default(),
         }
     }
 

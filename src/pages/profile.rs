@@ -6,8 +6,8 @@ use std::io;
 use maud::{Html, html};
 
 use super::{
-    DAYS, Desktop, EVERYTHING, KINDS, Listed, Page, Pages, Query, brief, explanation, limit, mode_switch, navigation,
-    opposite, pause, problem_note, speed, state, title,
+    DAYS, Desktop, EVERYTHING, KINDS, Listed, Off, Page, Pages, Query, brief, explanation, limit, mode_switch,
+    navigation, opposite, pause, problem_note, speed, state, title,
 };
 use crate::{
     Action, Activity, App, DataUse, Destination, Kind, Mode, Moment, Network, Profile, ProfileName, RecentConnection,
@@ -27,7 +27,10 @@ impl<D: Desktop> Pages<D> {
         let shown = shown.ok_or_else(|| io::Error::other("The profile in use is missing."))?;
         let rules = self.rules(&shown.name)?;
         let activity = self.desktop.activity();
-        let is_off = activity.is_none();
+        let off = match activity {
+            None => Some(Off::NoFirewall),
+            Some(_) => self.profiles.is_off().then_some(Off::NoProfile),
+        };
         let activity = activity.unwrap_or_default();
         let entries = entries(&rules, &activity);
         let (macos, apps): (Vec<_>, Vec<_>) =
@@ -50,11 +53,13 @@ impl<D: Desktop> Pages<D> {
                         span.in-use { "In use" }
                     } @else {
                         a.button href=(shown.link(&[("use", "")])) { "Use this profile" }
-                        a.quiet href=(shown.link(&[("remove", "")])) { "Remove this profile" }
+                        @if shown.name != self.profiles.current()? {
+                            a.quiet href=(shown.link(&[("remove", "")])) { "Remove this profile" }
+                        }
                     }
                 }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
-                @if is_off { (problem_note("Doorman is off, so every app can connect.")) }
+                @if let Some(off) = off { (off.note(false)) }
                 div.kinds role="radiogroup" {
                     @for kind in KINDS {
                         a role="radio" aria-checked=(kind == shown.kind) href=(shown.link(&[("kind", &kind.to_string())])) {

@@ -11,7 +11,9 @@ use crate::{
 };
 
 /// What is in use, and what has just happened.
+#[derive(Clone, Copy)]
 pub struct Status<'a> {
+    /// The one in use, or the one to go back to.
     pub profile: &'a Profile,
     /// None if the firewall is off.
     pub activity: Option<&'a Activity>,
@@ -28,9 +30,15 @@ impl fmt::Display for Status<'_> {
         let Some(Activity { questions, recent, data, limit, .. }) = self.activity else {
             return writeln!(
                 formatter,
-                "Doorman is off, so every app can connect. It would use the profile {profile}."
+                "Doorman is off, so every app can connect. “doorman start” starts it with the profile {profile}."
             );
         };
+        if !self.profile.is_in_use {
+            return writeln!(
+                formatter,
+                "Doorman is off, because no profile is in use. Every app can connect. “doorman on” uses the profile {profile} again."
+            );
+        }
         writeln!(formatter, "Doorman is on, with the profile {profile}.")?;
         let (today, speed) = (data.iter().map(|data| data.today).sum(), data.iter().map(|data| data.speed).sum());
         writeln!(formatter, "Data: {} today, {} now", size(today), self.speed_unit.text_or_zero(speed))?;

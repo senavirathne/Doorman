@@ -71,6 +71,29 @@ fn using_a_profile_puts_its_rules_into_force_and_keeps_the_others() {
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "allow * *\n");
 }
 
+/// Then Doorman does nothing, until someone chooses a profile.
+#[test]
+fn no_profile_can_be_in_use() {
+    let folder = Folder::new("off");
+    fs::write(folder.rules(), "allow * *\n").unwrap();
+    let profiles = folder.profiles();
+    assert!(!profiles.is_off());
+    profiles.switch_off().unwrap();
+    profiles.switch_off().unwrap();
+    assert!(folder.profiles().is_off(), "it stays off");
+    assert_eq!(folder.list(), ["  Default (block-list)"]);
+    assert_eq!(profiles.current().unwrap(), name("Default"), "Doorman goes back to it");
+    profiles.switch_on().unwrap();
+    profiles.switch_on().unwrap();
+    assert_eq!((profiles.is_off(), folder.list()), (false, vec!["* Default (block-list)".to_string()]));
+
+    profiles.add(&name("Travel"), Kind::AllowList).unwrap();
+    profiles.switch_off().unwrap();
+    assert!(profiles.remove(&name("Default")).is_err(), "it would have nowhere to go back to");
+    profiles.switch_to(&name("Travel")).unwrap();
+    assert_eq!(folder.list(), ["  Default (block-list)", "* Travel (allow-list)"], "a choice switches it on");
+}
+
 #[test]
 fn a_restart_of_the_mac_ends_rules_in_every_profile() {
     let folder = Folder::new("restart");

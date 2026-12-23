@@ -719,6 +719,51 @@ check "it ends when the app quits" within 10 refute grep -q "until quit" "$rules
 open /Applications/Doorman.app
 check "it opens from the Applications folder" within 10 is_shown 'window "Doorman" of process "Doorman"'
 
+# Without a profile, connections don't even pass Doorman.
+door_says() {
+    osascript -e 'tell application "System Events" to get {title, description, help} of menu bar item 1 of last menu bar of process "Doorman"' |
+        grep "$1"
+}
+doorman set mode advanced
+sudo doorman block /usr/bin/curl example.net
+check "a site is blocked at first" is_refused https://example.net
+open_menu
+check "the menu has the profile" within 10 menu "Profile: Default" click
+check "Doorman can be off" within 10 menu Off click
+check "then connections pass by it" within 10 refute redirects
+check "the site can be reached" fetch https://example.net
+check "the menu says that it is off" within 10 menu "Doorman is off, so every app can connect*"
+check "so does the door" within 5 door_says "Doorman is off"
+screencapture -x no-profile.png
+check "so does the command" shows "^Doorman is off, because no profile is in use" doorman status
+sudo launchctl kickstart -k system/com.local.doorman
+sleep 4
+check "it stays off after a restart" refute redirects
+open_menu
+check "the list of profiles is still there" within 10 menu "Profile: Off" click
+check "a profile can be chosen again" within 10 menu Default click
+check "then Doorman is on" within 10 redirects
+check "the site is blocked again" is_refused https://example.net
+check "the door is as before" within 5 refute door_says "Doorman is off"
+
+open_menu
+check "Doorman can quit" within 10 menu "Quit Doorman…" click
+runs() { pgrep -f "doorman run" >/dev/null; }
+check "that stops the firewall" within 25 refute runs
+check "it closes the door" within 10 refute pgrep -x Doorman
+check "the redirect is gone then" refute redirects
+check "apps connect directly then" fetch https://example.net
+open /Applications/Doorman.app
+check "the app says that it is off" within 15 page "Doorman is off, so every app can connect*"
+screencapture -x stopped.png
+check "it can start the firewall" page "Start Doorman…" press
+check "connections pass Doorman again" within 25 redirects
+check "the site is blocked then" is_refused https://example.net
+check "the window shows the profile again" within 10 page "All rules"
+kill "$(pgrep -x Doorman)"  # someone has opened this one by hand
+launchctl bootstrap "gui/$(id -u)" /Library/LaunchAgents/com.local.doorman.menu.plist
+check "launchd opens the door again" within 10 pgrep -x Doorman
+
 # Last, because the dialog stays on the screen.
 sudo security authorizationdb write system.privilege.admin <admin.plist
 fetch https://example.com
@@ -726,6 +771,10 @@ doorman block /usr/bin/curl example.com & asking=$!
 check "macOS asks for the password" within 10 pgrep -qx SecurityAgent
 kill $asking
 check "nothing changes without the password" refute grep -qx "block /usr/bin/curl example.com" "$rules"
+open_menu
+check "quitting needs the password too" within 10 menu "Quit Doorman…" click
+sleep 5
+check "nothing stops without it" redirects
 menu_process=$(pgrep -x Doorman)  # another one since the update
 kill "$menu_process"
 is_restarted() { pgrep -x Doorman | grep -qvx "$menu_process"; }

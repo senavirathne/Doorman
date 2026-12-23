@@ -259,10 +259,10 @@ impl Setup {
 
     /// What the firewall tells from now on.
     async fn news(&self) -> mpsc::UnboundedReceiver<News> {
-        let (sender, receiver) = mpsc::unbounded_channel();
+        let (sender, mut receiver) = mpsc::unbounded_channel();
         let socket = self.socket.clone();
         std::thread::spawn(move || News::watch(socket, |news| drop(sender.send(news))));
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(receiver.recv().await, Some(News::Switched(true)), "it starts with that");
         receiver
     }
 
@@ -280,7 +280,7 @@ impl Drop for Setup {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.rules);
         let _ = fs::remove_file(&self.socket);
-        for file in ["blocklists", "ai-apps", "ai-changes"] {
+        for file in ["blocklists", "ai-apps", "ai-changes", "off"] {
             let _ = fs::remove_file(self.rules.with_extension(file));
         }
         let _ = fs::remove_dir_all(self.rules.with_extension("lists"));
@@ -596,6 +596,95 @@ async fn a_change_of_the_speed_applies_to_open_connections() {
     fs::write(&setup.rules, rules).unwrap();
     assert_eq!(sending.await.unwrap().unwrap().len(), 200_000);
     assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+}
+
+impl Setup {
+    /// Uses no profile, or one again. Returns once the firewall knows it, which then sends or no longer sends new
+    /// connections here.
+    async fn switch(&self, is_on: bool) {
+        let (profiles, mut state) = (Profiles::new(&self.rules), self.firewall.switch());
+        if is_on { profiles.switch_on() } else { profiles.switch_off() }.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), state.wait_for(|state| *state == is_on)).await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn nothing_applies_while_doorman_is_off() {
+    let rules = "block * *\nallow /usr/bin/curl *\nblock * ads.com\n";
+    let setup = Setup::new(rules, Some(echo_server().await), &[]).await;
+    *setup.mac.blocklist.lock().unwrap() = Some(("tracker.com\n".to_string(), 1));
+    ListsInUse::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(setup.passes("Apple").await && !setup.reaches("ads.com").await && !setup.reaches("tracker.com").await);
+    let mut news = setup.news().await;
+    setup.switch(false).await;
+    assert_eq!(news.recv().await, Some(News::Switched(false)));
+    assert!(setup.reaches("ads.com").await && setup.reaches("tracker.com").await);
+    assert!(setup.passes("nobody").await, "nor does it ask whether somebody else may use the rules of an app");
+    setup.switch(true).await;
+    assert_eq!(news.recv().await, Some(News::Switched(true)));
+    assert!(!setup.reaches("ads.com").await && !setup.reaches("tracker.com").await);
+}
+
+#[tokio::test]
+async fn switching_doorman_off_frees_what_is_slow_or_waits() {
+    let setup = Setup::new("allow * *:1\nslow * * to 0.1 Mbit/s\n", Some(echo_server().await), &[]).await;
+    let waiting = setup.connect().await;
+    let waiting = tokio::spawn(async move { exchange(waiting, &[7; 200_000]).await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!waiting.is_finished() && setup.alerts() == 1, "it asks about this one");
+    setup.switch(false).await;
+    let start = Instant::now();
+    assert_eq!(waiting.await.unwrap().unwrap().len(), 200_000);
+    assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+
+    fs::write(&setup.rules, "allow * *\nslow * * to 0.1 Mbit/s\n").unwrap();
+    setup.switch(true).await;
+    let slow = setup.connect().await;
+    let slow = tokio::spawn(async move { exchange(slow, &[7; 200_000]).await }); // would take half a minute
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!slow.is_finished());
+    setup.switch(false).await;
+    let start = Instant::now();
+    assert_eq!(slow.await.unwrap().unwrap().len(), 200_000);
+    assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+}
+
+/// Nor does it block what downloads too fast.
+#[tokio::test]
+async fn a_limit_does_not_apply_while_doorman_is_off() {
+    let rules = "allow * *\npause * * above 0.1 Mbit/s over 5 s for 1 h\n";
+    let setup = Setup::new(rules, Some(echo_server().await), &[]).await;
+    let limit = "1 KB for 1 h".parse::<NewLimit>().unwrap().starting(*setup.mac.now.lock().unwrap());
+    setup.switch(false).await;
+    exchange(setup.connect().await, &vec![7; 1_000_000]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert_eq!(setup.rules(), rules, "nothing is too fast");
+
+    fs::write(&setup.rules, "allow * *\n").unwrap();
+    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(Some(limit))).unwrap();
+    setup.switch(true).await;
+    exchange(setup.connect().await, &[7; 1_000]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(exchange(setup.connect().await, b"hello").await.is_err(), "the limit is reached");
+    setup.switch(false).await;
+    exchange(setup.connect().await, b"hello").await.unwrap();
+    setup.switch(true).await;
+    assert!(exchange(setup.connect().await, b"hello").await.is_err(), "it still is");
+}
+
+#[tokio::test]
+async fn doorman_stays_off_after_a_restart_and_downloads_nothing() {
+    let setup = Setup::new("block * *\n", Some(echo_server().await), &[]).await;
+    setup.switch(false).await;
+    ListsInUse::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
+    let setup = setup.restart().await;
+    assert!(!*setup.firewall.switch().borrow() && setup.reaches("example.com").await);
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let downloads = || setup.mac.log.lock().unwrap().iter().filter(|line| line.starts_with("asked https")).count();
+    assert_eq!(downloads(), 0);
+    assert!(!setup.update_blocklists().await[0].waits);
+    assert_eq!(downloads(), 1, "unless someone asks for it");
 }
 
 /// Each address on the list has the speed for itself, and the list can change at any time.
@@ -1550,6 +1639,10 @@ async fn only_doormans_app_changes_rules_without_a_password() {
     let limit = "1 GB a day".parse::<NewLimit>().unwrap().starting(now);
     assert!(setup.rules().ends_with(&format!("\nlimit {limit}\n")), "it counts from now on");
     assert!(change(&[app, app], "add-ai-app /usr/bin/curl").await.is_err(), "nobody may widen the scope like this");
+    assert_eq!(change(&[app, app], "off").await, Ok(()));
+    assert!(setup.reaches("example.com").await, "at once");
+    assert_eq!(change(&[app, app], "profile Default").await, Ok(()));
+    assert!(!setup.reaches("example.com").await);
     assert_eq!(change(&[app, app], "slow streaming to 1.1 Mbit/s").await, Ok(()));
     assert!(setup.rules().ends_with("\nslow streaming to 1.1 Mbit/s\n"));
     assert!(change(&[app, app], "remove-streaming-site YouTube").await.is_err(), "the advanced mode has this");

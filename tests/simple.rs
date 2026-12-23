@@ -278,12 +278,28 @@ fn ads_can_be_off() {
     assert!(texts(&mac.open("doorman://window/")).contains(&"Couldn’t download the list. no network".into()));
 }
 
+/// Without a profile, Doorman does nothing. Then there is nothing else to change.
 #[test]
-fn the_profile_is_only_there_if_there_is_a_choice() {
-    let mac = mac("profile", "allow * *\n");
-    for address in ["doorman://window/", "doorman://window/?menu"] {
-        assert!(!mac.open(address).contains("aria-label=\"Profile\""));
+fn doorman_can_be_off() {
+    let mac = mac("no-profile", "allow * *\nblock /Applications/Dropbox.app *\n");
+    let note = "Doorman is off, so every app can connect. Choose a profile to turn it on.".to_string();
+    for address in ["doorman://window/?", "doorman://window/?menu&"] {
+        let page = mac.open(address);
+        let data = texts(&page)[0].clone();
+        assert!(choice(&page, "Profile") == "Default" && !texts(&page).contains(&note));
+        let page = mac.open(&format!("{address}use="));
+        assert_eq!((choice(&page, "Profile"), &texts(&page)[0]), ("Off", &data), "it still says what apps have used");
+        assert!(texts(&page).contains(&note) && !page.contains("role=\"checkbox\""), "{page}");
+        assert!(!page.contains("Data limit") && !page.contains("Dropbox"), "{page}");
+        let page = mac.open(&format!("{address}use=Default"));
+        assert!(choice(&page, "Profile") == "Default" && link(&page, "Dropbox").is_some());
     }
+    assert!(mac.purposes.borrow().is_empty(), "it needs no password here");
+}
+
+#[test]
+fn the_profile_can_change() {
+    let mac = mac("profile", "allow * *\n");
     mac.pages().open("doorman://window/?mode=advanced");
     mac.pages().open("doorman://window/?add=Travel&kind=allow-list");
     let page = mac.click(&mac.open("doorman://window/"), "Simple");

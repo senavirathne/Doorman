@@ -169,6 +169,8 @@ pub struct Firewall<M> {
     told: Mutex<(Day, HashSet<AppPath>)>,
     signer_questions: Questions<(AppPath, Signer), Action>,
     rule_changes: watch::Sender<()>,
+    /// Whether a profile is in use.
+    switch: watch::Sender<bool>,
 }
 
 /// What the rules and lists say about a connection.
@@ -225,6 +227,7 @@ impl<M: Mac> Firewall<M> {
         let meter = Mutex::new(Meter::new(records, mac.now().day));
         let profiles = Profiles::new(file.path());
         let automatic = Mutex::new(Automatic::new(Profiles::new(file.path())));
+        let switch = watch::Sender::new(!profiles.is_off());
         Self {
             mac,
             file,
@@ -251,7 +254,17 @@ impl<M: Mac> Firewall<M> {
             told,
             signer_questions: Questions::default(),
             rule_changes: watch::Sender::default(),
+            switch,
         }
+    }
+
+    /// Whether a profile is in use, now and later. Without one, no connections should come here.
+    pub fn switch(&self) -> watch::Receiver<bool> {
+        self.switch.subscribe()
+    }
+
+    fn is_on(&self) -> bool {
+        *self.switch.borrow()
     }
 
     /// Handles every connection that macOS redirects to the listener.
@@ -392,6 +405,7 @@ impl<M: Mac> Firewall<M> {
             }),
             Command::SlowStreaming(speed) => self.file.change(|rules| rules.set_streaming_speed(speed)),
             Command::UseProfile(name) => self.profiles.switch_to(&name),
+            Command::Off => self.profiles.switch_off(),
             Command::Undo(which) => self.ai_changes.lock().unwrap().undo(&which).map(drop),
             Command::Limit(name, limit) => {
                 let limit = limit.map(|limit| limit.starting(self.mac.now()));
@@ -401,7 +415,18 @@ impl<M: Mac> Firewall<M> {
             Command::RemoveBlocklist(list) if list.purpose().is_some() => self.lists_in_use.remove(&list).map(drop),
             _ => return Err("This needs a password.".to_string()),
         };
+        self.follow_switch();
         result.map_err(|error| error.to_string())
+    }
+
+    /// Takes note of whether a profile is in use.
+    fn follow_switch(&self) {
+        let is_on = !self.profiles.is_off();
+        if self.switch.send_if_modified(|last| mem::replace(last, is_on) != is_on) {
+            self.mac.log(if is_on { "on" } else { "off" });
+            self.rule_changes.send_replace(());
+            let _ = self.news.send(News::Switched(is_on)); // it's fine if nobody listens
+        }
     }
 
     /// What every program can change without a password, so that an AI can: restrict the apps that someone has chosen
@@ -429,6 +454,8 @@ impl<M: Mac> Firewall<M> {
     /// Goes on until the client leaves.
     async fn tell_news(&self, mut client: BufReader<UnixStream>) -> io::Result<()> {
         let mut news = self.news.subscribe();
+        let state = News::Switched(self.is_on());
+        client.write_all(format!("{state}\n").as_bytes()).await?;
         loop {
             let first = tokio::select! {
                 first = news.recv() => first.map_err(io::Error::other)?,
@@ -523,6 +550,7 @@ impl<M: Mac> Firewall<M> {
         let mut last = None;
         let (mut last_save, mut last_log_limit) = (Instant::now(), None);
         loop {
+            self.follow_switch();
             self.follow_network();
             self.count_data();
             let downloads = self.log.lock().unwrap().tick();
@@ -543,7 +571,7 @@ impl<M: Mac> Firewall<M> {
             // A mistake in the file changes nothing.
             if let Ok(rules) = self.file.load() {
                 let rules = self.without_ended_limit(self.without_ended(rules));
-                let rules = self.with_pauses(rules, &downloads);
+                let rules = if self.is_on() { self.with_pauses(rules, &downloads) } else { rules };
                 let in_force = Some((self.watch_limit(rules.limit()), rules));
                 if last != in_force {
                     last = in_force;
@@ -569,7 +597,9 @@ impl<M: Mac> Firewall<M> {
         if self.lists_in_use.list().is_ok_and(|chosen| self.blocklists.choose(&chosen)) {
             self.rule_changes.send_replace(());
         }
-        for (address, known) in self.blocklists.due(self.mac.now()) {
+        // New versions cost data. While Doorman is off, it only gets those that someone asks for.
+        let now = self.is_on().then(|| self.mac.now());
+        for (address, known) in self.blocklists.due(now) {
             let answer = self.mac.download(&address, known.as_deref());
             if let Err(error) = self.blocklists.update(&address, answer, self.mac.now()) {
                 self.mac.log(&format!("can't update the blocklist {address}: {error}"));
@@ -851,7 +881,7 @@ impl<M: Mac> Firewall<M> {
 
     /// None if the connection may be as fast as it can. That's always so within the local network.
     fn throttle_for(&self, connection: &Connection) -> Option<Arc<Throttle>> {
-        if connection.is_local() {
+        if connection.is_local() || !self.is_on() {
             return None;
         }
         let limit = {
@@ -864,6 +894,9 @@ impl<M: Mac> Firewall<M> {
     /// None if someone has to be asked. Reads the rules each time, so an edit applies at once. A mistake in them
     /// leaves the last good ones in force. The request is the web address without its host, if that is known.
     fn decide(&self, connection: &Connection, request: Option<&str>) -> Option<Decision> {
+        if !self.is_on() {
+            return Some(Action::Allow.into());
+        }
         if *self.limit_stage.lock().unwrap() == Stage::Reached && !connection.is_local() {
             return Some(Action::Block.into());
         }
@@ -885,7 +918,7 @@ impl<M: Mac> Firewall<M> {
     /// signed it now.
     async fn is_genuine(self: &Arc<Self>, connection: &Connection, signer: &Signer) -> bool {
         let rule = self.last_good.lock().unwrap().deciding_rule(connection).cloned();
-        let Some(Rule { app: App::At(app), .. }) = rule else { return true };
+        let Some(Rule { app: App::At(app), .. }) = rule.filter(|_| self.is_on()) else { return true };
         if app != connection.app && app != connection.app.bundle() {
             return true; // the rule is about a whole folder
         }
