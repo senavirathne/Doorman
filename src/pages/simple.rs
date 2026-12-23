@@ -78,11 +78,11 @@ impl Simple<'_> {
                         ul.card {
                             li { (ads) }
                             li {
-                                span.app { strong { "Video quality" } small { "YouTube, Facebook, Netflix and others" } }
+                                span.app { strong { "Video quality" } small { "On streaming sites" } }
                                 (self.qualities())
                             }
                             li {
-                                span.app { strong { "Data limit" } small { "Stops every app when reached" } }
+                                span.app { strong { "Data limit" } small { "Then every app stops" } }
                                 (self.limits())
                             }
                             @if self.overview.profiles.len() > 1 {
