@@ -13,10 +13,14 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: Doorman-Intel.tar.gz
+          run-id: 51265089084
+          github-token: ${{ github.token }}
       - run: |
           swiftc -o ui Scripts/ui.swift
-          gh run download 51265089084 -n Doorman-Intel.tar.gz || gh api repos/$GITHUB_REPOSITORY/actions/runs/51265089084/artifacts --jq '.artifacts[].name'
-          ls; tar -xzf Doorman-Intel.tar.gz
+          tar -xzf Doorman-Intel.tar.gz
           bash Doorman/install.sh
           ui() { ./ui "$(pgrep -x Doorman)" "$@"; }
           for site in https://www.iana.org https://example.com https://static.rust-lang.org/dist/channel-rust-stable.toml.sha256; do /usr/bin/curl -so /dev/null $site; done
@@ -51,5 +55,3 @@ jobs:
           sleep 2
           cat /etc/doorman.rules | grep limit || true
           screencapture -x trial.png; sips -s format jpeg -s formatOptions 60 trial.png --out trial.jpg >/dev/null; echo "--- begin trial.jpg"; base64 < trial.jpg | fold -w 200; echo "--- end trial.jpg"
-        env:
-          GH_TOKEN: ${{ github.token }}
