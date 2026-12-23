@@ -467,6 +467,49 @@ fn the_connections_page_has_the_speed_of_downloads() {
     assert!(mac.copied.borrow().contains("Mbit/s in the fastest 10 s") && !copied.contains("data-live"));
 }
 
+#[test]
+fn the_connections_can_be_sorted_and_grouped() {
+    let mut mac = FakeDesktop::new("arrange", "allow * *\n", &[]);
+    let lines = [
+        "2026-12-22 09:06:00|0|allow|/usr/bin/curl|-|a.example|1.2.3.4:443|-|5|9000|-",
+        "2026-12-22 09:07:00|0|allow|/Applications/Web.app/Contents/MacOS/Web|-|www.facebook.com|1.2.3.5:443|-|5|7000|-",
+        "2026-12-22 09:08:00|0|allow|/Applications/Web.app/Contents/MacOS/Web|-|static.xx.fbcdn.net|1.2.3.6:443|-|5|1000|-",
+    ];
+    mac.log = lines.map(|line| (1, line.replace('|', "\t").parse().unwrap())).to_vec();
+    let order = |page: &str| {
+        let hosts = ["a.example", "www.facebook.com", "static.xx.fbcdn.net"];
+        let mut found: Vec<(usize, &str)> =
+            hosts.iter().filter_map(|host| Some((page.split_once("<table")?.1.find(host)?, *host))).collect();
+        found.sort();
+        found.into_iter().map(|(_, host)| host).collect::<Vec<_>>()
+    };
+    let page = mac.open("doorman://window/?connections");
+    assert_eq!(order(&page), ["static.xx.fbcdn.net", "www.facebook.com", "a.example"]);
+    let page = mac.click(&page, "Sort by data");
+    assert_eq!(order(&page), ["a.example", "www.facebook.com", "static.xx.fbcdn.net"]);
+    let page = mac.click(&page, "Sort by data");
+    assert_eq!(order(&page), ["static.xx.fbcdn.net", "www.facebook.com", "a.example"], "the other way round");
+
+    let page = mac.click(&page, "Site");
+    let groups: Vec<&str> = page.split("<details").skip(1).collect();
+    assert_eq!(groups.len(), 2, "{page}");
+    let facebook = groups.iter().find(|group| group.contains("Facebook")).unwrap();
+    assert!(
+        facebook.contains("www.facebook.com")
+            && facebook.contains("static.xx.fbcdn.net")
+            && facebook.contains("icon?site=")
+    );
+    let page = mac.click(&page, "App");
+    assert!(page.split("<details").nth(1).unwrap().contains("icon?app=") && page.contains("8 KB"), "{page}");
+    assert!(!mac.click(&page, "Nothing").contains("<details"));
+
+    let page =
+        mac.click(&mac.open("doorman://window/?connections&days=1&search=^static"), "Search with a regular expression");
+    assert_eq!(order(&page), ["static.xx.fbcdn.net"]);
+    let page = mac.open("doorman://window/?connections&days=1&regex=yes&search=ads(");
+    assert!(page.contains("“ads(” isn’t a regular expression") && order(&page).is_empty(), "{page}");
+}
+
 /// The full paths are in the export.
 #[test]
 fn what_started_a_program_is_short_on_the_page() {

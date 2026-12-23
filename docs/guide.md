@@ -193,6 +193,8 @@ doorman pause /Applications/WhatsApp.app "*" never
 | Leave out what you exported before | Leaves out the lines that you have copied or saved already |
 | One line for each app and domain | Puts `a.example.com` and `b.example.com` on one line, `*.example.com`, and an app's helpers too |
 
+**Click the title of a column** to sort by it, and once more for the other way round. **Group by** puts the lines of each app, site or country together, with their sums. Click a group to see its lines. The search can also take a [regular expression](https://docs.rs/regex-lite/latest/regex_lite/#syntax), such as `^(ads|track)`.
+
 **Speed** is how fast the program downloaded from there in its fastest 5 seconds, over all its connections to it. Below it is the speed right now, while something loads. Choose above the table how many seconds the average covers: a picture is fast for a moment, but only a large file or a video is fast for 30 seconds. The numbers for today count on while you watch.
 
 Then export what is left:
@@ -206,6 +208,12 @@ The same in Terminal, here for the last 7 days:
 
 ```bash
 doorman log 7 --by-domain --no-blocked --new
+```
+
+This shows which site used the most data:
+
+```bash
+doorman log --group-by site --sort data
 ```
 
 This finds what is fast for longer than a moment:

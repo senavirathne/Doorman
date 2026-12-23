@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use doorman::{
-    Command, End, Filter, HELP, KeepLog, Kind, LogForm, LogRequest, Moment, Options, Setting, SpeedUnit, Step,
+    Command, End, Filter, GroupBy, HELP, KeepLog, Kind, LogForm, LogRequest, Moment, Options, Setting, SpeedUnit, Step,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -51,6 +51,12 @@ fn reads_the_filters_of_the_log() {
     for (word, form) in [("--for-ai", LogForm::ForAi), ("--by-country", LogForm::ByCountry)] {
         assert_eq!(command(&["log", word]), Command::Log(LogRequest { days: 1, filter: Filter::default(), form }));
     }
+    let filter =
+        Filter { search: "^ads?".into(), is_regex: true, order: "-data".parse().unwrap(), ..Filter::default() };
+    assert_eq!(command(&["log", "--regex", "^ads?", "--sort", "-data"]), log(1, filter));
+    let form = LogForm::Groups(GroupBy::Site);
+    let by_site = LogRequest { days: 7, filter: Filter::default(), form };
+    assert_eq!(command(&["log", "7", "--group-by", "site"]), Command::Log(by_site));
     let (speed_over, faster_than) = ("60".parse().unwrap(), Some("5 Mbit/s".parse().unwrap()));
     let filter = Filter { speed_over, faster_than, ..Filter::default() };
     for speed in [&["5", "Mbit/s"][..], &["5"], &["5 Mbit/s"]] {
@@ -254,6 +260,8 @@ fn says_what_is_wrong() {
         (&["log", "--country", "Sri Lanka"], "“Sri Lanka” isn’t a country’s two letters such as LK."),
         (&["schedule", "Travel"], "\n  doorman schedule <name> <times>"),
         (&["log", "--search"], "--search needs a value."),
+        (&["log", "--sort", "size"], "“size” isn’t a column: program, site, times, data, speed or last."),
+        (&["log", "--group-by", "color"], "“color” isn’t a kind of group: app, site or country."),
         (&["log", "--faster-than", "fast"], "“fast” isn’t a speed such as 1.1 Mbit/s."),
         (&["log", "--speed-over", "7"], "“7” isn’t a number of seconds that Doorman averages over: 5, 10, 30 or 60."),
         (&["--rules"], "--rules needs a value."),

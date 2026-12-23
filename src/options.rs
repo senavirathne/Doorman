@@ -7,8 +7,8 @@ use std::str::FromStr;
 
 use crate::speed::hosts_of;
 use crate::{
-    App, Destination, End, Filter, KeepLog, Kind, Limit, ListName, ListSource, Moment, Pause, ProfileName, Router,
-    Rule, Schedule, Setting, Speed, SpeedLimit,
+    App, Destination, End, Filter, GroupBy, KeepLog, Kind, Limit, ListName, ListSource, Moment, Pause, ProfileName,
+    Router, Rule, Schedule, Setting, Speed, SpeedLimit,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -103,6 +103,8 @@ pub enum LogForm {
     ForAi,
     /// A table of the countries.
     ByCountry,
+    /// A table of the apps, sites or countries, with the sums.
+    Groups(GroupBy),
 }
 
 /// Says what is wrong with the arguments, so that whoever wrote them can correct them.
@@ -126,6 +128,8 @@ const LIST: &str = "the https address or the name of a list";
 const LIST_NAME: &str = "a name for a list";
 const DAYS: &str = "a number of days";
 const DAYS_OR_FILTER: &str = "a number of days or a filter such as --by-domain";
+const COLUMN: &str = "a column: program, site, times, data, speed or last";
+const GROUP: &str = "a kind of group: app, site or country";
 const KEEP_LOG: &str = "a time or a size such as 14 days or 100 MB, up to 30 days and 10 GB";
 const SPEED_OVER: &str = "a number of seconds that Doorman averages over: 5, 10, 30 or 60";
 const COUNTRY: &str = "a country’s two letters such as LK";
@@ -294,6 +298,9 @@ impl LogRequest {
             let mut value = || words.next().copied().ok_or_else(|| needs_value(word));
             match word {
                 "--search" => filter.search = value()?.to_string(),
+                "--regex" => (filter.search, filter.is_regex) = (value()?.to_string(), true),
+                "--sort" => filter.order = read(value()?, COLUMN)?,
+                "--group-by" => form = LogForm::Groups(read(value()?, GROUP)?),
                 "--country" => filter.country = Some(read(value()?, COUNTRY)?),
                 "--no-browsers" => filter.without_browsers = true,
                 "--no-blocked" => filter.without_blocked = true,
@@ -313,6 +320,7 @@ impl LogRequest {
                 _ => days = read(word, DAYS_OR_FILTER)?,
             }
         }
+        filter.problem().map_or(Ok(()), |problem| Err(WrongArguments(problem)))?;
         Ok(Self { days, filter, form })
     }
 }

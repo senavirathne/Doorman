@@ -13,6 +13,7 @@ hkdf = "0.13"
 libc = "0.2"
 maud = "0.28"
 psl = "2.1.282"
+regex-lite = "0.1.9"
 sha2 = "0.11"
 shell-words = "1.1.1"
 tokio = { version = "1.55", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

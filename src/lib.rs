@@ -3,6 +3,7 @@
 
 mod activity;
 mod administrator;
+mod arrange;
 mod automatic;
 mod blocklists;
 mod calendar;
@@ -41,6 +42,7 @@ mod throttle;
 
 pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection, change};
 pub use administrator::{administrator_answer, administrator_script};
+pub use arrange::{Column, Group, GroupBy, Order, group, groups_csv};
 pub use automatic::{Automatic, Schedule};
 pub use blocklists::{
     Blocklist, BlocklistStatus, Coverage, Download, Entry, LIST_FORMAT, Line, LineCoverage, ListAddress, ListSource,

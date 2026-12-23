@@ -9,14 +9,16 @@ use super::map;
 use super::{Desktop, Page, Pages, Query, navigation, pause, problem_note};
 use crate::blocklists::title;
 use crate::{
-    Action, AveragedOver, Connection, Country, Destination, Exported, Filter, Host, Profile, RulesFile, Signer,
-    SpeedUnit, Summary, csv, question_for_ai, short_names, size,
+    Action, AveragedOver, Column, Connection, Country, Destination, Exported, Filter, Group, GroupBy, Host, Moment,
+    Order, Profile, RulesFile, Signer, Site, SpeedUnit, Summary, csv, group, question_for_ai, short_names, size,
 };
 
 impl<D: Desktop> Pages<D> {
     pub(super) fn connections_page(&self, selection: &Selection, export: Option<&str>) -> io::Result<Html> {
         /// More would make the page slow. The search finds the others.
         const LIMIT: usize = 300;
+        const GROUPS: usize = 60;
+        const LINES_OF_GROUP: usize = 20;
         let log = self.desktop.connections(selection.days);
         let is_off = log.is_none();
         let countries = self.desktop.countries();
@@ -45,6 +47,15 @@ impl<D: Desktop> Pages<D> {
         };
         let profiles = self.profiles.list()?;
         let in_use = profiles.iter().find(|profile| profile.is_in_use);
+        let rows = |lines: &[Summary], limit: usize| {
+            html! {
+                tbody data-list="sorted" {
+                    @for line in lines.iter().take(limit) {
+                        (connection_row(line, countries.find(line.latest.address.ip()), selection, in_use))
+                    }
+                }
+            }
+        };
         Ok(html! {
             (navigation(&profiles, &Page::Connections))
             // The log of many days takes a while, and an export happens once.
@@ -56,6 +67,7 @@ impl<D: Desktop> Pages<D> {
                     Ok(false) => {}
                     Err(problem) => { (problem_note(problem)) }
                 }
+                @if let Some(problem) = selection.filter.problem() { (problem_note(&problem)) }
                 div.controls {
                     div.kinds role="radiogroup" aria-label="Time" {
                         @for (days, title) in [(1, "Today"), (7, "7 days"), (30, "30 days")] {
@@ -110,6 +122,18 @@ impl<D: Desktop> Pages<D> {
                     a.button href=(selection.address(Some("copy"))) { "Copy for an AI" }
                     a.button href=(selection.address(Some("save"))) { "Save as a file…" }
                 }
+                div.controls.arrange {
+                    span { "Group by" }
+                    div.kinds role="radiogroup" aria-label="Group by" {
+                        @for (group, title) in [
+                            (None, "Nothing"), (Some(GroupBy::App), "App"), (Some(GroupBy::Site), "Site"),
+                            (Some(GroupBy::Country), "Country"),
+                        ] {
+                            a role="radio" aria-checked=(group == selection.group)
+                                href=(Selection { group, ..selection.clone() }.address(None)) { (title) }
+                        }
+                    }
+                }
                 div.controls.speed-over {
                     form.faster {
                         @for (key, value) in selection.fields() {
@@ -131,14 +155,30 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 table.connections {
-                    thead { tr { th { "Program" } th { "Where to" } th.number { "Times" } th.number { "Data" } th.number { "Speed" } th.number { "Last" } } }
-                    tbody data-list="sorted" {
-                        @for summary in summaries.iter().take(LIMIT) {
-                            (connection_row(summary, countries.find(summary.latest.address.ip()), selection, in_use))
+                    thead {
+                        tr {
+                            (selection.title(Column::Program, "Program")) (selection.title(Column::Site, "Where to"))
+                            (selection.title(Column::Times, "Times")) (selection.title(Column::Data, "Data"))
+                            (selection.title(Column::Speed, "Speed")) (selection.title(Column::Last, "Last"))
                         }
                     }
+                    @if selection.group.is_none() { (rows(&summaries, LIMIT)) }
                 }
-                @if summaries.len() > LIMIT { p { "The page shows the latest " (LIMIT) ". Search to find the others." } }
+                @if let Some(by) = selection.group {
+                    @let groups = group(summaries.clone(), by, countries, &selection.filter);
+                    div.groups data-list="sorted" {
+                        @for group in groups.iter().take(GROUPS) {
+                            details data-key=(group.name) {
+                                (group_summary(group, by, selection))
+                                table.connections { (rows(&group.lines, LINES_OF_GROUP)) }
+                                @if group.lines.len() > LINES_OF_GROUP { p { "And " (group.lines.len() - LINES_OF_GROUP) " more. Search to find them." } }
+                            }
+                        }
+                    }
+                    @if groups.len() > GROUPS { p { "And " (groups.len() - GROUPS) " more. Search to find them." } }
+                } @else if summaries.len() > LIMIT {
+                    p { "The page shows " (LIMIT) " of them. Search to find the others." }
+                }
                 }
             }
         })
@@ -151,6 +191,7 @@ pub(super) struct Selection {
     days: u16,
     filter: Filter,
     unit: SpeedUnit,
+    group: Option<GroupBy>,
     /// Shows a map instead of a list.
     is_map: bool,
 }
@@ -159,6 +200,8 @@ impl Selection {
     pub(super) fn of(query: &Query, unit: SpeedUnit) -> Self {
         let filter = Filter {
             search: query.text("search").unwrap_or_default().trim().to_string(),
+            is_regex: query.text("regex") == Some("yes"),
+            order: query.get("sort").unwrap_or_default(),
             country: query.get("country"),
             speed_over: query.get("over").unwrap_or_default(),
             faster_than: query.text("faster").and_then(|speed| unit.speed(speed).ok()),
@@ -167,15 +210,37 @@ impl Selection {
             without_exported: query.text("exported") == Some("no"),
             by_domain: query.text("by") == Some("domain"),
         };
-        Self { days: query.get("days").unwrap_or(1), filter, unit, is_map: query.text("view") == Some("map") }
+        Self {
+            days: query.get("days").unwrap_or(1),
+            filter,
+            unit,
+            group: query.get("group"),
+            is_map: query.text("view") == Some("map"),
+        }
     }
 
     fn with(&self, filter: Filter) -> Self {
         Self { filter, ..self.clone() }
     }
 
+    /// The title of a column, which sorts by it. Another click sorts the other way round.
+    fn title(&self, column: Column, title: &str) -> Html {
+        let order = self.filter.order;
+        let is_sorted = order.column == column;
+        let next = Order { column, is_reversed: is_sorted && !order.is_reversed };
+        let is_number = !matches!(column, Column::Program | Column::Site);
+        let is_rising = is_number == order.is_reversed;
+        html! {
+            th.number[is_number] aria-sort=[is_sorted.then_some(if is_rising { "ascending" } else { "descending" })] {
+                a aria-label={ "Sort by " (column) } href=(self.with(Filter { order: next, ..self.filter.clone() }).address(None)) {
+                    (title) @if is_sorted { @if is_rising { " ▴" } @else { " ▾" } }
+                }
+            }
+        }
+    }
+
     /// The switches: what each does, whether it is on, and the selection with it the other way.
-    fn options(&self) -> [(&'static str, bool, Self); 4] {
+    fn options(&self) -> [(&'static str, bool, Self); 5] {
         let filter = &self.filter;
         let option = |label, is_on: bool, other| (label, is_on, self.with(other));
         [
@@ -199,12 +264,17 @@ impl Selection {
                 filter.by_domain,
                 Filter { by_domain: !filter.by_domain, ..filter.clone() },
             ),
+            option(
+                "Search with a regular expression",
+                filter.is_regex,
+                Filter { is_regex: !filter.is_regex, ..filter.clone() },
+            ),
         ]
     }
 
     fn fields(&self) -> Vec<(&'static str, String)> {
         let Filter { search, country, speed_over, faster_than, without_browsers, .. } = &self.filter;
-        let Filter { without_blocked, without_exported, by_domain, .. } = &self.filter;
+        let Filter { without_blocked, without_exported, by_domain, is_regex, order, .. } = &self.filter;
         let mut fields = vec![("connections", String::new()), ("days", self.days.to_string())];
         fields.extend((!search.is_empty()).then(|| ("search", search.clone())));
         fields.extend(country.map(|country| ("country", country.to_string())));
@@ -213,11 +283,14 @@ impl Selection {
             (*without_blocked, "blocked", "no"),
             (*without_exported, "exported", "no"),
             (*by_domain, "by", "domain"),
+            (*is_regex, "regex", "yes"),
             (self.is_map, "view", "map"),
         ] {
             fields.extend(is_on.then(|| (key, value.to_string())));
         }
         fields.extend((*speed_over != AveragedOver::default()).then(|| ("over", speed_over.to_string())));
+        fields.extend((*order != Order::default()).then(|| ("sort", order.to_string())));
+        fields.extend(self.group.map(|group| ("group", group.to_string())));
         fields.extend(faster_than.map(|speed| ("faster", self.unit.number(speed))));
         fields
     }
@@ -236,6 +309,51 @@ impl Selection {
         }
         format!("?{}", query.finish())
     }
+}
+
+/// The sums of a group, below the titles of the columns.
+fn group_summary(group: &Group, by: GroupBy, selection: &Selection) -> Html {
+    let Group { name, lines, count, sent, received, top_speed, speed, last } = group;
+    let [top_speed, speed] =
+        [top_speed, speed].map(|speed| selection.unit.text(speed.over(selection.filter.speed_over)));
+    let latest = lines.first().map(|line| &line.latest);
+    let icon = match by {
+        GroupBy::App => latest.map(|latest| ("app", latest.program.bundle().to_string())),
+        GroupBy::Site => latest.and_then(|latest| Some(("site", Site::of(latest.host.as_ref()?).home.to_string()))),
+        GroupBy::Country => None,
+    };
+    let icon = icon.map(|(kind, value)| Serializer::new(String::new()).append_pair(kind, &value).finish());
+    html! {
+        summary {
+            span {
+                @if let Some(icon) = icon { img src={ "icon?" (icon) } alt="" width="18" height="18"; }
+                strong { (name) }
+                small { (lines.len()) @if lines.len() == 1 { " line" } @else { " lines" } }
+            }
+            span.number { (count) }
+            span.number { (data(*sent, *received)) }
+            span.number { (speeds(top_speed, speed)) }
+            span.number { (time(*last, selection)) }
+        }
+    }
+}
+
+fn data(sent: u64, received: u64) -> Html {
+    html! {
+        @if sent > 0 { "↑ " (size(sent)) }
+        @if received > 0 { small { "↓ " (size(received)) } }
+    }
+}
+
+fn speeds(top: Option<String>, now: Option<String>) -> Html {
+    html! {
+        @if let Some(top) = top { (top) }
+        @if let Some(now) = now { small { (now) " now" } }
+    }
+}
+
+fn time(Moment { day, hour, minute, .. }: Moment, selection: &Selection) -> Html {
+    html! { (format!("{hour:02}:{minute:02}")) @if selection.days > 1 { small { (day) } } }
 }
 
 fn connection_row(
@@ -273,16 +391,12 @@ fn connection_row(
                 @if let Some(country) = country { small { (country.name()) } }
             }
             td.number { (count) }
+            td.number { (data(*sent, *received)) }
             td.number {
-                @if *sent > 0 { "↑ " (size(*sent)) }
-                @if *received > 0 { small { "↓ " (size(*received)) } }
-            }
-            td.number {
-                @if let Some(top_speed) = top_speed { (top_speed) }
-                @if let Some(speed) = speed { small { (speed) " now" } }
+                (speeds(top_speed, speed))
                 @if let Some(limit) = &limit { a.quiet aria-label={ "Limit " (app.name()) " at " (place) } href=(limit) { "Limit…" } }
             }
-            td.number { (format!("{:02}:{:02}", last.hour, last.minute)) @if selection.days > 1 { small { (last.day) } } }
+            td.number { (time(*last, selection)) }
         }
     }
 }

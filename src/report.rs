@@ -3,9 +3,12 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use regex_lite::{Regex, RegexBuilder};
+
+use crate::arrange::sort;
 use crate::{
     Action, AppPath, AveragedOver, Connection, Countries, Country, DownloadSpeed, Exported, Host, LoggedConnection,
-    Moment, Range, Rule, Rules, Speed, format_for_ai,
+    Moment, Order, Range, Rule, Rules, Speed, format_for_ai,
 };
 
 /// All connections of a program to one destination, unless something else started the program, or Doorman
@@ -31,8 +34,10 @@ pub struct Summary {
 /// Which connections a report is about, and how it puts them together.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filter {
-    /// Only programs and destinations with this text.
+    /// Only programs and destinations with this text, whatever the case.
     pub search: String,
+    /// Takes the text as a regular expression.
+    pub is_regex: bool,
     pub country: Option<Country>,
     /// How many seconds the download speeds are averaged over.
     pub speed_over: AveragedOver,
@@ -45,10 +50,39 @@ pub struct Filter {
     pub without_exported: bool,
     /// Has one line for each app and domain.
     pub by_domain: bool,
+    pub order: Order,
+}
+
+/// What a filter looks for.
+enum Search {
+    Text(String),
+    Regex(Regex),
+}
+
+impl Search {
+    fn finds(&self, text: &str) -> bool {
+        match self {
+            Self::Text(wanted) => text.to_lowercase().contains(wanted),
+            Self::Regex(regex) => regex.is_match(text),
+        }
+    }
 }
 
 impl Filter {
-    /// The report's lines, the latest first. `are_blocked` says for each connection whether Doorman would block it.
+    /// What is wrong with the regular expression. Then the report is empty.
+    pub fn problem(&self) -> Option<String> {
+        self.search().err()
+    }
+
+    fn search(&self) -> Result<Search, String> {
+        if !self.is_regex {
+            return Ok(Search::Text(self.search.to_lowercase()));
+        }
+        let regex = RegexBuilder::new(&self.search).case_insensitive(true).build();
+        regex.map(Search::Regex).map_err(|error| format!("“{}” isn’t a regular expression: {error}.", self.search))
+    }
+
+    /// The report's lines in the filter's order. `are_blocked` says for each connection whether Doorman would block it.
     pub fn summarize(
         &self,
         log: &[LoggedConnection],
@@ -56,8 +90,9 @@ impl Filter {
         exported: &Exported,
         are_blocked: impl FnOnce(&[Connection]) -> Vec<bool>,
     ) -> Vec<Summary> {
+        let Ok(search) = self.search() else { return Vec::new() };
         let mut summaries = summarize(log);
-        summaries.retain(|summary| self.includes(&summary.latest, countries));
+        summaries.retain(|summary| self.includes(&summary.latest, &search, countries));
         if self.without_exported {
             exported.leave_out(&mut summaries);
         }
@@ -74,15 +109,15 @@ impl Filter {
             let bits = |summary: &Summary| summary.top_speed.over(self.speed_over) * 8;
             summaries.retain(|summary| bits(summary) > speed.bits_per_second());
         }
+        sort(&mut summaries, self);
         summaries
     }
 
-    fn includes(&self, connection: &LoggedConnection, countries: &Countries) -> bool {
+    fn includes(&self, connection: &LoggedConnection, search: &Search, countries: &Countries) -> bool {
         let LoggedConnection { program, started_by, host, address, .. } = connection;
         let host = host.as_ref().map(ToString::to_string).unwrap_or_default();
         let texts = [program.to_string(), started_by.clone(), host, address.to_string()];
-        let search = self.search.to_lowercase();
-        texts.iter().any(|text| text.to_lowercase().contains(&search))
+        texts.iter().any(|text| search.finds(text))
             && !(self.without_browsers && is_browser(program))
             && (self.country.is_none() || self.country == countries.find(address.ip()))
     }

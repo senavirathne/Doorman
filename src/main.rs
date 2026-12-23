@@ -15,8 +15,8 @@ use doorman::{
     ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Connection, Countries, DayUse, Exported, HELP,
     ListName, ListSource, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Options, OwnList, OwnLists,
     Pause, Profiles, Router, Rule, RulesFile, Settings, SpeedLimit, Status, Step, blocklists_text, by_country,
-    countries_csv, coverage_text, csv, data_of_days_csv, data_text, format_for_ai, listed, question_for_ai, rule_uses,
-    rule_uses_text, user_folder,
+    countries_csv, coverage_text, csv, data_of_days_csv, data_text, format_for_ai, group, groups_csv, listed,
+    question_for_ai, rule_uses, rule_uses_text, user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -237,6 +237,7 @@ fn show_log(LogRequest { days, filter, form }: &LogRequest, rules: &RulesFile) -
         LogForm::Table => csv(&summaries, &countries, filter.speed_over),
         LogForm::ForAi => question_for_ai(&summaries, &countries, filter.speed_over),
         LogForm::ByCountry => countries_csv(&by_country(&summaries, &countries)),
+        LogForm::Groups(by) => groups_csv(&group(summaries.clone(), *by, &countries, filter), *by, filter.speed_over),
     })?;
     if filter.without_exported { exported.add(&summaries) } else { Ok(()) }
 }

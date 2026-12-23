@@ -79,6 +79,7 @@ WHAT THE WORDS MEAN
                  0.7 Mbit/s, 480p at 1.1, 720p at 2.5 and 1080p at 5.
   <time>         30 min or 2 h, up to a week
   <filter>       --search <text>    programs and destinations with this text
+                 --regex <pattern>  the same with a regular expression, such as "^(ads|track).*\.com$"
                  --country <code>   connections to a country, by its two letters
                  --no-browsers      without web browsers
                  --no-blocked       without what is blocked
@@ -87,6 +88,9 @@ WHAT THE WORDS MEAN
                  --faster-than <speed>
                                     only what was downloaded faster than this for so many seconds
                  --new              without what an export or an earlier --new had
+                 --sort <column>    by program, site, times, data, speed or last. With a minus before it, the
+                                    other way round, such as -last
+                 --group-by <what>  one line for each app, site or country, with the sums
                  --for-ai           with a question for an AI about unusual connections
                  --by-country       how many connections each country had, instead of the log
 

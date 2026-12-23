@@ -353,6 +353,10 @@ check "the log says what started a program" \
 check "the window has a page for it" page Connections click
 check "it shows the speed, and leads to a limit" within 10 page "Limit curl at *"
 check "the time for the average can be chosen" page "30 s" click
+check "a column sorts the lines" within 10 page "Sort by data" click
+check "they can be in groups" within 10 page "Site" click
+check "a group can be opened" within 10 page "iana.org*"
+check "the command has groups too" shows "^iana.org,[0-9]+,[0-9]+,[0-9]+," doorman log --group-by site --regex "iana[.]org$"
 check "speeds can be in bytes" doorman set speeds MB/s
 check "the open window follows" within 10 page "MB/s"
 check "the menu can show the data of this month" doorman set menu-data month
