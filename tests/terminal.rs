@@ -2,8 +2,8 @@
 
 use doorman::{
     Activity, BlocklistStatus, Countries, DayUse, ListSource, LoggedConnection, OwnList, Profiles, Router, Rules,
-    Status, blocklists_text, by_country, countries_csv, coverage_text, data_of_days_csv, data_text, rule_uses,
-    rule_uses_text, summarize,
+    SpeedUnit, Status, blocklists_text, by_country, countries_csv, coverage_text, data_of_days_csv, data_text,
+    rule_uses, rule_uses_text, summarize,
 };
 
 const ACTIVITY: &str = "\
@@ -24,10 +24,16 @@ fn the_status_says_what_is_in_use() {
     std::fs::remove_file(file).unwrap();
     let blocklists = ["My ads", "https://example.com/ads.txt"].map(|source| source.parse::<ListSource>().unwrap());
     let (activity, router) = (ACTIVITY.parse::<Activity>().unwrap(), "a4:91:b1:00:11:22".parse::<Router>().unwrap());
-    let status = Status { profile, activity: Some(&activity), blocklists: &blocklists, routers: &[router] };
+    let status = Status {
+        profile,
+        activity: Some(&activity),
+        blocklists: &blocklists,
+        routers: &[router],
+        speed_unit: SpeedUnit::Bits,
+    };
     let expected = "\
 Doorman is on, with the profile Default (block-list, 500 MB a day).
-Data: 210.3 MB today, 1.1 MB/s now
+Data: 210.3 MB today, 8.8 Mbit/s now
 Limit: 210.3 MB of 500.0 MB used today
 Blocklists: My ads, https://example.com/ads.txt
 Network: a4:91:b1:00:11:22

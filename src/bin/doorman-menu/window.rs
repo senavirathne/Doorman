@@ -6,7 +6,7 @@ use std::{fs, ptr, thread};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
 use doorman::{
-    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Connection, Countries, DayUse, Desktop,
+    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Connection, Countries, DayUse, Desktop, LogLimit,
     LoggedConnection, Moment, PageAnswer, Pages, Profiles, RULES, Router, Site, Subject, image_type,
 };
 use objc2::rc::{Retained, autoreleasepool};
@@ -262,6 +262,10 @@ impl Desktop for Mac {
 
     fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>> {
         LoggedConnection::read(ACTIVITY_SOCKET, days).ok()
+    }
+
+    fn log_size(&self) -> Option<u64> {
+        LogLimit::used(ACTIVITY_SOCKET).ok()
     }
 
     fn data_history(&self, days: u16) -> Option<Vec<DayUse>> {

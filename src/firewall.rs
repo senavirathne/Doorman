@@ -20,7 +20,7 @@ use crate::activity::Recent;
 use crate::blocklists::{Blocklists, Listed};
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
-use crate::icons::Icons;
+use crate::icons::{Icons, host_of};
 use crate::limit::Stage;
 use crate::pause::too_fast;
 use crate::session::Session;
@@ -28,9 +28,9 @@ use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
     Action, Activity, App, AppPath, Automatic, BlockedApps, Command, Connection, Day, Destination, Download,
-    DownloadSpeed, End, Host, Hostname, Limit, LimitUse, ListAddress, ListsInUse, LoggedConnection, Moment, News,
-    OwnLists, Paused, Profiles, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step, WayOut,
-    http_path, http_request, requested_host,
+    DownloadSpeed, End, Host, Hostname, Limit, LimitUse, ListAddress, ListsInUse, LogLimit, LoggedConnection, Moment,
+    News, OwnLists, Paused, Profiles, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step, WayOut,
+    http_path, http_request, icon_in_header, image_type, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -80,8 +80,8 @@ pub trait Mac: Send + Sync + 'static {
     /// Whether any of the app's programs runs.
     fn is_running(&self, app: &AppPath) -> bool;
 
-    /// Asks a site for its icon. None if it has none.
-    fn icon(&self, home: &Hostname) -> io::Result<Option<Vec<u8>>>;
+    /// Gets a small file from the web, or a page up to the end of its header.
+    fn page(&self, address: &str) -> io::Result<Vec<u8>>;
 
     /// Asks a server for a blocklist, unless it still has the version that Doorman knows.
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download>;
@@ -291,7 +291,7 @@ impl<M: Mac> Firewall<M> {
             return icon;
         }
         let (firewall, wanted) = (self.clone(), home.clone());
-        let download = move || match firewall.mac.icon(&wanted) {
+        let download = move || match firewall.find_icon(wanted.as_str()) {
             Ok(icon) => firewall.icons.save(&wanted, &icon.unwrap_or_default()),
             Err(error) => Err(error), // such as without a network, so it asks again
         };
@@ -303,6 +303,39 @@ impl<M: Mac> Firewall<M> {
         };
         self.icon_questions.ask(home.clone(), download).await;
         self.icons.read(&home).unwrap_or_default()
+    }
+
+    /// Most icons are at a usual address. Others are in the header of the page. None if the site has none.
+    fn find_icon(&self, home: &str) -> io::Result<Option<Vec<u8>>> {
+        let get = |address: &str| self.mac.page(address).map(|bytes| image_type(&bytes).map(|_| bytes));
+        let find = |host: &str| {
+            let icon = get(&format!("https://{host}/favicon.ico"))?;
+            if icon.is_some() {
+                return Ok(icon);
+            }
+            let page = self.mac.page(&format!("https://{host}/"))?;
+            let address = icon_in_header(&String::from_utf8_lossy(&page), host);
+            address.filter(|address| !self.is_blocked_for_all(address)).map_or(Ok(None), |address| get(&address))
+        };
+        let icon = find(home)?;
+        if icon.is_some() || home.starts_with("www.") {
+            return Ok(icon);
+        }
+        find(&format!("www.{home}")).or(Ok(None)) // that name may not exist
+    }
+
+    /// Whether a list or a rule for every app names the host of an address.
+    fn is_blocked_for_all(&self, address: &str) -> bool {
+        let Some(host) = host_of(address) else { return true };
+        let (Ok(app), address) = ("/usr/bin/curl".parse(), SocketAddr::from(([0, 0, 0, 0], 443))) else { return true };
+        let connection = Connection { app, host: Some(host), address };
+        let is_listed = self.blocklists.lock().unwrap().find(&connection, None).is_some();
+        let rules = self.last_good.lock().unwrap();
+        let blocks = |rule: &Rule| {
+            let names_host = rule.app == App::Any && rule.destination.host != Host::Any;
+            rule.action == Action::Block && names_host && rule.matches(&connection)
+        };
+        is_listed || rules.iter().any(blocks)
     }
 
     /// Makes a change without a password, but only for Doorman's own app.
@@ -387,6 +420,7 @@ impl<M: Mac> Firewall<M> {
                 (&mut client).take(MAX_REQUEST).read_to_string(&mut connections).await?;
                 (Vec::new(), connections.lines().map(|line| format!("{}\n", self.subject_of(line))).collect())
             }
+            "log-size" => (Vec::new(), self.log.lock().unwrap().size().to_string()),
             "routers" => (Vec::new(), self.mac.routers().iter().map(|router| format!("{router}\n")).collect()),
             _ => {
                 let recent = self.recent.lock().unwrap().list();
@@ -428,15 +462,21 @@ impl<M: Mac> Firewall<M> {
     /// its limit, and ends the open connections that have become blocked. Never returns.
     pub async fn watch(self: Arc<Self>) {
         let mut last = None;
-        let mut last_save = Instant::now();
+        let (mut last_save, mut last_log_limit) = (Instant::now(), None);
         loop {
             self.follow_network();
             self.count_data();
             let downloads = self.log.lock().unwrap().tick();
             self.save_log(false);
-            if last_save.elapsed() >= SAVE_INTERVAL {
+            let is_time = last_save.elapsed() >= SAVE_INTERVAL;
+            if is_time {
                 self.save_data_use();
                 last_save = Instant::now();
+            }
+            let log_limit = LogLimit::load(self.file.path());
+            if is_time || last_log_limit != Some(log_limit) {
+                self.limit_log(log_limit);
+                last_log_limit = Some(log_limit);
             }
             self.use_fitting_profile();
             // A mistake in the file changes nothing.
@@ -574,6 +614,12 @@ impl<M: Mac> Firewall<M> {
         let mut log = self.log.lock().unwrap();
         if let Err(error) = if with_open_connections { log.save_all(today) } else { log.save(today) } {
             self.mac.log(&format!("can't save the log of connections: {error}"));
+        }
+    }
+
+    fn limit_log(&self, limit: LogLimit) {
+        if let Err(error) = self.log.lock().unwrap().limit(self.mac.now().day, limit) {
+            self.mac.log(&format!("can't limit the log of connections: {error}"));
         }
     }
 

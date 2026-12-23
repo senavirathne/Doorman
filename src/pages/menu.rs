@@ -11,8 +11,8 @@ use maud::{Html, html};
 use super::speed::{QUALITIES, speed_of};
 use super::{Desktop, EVERYTHING, Listed, Pages, Query, brief, example, opposite, percent, problem_note, state, words};
 use crate::{
-    Action, Activity, App, AppPath, DataUse, Destination, End, Host, LimitUse, Moment, Period, ProfileName, Rule,
-    Rules, Site, Speed, size,
+    Action, Activity, App, AppPath, Connection, Destination, End, Host, LimitUse, MenuData, Moment, Period,
+    ProfileName, Rule, Rules, Settings, Site, Speed, size,
 };
 
 /// The latest of an app's sites, and as many addresses without a name. The window has the others.
@@ -20,7 +20,8 @@ const SITES_SHOWN: usize = 12;
 
 struct Entry<'a> {
     app: AppPath,
-    today: u64,
+    /// Of the time that the user has chosen.
+    bytes: u64,
     speed: u64,
     /// Without ports, the latest first.
     places: Vec<&'a Destination>,
@@ -30,6 +31,7 @@ struct Menu<'a> {
     rules: &'a Rules,
     listed: &'a Listed,
     now: Moment,
+    settings: Settings,
 }
 
 impl<D: Desktop> Pages<D> {
@@ -41,6 +43,9 @@ impl<D: Desktop> Pages<D> {
     /// Does at once what someone clicked.
     fn change_from_menu(&self, query: &Query) -> Result<(), String> {
         let error = |error: io::Error| error.to_string();
+        if let Some(data) = query.text("menu-data") {
+            return self.change_setting("menu-data", data);
+        }
         let words = if let Some(rule) = query.get::<Rule>("rule") {
             Some(rule.words())
         } else if let Some(limit) = query.text("slow") {
@@ -48,7 +53,8 @@ impl<D: Desktop> Pages<D> {
         } else if let (Some(app), Some(to), Some(number)) =
             (query.get::<App>("app"), query.get::<Destination>("to"), query.text("speed"))
         {
-            Some(words(&[&"slow", &app, &to, &"to", &speed_of(number)?.number(), &"Mbit/s"]))
+            let speed = speed_of(number, self.settings().speed_unit)?.to_string();
+            Some([words(&[&"slow", &app, &to, &"to"]), speed.split(' ').map(str::to_string).collect()].concat())
         } else if let Some(name) = query.get::<ProfileName>("use") {
             Some(vec!["profile".to_string(), name.to_string()])
         } else if let (Some(app), Some(wanted)) = (query.get::<App>("app"), query.get::<Action>("set")) {
@@ -68,17 +74,19 @@ impl<D: Desktop> Pages<D> {
         let is_off = activity.is_none();
         let activity = activity.unwrap_or_default();
         let places: Vec<Destination> = activity.recent.iter().map(|recent| place(&recent.rule.destination)).collect();
-        let entries = entries(&activity, &places);
+        let settings = self.settings();
+        let (data, unit) = (settings.menu_data, settings.speed_unit);
+        let entries = entries(&activity, &places, data);
         let apps: Vec<App> = entries.iter().map(|entry| App::At(entry.app.clone())).collect();
         let pairs = entries
             .iter()
             .zip(&apps)
             .flat_map(|(entry, app)| entry.places.iter().copied().chain([&EVERYTHING]).map(move |to| (app, to)));
         let listed = self.listed(pairs);
-        let menu = Menu { rules: &rules, listed: &listed, now: self.desktop.now() };
+        let menu = Menu { rules: &rules, listed: &listed, now: self.desktop.now(), settings };
         let (macos, others): (Vec<&Entry>, Vec<&Entry>) =
             entries.iter().partition(|entry| entry.app.is_part_of_macos());
-        let today = activity.data.iter().map(|data| data.today).sum();
+        let total = activity.data.iter().map(|app| data.of(app)).sum();
         let speed = activity.data.iter().map(|data| data.last_second).sum();
         Ok(html! {
             main.menu data-live {
@@ -91,7 +99,10 @@ impl<D: Desktop> Pages<D> {
                             }
                         }
                     }
-                    span.total { (size(today)) small { @if speed > 0 { (size(speed)) "/s" } @else { "today" } } }
+                    @let other = data.next();
+                    a.total href={ "?menu&menu-data=" (other) } aria-label={ "Show the data of " (other.when()) } {
+                        (size(total)) small { (data.when()) @if let Some(speed) = unit.text(speed) { " · " (speed) } }
+                    }
                 }
                 @if is_off { (problem_note("Doorman is off, so every app can connect.")) }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
@@ -100,7 +111,7 @@ impl<D: Desktop> Pages<D> {
                 div.apps data-list { @for entry in others { (menu.app(entry)) } }
                 @if !macos.is_empty() {
                     details.system data-key="macos" {
-                        summary { "Parts of macOS" span.amount { (size(macos.iter().map(|entry| entry.today).sum())) } }
+                        summary { "Parts of macOS" span.amount { (size(macos.iter().map(|entry| entry.bytes).sum())) } }
                         div.apps data-list { @for entry in macos { (menu.app(entry)) } }
                     }
                 }
@@ -115,13 +126,13 @@ fn place(to: &Destination) -> Destination {
     Destination { host: to.host.clone(), port: None }
 }
 
-/// The app that has used the most today comes first.
-fn entries<'a>(activity: &Activity, places: &'a [Destination]) -> Vec<Entry<'a>> {
+/// The app that has used the most comes first.
+fn entries<'a>(activity: &Activity, places: &'a [Destination], time: MenuData) -> Vec<Entry<'a>> {
     let mut entries = BTreeMap::<AppPath, Entry>::new();
-    let new = |app: &AppPath| Entry { app: app.clone(), today: 0, speed: 0, places: Vec::new() };
-    for DataUse { app, today, last_second, .. } in activity.data.iter().filter(|data| data.today > 0) {
-        let entry = entries.entry(app.clone()).or_insert_with(|| new(app));
-        (entry.today, entry.speed) = (*today, *last_second);
+    let new = |app: &AppPath| Entry { app: app.clone(), bytes: 0, speed: 0, places: Vec::new() };
+    for data in activity.data.iter().filter(|data| time.of(data) > 0) {
+        let entry = entries.entry(data.app.clone()).or_insert_with(|| new(&data.app));
+        (entry.bytes, entry.speed) = (time.of(data), data.last_second);
     }
     for (recent, place) in activity.recent.iter().zip(places) {
         let App::At(app) = &recent.rule.app else { continue };
@@ -131,7 +142,7 @@ fn entries<'a>(activity: &Activity, places: &'a [Destination]) -> Vec<Entry<'a>>
         }
     }
     let mut entries: Vec<Entry> = entries.into_values().collect();
-    entries.sort_by_key(|entry| Reverse(entry.today));
+    entries.sort_by_key(|entry| Reverse(entry.bytes));
     entries
 }
 
@@ -154,7 +165,7 @@ fn by_site<'a>(places: &[&'a Destination]) -> (Vec<(Site, Vec<&'a Destination>)>
 }
 
 impl Menu<'_> {
-    fn app(&self, Entry { app: path, today, speed, places }: &Entry) -> Html {
+    fn app(&self, Entry { app: path, bytes, speed, places }: &Entry) -> Html {
         let app = App::At(path.clone());
         let state = state(self.rules, self.listed, &app, &EVERYTHING);
         let checked = match state {
@@ -167,13 +178,14 @@ impl Menu<'_> {
             .append_pair("set", &opposite(state).to_string())
             .finish();
         let icon = Serializer::new(String::new()).append_pair("app", path.as_str()).finish();
+        let (when, unit) = (self.settings.menu_data.when(), self.settings.speed_unit);
         let (sites, mut addresses) = by_site(places);
         addresses.truncate(SITES_SHOWN);
         html! {
             details data-key=(path) {
                 summary title=(path) aria-label={ "Connections of " (path.name()) } {
                     img src={ "icon?" (icon) } alt="" width="28" height="28";
-                    span.app { strong { (path.name()) } small { @if *today > 0 { (size(*today)) } @else { "No data today" } @if *speed > 0 { " · " (size(*speed)) "/s" } } }
+                    span.app { strong { (path.name()) } small { @if *bytes > 0 { (size(*bytes)) " " } @else { "No data " } (when) @if let Some(speed) = unit.text(*speed) { " · " (speed) } } }
                     a.switch role="checkbox" aria-checked=(checked) aria-label=(path.name()) href={ "?menu&" (change) } {}
                 }
                 @if places.is_empty() { p { "No connections lately." } }
@@ -208,28 +220,33 @@ impl Menu<'_> {
         let limit = self.rules.speed_limits().find(|limit| limit.app == *app && limit.destination == *to);
         let speed = limit.map(|limit| limit.speed);
         let is_choice = |speed: &Speed| QUALITIES.iter().any(|(choice, _)| choice.parse() == Ok(*speed));
-        let other_speed = speed.filter(|speed| !is_choice(speed)).map(Speed::number);
-        let deciding = example(app, to).and_then(|connection| self.rules.deciding_rule(&connection));
-        let end = deciding.and_then(|rule| rule.until).map(|end| format!(" until {}", brief(end, self.now)));
+        let unit = self.settings.speed_unit;
+        let other_speed = speed.filter(|speed| !is_choice(speed)).map(|speed| unit.number(speed));
+        let connection = example(app, to);
+        let deciding = connection.as_ref().and_then(|connection| self.rules.deciding_rule(connection));
+        let end = deciding.and_then(|rule| rule.until);
+        let is_covered = |connection: &Connection| self.rules.pauses().any(|pause| pause.includes(connection));
+        let is_paused = is_blocked && matches!(end, Some(End::At(_))) && connection.as_ref().is_some_and(is_covered);
+        let end = end.map(|end| format!(" until {}", brief(end, self.now)));
         let slow = |speed: &str| shell_words::join(["slow", &app.to_string(), &to.to_string()]) + " " + speed;
         html! {
             details.place open[is_open] data-key=(to) {
-                summary aria-label=(to) { span.dot.blocked-dot[is_blocked] {} (to) @if is_blocked { small { "blocked" (end.unwrap_or_default()) } } @else if let Some(speed) = speed { small { (speed) } } }
+                summary aria-label=(to) { span.dot.blocked-dot[is_blocked] {} (to) @if is_blocked { small { "blocked" (end.unwrap_or_default()) } } @else if let Some(speed) = speed { small { (unit.limit(speed)) } } }
                 div.choices {
-                    small { (verb) " it" }
+                    small { @if is_paused { "Allow this large download" } @else { (verb) " it" } }
                     div {
-                        a href=(link("rule", &rule(app, None))) { "Always" }
+                        @if !is_paused { a href=(link("rule", &rule(app, None))) { "Always" } }
                         a href=(link("rule", &rule(app, Some(End::At(self.now.in_an_hour()))))) { "For an hour" }
                         a href=(link("rule", &rule(app, Some(End::Quit)))) { "Until it quits" }
                         a href=(link("rule", &rule(app, Some(End::Restart)))) { "Until restart" }
-                        a href=(link("rule", &rule(&App::Any, None))) { "For every app" }
+                        @if !is_paused { a href=(link("rule", &rule(&App::Any, None))) { "For every app" } }
                     }
                     @if !is_blocked {
-                        small { "Speed, in Mbit/s" }
+                        small { "Speed, in " (unit) }
                         div {
                             a aria-pressed=(speed.is_none()) href=(link("slow", &slow("never"))) { "Full" }
                             @for (choice, _) in QUALITIES {
-                                a aria-pressed=(choice.parse::<Speed>().ok() == speed) href=(link("slow", &slow(&format!("to {choice}")))) { (choice.trim_end_matches(" Mbit/s")) }
+                                a aria-pressed=(choice.parse::<Speed>().ok() == speed) href=(link("slow", &slow(&format!("to {choice}")))) { (choice.parse().map(|speed| unit.limit(speed)).unwrap_or_default().trim_end_matches(&format!(" {unit}"))) }
                             }
                             form {
                                 input type="hidden" name="menu" value="";

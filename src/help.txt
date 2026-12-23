@@ -49,7 +49,16 @@ They are for every app and every profile.
                                             remove an entry, written as show-blocklist shows it
   doorman delete-blocklist <name>           delete a list of your own
 
+HOW IT LOOKS
+For the menu and the window of whoever runs this. It applies at once and needs no password, so leave out sudo.
+  doorman settings                          show the settings
+  doorman set speeds <unit>                 show speeds in Mbit/s, or in MB/s. 8 Mbit/s are 1 MB/s.
+  doorman set menu-data <span>              show the data of this session, today or month below each app
+
 OTHERS
+  doorman keep-log                          show how much of the log of connections stays
+  doorman keep-log <number> days            delete connections after so many days, at most 30
+  doorman keep-log <size>                   delete the oldest once the log is larger, such as than 100 MB
   doorman do "<command>" ["<command>"...]   do several things, so that macOS asks for the password only once
   doorman run                               run the firewall (macOS does this by itself)
   doorman help                              show this
@@ -66,8 +75,8 @@ WHAT THE WORDS MEAN
   <kind>         block-list: every app may connect, except those that the rules block.
                  allow-list: no app may connect, except those that the rules allow.
                  ask: Doorman asks about each app without a rule.
-  <speed>        Such as 1.1 Mbit/s. Streaming sites choose about 360p at 0.7 Mbit/s, 480p at 1.1, 720p at 2.5
-                 and 1080p at 5.
+  <speed>        Such as 1.1 Mbit/s, which is also 0.1375 MB/s. Streaming sites choose about 360p at
+                 0.7 Mbit/s, 480p at 1.1, 720p at 2.5 and 1080p at 5.
   <time>         30 min or 2 h, up to a week
   <filter>       --search <text>    programs and destinations with this text
                  --country <code>   connections to a country, by its two letters
@@ -84,7 +93,7 @@ WHAT THE WORDS MEAN
 HOW DOORMAN DECIDES
   The rule with the most specific destination counts, then the one with the most specific app. Between equals,
   "block" counts. A blocklist comes before the rules, except for those that name the host or its domain.
-  A pause comes before the rules, except for those that name the site more exactly or allow it for a while.
+  A pause comes before the rules, except for those that allow the site for a while, such as until 18:00.
   When a rule ends, the one without an end for the same app and destination applies again.
   Changes apply at once, also to open connections, and to an alert that is on the screen.
 

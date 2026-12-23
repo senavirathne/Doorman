@@ -13,7 +13,7 @@ fn a_speed_is_in_megabits_a_second() {
         assert_eq!((speed.bits_per_second(), speed.to_string().as_str()), (bits, text));
     }
     for wrong in
-        ["", "1.1", "1.1 MB/s", "0 Mbit/s", "-1 Mbit/s", "nan Mbit/s", "0.001 Mbit/s", "1e9 Mbit/s", "1.1Mbit/s"]
+        ["", "1.1", "1.1 KB/s", "0 Mbit/s", "-1 Mbit/s", "nan Mbit/s", "0.001 Mbit/s", "1e9 Mbit/s", "1.1Mbit/s"]
     {
         assert!(wrong.parse::<Speed>().is_err(), "{wrong:?}");
     }

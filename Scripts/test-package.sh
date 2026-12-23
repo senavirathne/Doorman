@@ -78,17 +78,21 @@ icon='menu bar item 1 of last menu bar of process "Doorman"'
 
 is_shown() { osascript -e "tell application \"System Events\" to exists ($1)" | grep -q true; }
 
-page() {  # page <label> [action]: finds something on the page in the window, and does something with it
+page() {  # page <label> [action]: finds something on the page in the window, and does something with it. "abc*" is a part.
     local action="${2:-get} part" ignored='{"AXStaticText", "AXGroup"}'  # they can have the same name as a control
     if [ -z "$2" ]; then ignored="{}"; fi
     if [[ "$2" == *" part"* ]]; then action="$2"; fi
+    local is_it="label contains \"$1\""  # one of the texts is exactly this
+    if [[ "$1" == *"*" ]]; then is_it="(label as text) contains \"${1%\*}\""; fi
     local place="${container:-window \"Doorman\" of process \"Doorman\"}"
     perl -e 'alarm 60; exec @ARGV' osascript <<EOS  # a long page takes half a minute
         set seen to ""
         tell application "System Events"
             repeat with part in (get entire contents of $place)
                 try
-                    if {name of part, description of part} contains "$1" then
+                    set label to {name of part, description of part}
+                    if role of part is "AXStaticText" then set label to label & {value of part}
+                    if $is_it then
                         set itsRole to role of part  -- it may be gone after a click
                         set seen to seen & itsRole & " "
                         if itsRole is not in $ignored then
@@ -238,9 +242,9 @@ check "this answer isn't remembered" refute grep example.org "$rules"
 open_menu
 check "the menu lists the apps" within 10 menu "Connections of curl"
 check "an app opens" menu "Connections of curl" click
-check "it shows its sites" within 10 menu "example.org: "
+check "it shows its sites" within 10 menu "example.org: *"
 sudo security authorizationdb read system.privilege.admin >admin.plist 2>/dev/null
-check "a site opens, with what can be done with its only connection" menu "example.org: " click
+check "a site opens, with what can be done with its only connection" menu "example.org: *" click
 sleep 1
 screencapture -x menu.png
 check "it can be blocked for an hour, without a password" within 10 menu "For an hour" click
@@ -347,8 +351,11 @@ check "nothing is faster than it was" refute grep /usr/bin/curl <(doorman log --
 check "the log says what started a program" \
     grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,,www.iana.org," <(doorman log)
 check "the window has a page for it" page Connections click
-check "it shows the speed" within 10 page "Mbit/s"
+check "it shows the speed, and leads to a limit" within 10 page "Limit curl at *"
 check "the time for the average can be chosen" page "30 s" click
+check "speeds can be in bytes" doorman set speeds MB/s
+check "the open window follows" within 10 page "MB/s"
+check "the menu can show the data of this month" doorman set menu-data month
 sleep 2
 screencapture -x speed.png
 check "it has a map" within 10 page Map click
@@ -519,18 +526,23 @@ check "its site is blocked for a while" is_refused $large_file
 check "other sites aren't" fetch https://www.iana.org
 check "a notification says so" within 20 notification "curl is blocked at static.rust-lang.org until"
 open_menu
+check "the menu shows the data of this month" within 10 menu "Show the data of this session"
 check "the menu has the app" within 10 menu "Connections of curl" click
-check "a site opens" within 10 menu "rust-lang.org: " click
-check "it says until when the site is blocked" within 10 menu "blocked until"
+check "a site opens" within 10 menu "rust-lang.org: *" click
+check "it says until when the site is blocked" within 10 menu "blocked until*"
 screencapture -x paused.png
 click_door
 sudo doorman pause /usr/bin/curl "*" never
-sudo doorman remove /usr/bin/curl static.rust-lang.org
+sudo doorman allow /usr/bin/curl static.rust-lang.org
+check "the icons come from the sites" sudo find /var/db/doorman/icons -size +0 -name "*.org" | grep .
+sudo ls -l /var/db/doorman/icons
+check "the log can be limited" sudo doorman keep-log 14 days
+check "its limits are shown" shows "^14 days$" doorman keep-log
 check "without the limit, it downloads again" fetch --max-time 60 $large_file
 
 open_menu
 check "the app has the other site too" within 10 menu "Connections of curl" click
-check "that one opens as well" within 10 menu "iana.org: " click
+check "that one opens as well" within 10 menu "iana.org: *" click
 check "the menu has a field for any speed" within 10 menu "Another speed" click
 osascript -e 'tell application "System Events" to keystroke "3.3"' -e 'tell application "System Events" to key code 36'
 check "it sets the limit" within 10 shows "^slow /usr/bin/curl www.iana.org to 3.3 Mbit/s$" doorman rules

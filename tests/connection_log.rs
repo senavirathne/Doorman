@@ -190,6 +190,21 @@ fn slow_downloads_can_be_left_out() {
     assert_eq!(hosts(Filter { by_domain: true, ..over_ten_seconds }), ["*.example.com"], "a domain has the highest");
 }
 
+/// Otherwise the file would grow with each export.
+#[test]
+fn the_memory_of_exports_has_a_limit() {
+    let folder = std::env::temp_dir().join(format!("doorman-exports-{}", std::process::id()));
+    let (exported, file) = (doorman::Exported::new(&folder), folder.join("exported"));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(&file, "0123456789abcdef\n".repeat(50_000)).unwrap();
+    let summaries = summarize(&[logged(CURL)]);
+    exported.add(&summaries).unwrap();
+    let without_exported = Filter { without_exported: true, ..Filter::default() };
+    assert!(without_exported.summarize(&[logged(CURL)], &countries(), &exported, |_| Vec::new()).is_empty());
+    assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 50_000);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn a_spreadsheet_can_read_it() {
     let odd = CHROME.replace("Google Chrome.app", "It's \"Odd\", really.app").replace(" | - | allow", " | 3 | allow");

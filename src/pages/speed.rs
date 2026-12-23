@@ -4,7 +4,7 @@ use maud::{Html, html};
 
 use super::EVERYTHING;
 use crate::speed::{SITES, hosts_of};
-use crate::{App, Destination, Profile, Rules, Speed, SpeedLimit, size};
+use crate::{App, Destination, Profile, Rules, Speed, SpeedLimit, SpeedUnit, size};
 
 /// What YouTube recommends for each quality: https://support.google.com/youtube/answer/78358
 pub(super) const QUALITIES: [(&str, &str); 4] =
@@ -21,16 +21,15 @@ pub(super) fn chosen(site: Option<&str>, domain: &str) -> Result<Vec<Destination
 }
 
 /// Any number that someone has typed comes before the choice.
-pub(super) fn chosen_speed(typed: Option<&str>, choice: Option<Speed>) -> Result<Speed, String> {
+pub(super) fn chosen_speed(typed: Option<&str>, choice: Option<Speed>, unit: SpeedUnit) -> Result<Speed, String> {
     match typed.filter(|number| !number.trim().is_empty()) {
-        Some(number) => speed_of(number),
+        Some(number) => speed_of(number, unit),
         None => choice.ok_or("Choose a speed.".to_string()),
     }
 }
 
-/// In Mbit/s.
-pub(super) fn speed_of(number: &str) -> Result<Speed, String> {
-    format!("{} Mbit/s", number.trim()).parse().map_err(|_| format!("“{number}” isn’t a speed such as 2.5."))
+pub(super) fn speed_of(number: &str, unit: SpeedUnit) -> Result<Speed, String> {
+    unit.speed(number).map_err(|_| format!("“{number}” isn’t a speed such as 2.5."))
 }
 
 /// Lets every app reach these destinations at this speed.
@@ -41,30 +40,30 @@ pub(super) fn command(destinations: &[Destination], speed: Speed) -> Vec<String>
     words
 }
 
-pub(super) fn section(profile: &Profile, rules: &Rules) -> Html {
+pub(super) fn section(profile: &Profile, rules: &Rules, unit: SpeedUnit) -> Html {
     html! {
         h2.section { "Speed limits" }
         p { "Streaming sites choose the video quality by the speed they get. Slow their videos down, and they use less data. The rest of a site stays fast, except for the pictures on Instagram." }
         p { "For other sites, play a video and look under Connections for the host with the most data." }
-        ul.networks { @for limit in rules.speed_limits() { (entry(profile, limit)) } }
+        ul.networks { @for limit in rules.speed_limits() { (entry(profile, limit, unit)) } }
         form.settings {
             input type="hidden" name="profile" value=(profile.name);
             input type="hidden" name="slow" value="";
             select name="site" aria-label="Site" { @for (name, _) in SITES { option { (name) } } }
             input type="text" name="domain" placeholder="or *.example.com" aria-label="Another domain";
             select name="speed" aria-label="Speed" {
-                @for (speed, quality) in QUALITIES { option value=(speed) { (speed) ", for about " (quality) } }
+                @for (speed, quality) in QUALITIES { option value=(speed) { (speed.parse().map(|speed| unit.limit(speed)).unwrap_or_default()) ", for about " (quality) } }
             }
             label {
                 input.quantity type="number" name="custom" min="0.01" max="100000" step="any" placeholder="or 3" aria-label="Another speed";
-                " Mbit/s"
+                " " (unit)
             }
             button.button { "Save this speed" }
         }
     }
 }
 
-fn entry(profile: &Profile, SpeedLimit { app, destination, speed }: &SpeedLimit) -> Html {
+fn entry(profile: &Profile, SpeedLimit { app, destination, speed }: &SpeedLimit, unit: SpeedUnit) -> Html {
     let host = destination.to_string();
     let site = SITES.iter().find(|(_, hosts)| hosts.contains(&host.as_str())).map(|(name, _)| *name);
     let place = if *destination == EVERYTHING { "every address" } else { &host };
@@ -76,7 +75,7 @@ fn entry(profile: &Profile, SpeedLimit { app, destination, speed }: &SpeedLimit)
     html! {
         li {
             span.app { strong { (name) } @if let Some(place) = place { small { (place) } } }
-            span.amount { (speed) small { "at most " (an_hour(*speed)) } }
+            span.amount { (unit.limit(*speed)) small { "at most " (an_hour(*speed)) } }
             a.quiet aria-label={ "Remove the limit for " (name) } href=(profile.link(&remove)) { "Remove" }
         }
     }

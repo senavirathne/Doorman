@@ -12,10 +12,9 @@ use std::time::Instant;
 
 use crate::download_speed::Gauges;
 use crate::{
-    Action, AppPath, Connection, Day, DownloadSpeed, Hostname, Invalid, Moment, Rule, Signer, activity, records,
+    Action, AppPath, Connection, Day, DownloadSpeed, Hostname, Invalid, LogLimit, Moment, Rule, Signer, activity,
+    records,
 };
-
-const DAYS_KEPT: u16 = 30;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoggedConnection {
@@ -166,11 +165,20 @@ impl ConnectionLog {
         }
         let file = self.folder.join(today.to_string());
         if !file.exists() {
-            records::tidy(&self.folder, today, DAYS_KEPT)?;
+            records::tidy(&self.folder, today, LogLimit::DAYS)?;
         }
         OpenOptions::new().append(true).create(true).open(file)?.write_all(self.ended.as_bytes())?;
         self.ended.clear();
         Ok(())
+    }
+
+    pub(crate) fn limit(&self, today: Day, limit: LogLimit) -> io::Result<()> {
+        records::limit(&self.folder, today, limit.days, limit.bytes)
+    }
+
+    /// The bytes in its files.
+    pub(crate) fn size(&self) -> u64 {
+        records::size(&self.folder)
     }
 
     /// Writes down the open connections too, as if they ended now.

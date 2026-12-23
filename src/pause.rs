@@ -33,27 +33,32 @@ impl PauseTime {
 }
 
 impl Pause {
-    /// The rule that blocks what the connection belongs to, for at least so long.
-    fn rule(&self, connection: &Connection, now: Moment) -> Rule {
+    /// The rule that blocks what the connection belongs to, for at least so long. It has to come before the one that
+    /// allows it, so it takes the place of one that is more exact.
+    fn rule(&self, connection: &Connection, allowed_by: Option<&Rule>, now: Moment) -> Rule {
         let app = if self.app == App::Any { App::At(connection.app.bundle()) } else { self.app.clone() };
         let mut destination = self.destination.clone();
         if destination.host == Host::Any {
             destination.host = Destination::of(connection).host;
         }
         let end = now.in_minutes(self.time.0 + u32::from(now.second > 0));
-        Rule { action: Action::Block, app, destination, until: Some(End::At(Moment { second: 0, ..end })) }
+        let until = Some(End::At(Moment { second: 0, ..end }));
+        let block = Rule { action: Action::Block, app, destination, until };
+        match allowed_by.filter(|rule| rule.specificity() > block.specificity()) {
+            Some(Rule { app, destination, .. }) => Rule { app: app.clone(), destination: destination.clone(), ..block },
+            None => block,
+        }
     }
 
-    /// Whether it is about a connection that this rule allows. The rule comes first if it names the site more exactly,
-    /// or allows the same one for a while.
-    fn covers(&self, connection: &Connection, rule: Option<&Rule>) -> bool {
+    pub(crate) fn includes(&self, connection: &Connection) -> bool {
+        self.app.includes(&connection.app) && self.destination.includes(connection)
+    }
+
+    /// Whether this rule lets a connection through anyway, because it allows the site for a while.
+    fn has_exception(&self, rule: &Rule) -> bool {
         let exactness = |destination: &Destination| specificity(&App::Any, destination);
-        let comes_first = |rule: &Rule| {
-            let is_exception =
-                rule.until.is_some() && rule.destination == self.destination && self.destination.host != Host::Any;
-            rule.action == Action::Block || is_exception || exactness(&rule.destination) > exactness(&self.destination)
-        };
-        self.app.includes(&connection.app) && self.destination.includes(connection) && !rule.is_some_and(comes_first)
+        let names_site = rule.destination.host != Host::Any;
+        rule.until.is_some() && names_site && exactness(&rule.destination) >= exactness(&self.destination)
     }
 }
 
@@ -63,10 +68,12 @@ pub(crate) fn too_fast(rules: &Rules, downloads: &[(Connection, DownloadSpeed)],
     for pause in rules.pauses() {
         let mut speeds = Vec::<(Rule, u64)>::new();
         for (connection, speed) in downloads {
-            if connection.is_local() || !pause.covers(connection, rules.deciding_rule(connection)) {
+            let rule = rules.deciding_rule(connection);
+            let is_settled = |rule: &Rule| rule.action == Action::Block || pause.has_exception(rule);
+            if connection.is_local() || !pause.includes(connection) || rule.is_some_and(is_settled) {
                 continue;
             }
-            let (block, bits) = (pause.rule(connection, now), speed.over(pause.over) * 8);
+            let (block, bits) = (pause.rule(connection, rule, now), speed.over(pause.over) * 8);
             match speeds.iter_mut().find(|(rule, _)| *rule == block) {
                 Some((_, sum)) => *sum += bits,
                 None => speeds.push((block, bits)),

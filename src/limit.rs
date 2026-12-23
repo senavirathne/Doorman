@@ -7,6 +7,20 @@ use crate::{Invalid, ProfileName, size};
 
 const UNITS: [(&str, f64); 4] = [("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("KB", 1e3)];
 
+/// Such as of `1.5 GB`.
+pub(crate) fn bytes_of(number: &str, unit: &str) -> Option<u64> {
+    let (_, unit) = UNITS.iter().find(|(name, _)| *name == unit)?;
+    let bytes = (number.parse::<f64>().ok()? * unit).round();
+    (1.0..1e18).contains(&bytes).then_some(bytes as u64)
+}
+
+/// `bytes_of` reads it.
+pub(crate) fn amount(bytes: u64) -> String {
+    let bytes = bytes as f64;
+    let (unit, size) = UNITS.iter().find(|(_, size)| bytes >= *size).unwrap_or(&UNITS[3]);
+    format!("{} {unit}", bytes / size)
+}
+
 /// Such as `500 MB a day` or `1.5 GB a month`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limit {
@@ -80,19 +94,14 @@ impl FromStr for Limit {
             "month" => Period::Month,
             _ => return Err(Invalid),
         };
-        let number: f64 = number.parse().map_err(|_| Invalid)?;
-        let (_, unit) = UNITS.iter().find(|(name, _)| *name == unit).ok_or(Invalid)?;
-        let bytes = (number * unit).round();
-        if (1.0..1e18).contains(&bytes) { Ok(Self { bytes: bytes as u64, period }) } else { Err(Invalid) }
+        Ok(Self { bytes: bytes_of(number, unit).ok_or(Invalid)?, period })
     }
 }
 
 impl fmt::Display for Limit {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let bytes = self.bytes as f64;
-        let (unit, size) = UNITS.iter().find(|(_, size)| bytes >= *size).unwrap_or(&UNITS[3]);
         let period = if self.period == Period::Day { "day" } else { "month" };
-        write!(formatter, "{} {unit} a {period}", bytes / size)
+        write!(formatter, "{} a {period}", amount(self.bytes))
     }
 }
 

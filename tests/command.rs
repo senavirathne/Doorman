@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use doorman::{Command, End, Filter, HELP, Kind, LogForm, LogRequest, Moment, Options, Step};
+use doorman::{
+    Command, End, Filter, HELP, KeepLog, Kind, LogForm, LogRequest, Moment, Options, Setting, SpeedUnit, Step,
+};
 
 fn command(arguments: &[&str]) -> Command {
     Options::parse(arguments).unwrap().step.command
@@ -157,6 +159,31 @@ fn reads_the_command_that_blocks_large_downloads() {
 }
 
 #[test]
+fn reads_the_command_that_limits_the_log() {
+    assert_eq!(command(&["keep-log"]), Command::LogLimit);
+    assert_eq!(command(&["keep-log", "14", "days"]), Command::KeepLog(KeepLog::Days(14)));
+    assert_eq!(command(&["keep-log", "1", "day"]), Command::KeepLog(KeepLog::Days(1)));
+    assert_eq!(command(&["keep-log", "1.5", "GB"]), Command::KeepLog(KeepLog::Bytes(1_500_000_000)));
+    for wrong in ["0 days", "31 days", "14", "0.5 MB", "11 GB", "100 MB a day", "ever"] {
+        let words = [&["keep-log"], &wrong.split(' ').collect::<Vec<_>>()[..]].concat();
+        assert!(mistake(&words).contains("isn’t a time or a size such as 14 days or 100 MB"), "{wrong}");
+    }
+}
+
+#[test]
+fn reads_the_commands_for_the_settings() {
+    assert_eq!(command(&["settings"]), Command::Settings);
+    assert_eq!(command(&["set", "speeds", "MB/s"]), Command::Set(Setting::Speeds(SpeedUnit::Bytes)));
+    assert!(!command(&["set", "menu-data", "month"]).is_change(), "it needs no administrator");
+    let limits = command(&["slow", "*", "*.a.com", "to", "0.5", "MB/s"]);
+    assert_eq!(limits, Command::Slow(vec!["* *.a.com to 4 Mbit/s".parse().unwrap()]));
+    let Command::Log(LogRequest { filter, .. }) = command(&["log", "--faster-than", "0.5", "MB/s", "7"]) else {
+        panic!()
+    };
+    assert_eq!(filter.faster_than, Some("4 Mbit/s".parse().unwrap()));
+}
+
+#[test]
 fn reads_the_commands_for_blocklists() {
     let address = "https://example.com/ads.txt";
     assert_eq!(command(&["blocklists"]), Command::Blocklists);
@@ -216,6 +243,8 @@ fn says_what_is_wrong() {
         (&["profile", "a/b"], "“a/b” isn’t a name for a profile."),
         (&["pause", "*", "a.com", "above", "5", "for", "1", "h"], "“5” isn’t a speed such as 1.1 Mbit/s."),
         (&["pause", "*", "a.com", "above", "5", "Mbit/s", "for", "ever"], "“ever” isn’t a time such as 30 min or 2 h."),
+        (&["set", "speeds", "fast"], "“fast” isn’t one of these: Mbit/s, MB/s."),
+        (&["do", "set speeds MB/s"], "set speeds MB/s: This only works on its own."),
         (&["log", "week"], "“week” isn’t a number of days or a filter such as --by-domain."),
         (&["schedule", "Travel", "now"], "“now” isn’t a schedule such as mon-fri 09:00-17:00."),
         (&["limit", "Travel", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 500 MB a day."),
@@ -309,6 +338,9 @@ fn the_help_shows_every_command() {
         "show-blocklist",
         "remove-from-blocklist",
         "delete-blocklist",
+        "keep-log",
+        "settings",
+        "set",
         "do",
         "help",
     ];

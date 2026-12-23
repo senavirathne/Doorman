@@ -13,10 +13,10 @@ use std::process::ExitCode;
 
 use doorman::{
     ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Connection, Countries, DayUse, Exported, HELP,
-    ListName, ListSource, ListsInUse, LogForm, LogRequest, LoggedConnection, Options, OwnList, OwnLists, Pause,
-    Profiles, Router, Rule, RulesFile, SpeedLimit, Status, Step, blocklists_text, by_country, countries_csv,
-    coverage_text, csv, data_of_days_csv, data_text, format_for_ai, listed, question_for_ai, rule_uses, rule_uses_text,
-    user_folder,
+    ListName, ListSource, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Options, OwnList, OwnLists,
+    Pause, Profiles, Router, Rule, RulesFile, Settings, SpeedLimit, Status, Step, blocklists_text, by_country,
+    countries_csv, coverage_text, csv, data_of_days_csv, data_text, format_for_ai, listed, question_for_ai, rule_uses,
+    rule_uses_text, user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -168,6 +168,15 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             show(&data_of_days_csv(&DayUse::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)?))
         }
         Command::Log(request) => show_log(&request, &file),
+        Command::LogLimit => show(&LogLimit::load(rules).to_string()),
+        Command::KeepLog(change) => LogLimit::change(rules, change),
+        Command::Settings => show(&Settings::load(&user_folder()).to_string()),
+        Command::Set(setting) => {
+            leave_out_sudo("each user has settings of their own")?;
+            let mut settings = Settings::load(&user_folder());
+            settings.set(setting);
+            settings.save(&user_folder())
+        }
         Command::Do(steps) => {
             for (index, step) in steps.into_iter().enumerate() {
                 perform(step, rules).map_err(|error| in_step(index + 1, &error))?;
@@ -200,14 +209,22 @@ fn show_status(profiles: &Profiles, lists: &ListsInUse) -> io::Result<()> {
         activity => activity.ok(),
     };
     let routers = Router::read(ACTIVITY_SOCKET).unwrap_or_default();
-    let status = Status { profile, activity: activity.as_ref(), blocklists: &lists.list()?, routers: &routers };
+    let speed_unit = Settings::load(&user_folder()).speed_unit;
+    let status =
+        Status { profile, activity: activity.as_ref(), blocklists: &lists.list()?, routers: &routers, speed_unit };
     show(&status.to_string())
 }
 
-fn show_log(LogRequest { days, filter, form }: &LogRequest, rules: &RulesFile) -> io::Result<()> {
+/// An error for root, whose files the user couldn't change later.
+fn leave_out_sudo(reason: &str) -> io::Result<()> {
     // SAFETY: this only returns a number.
-    if filter.without_exported && unsafe { libc::geteuid() } == 0 {
-        return Err(io::Error::other("leave out sudo, because --new remembers for each user what they have seen"));
+    let is_root = unsafe { libc::geteuid() } == 0;
+    if is_root { Err(io::Error::other(format!("leave out sudo, because {reason}"))) } else { Ok(()) }
+}
+
+fn show_log(LogRequest { days, filter, form }: &LogRequest, rules: &RulesFile) -> io::Result<()> {
+    if filter.without_exported {
+        leave_out_sudo("--new remembers for each user what they have seen")?;
     }
     let (log, rules) = (read_log(*days)?, rules.load()?);
     let countries = Countries::load(COUNTRIES).unwrap_or_default();

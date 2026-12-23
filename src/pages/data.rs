@@ -13,7 +13,7 @@ const DAYS_OF_HISTORY: u16 = 366;
 
 impl<D: Desktop> Pages<D> {
     pub(super) fn data_page(&self, span: &str) -> io::Result<Html> {
-        let now = self.desktop.now();
+        let (now, unit) = (self.desktop.now(), self.settings().speed_unit);
         let (today, span) = (now.day, Span::of(span, now.day));
         let is_live = matches!(span, Span::Session | Span::Today);
         let (is_off, apps, speed, chart, when) = if is_live {
@@ -61,7 +61,7 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 @if let Some(when) = when {
-                    p.total { (size(total)) " " (when) @if let Some(speed) = speed { ", " (size(speed)) "/s now" } }
+                    p.total { (size(total)) " " (when) @if let Some(speed) = speed { ", " (unit.text_or_zero(speed)) " now" } }
                 } @else if !is_off { p.total { "This Mac hasn’t been on a network yet." } }
                 @if let Some(chart) = &chart { (chart) }
                 ul.data {
@@ -72,7 +72,7 @@ impl<D: Desktop> Pages<D> {
                             span.bar { i style={ "width:" (percent(*bytes, most)) "%" } {} }
                             span.amount { (size(*bytes)) }
                             @if is_live {
-                                span.speed { @if *speed > 0 { (size(*speed)) "/s" } }
+                                span.speed { @if let Some(speed) = unit.text(*speed) { (speed) } }
                             }
                         }
                     }

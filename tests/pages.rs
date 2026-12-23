@@ -67,6 +67,10 @@ impl Desktop for &FakeDesktop {
         "2026-12-22 16:00:00".parse().unwrap()
     }
 
+    fn log_size(&self) -> Option<u64> {
+        self.activity.as_ref().map(|_| 12_300_000)
+    }
+
     fn countries(&self) -> &Countries {
         &self.countries
     }
@@ -311,10 +315,10 @@ fn texts(page: &str) -> Vec<String> {
 fn the_data_page_starts_with_the_app_that_used_the_most() {
     let mac = FakeDesktop::new("data", "allow * *\n", &DATA);
     let today = mac.click(&mac.open("doorman://window/"), "Data use");
-    let expected = ["Google Chrome", "210.3 MB", "1.1 MB/s", "curl", "5 KB"];
+    let expected = ["Google Chrome", "210.3 MB", "8.8 Mbit/s", "curl", "5 KB"];
     assert!(texts(&today).windows(5).any(|part| part == expected), "{today}");
     assert!(!today.contains("Dropbox"), "it has used nothing today");
-    assert!(texts(&today).contains(&"210.3 MB today, 1.1 MB/s now".to_string()), "{today}");
+    assert!(texts(&today).contains(&"210.3 MB today, 8.8 Mbit/s now".to_string()), "{today}");
 }
 
 /// Such as from connecting a dongle until disconnecting it.
@@ -323,13 +327,13 @@ fn the_data_page_has_the_current_session() {
     let mac = FakeDesktop::new("session", "allow * *\n", &DATA);
     let session = mac.click(&mac.open("doorman://window/?data"), "Current session");
     assert!(session.contains("<h1>Current session</h1>") && session.contains("data-live"), "{session}");
-    assert!(texts(&session).contains(&"7.0 MB since 09:12, 1.1 MB/s now".to_string()), "{session}");
+    assert!(texts(&session).contains(&"7.0 MB since 09:12, 8.8 Mbit/s now".to_string()), "{session}");
     assert!(texts(&session).windows(4).any(|part| part == ["Dropbox", "7.0 MB", "curl", "5 KB"]), "{session}");
     assert!(!session.contains("Chrome"), "it has used nothing since: {session}");
 
     let yesterday = FakeDesktop::new("old-session", "allow * *\n", &["session 2026-12-21 23:05:00"]);
     let session = yesterday.open("doorman://window/?data=session");
-    assert!(texts(&session).contains(&"0 B since 21 December 23:05, 0 B/s now".to_string()), "{session}");
+    assert!(texts(&session).contains(&"0 B since 21 December 23:05, 0 Mbit/s now".to_string()), "{session}");
     let offline = FakeDesktop::new("no-session", "allow * *\n", &DATA[..3]);
     let session = offline.open("doorman://window/?data=session");
     assert!(session.contains("This Mac hasn’t been on a network yet."), "{session}");
@@ -570,6 +574,71 @@ fn a_streaming_site_can_be_slower() {
     assert!(page.contains("“https://example.com/” isn’t a domain such as example.com or *.example.com."), "{page}");
 }
 
+#[test]
+fn the_window_limits_the_log() {
+    let mac = FakeDesktop::new("keep-log", "allow * *\n", &DATA);
+    let page = mac.open("doorman://window/?settings");
+    assert!(page.contains("It has 12.3 MB now."), "{page}");
+    assert_eq!((state(&page, "30 days"), state(&page, "100 MB"), state(&page, "7 days")), ("true", "true", "false"));
+    let page = mac.click(&page, "7 days");
+    assert_eq!((state(&page, "7 days"), state(&page, "100 MB")), ("true", "true"));
+    assert_eq!(mac.purposes.borrow()[0], "Doorman will delete connections from the log after 7 days.");
+    let page = mac.click(&page, "20 MB");
+    assert_eq!((state(&page, "7 days"), state(&page, "20 MB")), ("true", "true"));
+    assert_eq!(
+        mac.purposes.borrow()[1],
+        "Doorman will delete the oldest connections once the log is larger than 20 MB."
+    );
+}
+
+#[test]
+fn speeds_can_be_in_bytes() {
+    let mut mac = FakeDesktop::new("bytes", "allow * *\nslow * *.a.com to 4 Mbit/s\n", &DATA);
+    let line =
+        "2026-12-22 09:06:00|0|allow|/usr/bin/curl|-|b.example|1.2.3.4:443|-|5|7|-|-|1500000,900000,300000,150000|-";
+    mac.log = vec![(1, line.replace('|', "\t").parse().unwrap())];
+    let page = mac.click(&mac.open("doorman://window/"), "Settings");
+    assert_eq!((state(&page, "Mbit/s"), state(&page, "MB/s")), ("true", "false"));
+    let page = mac.click(&page, "MB/s");
+    assert_eq!((state(&page, "Mbit/s"), state(&page, "MB/s")), ("false", "true"));
+    assert!(mac.purposes.borrow().is_empty(), "it needs no password");
+
+    let has = |page: &str, words: &[&str]| words.iter().all(|word| page.contains(word));
+    assert!(has(&mac.open("doorman://window/?data"), &["210.3 MB today, 1.1 MB/s now", ">1.1 MB/s<"]));
+    assert!(has(&mac.open("doorman://window/?menu"), &["210.3 MB today · 1.1 MB/s"]));
+    let connections = mac.open("doorman://window/?connections&days=1&faster=1.4");
+    assert!(has(&connections, &["1.5 MB/s", "faster than 1.4 MB/s", "value=\"1.4\""]), "{connections}");
+    let profile = mac.click(&connections, "Limit curl at b.example");
+    let expected = ["0.5 MB/s", "0.09 MB/s, for about 360p", "name=\"above\"", "value=\"1.4\"", " MB/s</label>"];
+    assert!(has(&profile, &expected), "{profile}");
+    mac.open("doorman://window/?profile=Default&pause&app=*&to=&above=0.25&over=5&time=1+h");
+    mac.open("doorman://window/?profile=Default&slow&site=YouTube&domain=&custom=0.125");
+    mac.open("doorman://window/?menu&app=/usr/bin/curl&to=b.example&speed=0.5");
+    let rules = mac.current_rules();
+    assert!(
+        has(&rules, &["pause * * above 2 Mbit/s", "googlevideo.com to 1 Mbit/s", "b.example to 4 Mbit/s"]),
+        "{rules}"
+    );
+}
+
+#[test]
+fn the_menu_shows_the_data_that_someone_wants() {
+    let mac = FakeDesktop::new("menu-data", "allow * *\n", &DATA);
+    let menu = mac.open("doorman://window/?menu");
+    assert!(menu.contains("210.3 MB today") && !menu.contains("Dropbox"), "{menu}");
+    let menu = mac.click(&menu, "Show the data of this month");
+    assert!(menu.contains("3.00 GB this month") && menu.contains("4.25 GB"), "{menu}");
+    let dropbox = menu.find("Dropbox").unwrap();
+    assert!(dropbox < menu.find("Google Chrome").unwrap(), "the app with the most comes first");
+    let menu = mac.click(&menu, "Show the data of this session");
+    assert!(menu.contains("7.0 MB this session") && !menu.contains("Google Chrome"), "{menu}");
+    let menu = mac.click(&menu, "Show the data of today");
+    assert!(menu.contains("210.3 MB today"), "{menu}");
+    let settings = mac.click(&mac.open("doorman://window/?settings"), "This month");
+    assert_eq!(state(&settings, "This month"), "true");
+    assert!(mac.open("doorman://window/?menu").contains("this month"));
+}
+
 /// A browser has many connections, and most sites have several hosts.
 #[test]
 fn the_menu_groups_the_connections_of_an_app_by_site() {
@@ -607,6 +676,27 @@ fn the_menu_groups_the_connections_of_an_app_by_site() {
     assert!(is_open("web.whatsapp.com") && !is_open("www.facebook.com"), "the only one needs no click of its own");
     let addresses = menu.rsplit_once("<details class=\"site\"").unwrap().1;
     assert!(addresses.contains("192.168.8.1") && addresses.contains("203.0.113.7"), "they have no name: {menu}");
+}
+
+/// A permission without an end wouldn't hold off the next pause.
+#[test]
+fn the_menu_lets_a_large_download_through_for_a_while() {
+    let rules = "allow * *\npause * * above 5 Mbit/s over 5 s for 1 h\nblock /usr/bin/curl a.example until 2026-12-22 17:00\nblock /usr/bin/curl b.example\n";
+    let mac =
+        FakeDesktop::new("paused", rules, &["block /usr/bin/curl a.example:443", "block /usr/bin/curl b.example:443"]);
+    let menu = mac.open("doorman://window/?menu");
+    let choices = |host: &str| {
+        let place = menu
+            .split("<details class=\"place\"")
+            .find(|place| place.contains(&format!("aria-label=\"{host}\"")))
+            .unwrap();
+        texts(&format!("<main{}", place.split_once("class=\"choices\"").unwrap().1))
+    };
+    assert_eq!(
+        choices("a.example")[..4],
+        ["Allow this large download", "For an hour", "Until it quits", "Until restart"]
+    );
+    assert!(choices("b.example").contains(&"Always".to_string()));
 }
 
 #[test]
@@ -1013,10 +1103,14 @@ fn the_menu_switches_apps_and_connections_at_once() {
     let chrome = words.iter().position(|text| text == "Google Chrome").unwrap();
     assert!(chrome < words.iter().position(|text| text == "curl").unwrap(), "it has used the most: {words:?}");
     assert!(
-        menu.contains("210.3 MB · 1.1 MB/s") && menu.contains("icon?app=%2FApplications%2FGoogle+Chrome.app"),
+        menu.contains("210.3 MB today · 8.8 Mbit/s") && menu.contains("icon?app=%2FApplications%2FGoogle+Chrome.app"),
         "{menu}"
     );
-    assert_eq!(words.iter().filter(|text| *text == "example.com").count(), 2, "the site and its host, whatever the port");
+    assert_eq!(
+        words.iter().filter(|text| *text == "example.com").count(),
+        2,
+        "the site and its host, whatever the port"
+    );
     let menu = mac.click(&menu, "curl");
     assert_eq!((state(&menu, "curl"), mac.current_rules().as_str()), ("false", "allow * *\nblock /usr/bin/curl *\n"));
     let menu = mac.click(&menu, "curl");

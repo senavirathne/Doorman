@@ -11,6 +11,7 @@ mod menu;
 mod pause;
 mod profile;
 mod rules;
+mod settings;
 mod speed;
 
 use std::cell::RefCell;
@@ -65,6 +66,9 @@ pub trait Desktop {
     /// The log of the last days, today included. None if the firewall is off.
     fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>>;
 
+    /// The bytes of that log. None if the firewall is off.
+    fn log_size(&self) -> Option<u64>;
+
     /// Puts the text on the clipboard.
     fn copy(&self, text: &str);
 
@@ -105,6 +109,7 @@ enum Page {
     /// The blocklist in the draft.
     List,
     Terminal,
+    Settings,
     Rules(ProfileName),
 }
 
@@ -130,6 +135,7 @@ impl<D: Desktop> Pages<D> {
         let (page, problem) = match self.change(&query) {
             Ok(page) => (page, None),
             Err(problem) if query.has("add") => (Page::New, Some(problem)),
+            Err(problem) if query.has("settings") => (Page::Settings, Some(problem)),
             Err(problem) if query.has("save") => (Page::List, Some(problem)),
             Err(problem) if query.has("blocklists") => (Page::Blocklists(None), Some(problem)),
             Err(problem) if query.has("rules") => {
@@ -141,10 +147,13 @@ impl<D: Desktop> Pages<D> {
             Page::Profile(name) => self.profile_page(name, &query, problem),
             Page::New => self.new_page(problem),
             Page::Data => self.data_page(query.text("data").unwrap_or_default()),
-            Page::Connections => self.connections_page(&Selection::of(&query), query.text("do")),
+            Page::Connections => {
+                self.connections_page(&Selection::of(&query, self.settings().speed_unit), query.text("do"))
+            }
             Page::Blocklists(note) => self.blocklists_page(note, problem),
             Page::List => self.list_page(problem),
             Page::Terminal => self.terminal_page(query.has("copy")),
+            Page::Settings => self.settings_page(problem),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
         let content = content.unwrap_or_else(|error| html! { main { (problem_note(&error.to_string())) } });
@@ -167,6 +176,13 @@ impl<D: Desktop> Pages<D> {
         }
         if query.has("terminal") {
             return Ok(Page::Terminal);
+        }
+        if query.has("settings") {
+            for name in ["speeds", "menu-data"] {
+                query.text(name).map_or(Ok(()), |value| self.change_setting(name, value))?;
+            }
+            query.text("keep-log").map_or(Ok(()), |limit| self.limit_log(limit))?;
+            return Ok(Page::Settings);
         }
         if let Some(name) = query.text("add") {
             let name: ProfileName = name.parse().map_err(|_| format!("“{name}” can’t be the name of a profile."))?;
@@ -204,14 +220,14 @@ impl<D: Desktop> Pages<D> {
             let purpose = format!("no longer use the profile {profile} by itself");
             self.change_profiles(&purpose, &[&"schedule", &profile, &"never"])?;
         } else if query.has("slow") {
-            let speed = speed::chosen_speed(query.text("custom"), query.get("speed"))?;
+            let speed = speed::chosen_speed(query.text("custom"), query.get("speed"), self.settings().speed_unit)?;
             let domain = query.text("domain").unwrap_or_default().trim();
             let destinations = speed::chosen(query.text("site"), domain)?;
             self.change_rules(&profile, speed::command(&destinations, speed))?;
         } else if let (true, Some(app), Some(to)) = (query.has("fast"), query.get::<App>("app"), query.text("to")) {
             self.change_rules(&profile, words(&[&"slow", &app, &to, &"never"]))?;
         } else if query.has("pause") {
-            self.change_rules(&profile, pause::command(query)?)?;
+            self.change_rules(&profile, pause::command(query, self.settings().speed_unit)?)?;
         } else if let (true, Some(app), Some(to)) = (query.has("unpause"), query.get::<App>("app"), query.text("to")) {
             self.change_rules(&profile, words(&[&"pause", &app, &to, &"never"]))?;
         } else if let (Some(amount), Some(unit), Some(period)) =
@@ -479,6 +495,7 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
             a aria-current=[matches!(page, Page::Connections).then_some("page")] href="?connections" { "Connections" }
             a aria-current=[matches!(page, Page::Blocklists(_) | Page::List).then_some("page")] href="?blocklists" { "Blocklists" }
             a aria-current=[matches!(page, Page::Terminal).then_some("page")] href="?terminal" { "Terminal and AI" }
+            a aria-current=[matches!(page, Page::Settings).then_some("page")] href="?settings" { "Settings" }
             h2 { "Profiles" }
             @for profile in profiles {
                 a.in-use[profile.is_in_use] aria-current=[(shown == Some(&profile.name)).then_some("page")] href=(profile.link(&[])) {

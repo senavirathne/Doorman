@@ -7,8 +7,8 @@ use std::str::FromStr;
 
 use crate::speed::hosts_of;
 use crate::{
-    App, Destination, End, Filter, Kind, Limit, ListName, ListSource, Moment, Pause, ProfileName, Router, Rule,
-    Schedule, Speed, SpeedLimit,
+    App, Destination, End, Filter, KeepLog, Kind, Limit, ListName, ListSource, Moment, Pause, ProfileName, Router,
+    Rule, Schedule, Setting, Speed, SpeedLimit,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -76,6 +76,12 @@ pub enum Command {
     Data,
     /// On each of so many days, today included.
     DataOfDays(u16),
+    /// Show how much of the log of connections stays.
+    LogLimit,
+    KeepLog(KeepLog),
+    /// How the menu and the window look.
+    Settings,
+    Set(Setting),
     Log(LogRequest),
     /// One after the other.
     Do(Vec<Step>),
@@ -120,6 +126,7 @@ const LIST: &str = "the https address or the name of a list";
 const LIST_NAME: &str = "a name for a list";
 const DAYS: &str = "a number of days";
 const DAYS_OR_FILTER: &str = "a number of days or a filter such as --by-domain";
+const KEEP_LOG: &str = "a time or a size such as 14 days or 100 MB, up to 30 days and 10 GB";
 const SPEED_OVER: &str = "a number of seconds that Doorman averages over: 5, 10, 30 or 60";
 const COUNTRY: &str = "a country’s two letters such as LK";
 
@@ -163,7 +170,7 @@ impl Step {
         let mut words = shell_words::split(text).map_err(|_| wrong("A quote has no end."))?;
         let start = words.iter().take_while(|word| ["sudo", "doorman"].contains(&word.as_str())).count();
         match Self::parse(words.split_off(start)) {
-            Ok(Self { command: Command::Help | Command::Run | Command::Do(_), .. }) => {
+            Ok(Self { command: Command::Help | Command::Run | Command::Do(_) | Command::Set(_), .. }) => {
                 Err(wrong("This only works on its own."))
             }
             Ok(step) => Ok(step),
@@ -241,6 +248,10 @@ impl Command {
                 Self::RemoveFromBlocklist(read(name, LIST_NAME)?, entry.to_string())
             }
             ["delete-blocklist", name] => Self::DeleteBlocklist(read(name, LIST_NAME)?),
+            ["keep-log"] => Self::LogLimit,
+            ["keep-log", ref limit @ ..] => Self::KeepLog(read(&limit.join(" "), KEEP_LOG)?),
+            ["settings"] => Self::Settings,
+            ["set", name, value] => Self::Set(Setting::parse(name, value).map_err(WrongArguments)?),
             ["do", ref steps @ ..] if !steps.is_empty() => {
                 Self::Do(steps.iter().map(|step| Step::parse_text(step)).collect::<Result<_>>()?)
             }
@@ -264,6 +275,9 @@ impl Command {
             | Self::ShowBlocklist(_)
             | Self::Data
             | Self::DataOfDays(_)
+            | Self::LogLimit
+            | Self::Settings
+            | Self::Set(_)
             | Self::Log(_) => false,
             _ => true,
         }
@@ -287,10 +301,12 @@ impl LogRequest {
                 "--by-domain" => filter.by_domain = true,
                 "--speed-over" => filter.speed_over = read(value()?, SPEED_OVER)?,
                 "--faster-than" => {
-                    let number = value()?.trim_end_matches(" Mbit/s");
-                    let speed = format!("{number} Mbit/s").parse();
-                    filter.faster_than = Some(speed.map_err(|_| read::<Speed>(number, SPEED).unwrap_err())?);
-                    words.next_if(|unit| **unit == "Mbit/s");
+                    let speed = value()?.to_string();
+                    let unit = words.next_if(|word| ["Mbit/s", "MB/s"].contains(word)).copied();
+                    let unit = unit.or((!speed.contains(' ')).then_some("Mbit/s"));
+                    let with_unit = unit.map_or(speed.clone(), |unit| format!("{speed} {unit}"));
+                    filter.faster_than =
+                        Some(with_unit.parse().map_err(|_| read::<Speed>(&speed, SPEED).unwrap_err())?);
                 }
                 "--for-ai" => form = LogForm::ForAi,
                 "--by-country" => form = LogForm::ByCountry,

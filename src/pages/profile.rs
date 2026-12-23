@@ -39,7 +39,7 @@ impl<D: Desktop> Pages<D> {
         };
         let places: Vec<_> = entries.iter().flat_map(places).collect();
         let listed = self.listed(places.iter().map(|(app, destination)| (app, destination)));
-        let last_clicked = query.get("app");
+        let (last_clicked, unit) = (query.get("app"), self.settings().speed_unit);
         let list = List { profile: shown, rules: &rules, data: &activity.data, listed: &listed, now, last_clicked };
         Ok(html! {
             (navigation(&profiles, &Page::Profile(Some(shown.name.clone()))))
@@ -76,8 +76,8 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 p { a.quiet href=(shown.link(&[("rules", "")])) { "All rules" } " of this profile, and how often they were used" }
-                (speed::section(shown, &rules))
-                (pause::section(shown, &rules, entries.iter().map(|entry| entry.app.clone()).collect(), query))
+                (speed::section(shown, &rules, unit))
+                (pause::section(shown, &rules, entries.iter().map(|entry| entry.app.clone()).collect(), query, unit))
                 (limit_form(shown))
                 @if let Some(usage) = activity.limit.filter(|_| shown.is_in_use) { (limit_use(&usage)) }
                 @if profiles.len() > 1 { (self.automatic_use(shown, &profiles)) }

@@ -37,18 +37,18 @@ impl Speed {
     pub fn bits_per_second(self) -> u64 {
         self.0
     }
-
-    /// In Mbit/s, without the unit.
-    pub(crate) fn number(self) -> String {
-        (self.0 as f64 / 1e6).to_string()
-    }
 }
 
 impl FromStr for Speed {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
-        let megabits: f64 = text.strip_suffix(" Mbit/s").ok_or(Invalid)?.parse().map_err(|_| Invalid)?;
+        let (number, bits) = match (text.strip_suffix(" Mbit/s"), text.strip_suffix(" MB/s")) {
+            (Some(number), _) => (number, 1.0),
+            (_, Some(number)) => (number, 8.0),
+            _ => return Err(Invalid),
+        };
+        let megabits = number.parse::<f64>().map_err(|_| Invalid)? * bits;
         let is_sensible = (0.01..=100_000.0).contains(&megabits);
         if is_sensible { Ok(Self((megabits * 1e6).round() as u64)) } else { Err(Invalid) }
     }
@@ -56,7 +56,7 @@ impl FromStr for Speed {
 
 impl fmt::Display for Speed {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{} Mbit/s", self.number())
+        write!(formatter, "{} Mbit/s", self.0 as f64 / 1e6)
     }
 }
 

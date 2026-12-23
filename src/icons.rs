@@ -2,13 +2,14 @@
 
 use std::fs;
 use std::io;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::{Hostname, Site, activity};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-const KEPT: Duration = DAY.saturating_mul(60);
+const KEPT: Duration = DAY.saturating_mul(30);
 
 /// What images begin with.
 const IMAGES: [(&[u8], &str); 4] = [
@@ -17,6 +18,69 @@ const IMAGES: [(&[u8], &str); 4] = [
     (b"GIF8", "image/gif"),
     (b"\xff\xd8\xff", "image/jpeg"),
 ];
+
+/// The address of the icon that a page names in its header, if that is a plain picture at a host with a name. The host
+/// is the page's own.
+pub fn icon_in_header(page: &str, host: &str) -> Option<String> {
+    let links = page.match_indices('<').filter_map(|(start, _)| link(&page[start + 1..]));
+    let icons: Vec<(String, String)> = links.filter_map(|(rel, href)| Some((rel, address(&href, host)?))).collect();
+    let named = |wanted: fn(&str) -> bool| {
+        icons.iter().find(|(rel, _)| rel.split_whitespace().any(wanted)).map(|(_, address)| address.clone())
+    };
+    named(|rel| rel == "icon").or_else(|| named(|rel| rel.starts_with("apple-touch-icon")))
+}
+
+/// What a `<link>` is for, in lower case, and where it leads. The text begins behind the `<`.
+fn link(tag: &str) -> Option<(String, String)> {
+    let mut rest = tag.get(..4).filter(|name| name.eq_ignore_ascii_case("link")).map(|_| &tag[4..])?;
+    let (mut rel, mut href) = (None, None);
+    loop {
+        rest = rest.trim_start_matches(|letter: char| letter.is_whitespace() || letter == '/');
+        if rest.starts_with('>') {
+            return Some((rel?, href?));
+        }
+        let end = rest.find(|letter: char| letter.is_whitespace() || "=/>".contains(letter))?;
+        let name = rest[..end].to_ascii_lowercase();
+        rest = rest[end..].trim_start();
+        let Some(value) = rest.strip_prefix('=') else { continue };
+        let value = value.trim_start();
+        let quote = value.chars().next().filter(|letter| "\"'".contains(*letter));
+        let (value, after) = match quote {
+            Some(quote) => value[1..].split_once(quote)?,
+            None => value.split_at(value.find(|letter: char| letter.is_whitespace() || letter == '>')?),
+        };
+        rest = after;
+        match name.as_str() {
+            "rel" => rel = Some(value.to_ascii_lowercase()),
+            "href" => href = Some(value.replace("&amp;", "&")),
+            _ => {}
+        }
+    }
+}
+
+/// None if it isn't on the web with a host's name, or if it is a drawing, which can be more than a picture.
+fn address(href: &str, host: &str) -> Option<String> {
+    let href = href.trim();
+    let address = if let Some(rest) = href.strip_prefix("//") {
+        format!("https://{rest}")
+    } else if let Some(path) = href.strip_prefix('/') {
+        format!("https://{host}/{path}")
+    } else if !href.contains(':') {
+        format!("https://{host}/{href}")
+    } else {
+        href.to_string()
+    };
+    let path = address.split(['?', '#']).next()?;
+    let is_plain = address.chars().all(|letter| letter.is_ascii_graphic()) && !path.ends_with(".svg");
+    (is_plain && host_of(&address).is_some()).then_some(address)
+}
+
+/// The host of an address such as `https://example.com/icon.png`. None for anything else, such as with a port.
+pub(crate) fn host_of(address: &str) -> Option<Hostname> {
+    let host = address.strip_prefix("https://")?.split(['/', '?', '#']).next()?;
+    let has_name = host.contains('.') && host.parse::<IpAddr>().is_err();
+    host.parse().ok().filter(|_| has_name)
+}
 
 /// None if it isn't an image that can be an icon.
 pub fn image_type(bytes: &[u8]) -> Option<&'static str> {
@@ -57,7 +121,7 @@ impl Icons {
         let file = self.0.join(home.as_str());
         let age = age(&file)?;
         let icon = fs::read(file).ok()?;
-        (age < if icon.is_empty() { DAY * 7 } else { DAY * 30 }).then_some(icon)
+        (age < if icon.is_empty() { DAY * 7 } else { KEPT }).then_some(icon)
     }
 
     pub(crate) fn save(&self, home: &Hostname, icon: &[u8]) -> io::Result<()> {

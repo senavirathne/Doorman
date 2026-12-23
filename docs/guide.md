@@ -1,6 +1,9 @@
 # Doorman's guide
 
-[Install](#install) · [Menu bar](#menu-bar) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
+[Install](#install) · [Menu bar](#menu-bar) · [Settings](#settings) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
+
+> [!NOTE]
+> This guide is about the coming version 0.3. The published version 0.2 doesn't have everything yet.
 
 > [!NOTE]
 > Doorman is built for macOS 13 and later, but so far it has only been tested on macOS 15, because GitHub no longer has Macs with Ventura.
@@ -19,10 +22,11 @@ Doorman now runs in the background and starts with your Mac. To install a newer 
 
 ## Menu bar
 
-Click the door to see your apps, with the ones that use the most data today first. Their use and speed count on while you watch.
+Click the door to see your apps, with the ones that use the most data today first. Their use and speed count on while you watch. Click the total at the top to see this month or the current session instead.
 
 - **The switch** turns all of an app's connections on or off, at once and without a password.
-- **Click an app** to see its latest connections. A green dot means allowed, a red one blocked.
+- **Click an app** to see the sites that it uses, such as Facebook or WhatsApp in a browser. Doorman knows which hosts belong to well-known sites. Others go by their domain.
+- **Click a site** to see its connections. A green dot means allowed, a red one blocked.
 - **Click a connection** to block or allow it: always, for an hour, until the app quits, until the Mac restarts, or for every app. You can also limit its speed.
 - **The name at the top left** is the profile in use. Click it to choose another one.
 - Only administrators can see the apps, because they say which sites you visit.
@@ -33,6 +37,32 @@ The firewall takes such changes only from Doorman's own app. The window and the 
 
 ```bash
 launchctl bootout gui/$(id -u)/com.local.doorman.menu
+```
+
+A site's icon comes from the site itself, once a month. Doorman only asks sites that an app was just allowed to connect to, so it contacts nothing that you have blocked.
+
+## Settings
+
+**Settings** in the window changes how things look, without a password:
+
+- **Speeds** in Mbit/s or in MB/s. 8 Mbit/s are 1 MB/s.
+- **Data in the menu** of the current session, of today or of this month.
+- **Log of connections:** how long they stay, and how large the log may get. At first that is 30 days and 100 MB. Doorman deletes what is older, and then the oldest until the rest fits. This is for the whole Mac, so it asks for the password.
+
+```bash
+doorman set speeds MB/s
+```
+
+```bash
+doorman set menu-data month
+```
+
+```bash
+doorman keep-log 14 days
+```
+
+```bash
+doorman keep-log 50 MB
 ```
 
 ## Profiles
@@ -110,7 +140,7 @@ Streaming sites choose the video quality by the speed they get. If you slow thei
 
 The qualities are those that [YouTube recommends](https://support.google.com/youtube/answer/78358) these speeds for. Other sites differ a little.
 
-- The page knows the hosts that the videos on YouTube, Facebook, Instagram, TikTok, X, Netflix and Twitch come from. For another site, play a video and look under **Connections** for the host with the most data.
+- Choose a speed, or type any other. The page knows the hosts that the videos on YouTube, Facebook, Instagram, TikTok, X, Netflix and Twitch come from. For another site, play a video and look under **Connections** for the host with the most data.
 - A limit is for a domain, not for a single web address, because HTTPS hides everything but the host.
 - All connections to a site share its limit. It counts data in both directions.
 - What is already loaded still plays in the old quality.
@@ -143,7 +173,7 @@ doorman pause /Applications/WhatsApp.app "*" above 5 Mbit/s over 10 s for 30 min
 - **Find the limit** under [Connections](#connections). It shows the same average for each app and site. A picture is fast for a moment, but only a large file is fast for 30 or 60 seconds, so a longer time tells them apart better.
 - **It costs what arrives until then.** 5 Mbit/s over 10 seconds are 6 MB. Doorman can't know the size of a file before, because HTTPS hides it.
 - With `"*"`, only the site that was too fast is blocked. If you name sites, such as `"media*.example.net"`, all of them are measured together and blocked together.
-- You get a notification. To let the file through, allow the site in the menu, for good or for an hour. A rule that names a site more exactly than the pause comes first.
+- You get a notification. To let the file through, allow the site in the menu for an hour, and start the download again. Such a permission for a while comes before the pause, but a rule without an end doesn't.
 - Your own network can be as fast as it likes.
 
 This ends it:
@@ -186,7 +216,7 @@ doorman log --speed-over 30
 
 - HTTPS encrypts everything but the host, so there are full web addresses only for plain HTTP. What follows a question mark is left out, because it can hold passwords.
 - The log says which sites you visit, so look through it before you share it.
-- It stays in `/var/db/doorman/connections` for 30 days. Only an administrator can read it.
+- It stays in `/var/db/doorman/connections` for 30 days, or [as long as you choose](#settings), and never gets larger than you allow. Only an administrator can read it.
 
 ## Blocklists
 
@@ -308,6 +338,7 @@ Everything that you can click has a command:
 | Blocklists, and your own lists | `doorman blocklists`, `doorman check-blocklist`, `doorman import-blocklist` |
 | Profiles, their kind, limits, times and networks | `doorman profiles`, `doorman kind`, `doorman limit`, `doorman schedule`, `doorman add-network` |
 | Speed limits | `doorman slow "*" YouTube to 1.1 Mbit/s` |
+| Settings | `doorman set speeds MB/s` |
 | Pauses for large downloads | `doorman pause "*" "*" above 5 Mbit/s over 30 s for 1 h` |
 | All rules, and how often they were used | `doorman rules --uses` |
 

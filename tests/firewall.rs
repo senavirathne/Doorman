@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use doorman::{
     Action, Activity, Answer, AppPath, AveragedOver, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
-    Download, Firewall, Hostname, Kind, ListAddress, ListName, ListsInUse, LoggedConnection, Mac, Moment, Network,
+    Download, Firewall, Kind, ListAddress, ListName, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network,
     News, Origin, OwnLists, Profiles, Router, RulesFile, Scope, Signer, Site, Subject, WayOut,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -75,10 +75,15 @@ impl Mac for FakeMac {
         if known == version.as_deref() { Ok(Download::Unchanged) } else { Ok(Download::New { text, version }) }
     }
 
-    fn icon(&self, home: &Hostname) -> io::Result<Option<Vec<u8>>> {
-        self.log(&format!("asked {home} for its icon"));
-        let has_icon = home.as_str() != "no-image.example";
-        Ok(has_icon.then(|| [&[0x89][..], format!("PNG icon of {home}").as_bytes()].concat()))
+    fn page(&self, address: &str) -> io::Result<Vec<u8>> {
+        self.log(&format!("asked for {address}"));
+        let has_image = address.ends_with(".png") || address == "https://www.facebook.com/favicon.ico";
+        Ok(match address {
+            _ if has_image => [&[0x89][..], format!("PNG {address}").as_bytes()].concat(),
+            "https://header.example/" => b"<head><link rel=icon href=https://cdn.example.net/a.png></head>".to_vec(),
+            "https://tracker.example/" => b"<head><link rel=icon href=https://x.ads.com/a.png></head>".to_vec(),
+            _ => b"<head></head>There is no such page.".to_vec(),
+        })
     }
 
     fn tell(&self, title: &str, _: &str) {
@@ -1049,21 +1054,25 @@ pause /usr/bin/nc e.example above 4 Mbit/s over 5 s for 1 h
     assert_eq!(blocked, expected);
 }
 
-/// Otherwise nobody could let one large file through.
+/// Otherwise nobody could let one large file through. But a profile that asks has a rule for each site that someone
+/// has allowed, and a pause has to stop those too.
 #[tokio::test]
-async fn a_rule_can_make_an_exception_from_a_pause() {
-    for (rule, is_exception) in [
-        ("allow /usr/bin/curl x.video.com", true),
-        ("allow /usr/bin/curl *.video.com until 2027-01-31 12:30", true),
-        ("allow /usr/bin/curl *.video.com", false),
-        ("allow /usr/bin/curl * until 2027-01-31 12:30", false),
-        ("allow /usr/bin/curl *", false),
+async fn only_a_permission_for_a_while_makes_an_exception_from_a_pause() {
+    for (rule, exception, blocked) in [
+        ("allow /usr/bin/curl x.video.com until 2027-01-31 12:30", true, ""),
+        ("allow /usr/bin/curl *.video.com until 2027-01-31 12:30", true, ""),
+        ("allow /usr/bin/curl x.video.com", false, "/usr/bin/curl x.video.com"),
+        ("allow /usr/bin/curl *.video.com", false, "/usr/bin/curl *.video.com"),
+        ("allow /usr/bin/curl * until 2027-01-31 12:30", false, "/usr/bin/curl *.video.com"),
+        ("allow /usr/bin/curl *", false, "/usr/bin/curl *.video.com"),
     ] {
         let rules = format!("block * *\n{rule}\npause * *.video.com above 4 Mbit/s over 5 s for 1 h\n");
         let setup = Setup::new(&rules, Some(echo_server().await), &[]).await;
         downloads(&setup, "x.video.com").await;
         tokio::time::sleep(Duration::from_millis(1_200)).await;
-        assert_eq!(setup.rules() == rules, is_exception, "{rule}: {}", setup.rules());
+        let expected = if exception { rules } else { format!("{rules}block {blocked} until 2027-01-31 13:00\n") };
+        assert_eq!(setup.rules(), expected);
+        assert_eq!(setup.reaches("x.video.com").await, exception, "{rule}");
     }
 }
 
@@ -1107,6 +1116,40 @@ async fn the_log_goes_back_thirty_days() {
     assert_eq!(days(setup.log(1).await), [1]);
     assert_eq!(days(setup.log(2).await), [31, 1]);
     assert_eq!(days(setup.log(100).await), [3, 31, 1], "older ones are gone");
+}
+
+/// Otherwise it would grow without end.
+#[tokio::test]
+async fn the_log_has_a_limit_of_time_and_of_size() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let folder = setup.usage.join("connections");
+    fs::create_dir_all(&folder).unwrap();
+    let line = "2027-01-01 12:00:00\t0\tallow\t/usr/bin/curl\t-\ta.example\t1.2.3.4:443\t-\t0\t0\n";
+    let write =
+        |day: u8, lines: usize| fs::write(folder.join(format!("2027-01-{day:02}")), line.repeat(lines)).unwrap();
+    let days = || {
+        let mut days: Vec<String> =
+            fs::read_dir(&folder).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+        days.sort();
+        days.join(" ").replace("2027-01-", "")
+    };
+    let keep = async |what: &str| {
+        LogLimit::change(&setup.rules, what.parse().unwrap()).unwrap();
+        tokio::time::sleep(Duration::from_millis(1_300)).await;
+    };
+    (1..=31).for_each(|day| write(day, 5_000)); // 0.4 MB each
+    keep("7 days").await;
+    assert_eq!(days(), "25 26 27 28 29 30 31");
+    keep("1 MB").await;
+    assert_eq!(days(), "30 31", "the oldest go first");
+    write(31, 20_000);
+    keep("2 MB").await;
+    keep("1 MB").await;
+    assert_eq!(days(), "31");
+    let text = fs::read_to_string(folder.join("2027-01-31")).unwrap();
+    assert!((400_000..500_001).contains(&text.len()) && text.lines().all(|text| line.starts_with(text)), "whole lines");
+    let socket = setup.socket.clone();
+    assert_eq!(spawn_blocking(move || LogLimit::used(socket)).await.unwrap().unwrap(), text.len() as u64);
 }
 
 #[tokio::test]
@@ -1187,20 +1230,29 @@ async fn an_icon_is_only_for_a_site_that_an_app_may_use() {
         spawn_blocking(move || site.icon(socket)).await.unwrap()
     };
     let questions = || {
-        let log = setup.mac.log.lock().unwrap();
-        log.iter().filter(|line| line.contains("icon")).cloned().collect::<Vec<_>>()
+        let mut log = setup.mac.log.lock().unwrap();
+        log.extract_if(.., |line| line.starts_with("asked for")).collect::<Vec<_>>()
     };
     assert!(!setup.reaches("x.ads.com").await && setup.reaches("static.xx.fbcdn.net").await);
     assert_eq!((icon("example.com").await, icon("x.ads.com").await), (None, None));
-    assert!(questions().is_empty(), "{:?}", questions());
+    assert_eq!(questions(), Vec::<String>::new());
 
-    let facebook = Some(b"\x89PNG icon of www.facebook.com".to_vec());
+    let image = |address: &str| Some([&[0x89][..], format!("PNG {address}").as_bytes()].concat());
+    let facebook = image("https://www.facebook.com/favicon.ico");
     assert_eq!(icon("www.facebook.com").await, facebook);
     assert_eq!(icon("static.xx.fbcdn.net").await, facebook, "it is the same site");
-    assert_eq!(questions(), ["asked www.facebook.com for its icon"], "Doorman keeps it");
-    assert!(setup.reaches("no-image.example").await);
-    assert_eq!((icon("no-image.example").await, icon("no-image.example").await), (None, None));
-    assert_eq!(questions().len(), 2, "it doesn't ask again soon");
+    assert_eq!(questions(), ["asked for https://www.facebook.com/favicon.ico"], "Doorman keeps it");
+
+    for host in ["header.example", "tracker.example"] {
+        assert!(setup.reaches(host).await);
+    }
+    assert_eq!(icon("header.example").await, image("https://cdn.example.net/a.png"));
+    let header = ["/favicon.ico", "/"].map(|path| format!("asked for https://header.example{path}"));
+    assert_eq!(questions(), [&header[..], &["asked for https://cdn.example.net/a.png".to_string()]].concat());
+    assert_eq!((icon("tracker.example").await, icon("tracker.example").await), (None, None));
+    let questions = questions();
+    assert!(!questions.iter().any(|line| line.contains("ads.com")), "that is blocked: {questions:?}");
+    assert_eq!(questions.len(), 4, "with www, too, and then it doesn't ask again soon: {questions:?}");
 }
 
 #[tokio::test]

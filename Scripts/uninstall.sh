@@ -22,5 +22,5 @@ rm -f "/Library/LaunchDaemons/$firewall.plist" "/Library/LaunchAgents/$menu.plis
 rm -rf /Applications/Doorman.app
 rm -rf /var/db/doorman  # the data use and the log
 home=$(eval echo "~$(id -un "$user")")
-rm -rf "$home/Library/Application Support/Doorman"  # which lines of the log were exported
+rm -rf "$home/Library/Application Support/Doorman"  # the settings, and which lines of the log were exported
 echo "Removed. Your apps connect directly again."

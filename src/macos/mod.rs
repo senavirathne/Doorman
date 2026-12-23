@@ -5,10 +5,10 @@ mod address_changes;
 mod administrator;
 mod alert;
 mod blocklists;
-mod icons;
 mod networks;
 mod own_app;
 mod packet_filter;
+mod pages;
 mod processes;
 mod signature;
 
@@ -25,8 +25,8 @@ use std::ptr;
 use std::sync::Arc;
 
 use doorman::{
-    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, Hostname, ListAddress, Mac, Moment,
-    Origin, Profiles, Router, RulesFile, Signer, WayOut, refuse_quic,
+    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, ListAddress, Mac, Moment, Origin,
+    Profiles, Router, RulesFile, Signer, WayOut, refuse_quic,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
@@ -83,8 +83,8 @@ impl Mac for ThisMac {
         blocklists::download(address, known)
     }
 
-    fn icon(&self, home: &Hostname) -> io::Result<Option<Vec<u8>>> {
-        icons::download(home)
+    fn page(&self, address: &str) -> io::Result<Vec<u8>> {
+        pages::download(address)
     }
 }
 

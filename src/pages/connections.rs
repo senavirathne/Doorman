@@ -8,10 +8,9 @@ use maud::{Html, html};
 use super::map;
 use super::{Desktop, Page, Pages, Query, navigation, pause, problem_note};
 use crate::blocklists::title;
-use crate::download_speed::megabits;
 use crate::{
-    Action, AveragedOver, Connection, Country, Destination, Exported, Filter, Host, Profile, RulesFile, Signer, Speed,
-    Summary, csv, question_for_ai, short_names, size,
+    Action, AveragedOver, Connection, Country, Destination, Exported, Filter, Host, Profile, RulesFile, Signer,
+    SpeedUnit, Summary, csv, question_for_ai, short_names, size,
 };
 
 impl<D: Desktop> Pages<D> {
@@ -93,7 +92,7 @@ impl<D: Desktop> Pages<D> {
                 }
                 @if let Some(speed) = selection.filter.faster_than {
                     p {
-                        "Only what was faster than " (speed) ". "
+                        "Only what was faster than " (selection.unit.limit(speed)) ". "
                         a.quiet href=(selection.with(Filter { faster_than: None, ..selection.filter.clone() }).address(None)) { "Show all speeds" }
                     }
                 }
@@ -119,8 +118,8 @@ impl<D: Desktop> Pages<D> {
                         label {
                             "Only above "
                             input type="number" name="faster" min="0.01" max="100000" step="any"
-                                value=[selection.filter.faster_than.map(Speed::number)];
-                            " Mbit/s"
+                                value=[selection.filter.faster_than.map(|speed| selection.unit.number(speed))];
+                            " " (selection.unit)
                         }
                     }
                     span { "Speed in the fastest" }
@@ -151,23 +150,24 @@ impl<D: Desktop> Pages<D> {
 pub(super) struct Selection {
     days: u16,
     filter: Filter,
+    unit: SpeedUnit,
     /// Shows a map instead of a list.
     is_map: bool,
 }
 
 impl Selection {
-    pub(super) fn of(query: &Query) -> Self {
+    pub(super) fn of(query: &Query, unit: SpeedUnit) -> Self {
         let filter = Filter {
             search: query.text("search").unwrap_or_default().trim().to_string(),
             country: query.get("country"),
             speed_over: query.get("over").unwrap_or_default(),
-            faster_than: query.text("faster").and_then(|speed| format!("{speed} Mbit/s").parse().ok()),
+            faster_than: query.text("faster").and_then(|speed| unit.speed(speed).ok()),
             without_browsers: query.text("browsers") == Some("no"),
             without_blocked: query.text("blocked") == Some("no"),
             without_exported: query.text("exported") == Some("no"),
             by_domain: query.text("by") == Some("domain"),
         };
-        Self { days: query.get("days").unwrap_or(1), filter, is_map: query.text("view") == Some("map") }
+        Self { days: query.get("days").unwrap_or(1), filter, unit, is_map: query.text("view") == Some("map") }
     }
 
     fn with(&self, filter: Filter) -> Self {
@@ -218,7 +218,7 @@ impl Selection {
             fields.extend(is_on.then(|| (key, value.to_string())));
         }
         fields.extend((*speed_over != AveragedOver::default()).then(|| ("over", speed_over.to_string())));
-        fields.extend(faster_than.map(|speed| ("faster", speed.number())));
+        fields.extend(faster_than.map(|speed| ("faster", self.unit.number(speed))));
         fields
     }
 
@@ -245,11 +245,12 @@ fn connection_row(
     in_use: Option<&Profile>,
 ) -> Html {
     let Summary { latest, place, ports, count, last, sent, received, top_speed, speed, .. } = summary;
-    let [top_speed, speed] = [top_speed, speed].map(|speed| megabits(speed.over(selection.filter.speed_over)));
+    let unit = selection.unit;
+    let [top_speed, speed] = [top_speed, speed].map(|speed| unit.text(speed.over(selection.filter.speed_over)));
     let unusual: Vec<String> = ports.iter().filter(|port| ![80, 443].contains(port)).map(u16::to_string).collect();
     let app = latest.program.bundle();
     let limit = in_use.filter(|_| latest.action == Action::Allow && top_speed.is_some());
-    let limit = limit.map(|profile| pause::link(profile, &app, place, &selection.filter));
+    let limit = limit.map(|profile| pause::link(profile, &app, place, &selection.filter, unit));
     let is_one_place = matches!(place, Host::Name(_) | Host::Address(_));
     let key = format!("{} {} {} {place} {ports:?}", latest.action, latest.program, latest.started_by);
     html! {

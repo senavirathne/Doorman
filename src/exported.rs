@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 use std::env;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -15,6 +15,9 @@ use crate::{Host, Summary};
 pub fn user_folder() -> PathBuf {
     env::home_dir().unwrap_or_default().join("Library/Application Support/Doorman")
 }
+
+/// The latest ones, which take less than 1 MB.
+const LINES_KEPT: usize = 50_000;
 
 /// The lines of all exports. The file holds only their hashes, because every program of the user can read it.
 pub struct Exported {
@@ -32,7 +35,9 @@ impl Exported {
         let new: HashSet<String> = summaries.iter().map(|summary| line(summary, &summary.place)).collect();
         let new: String = new.difference(&known).map(|line| format!("{line}\n")).collect();
         self.file.parent().map_or(Ok(()), fs::create_dir_all)?;
-        OpenOptions::new().append(true).create(true).open(&self.file)?.write_all(new.as_bytes())
+        let text = fs::read_to_string(&self.file).unwrap_or_default() + &new;
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        fs::write(&self.file, lines[lines.len().saturating_sub(LINES_KEPT)..].concat())
     }
 
     /// Leaves out the lines that were in an export, alone or as a part of their domain.

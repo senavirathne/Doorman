@@ -166,7 +166,7 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 
 .menu { padding: 10px 8px 0; display: flex; flex-direction: column; }
 .menu header { position: relative; padding: 2px 8px 10px; flex-wrap: nowrap; }
-.menu .total { text-align: right; font-weight: 600; font-size: 13px; }
+.menu .total { color: inherit; text-align: right; font-weight: 600; font-size: 13px; }
 .menu .total small { font-weight: 400; }
 .menu summary { display: flex; align-items: center; gap: 10px; color: inherit; font-size: 13px; list-style: none; }
 .menu summary::-webkit-details-marker { display: none; }

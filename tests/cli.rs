@@ -60,6 +60,35 @@ fn a_rule_for_a_link_applies_to_the_program_behind_it() {
 }
 
 #[test]
+fn the_log_can_be_limited() {
+    let folder = Folder::new("keep-log");
+    let doorman = |arguments: &[&str]| String::from_utf8(folder.doorman(arguments).stdout).unwrap();
+    assert_eq!(doorman(&["keep-log"]), "30 days\n100 MB\n", "at first");
+    doorman(&["keep-log", "7", "days"]);
+    doorman(&["keep-log", "1.5", "GB"]);
+    assert_eq!(doorman(&["keep-log"]), "7 days\n1.5 GB\n");
+}
+
+/// They are files of the user, whom nobody but the user should shut out.
+#[test]
+fn the_settings_belong_to_whoever_runs_the_command() {
+    let folder = Folder::new("settings");
+    let doorman = |arguments: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_doorman"));
+        let output = command.env("HOME", &folder.0).args(arguments).output().unwrap();
+        String::from_utf8([output.stdout, output.stderr].concat()).unwrap()
+    };
+    assert_eq!(doorman(&["settings"]), "speeds Mbit/s\nmenu-data today\n");
+    let answer = doorman(&["set", "speeds", "MB/s"]);
+    // SAFETY: this only returns a number.
+    if unsafe { libc::geteuid() } == 0 {
+        assert!(answer.contains("leave out sudo"), "{answer}");
+    } else {
+        assert_eq!((answer.as_str(), doorman(&["settings"]).as_str()), ("", "speeds MB/s\nmenu-data today\n"));
+    }
+}
+
+#[test]
 fn adds_uses_and_removes_profiles() {
     let folder = Folder::new("profiles");
     let doorman = |arguments: &[&str]| {

@@ -105,13 +105,6 @@ fn place(connection: &Connection) -> (AppPath, Destination) {
     (connection.app.clone(), Destination::of(connection))
 }
 
-/// Such as `4.8 Mbit/s`. None if it is nothing to speak of.
-pub(crate) fn megabits(bytes_per_second: u64) -> Option<String> {
-    let speed = bytes_per_second as f64 * 8.0 / 1e6;
-    let digits = if speed < 1.0 { 2 } else { usize::from(speed < 100.0) };
-    (speed >= 0.01).then(|| format!("{speed:.digits$} Mbit/s"))
-}
-
 impl FromStr for AveragedOver {
     type Err = Invalid;
 

@@ -21,6 +21,37 @@ pub(crate) fn tidy(folder: &Path, today: Day, days: u16) -> io::Result<()> {
     old.into_iter().try_for_each(|(_, file)| fs::remove_file(file))
 }
 
+/// Removes the files that are too old, and then the oldest until the others are small enough. Of the last one, the end
+/// stays.
+pub(crate) fn limit(folder: &Path, today: Day, days: u16, bytes: u64) -> io::Result<()> {
+    tidy(folder, today, days)?;
+    let mut files = files(folder)?;
+    files.sort();
+    let Some((_, last)) = files.pop() else { return Ok(()) };
+    for (_, oldest) in files {
+        if size(folder) > bytes {
+            fs::remove_file(oldest)?;
+        }
+    }
+    if size(folder) > bytes { shorten(&last, bytes / 2) } else { Ok(()) }
+}
+
+/// Leaves the last lines, up to so many bytes.
+fn shorten(file: &Path, bytes: u64) -> io::Result<()> {
+    let text = fs::read(file)?;
+    let end = &text[text.len().saturating_sub(bytes as usize)..];
+    let start = end.iter().position(|&byte| byte == b'\n').map_or(end.len(), |at| at + 1);
+    let new = file.with_extension("new");
+    fs::write(&new, &end[start..])?;
+    fs::rename(new, file)
+}
+
+/// The bytes of all files in the folder.
+pub(crate) fn size(folder: &Path) -> u64 {
+    let files = files(folder).unwrap_or_default();
+    files.iter().filter_map(|(_, file)| fs::metadata(file).ok()).map(|file| file.len()).sum()
+}
+
 fn age(day: Day, today: Day) -> i64 {
     today.number() - day.number()
 }
