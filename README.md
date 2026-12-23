@@ -30,23 +30,25 @@ Right now, apps on your Mac are probably talking to servers you've never heard o
 
 ### Every app gets a switch
 
-Click the door in your menu bar, and there are your apps, with the data they used. Switch one off, and its connections end at once. Or open it and see its sites, each with its icon and a switch of its own.
+Click the door in your menu bar, and there are your apps, with the data they used. Switch one off, and its connections end at once. Or open it and see its sites, each with its data and a switch of its own.
+
+**Something is eating your data?** Doorman names the site and its speed, right below the app.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
-    <img src="docs/images/menu-light.png" width="600" alt="The menu below a door in the Mac's menu bar. It says that 424 MB of 1 GB are used today. Each app has an icon, its data and a switch. A web browser is open and shows four sites, each with a switch. One of them is off, because it is on a blocklist. A weather app is off, too.">
+    <img src="docs/images/menu-light.png" width="600" alt="The menu below a door in the Mac's menu bar. It says that 424 MB of 1 GB are used, and that the limit ends tomorrow. Each app has an icon, its data and a switch. A web browser is open and shows four sites with their data. One of them sends videos at 7 Mbit/s, which is marked in orange. Another one is off, because it is on a blocklist.">
   </picture>
 </p>
 
 ### One page is enough
 
-Doorman starts with what you need every day: your apps, and three ways to save data. Ads off, smaller videos, a limit for the day. It never asks for your password there.
+Doorman starts with what you need every day: your apps, and three ways to save data. Ads off, smaller videos, and a data limit that ends by itself. It never asks for your password there.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/simple-dark.png">
-    <img src="docs/images/simple-light.png" width="700" alt="Doorman's window in the simple mode. On the left are the apps with their data and switches. On the right are three rows: block ads and trackers, which is on, video quality, which is about 480p, and a data limit of 1 GB a day. A switch at the top leads to the advanced mode.">
+    <img src="docs/images/simple-light.png" width="700" alt="Doorman's window in the simple mode. On the left are the apps with their data and switches. On the right are three rows: block ads and trackers, which is on, video quality, which is about 480p, and a data limit of 1 GB for 24 hours. A switch at the top leads to the advanced mode.">
   </picture>
 </p>
 
@@ -65,7 +67,9 @@ Which app, to which site, in which country, how often, how much and how fast. So
 
 ### Ads and trackers stop in every app
 
-An ad blocker in your browser ends at its window. Doorman works for the whole Mac, so it also covers your mail, your games and that free weather app. It takes one switch, and the list updates itself.
+An ad blocker in your browser ends at its window. Doorman works for the whole Mac, so it also covers your mail, your games and that free weather app. It takes one switch.
+
+Behind it are five public lists. Doorman turns them into one, with about 745,000 hosts and no duplicates. For each list you see whether somebody still looks after it. Scams, gambling, adult sites and social networks have lists of their own.
 
 ### Mobile data lasts longer
 
@@ -74,7 +78,9 @@ An ad blocker in your browser ends at its window. Doorman works for the whole Ma
 | At 5 Mbit/s, for about 1080p | 2.3 GB |
 | **With Doorman's limit of 1.1 Mbit/s, for about 480p** | **0.5 GB** |
 
-You set the limit once, and streaming sites pick the smaller video by themselves.
+You set the limit once, and streaming sites pick the smaller video by themselves. Doorman knows 18 of them. If yours is missing, one click adds it.
+
+**A limit works like a data package.** Say 1 GB for 24 hours. It counts from now on, warns you before the end, and is gone by itself when the time is over.
 
 **Large files stop, small ones arrive.** Say which speed is still fine. Once an app downloads faster for a while, Doorman blocks that site for half an hour, or as long as you like.
 
@@ -104,12 +110,15 @@ Or say it to an AI that [works in your Terminal](docs/guide.md#terminal-and-ai):
 
 Before anything about your connections changes this way, macOS shows you the change and asks for your password. An AI can prepare it. Only you can approve it.
 
+**Or give it a little freedom.** Choose the apps that an AI may block or slow down on its own. It can never allow anything. Doorman tells you about each change, and one click takes it back.
+
 ## Trying it is safe
 
 - **No app is blocked on the first day.** Every app may connect until you switch it off.
 - **What Doorman sees stays on your Mac.** There is no account, and it reports nothing to anyone.
 - **Nothing to approve in System Settings,** and no kernel extension.
 - **If something stops working,** you see what was blocked, and by which list. One switch brings it back.
+- **Off is one click away.** Choose **Off** in the list of profiles, and your Mac is as if Doorman weren't there.
 - **[One command](docs/guide.md#remove) removes it.**
 
 ## Get it in a minute
@@ -137,7 +146,7 @@ A door appears in your menu bar. That's all.
 It filters TCP, which carries websites, mail and downloads. Most calls, games and DNS pass by it. iCloud Private Relay doesn't work while it runs. All of its limits are [in the guide](docs/guide.md#limits).
 
 **Can I trust it?**<br>
-You don't have to: the code is all here. Before you can download a version, it is installed on real Macs with Apple silicon and Intel, on macOS 15 and 26. It has to pass more than 220 checks on each, from blocking a site to removing itself. On macOS 13, 14 and 27, Doorman is still untested.
+You don't have to: the code is all here. Each version is installed on real Macs with Apple silicon and Intel, on macOS 15 and 26. It has to pass more than 300 checks on each, from blocking a site to removing itself. On macOS 13, 14 and 27, Doorman is still untested.
 
 <div align="center">
 
