@@ -130,7 +130,7 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         }
         Command::Blocklists => {
             let status = BlocklistStatus::read(ACTIVITY_SOCKET).unwrap_or_default();
-            show(&blocklists_text(&lists.list()?, &own_lists.names()?, &status))
+            show(&blocklists_text(&lists.known()?, &own_lists.names()?, &status))
         }
         Command::AddBlocklist(source) => {
             if let ListSource::Own(name) = &source {
@@ -159,9 +159,9 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             expect(list.lines().next().is_some(), || format!("it is the last entry, so delete the list {name}"))?;
             own_lists.save(&name, list)
         }
-        Command::DeleteBlocklist(name) => {
-            own_lists.delete(&name)?;
-            lists.remove(&ListSource::Own(name)).map(|_| ())
+        Command::DeleteBlocklist(source) => {
+            let has_file = if let ListSource::Own(name) = &source { own_lists.delete(name)? } else { false };
+            expect(lists.forget(&source)? || has_file, || format!("there is no list {source}"))
         }
         Command::Data => show(&data_text(&Activity::read(ACTIVITY_SOCKET).map_err(explain_if_off)?)),
         Command::DataOfDays(days) => {

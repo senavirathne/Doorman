@@ -101,16 +101,18 @@ pub fn rule_uses_text(uses: &[(&Rule, u64, Option<Moment>)]) -> String {
 }
 
 /// All lists that someone can use, with a star at those in use.
-pub fn blocklists_text(in_use: &[ListSource], own: &[ListName], status: &[BlocklistStatus]) -> String {
+/// The first ones say whether they are in use.
+pub fn blocklists_text(known: &[(ListSource, bool)], own: &[ListName], status: &[BlocklistStatus]) -> String {
     let mut text = String::new();
-    for source in in_use {
+    for (source, _) in known.iter().filter(|(_, is_in_use)| *is_in_use) {
         let status = status.iter().find(|status| status.source == *source);
         text += &format!("* {source}{}\n", status.map_or(String::new(), |status| format!(": {}", state(status))));
     }
+    let off = known.iter().filter(|(_, is_in_use)| !is_in_use).map(|(source, _)| (source.to_string(), String::new()));
     let own = own.iter().map(|name| (ListSource::Own(name.clone()).to_string(), String::new()));
     let public = SUGGESTIONS.iter().map(|(title, address)| (address.to_string(), format!(" ({title})")));
-    let is_in_use = |source: &String| in_use.iter().any(|other| other.to_string() == *source);
-    for (source, title) in own.chain(public).filter(|(source, _)| !is_in_use(source)) {
+    let is_in_use = |source: &String| known.iter().any(|(other, is_in_use)| *is_in_use && other.to_string() == *source);
+    for (source, title) in off.chain(own).chain(public).filter(|(source, _)| !is_in_use(source)) {
         text += &format!("  {source}{title}\n");
     }
     text

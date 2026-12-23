@@ -866,7 +866,7 @@ fn a_blocklist_can_come_from_anywhere() {
     let page = mac.open(&format!("doorman://window/?blocklists&add-list={address}"));
     assert_eq!(state(&page, address), "true");
     let page = mac.click(&page, address);
-    assert!(tag(&page, address).is_none(), "it is gone: {page}");
+    assert_eq!(state(&page, address), "false", "it is off, but stays");
     let page = mac.open("doorman://window/?blocklists&add-list=http://example.com/ads.txt");
     let mistake = "“http://example.com/ads.txt” isn’t the address of a list. That starts with https://.";
     assert!(page.contains(mistake), "{page}");
@@ -969,6 +969,28 @@ fn the_answer_of_an_ai_becomes_a_list() {
     let page = click(&open(&pages, "doorman://window/?blocklists&list=My+ads"), "Delete this list");
     assert!(tag(&page, "My ads").is_none() && !file.exists(), "{page}");
     assert_eq!(fs::read_to_string(mac.folder.join("doorman.blocklists")).unwrap(), "");
+}
+
+/// Whatever is wrong with a list, nobody may be stuck with it.
+#[test]
+fn every_list_that_someone_added_can_be_deleted_from_the_page() {
+    let mac = FakeDesktop::new("delete-lists", "allow * *\n", &[]);
+    let (own, address) = (mac.folder.join("doorman.lists"), "https://example.com/my-list.txt");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("Damaged.txt"), b"\xff\xfe\0broken").unwrap();
+    fs::write(mac.folder.join("doorman.blocklists"), format!("Damaged\n{address}\n")).unwrap();
+    let page = mac.open("doorman://window/?blocklists");
+    assert!(texts(&page).contains(&"its file is damaged".to_string()), "{page}");
+    let page = mac.click(&page, address);
+    assert_eq!(state(&page, address), "false", "the switch leaves it where it is: {page}");
+    let page = mac.click(&page, address);
+    assert_eq!(state(&page, address), "true");
+    let page = mac.click(&page, &format!("Delete {address}"));
+    assert!(!page.contains(address), "{page}");
+    let page = mac.click(&page, "Delete Damaged");
+    assert!(tag(&page, "Damaged").is_none() && fs::read_dir(&own).unwrap().count() == 0, "{page}");
+    assert_eq!(mac.purposes.borrow().last().unwrap(), "Doorman will delete the list Damaged.");
+    assert!(!page.contains("aria-label=\"Delete "), "its own suggestions stay, but they are off");
 }
 
 #[test]

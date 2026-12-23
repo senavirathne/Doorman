@@ -40,14 +40,14 @@ BLOCKLISTS
 They are for every app and every profile.
   doorman blocklists                        show them, with a star at those in use
   doorman add-blocklist <list>              use a public list by its https address, or your own by its name
-  doorman remove-blocklist <list>           no longer use it
+  doorman remove-blocklist <list>           no longer use it. It stays, so that you can use it again.
   doorman blocklist-format                  explain how to write a list
   doorman check-blocklist <file>            show what a list would have blocked in the last 30 days
   doorman import-blocklist <name> <file>    add a list of your own, or replace it, and use it
   doorman show-blocklist <name>             show a list of your own, and what it would have blocked
   doorman remove-from-blocklist <name> <entry>
                                             remove an entry, written as show-blocklist shows it
-  doorman delete-blocklist <name>           delete a list of your own
+  doorman delete-blocklist <list>           delete a list of your own, or a public one that you have added
 
 HOW IT LOOKS
 For the menu and the window of whoever runs this. It applies at once and needs no password, so leave out sudo.

@@ -69,6 +69,33 @@ fn the_log_can_be_limited() {
     assert_eq!(doorman(&["keep-log"]), "7 days\n1.5 GB\n");
 }
 
+/// Whatever is wrong with a list, nobody may be stuck with it.
+#[test]
+fn every_list_can_be_deleted() {
+    let folder = Folder::new("delete-list");
+    let (file, lists) = (folder.0.join("ads.txt"), folder.0.join("rules.lists"));
+    let in_use = || fs::read_to_string(folder.0.join("rules.blocklists")).unwrap();
+    let delete = |list: &str| folder.doorman(&["delete-blocklist", list]).status.success();
+    fs::write(&file, "ads.example\n").unwrap();
+    for list in ["Damaged", "Gone"] {
+        assert!(folder.doorman(&["import-blocklist", list, file.to_str().unwrap()]).status.success());
+    }
+    fs::write(lists.join("Damaged.txt"), b"\xff\xfe\0broken").unwrap();
+    fs::remove_file(lists.join("Gone.txt")).unwrap();
+    assert!(delete("Damaged") && delete("Gone"));
+    assert_eq!((in_use().as_str(), fs::read_dir(&lists).unwrap().count()), ("", 0));
+    assert!(!delete("Damaged"), "it is gone");
+
+    let address = "https://example.com/my-list.txt";
+    let shown = || String::from_utf8(folder.doorman(&["blocklists"]).stdout).unwrap();
+    assert!(folder.doorman(&["add-blocklist", address]).status.success() && shown().contains(&format!("* {address}")));
+    assert!(folder.doorman(&["remove-blocklist", address]).status.success());
+    assert!(shown().contains(&format!("  {address}\n")), "it is off, but stays: {}", shown());
+    assert!(delete(address) && !shown().contains(address) && in_use().is_empty());
+    assert!(folder.doorman(&["add-blocklist", address]).status.success() && delete(address), "also while it is in use");
+    assert!(!delete(address));
+}
+
 /// They are files of the user, whom nobody but the user should shut out.
 #[test]
 fn the_settings_belong_to_whoever_runs_the_command() {

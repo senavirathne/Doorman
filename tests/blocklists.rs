@@ -225,6 +225,13 @@ fn the_lists_in_use_are_in_a_file_next_to_the_rules() {
     assert_eq!(lists.list().unwrap(), [mine.clone(), ads.clone()]);
     assert!(lists.remove(&mine).unwrap() && !lists.remove(&mine).unwrap());
     assert_eq!(fs::read_to_string(&file).unwrap(), format!("# mine\n\n{ads}\n"));
+    assert!(lists.remove(&ads).unwrap());
+    assert_eq!(fs::read_to_string(&file).unwrap(), format!("# mine\n\n# {ads}\n"), "a public list is only off");
+    assert_eq!((lists.list().unwrap(), lists.known().unwrap()), (vec![], vec![(ads.clone(), false)]));
+    lists.add(&ads).unwrap();
+    assert_eq!(lists.known().unwrap(), [(ads.clone(), true)]);
+    assert!(lists.forget(&ads).unwrap() && !lists.forget(&ads).unwrap());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "# mine\n\n");
     fs::write(&file, "http://example.com/ads.txt\n").unwrap();
     assert_eq!(lists.list().unwrap_err().kind(), ErrorKind::InvalidData);
 }
@@ -241,7 +248,7 @@ fn an_imported_list_has_a_file() {
     let file = folder.0.join("doorman.lists/My ads.txt");
     assert_eq!(fs::read_to_string(&file).unwrap(), "# Name: My ads\nads.com\n", "with the name of the file");
     lists.delete(&name).unwrap();
-    assert!(!file.exists() && lists.delete(&name).is_err());
+    assert!(!file.exists() && !lists.delete(&name).unwrap());
     for wrong in ["", "a/b", ".hidden", "# mine", "a\nb"] {
         assert!(wrong.parse::<ListName>().is_err(), "{wrong:?}");
     }

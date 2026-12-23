@@ -121,10 +121,13 @@ Line 3 can't be used: https://example.com/ads
 #[test]
 fn shows_the_lists() {
     let ads = "https://example.com/ads.txt";
-    let in_use = ["Mine", ads].map(|source| source.parse::<ListSource>().unwrap());
+    let known = [("Mine", true), (ads, true), ("https://example.com/off.txt", false)];
+    let known = known.map(|(source, is_in_use)| (source.parse::<ListSource>().unwrap(), is_in_use));
     let status = ["Mine\t1\t-\t-".to_string(), format!("{ads}\t9000\t2026-12-22 14:03:11\t-")];
     let status = status.map(|line| line.parse::<BlocklistStatus>().unwrap());
-    let text = blocklists_text(&in_use, &["Mine".parse().unwrap(), "Old".parse().unwrap()], &status);
-    let expected = format!("* Mine: 1 entry\n* {ads}: 9000 entries, updated 2026-12-22 14:03:11\n  Old\n");
+    let text = blocklists_text(&known, &["Mine".parse().unwrap(), "Old".parse().unwrap()], &status);
+    let expected = format!(
+        "* Mine: 1 entry\n* {ads}: 9000 entries, updated 2026-12-22 14:03:11\n  https://example.com/off.txt\n  Old\n"
+    );
     assert!(text.starts_with(&expected), "{text}");
 }

@@ -72,7 +72,8 @@ pub enum Command {
     ShowBlocklist(ListName),
     /// Remove one entry, as `ShowBlocklist` shows it.
     RemoveFromBlocklist(ListName, String),
-    DeleteBlocklist(ListName),
+    /// Delete an imported list, or forget the address of a public one.
+    DeleteBlocklist(ListSource),
     Data,
     /// On each of so many days, today included.
     DataOfDays(u16),
@@ -251,7 +252,7 @@ impl Command {
             ["remove-from-blocklist", name, entry] => {
                 Self::RemoveFromBlocklist(read(name, LIST_NAME)?, entry.to_string())
             }
-            ["delete-blocklist", name] => Self::DeleteBlocklist(read(name, LIST_NAME)?),
+            ["delete-blocklist", list] => Self::DeleteBlocklist(read(list, LIST)?),
             ["keep-log"] => Self::LogLimit,
             ["keep-log", ref limit @ ..] => Self::KeepLog(read(&limit.join(" "), KEEP_LOG)?),
             ["settings"] => Self::Settings,

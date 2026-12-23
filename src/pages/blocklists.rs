@@ -50,8 +50,8 @@ impl<D: Desktop> Pages<D> {
         if let Some(name) = query.text("save") {
             return self.save_draft(name, query);
         }
-        if let Some(name) = query.get::<ListName>("delete") {
-            self.change_profiles(&format!("delete the list {name}"), &[&"delete-blocklist", &name])?;
+        if let Some(source) = query.get::<ListSource>("delete") {
+            self.change_profiles(&format!("delete the list {source}"), &[&"delete-blocklist", &source])?;
         }
         if query.has("format") {
             self.desktop.copy(&format_for_ai());
@@ -100,9 +100,10 @@ impl<D: Desktop> Pages<D> {
 
     pub(super) fn blocklists_page(&self, note: Option<&str>, problem: Option<String>) -> io::Result<Html> {
         let rules = self.profiles.file_in_use();
-        let (chosen, own) = (ListsInUse::new(rules).list()?, OwnLists::new(rules));
+        let (known, own) = (ListsInUse::new(rules).known()?, OwnLists::new(rules));
+        let is_in_use = |source: &str| known.iter().any(|(other, is_in_use)| *is_in_use && other.to_string() == source);
         let is_suggested = |address: &str| SUGGESTIONS.iter().any(|(_, suggestion)| *suggestion == address);
-        let public = chosen.iter().filter_map(|source| match source {
+        let public = known.iter().filter_map(|(source, _)| match source {
             ListSource::Address(address) => Some(address.to_string()).filter(|address| !is_suggested(address)),
             ListSource::Own(_) => None,
         });
@@ -122,13 +123,14 @@ impl<D: Desktop> Pages<D> {
                 ul {
                     @for name in own.names()? {
                         li {
-                            (switch(&name.to_string(), chosen.contains(&ListSource::Own(name.clone()))))
+                            (switch(&name.to_string(), is_in_use(&name.to_string())))
                             span.app { strong { (name) } }
                             @match own.read(&name) {
                                 Ok(list) => { span.amount { (count(list.lines().count(), "entry", "entries")) } }
                                 Err(error) => { span.amount { (error) } }
                             }
                             a.quiet aria-label={ "Show " (name) } href=(link("list", &name)) { "Show" }
+                            (delete(&name.to_string()))
                         }
                     }
                 }
@@ -140,7 +142,7 @@ impl<D: Desktop> Pages<D> {
                 h2.section { "Public lists" }
                 ul {
                     @for address in &public {
-                        @let is_chosen = chosen.iter().any(|source| source.to_string() == *address);
+                        @let is_chosen = is_in_use(address);
                         @let list = status.iter().find(|list| is_chosen && list.source.to_string() == *address);
                         li {
                             (switch(address, is_chosen))
@@ -152,6 +154,7 @@ impl<D: Desktop> Pages<D> {
                             @if let Some(BlocklistStatus { entries, updated: Some(updated), .. }) = list {
                                 span.amount { (count(*entries, "entry", "entries")) small { "updated " (brief(End::At(*updated), now)) } }
                             }
+                            @if !is_suggested(address) { (delete(address)) }
                         }
                     }
                 }
@@ -250,6 +253,11 @@ fn free_name(list: &OwnList, own: &OwnLists) -> io::Result<String> {
 fn switch(source: &str, is_chosen: bool) -> Html {
     let change = if is_chosen { "remove-list" } else { "add-list" };
     html! { a.switch role="checkbox" aria-checked=(is_chosen) aria-label=(title(source)) href=(link(change, source)) {} }
+}
+
+/// macOS asks for the password first, with the name of the list.
+fn delete(source: &str) -> Html {
+    html! { a.quiet aria-label={ "Delete " (source) } href=(link("delete", source)) { "Delete" } }
 }
 
 fn link(key: &str, value: impl ToString) -> String {

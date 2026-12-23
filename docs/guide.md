@@ -245,7 +245,7 @@ doorman allow "*" "*.example.com"
 2. Copy its whole answer.
 3. Under **Blocklists**, choose **Import from the clipboard**.
 
-Doorman first shows each line with the connections of the last 30 days that it would have blocked, and by which programs. Leave out what you want to keep, then add the list. Each list has a switch, so if something stops working, you can turn off the last one.
+Doorman first shows each line with the connections of the last 30 days that it would have blocked, and by which programs. Leave out what you want to keep, then add the list. Each list has a switch, so if something stops working, you can turn off the last one. **Delete** removes a list that you have added for good. The lists that Doorman suggests stay there, but they do nothing while they are off.
 
 For a chat that doesn't know the format, choose **Copy the format for an AI**. You can also write a list yourself:
 

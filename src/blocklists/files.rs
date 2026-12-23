@@ -4,10 +4,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{ListSource, OwnList};
+use super::{ListSource, OwnList, SUGGESTIONS};
 use crate::ListName;
 
-/// The lists to use, in a file with an address or a name on each line.
+/// The lists to use, in a file with an address or a name on each line. The address of a list that is off is a comment.
 pub struct ListsInUse {
     file: PathBuf,
 }
@@ -19,28 +19,61 @@ impl ListsInUse {
     }
 
     pub fn list(&self) -> io::Result<Vec<ListSource>> {
-        let parse = |line: &str| {
-            let mistake =
-                |_| format!("{}: “{line}” is neither the address nor the name of a list", self.file.display());
-            line.parse().map_err(|error| io::Error::new(io::ErrorKind::InvalidData, mistake(error)))
+        let known = self.known()?.into_iter();
+        Ok(known.filter(|(_, is_in_use)| *is_in_use).map(|(source, _)| source).collect())
+    }
+
+    /// Also those that are off. Each says whether it is in use.
+    pub fn known(&self) -> io::Result<Vec<(ListSource, bool)>> {
+        let parse = |line: &str| match line.strip_prefix('#') {
+            Some(comment) => Ok(comment.trim().parse().ok().map(|address| (ListSource::Address(address), false))),
+            None if line.is_empty() => Ok(None),
+            None => {
+                let mistake =
+                    || format!("{}: “{line}” is neither the address nor the name of a list", self.file.display());
+                let source = line.parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, mistake()))?;
+                Ok(Some((source, true)))
+            }
         };
-        let is_source = |line: &&str| !line.is_empty() && !line.starts_with('#');
-        self.read()?.lines().map(str::trim).filter(is_source).map(parse).collect()
+        self.read()?.lines().map(str::trim).filter_map(|line| parse(line).transpose()).collect()
     }
 
     pub fn add(&self, source: &ListSource) -> io::Result<()> {
-        if self.list()?.contains(source) { Ok(()) } else { replace(&self.file, format!("{}{source}\n", self.read()?)) }
+        let is_known = self.known()?.iter().any(|(other, _)| other == source);
+        if is_known {
+            self.change(source, Some(source.to_string()))
+        } else {
+            replace(&self.file, format!("{}{source}\n", self.read()?))
+        }
     }
 
-    /// Says whether it was there.
+    /// No longer uses it. An address stays as a comment, so that nobody has to find it again, unless it is one that
+    /// Doorman suggests. Says whether the list was in use.
     pub fn remove(&self, source: &ListSource) -> io::Result<bool> {
         let is_in_use = self.list()?.contains(source);
-        if is_in_use {
-            let (text, source) = (self.read()?, source.to_string());
-            let others = text.lines().filter(|line| line.trim() != source);
-            replace(&self.file, others.map(|line| format!("{line}\n")).collect())?;
-        }
+        let is_suggested = SUGGESTIONS.iter().any(|(_, address)| *address == source.to_string());
+        let stays = matches!(source, ListSource::Address(_)) && !is_suggested;
+        self.change(source, stays.then(|| format!("# {source}")))?;
         Ok(is_in_use)
+    }
+
+    /// Says whether it was there, in use or not.
+    pub fn forget(&self, source: &ListSource) -> io::Result<bool> {
+        let is_known = self.known()?.iter().any(|(other, _)| other == source);
+        self.change(source, None)?;
+        Ok(is_known)
+    }
+
+    /// Puts another line in place of the source's, or none.
+    fn change(&self, source: &ListSource, new: Option<String>) -> io::Result<()> {
+        let (text, source) = (self.read()?, source.to_string());
+        let lines = text.lines().filter_map(|line| {
+            let is_it =
+                line.trim() == source || line.trim().strip_prefix('#').is_some_and(|line| line.trim() == source);
+            if is_it { new.clone() } else { Some(line.to_string()) }
+        });
+        let new: String = lines.map(|line| line + "\n").collect();
+        if new == text { Ok(()) } else { replace(&self.file, new) }
     }
 
     fn read(&self) -> io::Result<String> {
@@ -77,6 +110,7 @@ impl OwnLists {
     pub fn read(&self, name: &ListName) -> io::Result<OwnList> {
         let text = fs::read_to_string(self.file(name)).map_err(|error| match error.kind() {
             io::ErrorKind::NotFound => io::Error::new(error.kind(), format!("there is no list {name}")),
+            io::ErrorKind::InvalidData => io::Error::new(error.kind(), "its file is damaged"),
             _ => error,
         })?;
         Ok(OwnList::from(text.as_str()))
@@ -89,9 +123,12 @@ impl OwnLists {
         replace(&self.file(name), list.to_string())
     }
 
-    pub fn delete(&self, name: &ListName) -> io::Result<()> {
-        self.read(name)?;
-        fs::remove_file(self.file(name))
+    /// Whatever is in it. Says whether it was there.
+    pub fn delete(&self, name: &ListName) -> io::Result<bool> {
+        match fs::remove_file(self.file(name)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            result => result.map(|()| true),
+        }
     }
 
     pub fn file(&self, name: &ListName) -> PathBuf {
