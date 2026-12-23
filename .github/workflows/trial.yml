@@ -55,6 +55,20 @@ jobs:
               done
               echo "RESULT $version: the app ended $ended times in 30 tries with $pressed presses, reports: $(reports)"
           done
+          # A notification without an app: the end of a limit.
+          launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist; sleep 3
+          said() { ./ui "$(pgrep -x NotificationCenter)" notification "$@"; }
+          process=$(pgrep -x Doorman)
+          sudo doorman limit Default 1 GB for 1 min
+          for _ in {1..160}; do
+              said "“Doorman” Notifications" "Name:Allow" >/dev/null
+              said "has ended" >ended.txt && break
+              sleep 0.5
+          done
+          echo "RESULT the end of a limit: $(tr '\n' ' ' <ended.txt | head -c 200)"
+          said "has ended" AXPress | head -c 200; sleep 2
+          echo "RESULT the app $([ "$(pgrep -x Doorman)" = "$process" ] && echo goes on || echo has ended), $(./ui "$process" window Nothing | head -c 200)"
+          /usr/bin/log show --last 3m --style compact --predicate 'process == "Doorman"' 2>/dev/null | grep -i "exception\|assert\|invalid\|error" | cut -c1-250 | tail -12
           report=$(ls ~/Library/Logs/DiagnosticReports/Doorman* 2>/dev/null | head -1)
           if [ -n "$report" ]; then
               echo "RESULT $(tr -d '\n' <"$report" | grep -o '"asi" : {[^}]*}' | head -c 600)"
