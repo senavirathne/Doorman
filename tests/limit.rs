@@ -54,21 +54,23 @@ fn a_limit_is_a_line_in_the_file() {
 fn a_new_limit_counts_from_now_on() {
     let now = moment("2026-12-31 23:30:10");
     for (text, expected) in [
-        ("500 MB a day", "500 MB a day from 2026-12-31 23:30"),
-        ("1 GB for 30 min", "1 GB from 2026-12-31 23:30 until 2027-01-01 00:00"),
-        ("1 GB for 3 h", "1 GB from 2026-12-31 23:30 until 2027-01-01 02:30"),
-        ("1 GB for 1 day", "1 GB from 2026-12-31 23:30 until 2027-01-01 23:30"),
-        ("0.5 GB for 60 days", "500 MB from 2026-12-31 23:30 until 2027-03-01 23:30"),
-        ("1 GB until midnight", "1 GB from 2026-12-31 23:30 until 2027-01-01 00:00"),
-        ("1 GB until 23:45", "1 GB from 2026-12-31 23:30 until 2026-12-31 23:45"),
-        ("1 GB until 18:00", "1 GB from 2026-12-31 23:30 until 2027-01-01 18:00"),
-        ("1 GB until 2027-01-05 12:00", "1 GB from 2026-12-31 23:30 until 2027-01-05 12:00"),
-        ("5 GB a month for 7 days", "5 GB a month from 2026-12-31 23:30 until 2027-01-07 23:30"),
+        ("500 MB a day", "500 MB a day from 2026-12-31 23:30:10"),
+        ("1 GB for 30 min", "1 GB from 2026-12-31 23:30:10 until 2027-01-01 00:00"),
+        ("1 GB for 3 h", "1 GB from 2026-12-31 23:30:10 until 2027-01-01 02:30"),
+        ("1 GB for 1 day", "1 GB from 2026-12-31 23:30:10 until 2027-01-01 23:30"),
+        ("0.5 GB for 60 days", "500 MB from 2026-12-31 23:30:10 until 2027-03-01 23:30"),
+        ("1 GB until midnight", "1 GB from 2026-12-31 23:30:10 until 2027-01-01 00:00"),
+        ("1 GB until 23:45", "1 GB from 2026-12-31 23:30:10 until 2026-12-31 23:45"),
+        ("1 GB until 18:00", "1 GB from 2026-12-31 23:30:10 until 2027-01-01 18:00"),
+        ("1 GB until 2027-01-05 12:00", "1 GB from 2026-12-31 23:30:10 until 2027-01-05 12:00"),
+        ("5 GB a month for 7 days", "5 GB a month from 2026-12-31 23:30:10 until 2027-01-07 23:30"),
     ] {
         let limit = text.parse::<NewLimit>().unwrap_or_else(|_| panic!("{text}")).starting(now);
         assert_eq!(limit.to_string(), expected, "{text}");
         assert_eq!(expected.parse::<Limit>(), Ok(limit));
     }
+    let again = "1 GB for 24 h".parse::<NewLimit>().unwrap();
+    assert_ne!(again.starting(now), again.starting(moment("2026-12-31 23:30:40")), "one can use up a lot in a minute");
     for wrong in [
         "1 GB",
         "1 GB for",

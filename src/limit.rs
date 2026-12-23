@@ -186,16 +186,17 @@ impl Limit {
 impl NewLimit {
     /// What someone has used before comes on top, because it counts from now on.
     pub fn starting(self, now: Moment) -> Limit {
-        let from = Moment { second: 0, ..now };
+        let this_minute = Moment { second: 0, ..now };
         let until = self.end.map(|end| match end {
-            NewEnd::AfterMinutes(minutes) => from.in_minutes(minutes),
+            NewEnd::AfterMinutes(minutes) => this_minute.in_minutes(minutes),
             NewEnd::Clock { hour, minute } => {
-                let today = Moment { hour, minute, ..from };
-                if today > from { today } else { Moment { day: from.day.next(), ..today } }
+                let today = Moment { hour, minute, ..this_minute };
+                if today > now { today } else { Moment { day: now.day.next(), ..today } }
             }
             NewEnd::At(moment) => moment,
         });
-        Limit { bytes: self.bytes, period: self.period, from: Some(from), until }
+        // With its second, because the same limit can start again within a minute.
+        Limit { bytes: self.bytes, period: self.period, from: Some(now), until }
     }
 }
 
@@ -268,7 +269,10 @@ impl FromStr for NewEnd {
 impl fmt::Display for Limit {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str(&self.amount())?;
-        self.from.map_or(Ok(()), |from| write!(formatter, " from {}", End::At(from)))?;
+        self.from.map_or(Ok(()), |from| match from.second {
+            0 => write!(formatter, " from {}", End::At(from)),
+            _ => write!(formatter, " from {from}"),
+        })?;
         self.until.map_or(Ok(()), |until| write!(formatter, " until {}", End::At(until)))
     }
 }

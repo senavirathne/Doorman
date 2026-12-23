@@ -176,8 +176,10 @@ impl FakeDesktop {
         fs::read_to_string(self.folder.join("doorman.rules")).unwrap()
     }
 
+    /// Its start is without the second, like its end.
     pub fn current_limit(&self) -> Option<Limit> {
-        self.current_rules().parse::<Rules>().unwrap().limit()
+        let limit = self.current_rules().parse::<Rules>().unwrap().limit()?;
+        Some(Limit { from: limit.from.map(|from| Moment { second: 0, ..from }), ..limit })
     }
 }
 

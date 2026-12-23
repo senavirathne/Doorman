@@ -772,6 +772,16 @@ async fn says_what_the_latest_version_of_a_list_has_changed() {
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert_eq!(&setup.blocklists().await[0], status);
 
+    // As Doorman 0.3 has left it
+    let copy = fs::read_dir(setup.usage.join("blocklists")).unwrap().next().unwrap().unwrap().path();
+    let text = fs::read_to_string(&copy).unwrap();
+    let list = text.split_once('\n').unwrap().1;
+    fs::write(&copy, format!("{} 3\n{list}", on(LAST_OF_JANUARY.next()))).unwrap();
+    let setup = setup.restart().await;
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let status = &setup.blocklists().await[0];
+    assert_eq!((status.entries, status.changed, status.difference), (3, day("2027-02-01"), None));
+
     *setup.mac.blocklist.lock().unwrap() = Some(("ads.com\n".to_string(), 4));
     let status = &setup.update_blocklists().await[0];
     let difference = Some(Difference { added: 0, removed: 2 });
