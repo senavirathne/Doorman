@@ -4,15 +4,23 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::io;
 
+use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::{Desktop, EVERYTHING, Listed, Pages, percent};
 use crate::{
-    Action, Activity, App, AppPath, Destination, Host, LimitUse, MenuData, Moment, Profile, Rules, Settings, Site, size,
+    Action, Activity, App, AppPath, Destination, Host, LimitUse, MenuData, Moment, PlaceUse, Profile, Rules, Settings,
+    Site, SpeedUnit, size,
 };
 
-/// The latest of an app's sites, and as many addresses without a name. The log has the others.
-const SITES_SHOWN: usize = 12;
+/// Of an app, those that use data.
+const BUSY_SITES_SHOWN: usize = 15;
+/// The latest others, such as blocked ones. The log has the rest.
+const QUIET_SITES_SHOWN: usize = 10;
+/// Of a site. A video can come from dozens.
+pub(super) const HOSTS_SHOWN: usize = 10;
+/// A megabit a second, which is a gigabyte in two hours.
+const HIGH_SPEED: u64 = 125_000;
 
 /// Everything as it is at the same moment.
 pub(super) struct Overview<'a> {
@@ -26,16 +34,58 @@ pub(super) struct Overview<'a> {
     /// All apps together, in the time that the user has chosen.
     pub(super) bytes: u64,
     pub(super) speed: u64,
-    pub(super) apps: Vec<Entry<'a>>,
-    pub(super) macos: Vec<Entry<'a>>,
+    pub(super) apps: Vec<Entry>,
+    pub(super) macos: Vec<Entry>,
 }
 
-pub(super) struct Entry<'a> {
+pub(super) struct Entry {
     pub(super) app: AppPath,
     pub(super) bytes: u64,
     pub(super) speed: u64,
-    /// Without ports, the latest first.
-    pub(super) places: Vec<&'a Destination>,
+    /// The one with the most data comes first.
+    pub(super) sites: Vec<SiteEntry>,
+    /// Those without a name.
+    pub(super) addresses: Vec<PlaceEntry>,
+}
+
+pub(super) struct SiteEntry {
+    pub(super) site: Site,
+    /// The one with the most data comes first.
+    pub(super) hosts: Vec<PlaceEntry>,
+}
+
+/// Where an app has connected to, without the port, which would only make the lists longer.
+#[derive(Clone)]
+pub(super) struct PlaceEntry {
+    pub(super) to: Destination,
+    pub(super) bytes: u64,
+    pub(super) speed: u64,
+}
+
+impl Entry {
+    /// What makes most of a high speed, such as `YouTube: 7.7 Mbit/s`. If nothing does, the speed on its own.
+    pub(super) fn high_speed(&self, unit: SpeedUnit) -> Option<String> {
+        let speed = unit.text(self.speed).filter(|_| is_high(self.speed))?;
+        let sites = self.sites.iter().map(|site| (site.speed(), site.site.name.clone()));
+        let addresses = self.addresses.iter().map(|place| (place.speed, place.to.to_string()));
+        let busiest = sites.chain(addresses).max_by_key(|(speed, _)| *speed).filter(|(busy, _)| busy * 2 >= self.speed);
+        Some(busiest.map_or(speed, |(speed, name)| format!("{name}: {}", unit.text_or_zero(speed))))
+    }
+}
+
+impl SiteEntry {
+    pub(super) fn bytes(&self) -> u64 {
+        self.hosts.iter().map(|host| host.bytes).sum()
+    }
+
+    pub(super) fn speed(&self) -> u64 {
+        self.hosts.iter().map(|host| host.speed).sum()
+    }
+}
+
+/// Worth pointing out.
+pub(super) fn is_high(speed: u64) -> bool {
+    speed >= HIGH_SPEED
 }
 
 impl<D: Desktop> Pages<D> {
@@ -45,16 +95,17 @@ impl<D: Desktop> Pages<D> {
         let activity = self.desktop.activity();
         let is_off = activity.is_none();
         let activity = activity.unwrap_or_default();
-        let places: Vec<Destination> = activity.recent.iter().map(|recent| place(&recent.rule.destination)).collect();
         let settings = self.settings();
         let data = settings.menu_data;
-        let entries = entries(&rules, &activity, &places, data);
+        let entries = entries(&rules, &activity, data);
         let apps: Vec<App> = entries.iter().map(|entry| App::At(entry.app.clone())).collect();
-        let pairs = entries
-            .iter()
-            .zip(&apps)
-            .flat_map(|(entry, app)| entry.places.iter().copied().chain([&EVERYTHING]).map(move |to| (app, to)));
-        let listed = self.listed(pairs);
+        let places = |entry: &'_ Entry| -> Vec<Destination> {
+            let hosts = entry.sites.iter().flat_map(|site| &site.hosts).chain(&entry.addresses);
+            hosts.map(|place| place.to.clone()).chain([EVERYTHING]).collect()
+        };
+        let places: Vec<Vec<Destination>> = entries.iter().map(places).collect();
+        let listed =
+            self.listed(apps.iter().zip(&places).flat_map(|(app, places)| places.iter().map(move |to| (app, to))));
         let (macos, apps) = entries.into_iter().partition(|entry| entry.app.is_part_of_macos());
         Ok(show(&Overview {
             profiles: &profiles,
@@ -65,41 +116,75 @@ impl<D: Desktop> Pages<D> {
             is_off,
             limit: activity.limit,
             bytes: activity.data.iter().map(|app| data.of(app)).sum(),
-            speed: activity.data.iter().map(|app| app.last_second).sum(),
+            speed: activity.data.iter().map(|app| app.speed).sum(),
             apps,
             macos,
         }))
     }
 }
 
-/// Ports would only make the lists longer.
-pub(super) fn place(to: &Destination) -> Destination {
-    Destination { host: to.host.clone(), port: None }
-}
-
 /// The app that has used the most comes first. One that someone has switched off stays, to switch it on again.
-fn entries<'a>(rules: &Rules, activity: &Activity, places: &'a [Destination], time: MenuData) -> Vec<Entry<'a>> {
-    let mut entries = BTreeMap::<AppPath, Entry>::new();
-    let new = |app: &AppPath| Entry { app: app.clone(), bytes: 0, speed: 0, places: Vec::new() };
+fn entries(rules: &Rules, activity: &Activity, time: MenuData) -> Vec<Entry> {
+    let mut apps = BTreeMap::<AppPath, (u64, u64)>::new();
     for data in activity.data.iter().filter(|data| time.of(data) > 0) {
-        let entry = entries.entry(data.app.clone()).or_insert_with(|| new(&data.app));
-        (entry.bytes, entry.speed) = (time.of(data), data.last_second);
+        apps.insert(data.app.clone(), (time.of(data), data.speed));
     }
-    for (recent, place) in activity.recent.iter().zip(places) {
-        let App::At(app) = &recent.rule.app else { continue };
-        let entry = entries.entry(app.clone()).or_insert_with(|| new(app));
-        if !entry.places.contains(&place) {
-            entry.places.push(place);
+    let recent = activity.recent.iter().map(|recent| &recent.rule.app);
+    let switched_off = rules.iter().filter(|rule| rule.action == Action::Block && rule.destination == EVERYTHING);
+    for app in recent.chain(switched_off.map(|rule| &rule.app)) {
+        if let App::At(app) = app {
+            apps.entry(app.clone()).or_default();
         }
     }
-    for rule in rules.iter().filter(|rule| rule.action == Action::Block && rule.destination == EVERYTHING) {
-        if let App::At(app) = &rule.app {
-            entries.entry(app.clone()).or_insert_with(|| new(app));
-        }
-    }
-    let mut entries: Vec<Entry> = entries.into_values().collect();
+    let entry = |(app, (bytes, speed)): (AppPath, (u64, u64))| {
+        let (sites, addresses) = by_site(places(activity, &app, time));
+        Entry { app, bytes, speed, sites, addresses }
+    };
+    let mut entries: Vec<Entry> = apps.into_iter().map(entry).collect();
     entries.sort_by_key(|entry| Reverse(entry.bytes));
     entries
+}
+
+/// Where the app has used data in this time, the most first, and then where else it has connected to, the latest first.
+pub(super) fn places(activity: &Activity, app: &AppPath, time: MenuData) -> Vec<PlaceEntry> {
+    let of_app = activity.places.iter().filter(|place| place.data.app == *app);
+    let place =
+        |host: &Host, bytes, speed| PlaceEntry { to: Destination { host: host.clone(), port: None }, bytes, speed };
+    let mut places: Vec<PlaceEntry> =
+        of_app.map(|PlaceUse { host, data }| place(host, time.of(data), data.speed)).collect();
+    places.retain(|place| place.bytes > 0 || place.speed > 0);
+    places.sort_by_key(|place| Reverse(place.bytes));
+    for recent in activity.recent.iter().filter(|recent| matches!(&recent.rule.app, App::At(other) if other == app)) {
+        let host = &recent.rule.destination.host;
+        if !places.iter().any(|place| place.to.host == *host) {
+            places.push(place(host, 0, 0));
+        }
+    }
+    places
+}
+
+/// Puts the hosts of a site together. Addresses without a name come on their own.
+pub(super) fn by_site(places: Vec<PlaceEntry>) -> (Vec<SiteEntry>, Vec<PlaceEntry>) {
+    let (mut sites, mut addresses) = (Vec::<SiteEntry>::new(), Vec::new());
+    for place in places {
+        let Host::Name(host) = &place.to.host else {
+            addresses.push(place);
+            continue;
+        };
+        let site = Site::of(host);
+        match sites.iter_mut().find(|entry| entry.site == site) {
+            Some(entry) => entry.hosts.push(place),
+            None => sites.push(SiteEntry { site, hosts: vec![place] }),
+        }
+    }
+    sites.sort_by_key(|site| Reverse(site.bytes()));
+    let (mut busy, mut quiet): (Vec<_>, Vec<_>) =
+        sites.into_iter().partition(|site| site.bytes() > 0 || site.speed() > 0);
+    busy.truncate(BUSY_SITES_SHOWN);
+    quiet.truncate(QUIET_SITES_SHOWN);
+    busy.append(&mut quiet);
+    addresses.truncate(QUIET_SITES_SHOWN);
+    (busy, addresses)
 }
 
 /// How much of the limit is used.
@@ -121,21 +206,6 @@ pub(super) fn usage(usage: &LimitUse, now: Moment) -> Html {
     }
 }
 
-/// Puts the hosts of a site together, the latest first. Addresses without a name come on their own.
-pub(super) fn by_site<'a>(places: &[&'a Destination]) -> (Vec<(Site, Vec<&'a Destination>)>, Vec<&'a Destination>) {
-    let (mut sites, mut addresses) = (Vec::<(Site, Vec<_>)>::new(), Vec::new());
-    for &place in places {
-        let Host::Name(host) = &place.host else {
-            addresses.push(place);
-            continue;
-        };
-        let site = Site::of(host);
-        match sites.iter().position(|(other, _)| *other == site) {
-            Some(index) => sites[index].1.push(place),
-            None if sites.len() < SITES_SHOWN => sites.push((site, vec![place])),
-            None => {}
-        }
-    }
-    addresses.truncate(SITES_SHOWN);
-    (sites, addresses)
+pub(super) fn icon(kind: &str, of: &str) -> String {
+    format!("icon?{}", Serializer::new(String::new()).append_pair(kind, of).finish())
 }

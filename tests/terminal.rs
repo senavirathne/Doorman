@@ -2,8 +2,8 @@
 
 use doorman::{
     Activity, BlocklistStatus, Countries, DayUse, ListSource, LoggedConnection, OwnList, Profiles, Router, Rules,
-    SpeedUnit, Status, blocklists_text, by_country, countries_csv, coverage_text, data_of_days_csv, data_text,
-    rule_uses, rule_uses_text, summarize,
+    SpeedUnit, Status, blocklists_text, by_country, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,
+    data_text, rule_uses, rule_uses_text, summarize,
 };
 
 const ACTIVITY: &str = "\
@@ -62,6 +62,22 @@ This session began at 2026-12-22 09:12:30.
     let days: Vec<DayUse> = days.iter().map(|day| day.parse().unwrap()).collect();
     let expected = "day,app,bytes\n2026-12-20,\"/Applications/A, B.app\",44000000\n2026-12-21,/usr/bin/curl,5000\n";
     assert_eq!(data_of_days_csv(&days), expected);
+}
+
+/// What uses the network now comes first.
+#[test]
+fn shows_the_data_of_each_host() {
+    let places = "\
+at www.example.com 0 2000000 200000000 1200000000 /Applications/Google Chrome.app
+at rr3---sn-a.googlevideo.com 1000000 10000000 10000000 10000000 /Applications/Google Chrome.app
+";
+    let activity = (ACTIVITY.to_string() + places).parse().unwrap();
+    let expected = "\
+This session began at 2026-12-22 09:12:30.
+  8.0 Mbit/s now    10.0 MB this session    10.0 MB today    10.0 MB this month  rr3---sn-a.googlevideo.com  /Applications/Google Chrome.app
+    0 Mbit/s now     2.0 MB this session   200.0 MB today    1.20 GB this month  www.example.com  /Applications/Google Chrome.app
+";
+    assert_eq!(data_of_hosts_text(&activity, SpeedUnit::Bits), expected);
 }
 
 fn log() -> Vec<LoggedConnection> {

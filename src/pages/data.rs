@@ -6,8 +6,9 @@ use std::io;
 
 use maud::{Html, html};
 
+use super::overview::{HOSTS_SHOWN, PlaceEntry, SiteEntry, by_site, icon, is_high, places};
 use super::{Desktop, Page, Pages, mode_switch, navigation, percent, problem_note};
-use crate::{Activity, AppPath, DataUse, Day, DayUse, Mode, size};
+use crate::{Activity, AppPath, DataUse, Day, DayUse, MenuData, Mode, SpeedUnit, size};
 
 const DAYS_OF_HISTORY: u16 = 366;
 
@@ -16,35 +17,37 @@ impl<D: Desktop> Pages<D> {
         let (now, unit) = (self.desktop.now(), self.settings().speed_unit);
         let (today, span) = (now.day, Span::of(span, now.day));
         let is_live = matches!(span, Span::Session | Span::Today);
-        let (is_off, apps, speed, chart, when) = if is_live {
-            let activity = self.desktop.activity();
-            let is_off = activity.is_none();
-            let Activity { data, session, .. } = activity.unwrap_or_default();
-            let speed: u64 = data.iter().map(|data| data.last_second).sum();
-            let use_of = |DataUse { app, last_second, this_session, today, .. }| {
-                (app, if span == Span::Session { this_session } else { today }, last_second)
+        let activity = self.desktop.activity();
+        let mut is_off = activity.is_none();
+        let activity = activity.unwrap_or_default();
+        let (mut apps, speed, chart, when): (Vec<Row>, _, _, _) = if is_live {
+            let speed: u64 = activity.data.iter().map(|data| data.speed).sum();
+            let use_of = |data: &DataUse| Row {
+                app: data.app.clone(),
+                bytes: if span == Span::Session { data.this_session } else { data.today },
+                speed: data.speed,
             };
-            let when = match (span, session) {
+            let when = match (span, activity.session) {
                 (Span::Session, Some(start)) => Some(format!("since {}", start.brief(now))),
                 (Span::Session, None) => None,
                 _ => Some("today".to_string()),
             };
-            (is_off, data.into_iter().map(use_of).collect(), Some(speed), None, when)
+            (activity.data.iter().map(use_of).collect(), Some(speed), None, when)
         } else {
             let history = self.desktop.data_history(DAYS_OF_HISTORY);
-            let is_off = history.is_none();
+            is_off = history.is_none();
             let history = history.unwrap_or_default();
             let mut sums = BTreeMap::<AppPath, u64>::new();
             for DayUse { app, bytes, .. } in history.iter().filter(|data| span.includes(data.day, today)) {
                 *sums.entry(app.clone()).or_default() += bytes;
             }
-            let apps = sums.into_iter().map(|(app, bytes)| (app, bytes, 0)).collect();
-            (is_off, apps, None, Some(chart(&span.columns(&history, today))), Some("in total".to_string()))
+            let apps = sums.into_iter().map(|(app, bytes)| Row { app, bytes, speed: 0 }).collect();
+            (apps, None, Some(chart(&span.columns(&history, today))), Some("in total".to_string()))
         };
-        let mut apps: Vec<(AppPath, u64, u64)> = apps;
-        apps.retain(|(_, bytes, _)| *bytes > 0);
-        apps.sort_by_key(|(_, bytes, _)| Reverse(*bytes));
-        let (most, total) = (apps.first().map_or(0, |app| app.1), apps.iter().map(|app| app.1).sum());
+        apps.retain(|row| row.bytes > 0);
+        apps.sort_by_key(|row| Reverse(row.bytes));
+        let (most, total) = (apps.first().map_or(0, |row| row.bytes), apps.iter().map(|row| row.bytes).sum());
+        let numbers = Numbers { unit, has_speeds: is_live };
         let profiles = self.profiles.list()?;
         let in_use = profiles.iter().find(|profile| profile.is_in_use);
         Ok(html! {
@@ -64,15 +67,20 @@ impl<D: Desktop> Pages<D> {
                     p.total { (size(total)) " " (when) @if let Some(speed) = speed { ", " (unit.text_or_zero(speed)) " now" } }
                 } @else if !is_off { p.total { "This Mac hasn’t been on a network yet." } }
                 @if let Some(chart) = &chart { (chart) }
-                ul.data {
-                    @for (app, bytes, speed) in &apps {
-                        li {
-                            @let link = in_use.map(|profile| profile.link(&[("app", app.as_str())]) + "#clicked");
-                            a.app href=[link] { (app.name()) }
-                            span.bar { i style={ "width:" (percent(*bytes, most)) "%" } {} }
-                            span.amount { (size(*bytes)) }
-                            @if is_live {
-                                span.speed { @if let Some(speed) = unit.text(*speed) { (speed) } }
+                ul.data data-list="sorted" {
+                    @for row in &apps {
+                        @let link = in_use.map(|profile| profile.link(&[("app", row.app.as_str())]) + "#clicked");
+                        @let name = row.app.name();
+                        li data-key=(row.app) {
+                            @if let Some(time) = span.time_of_hosts(today) {
+                                details {
+                                    summary aria-label={ "Sites of " (name) } { span.app { (name) } (numbers.of(row, most)) }
+                                    (numbers.sites(&activity, row, time))
+                                    a.quiet href=[link] { "Change what " (name) " may do" }
+                                }
+                            } @else {
+                                a.app href=[link] { (name) }
+                                (numbers.of(row, most))
                             }
                         }
                     }
@@ -84,6 +92,63 @@ impl<D: Desktop> Pages<D> {
                 (mode_switch(Mode::Advanced, false))
             }
         })
+    }
+}
+
+/// An app, and what it has used in the time that the page is about.
+struct Row {
+    app: AppPath,
+    bytes: u64,
+    /// Right now.
+    speed: u64,
+}
+
+/// How the page shows amounts, below each other.
+struct Numbers {
+    unit: SpeedUnit,
+    has_speeds: bool,
+}
+
+impl Numbers {
+    fn columns(&self, bytes: u64, speed: u64) -> Html {
+        html! {
+            span.amount { (size(bytes)) }
+            @if self.has_speeds { span.speed.busy[is_high(speed)] { (self.unit.text(speed).unwrap_or_default()) } }
+        }
+    }
+
+    fn of(&self, row: &Row, most: u64) -> Html {
+        html! {
+            span.bar { i style={ "width:" (percent(row.bytes, most)) "%" } {} }
+            (self.columns(row.bytes, row.speed))
+        }
+    }
+
+    /// Where an app has used its data. All of them together are as much as the app has used.
+    fn sites(&self, activity: &Activity, app: &Row, time: MenuData) -> Html {
+        let mut places = places(activity, &app.app, time);
+        places.retain(|place| place.bytes > 0);
+        let (sites, addresses) = by_site(places);
+        let shown: u64 = sites.iter().map(SiteEntry::bytes).chain(addresses.iter().map(|place| place.bytes)).sum();
+        let place = |PlaceEntry { to, bytes, speed }: &PlaceEntry, class| {
+            html! {
+                li class=(class) data-key=(to) { span { (to) } (self.columns(*bytes, *speed)) }
+            }
+        };
+        html! {
+            ul data-list="sorted" {
+                @for entry in &sites {
+                    li data-key={ "site " (entry.site.name) } {
+                        img src=(icon("site", entry.site.home.as_str())) alt="" width="18" height="18" loading="lazy";
+                        span { (entry.site.name) }
+                        (self.columns(entry.bytes(), entry.speed()))
+                    }
+                    @for host in entry.hosts.iter().take(HOSTS_SHOWN) { (place(host, "host")) }
+                }
+                @for address in &addresses { (place(address, "address")) }
+                @if app.bytes > shown { li data-key="others" { span { "Others" } (self.columns(app.bytes - shown, 0)) } }
+            }
+        }
     }
 }
 
@@ -127,6 +192,16 @@ impl Span {
             Self::Day(day) => day.to_string(),
             Self::Month(day) => format!("{:04}-{:02}", day.year, day.month),
             Self::Year => "year".to_string(),
+        }
+    }
+
+    /// The firewall knows what each host has used in these.
+    fn time_of_hosts(self, today: Day) -> Option<MenuData> {
+        match self {
+            Self::Session => Some(MenuData::Session),
+            Self::Today => Some(MenuData::Today),
+            _ if self == Self::month(today) => Some(MenuData::Month),
+            _ => None,
         }
     }
 

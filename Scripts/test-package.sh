@@ -290,9 +290,12 @@ check "the app can connect now" fetch https://www.iana.org
 screencapture -x window.png
 check "the window shows the data use" within 10 page "Data use" press
 check "by month too" within 10 page "This month"
+check "an app opens to show its sites" page "Sites of curl" press
+check "with the hosts" within 10 page www.iana.org
 sleep 2
 screencapture -x data.png
-check "so does the command" grep -Eq "[MK]B today .* /usr/bin/curl$" <(doorman data)
+check "the command shows the data" shows "[MK]B today .* /usr/bin/curl$" doorman data
+check "for each host too" shows "bit/s now .*[MK]B today .* www.iana.org  /usr/bin/curl$" doorman data hosts
 check "the month can be clicked" within 10 page "This month" press
 check "it has a chart" within 10 page "Data use over time"
 sleep 1
@@ -527,7 +530,12 @@ check "the log can be limited" sudo doorman keep-log 14 days
 check "its limits are shown" shows "^14 days$" doorman keep-log
 check "without the limit, it downloads again" fetch --max-time 60 $large_file
 
+fetch --limit-rate 1200k $large_file & download=$!
 open_menu
+check "the menu says which site an app downloads from" within 20 menu "rust-lang.org: 1.*"  # 1.2 MB/s
+check "so does the command" shows "^ +1[.][0-9] MB/s now .* static.rust-lang.org  /usr/bin/curl$" doorman data hosts
+screencapture -x busy.png
+kill $download
 check "the app has the other site too" within 10 menu "Connections of curl" click
 check "that one opens as well" within 10 menu "iana.org: *" click
 check "the menu has a field for any speed" within 10 menu "Another speed" click
@@ -547,12 +555,13 @@ check "that is a rule too" within 10 grep -qx "allow /usr/bin/curl site:iana.org
 check "the site is back" fetch https://www.iana.org
 sleep 1
 screencapture -x simple-menu.png
-print_menu paused typed simple-menu
+print_menu paused busy typed simple-menu
 check "it leads to the window" within 10 menu "Open Doorman…" click
 sleep 2
 check "the data can have a limit there" within 10 page "Data limit" focus
 osascript -e 'tell application "System Events" to keystroke "1"'  # chooses the first that begins with it
-check "that needs no password" within 10 grep -qx "limit 1 GB a day" "$rules"
+check "that needs no password" within 10 grep -Eqx "limit 100 MB from .* until .*" "$rules"
+check "it counts from now on" shows "^Limit: .* of 100.0 MB used since [0-9:]+$" doorman status
 ads=https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
 check "ads can be switched off" within 10 page "Block ads and trackers" press
 has_list_of_ads() { doorman blocklists | grep -Eq "^\* $ads: [0-9]{5,} entries, updated"; }

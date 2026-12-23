@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 use std::io;
 
-use super::overview::place;
+use super::overview::places;
 use super::speed::speed_of;
 use super::{Desktop, EVERYTHING, Listed, Pages, Query, example, state, words};
 use crate::blocklists::ADS;
 use crate::speed::SITES;
-use crate::{Action, App, Destination, Host, ProfileName, Rule, Rules, Site};
+use crate::{Action, App, Destination, Host, MenuData, ProfileName, Rule, Rules, Site};
 
 type Command = Vec<String>;
 
@@ -55,9 +55,9 @@ impl<D: Desktop> Pages<D> {
     /// Switches a site on or off for an app, whatever the rules say about its hosts so far.
     fn switch_site(&self, rules: &Rules, app: &App, site: &Site, wanted: Action) -> Vec<Command> {
         let is_part = |host: &Host| matches!(host, Host::Name(host) if Site::of(host) == *site);
-        let recent = self.desktop.activity().unwrap_or_default().recent;
-        let hosts =
-            recent.iter().filter(|recent| recent.rule.app == *app).map(|recent| place(&recent.rule.destination));
+        let activity = self.desktop.activity().unwrap_or_default();
+        let App::At(path) = app else { return Vec::new() };
+        let hosts = MenuData::ALL.into_iter().flat_map(|time| places(&activity, path, time)).map(|place| place.to);
         let hosts: BTreeSet<Destination> = hosts.filter(|to| is_part(&to.host)).collect();
         let whole = Destination { host: Host::Site(site.clone()), port: None };
         let listed = self.listed(hosts.iter().chain([&whole]).map(|to| (app, to)));

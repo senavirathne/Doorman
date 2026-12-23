@@ -123,8 +123,8 @@ const DATA: [&str; 4] = [
 fn the_data_page_starts_with_the_app_that_used_the_most() {
     let mac = FakeDesktop::new("data", "allow * *\n", &DATA);
     let today = mac.click(&mac.open("doorman://window/"), "Data use");
-    let expected = ["Google Chrome", "210.3 MB", "8.8 Mbit/s", "curl", "5 KB"];
-    assert!(texts(&today).windows(5).any(|part| part == expected), "{today}");
+    let chrome = ["Google Chrome", "210.3 MB", "8.8 Mbit/s", "Others", "210.3 MB", "Change what Google Chrome may do"];
+    assert!(texts(&today).windows(8).any(|part| part[..6] == chrome && part[6..] == ["curl", "5 KB"]), "{today}");
     assert!(!today.contains("Dropbox"), "it has used nothing today");
     assert!(texts(&today).contains(&"210.3 MB today, 8.8 Mbit/s now".to_string()), "{today}");
 }
@@ -136,7 +136,8 @@ fn the_data_page_has_the_current_session() {
     let session = mac.click(&mac.open("doorman://window/?data"), "Current session");
     assert!(session.contains("<h1>Current session</h1>") && session.contains("data-live"), "{session}");
     assert!(texts(&session).contains(&"7.0 MB since 09:12, 8.8 Mbit/s now".to_string()), "{session}");
-    assert!(texts(&session).windows(4).any(|part| part == ["Dropbox", "7.0 MB", "curl", "5 KB"]), "{session}");
+    let dropbox = ["Dropbox", "7.0 MB", "Others", "7.0 MB", "Change what Dropbox may do"];
+    assert!(texts(&session).windows(7).any(|part| part[..5] == dropbox && part[5..] == ["curl", "5 KB"]), "{session}");
     assert!(!session.contains("Chrome"), "it has used nothing since: {session}");
 
     let yesterday = FakeDesktop::new("old-session", "allow * *\n", &["session 2026-12-21 23:05:00"]);
@@ -168,7 +169,8 @@ fn a_month_has_a_column_for_each_day() {
     assert!(month.contains("<h1>December 2026</h1>"), "{month}");
     let chart = month.split_once("<figure").unwrap().1.split_once("</figure>").unwrap().0;
     assert_eq!(chart.matches("aria-label=\"").count(), 1 + 31, "one for the chart, and one for each day");
-    let expected = ["85.0 MB in total", "Dropbox", "84.0 MB", "curl", "1.0 MB"];
+    let expected =
+        ["85.0 MB in total", "Dropbox", "84.0 MB", "Others", "84.0 MB", "curl", "1.0 MB", "Others", "1.0 MB"];
     let words: Vec<String> = texts(&month).into_iter().filter(|text| expected.contains(&text.as_str())).collect();
     assert_eq!(words, expected);
 
@@ -190,10 +192,49 @@ fn a_year_has_a_column_for_each_month() {
     assert!(link(&month, "29 February: nothing").is_none());
 }
 
+/// From the app to the site, and to the host.
+#[test]
+fn an_app_on_the_data_page_opens_to_show_its_sites() {
+    let mut mac = FakeDesktop::new("data-sites", "allow * *\n", &BROWSER);
+    let history = "2026-12-22 268400000 /Applications/Web Browser.app\n2026-12-20 5000 /usr/bin/curl";
+    mac.history = history.lines().map(|line| line.parse().unwrap()).collect();
+    let today = mac.open("doorman://window/?data");
+    let expected = [
+        "Web Browser",
+        "268.4 MB",
+        "8.8 Mbit/s", //
+        "YouTube",
+        "200.0 MB",
+        "8.0 Mbit/s",
+        "rr3---sn-a.googlevideo.com",
+        "200.0 MB",
+        "8.0 Mbit/s", //
+        "Facebook",
+        "68.0 MB",
+        "0.80 Mbit/s",
+        "www.facebook.com",
+        "60.0 MB",
+        "0.16 Mbit/s", //
+        "static.xx.fbcdn.net",
+        "8.0 MB",
+        "0.64 Mbit/s",
+        "203.0.113.7",
+        "400 KB",
+    ];
+    assert!(texts(&today).windows(expected.len()).any(|part| part == expected), "{today}");
+    assert!(today.contains("aria-label=\"Sites of Web Browser\"") && !today.contains("chatgpt.com"), "{today}");
+    let session = texts(&mac.open("doorman://window/?data=session"));
+    assert!(session.windows(3).any(|part| part == ["YouTube", "5.0 MB", "8.0 Mbit/s"]), "{session:?}");
+    assert!(!session.contains(&"Facebook".into()), "only what it has used in this time: {session:?}");
+    let month = texts(&mac.open("doorman://window/?data=month"));
+    assert!(month.windows(2).any(|part| part == ["YouTube", "200.0 MB"]) && !month.concat().contains("bit/s"));
+    assert!(!mac.open("doorman://window/?data=2026-12-20").contains("<details"), "the log has these days");
+}
+
 #[test]
 fn the_data_page_leads_to_an_apps_switch() {
     let mac = FakeDesktop::new("data-link", "allow * *\n", &DATA);
-    let page = mac.click(&mac.open("doorman://window/?data"), "Google Chrome");
+    let page = mac.click(&mac.open("doorman://window/?data"), "Change what Google Chrome may do");
     assert!(page.contains("<h1>Default</h1>") && page.contains("210.3 MB today"), "{page}");
     assert_eq!(state(&page, "Google Chrome"), "true");
     assert_eq!(state(&page, "Dropbox"), "true", "it has no connection or rule, but it used data this month");
@@ -533,6 +574,36 @@ fn the_menu_shows_the_data_that_someone_wants() {
     assert!(mac.open("doorman://window/?menu").contains("this month"));
 }
 
+const BROWSER: [&str; 8] = [
+    "used 1100000 5000000 268400000 268400000 /Applications/Web Browser.app",
+    "at www.facebook.com 20000 0 60000000 60000000 /Applications/Web Browser.app",
+    "at static.xx.fbcdn.net 80000 0 8000000 8000000 /Applications/Web Browser.app",
+    "at rr3---sn-a.googlevideo.com 1000000 5000000 200000000 200000000 /Applications/Web Browser.app",
+    "at 203.0.113.7 0 0 400000 400000 /Applications/Web Browser.app",
+    "allow /Applications/Web Browser.app chatgpt.com:443",
+    "block /Applications/Web Browser.app ads.example.com:443",
+    "allow /Applications/Web Browser.app static.xx.fbcdn.net:443",
+];
+
+/// If something uses the network a lot, people want to know what it is.
+#[test]
+fn the_menu_says_which_site_uses_the_network() {
+    let mac = FakeDesktop::new("busy", "allow * *\nblock * ads.example.com\n", &BROWSER);
+    let menu = mac.open("doorman://window/?menu");
+    let texts = texts(&menu);
+    let position =
+        |text: &str| texts.iter().position(|other| other == text).unwrap_or_else(|| panic!("{text}: {menu}"));
+    assert_eq!(position("YouTube: 8.0 Mbit/s"), position("268.4 MB today · 8.8 Mbit/s") + 1);
+    let order = ["YouTube", "200.0 MB · 8.0 Mbit/s", "Facebook", "68.0 MB · 0.80 Mbit/s", "ChatGPT", "example.com"];
+    assert!(order.map(position).is_sorted(), "the one with the most comes first: {menu}");
+    assert!(["www.facebook.com", "60.0 MB · 0.16 Mbit/s", "static.xx.fbcdn.net"].map(position).is_sorted());
+    assert_eq!(menu.matches("<small class=\"busy\"").count(), 3, "the app, YouTube and its host: {menu}");
+    position("400 KB");
+    let menu = mac.click(&menu, "Show the data of this month");
+    let menu = mac.click(&menu, "Show the data of this session");
+    assert!(!menu.contains("68.0 MB") && menu.contains("5.0 MB · 8.0 Mbit/s"), "of the same time as the app's: {menu}");
+}
+
 /// A browser has many connections, and most sites have several hosts.
 #[test]
 fn the_menu_groups_the_connections_of_an_app_by_site() {
@@ -560,8 +631,8 @@ fn the_menu_groups_the_connections_of_an_app_by_site() {
     let has = |group: usize, words: &[&str]| words.iter().all(|word| groups[group].contains(&word.to_string()));
     assert!(has(0, &["Facebook", "static.xx.fbcdn.net", "www.facebook.com"]), "the latest comes first: {groups:?}");
     assert!(has(1, &["WhatsApp", "web.whatsapp.com"]) && has(2, &["example.com", "1 of 2 blocked", "cdn.example.com"]));
-    assert!(menu.contains("icon?site=www.facebook.com") && menu.contains("aria-label=\"Facebook: 2 connections\""));
-    assert!(menu.contains("aria-label=\"WhatsApp: 1 connection\""), "{menu}");
+    assert!(menu.contains("icon?site=www.facebook.com") && menu.contains("aria-label=\"Facebook: 2 hosts\""));
+    assert!(menu.contains("aria-label=\"WhatsApp: 1 host\""), "{menu}");
 
     let is_open = |host: &str| {
         let row = menu.split("<details").find(|row| row.contains(&format!("aria-label=\"{host}\""))).unwrap();

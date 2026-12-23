@@ -75,6 +75,7 @@ pub enum Command {
     /// Delete an imported list, or forget the address of a public one.
     DeleteBlocklist(ListSource),
     Data,
+    DataOfHosts,
     /// On each of so many days, today included.
     DataOfDays(u16),
     /// Show how much of the log of connections stays.
@@ -193,6 +194,7 @@ impl Command {
             ["status"] => Self::Status,
             ["log", ref words @ ..] => Self::Log(LogRequest::parse(words)?),
             ["data"] => Self::Data,
+            ["data", "hosts"] => Self::DataOfHosts,
             ["data", days] => Self::DataOfDays(read(days, DAYS)?),
             ["rules"] => Self::Rules,
             ["rules", "--uses"] => Self::RuleUses,

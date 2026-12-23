@@ -10,7 +10,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::{DataUse, Invalid, LimitUse, Moment, Rule};
+use crate::{DataUse, Invalid, LimitUse, Moment, PlaceUse, Rule};
 
 /// Where the menu bar app finds the firewall.
 pub const ACTIVITY_SOCKET: &str = "/var/run/doorman.sock";
@@ -25,6 +25,8 @@ pub struct Activity {
     pub recent: Vec<RecentConnection>,
     /// The apps that have used data this month or in this session.
     pub data: Vec<DataUse>,
+    /// The hosts that each of them uses the most.
+    pub places: Vec<PlaceUse>,
     /// When this Mac connected to its network, or to the last one. None if it wasn't on one yet.
     pub session: Option<Moment>,
     /// Of the profile in use, if it has one.
@@ -96,6 +98,7 @@ impl FromStr for Activity {
             match line.split_once(' ') {
                 Some(("asks", rule)) => activity.questions.push(rule.parse()?),
                 Some(("used", data)) => activity.data.push(data.parse()?),
+                Some(("at", place)) => activity.places.push(place.parse()?),
                 Some(("session", start)) => activity.session = Some(start.parse()?),
                 Some(("limit", limit)) => activity.limit = Some(limit.parse()?),
                 _ => activity.recent.push(line.parse()?),
@@ -110,6 +113,7 @@ impl fmt::Display for Activity {
         self.questions.iter().try_for_each(|rule| writeln!(formatter, "asks {rule}"))?;
         self.recent.iter().try_for_each(|recent| writeln!(formatter, "{recent}"))?;
         self.data.iter().try_for_each(|data| writeln!(formatter, "used {data}"))?;
+        self.places.iter().try_for_each(|place| writeln!(formatter, "at {place}"))?;
         self.session.iter().try_for_each(|start| writeln!(formatter, "session {start}"))?;
         self.limit.iter().try_for_each(|limit| writeln!(formatter, "limit {limit}"))
     }

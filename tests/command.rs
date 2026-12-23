@@ -23,6 +23,7 @@ fn reads_each_command() {
     assert_eq!(command(&["rules"]), Command::Rules);
     assert_eq!(command(&["status"]), Command::Status);
     assert_eq!((command(&["data"]), command(&["data", "30"])), (Command::Data, Command::DataOfDays(30)));
+    assert_eq!(command(&["data", "hosts"]), Command::DataOfHosts);
     for help in [&[][..], &["help"], &["--help"], &["-h"]] {
         assert_eq!(command(help), Command::Help);
     }

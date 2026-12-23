@@ -432,11 +432,14 @@ impl<M: Mac> Firewall<M> {
             "routers" => (Vec::new(), self.mac.routers().iter().map(|router| format!("{router}\n")).collect()),
             _ => {
                 let recent = self.recent.lock().unwrap().list();
-                let data = self.meter.lock().unwrap().list();
+                let (data, places) = {
+                    let meter = self.meter.lock().unwrap();
+                    (meter.list(), meter.places())
+                };
                 let session = self.session.lock().unwrap().start;
                 let limit = self.file.load().ok().and_then(|rules| self.use_of(rules.limit()?));
                 let questions = self.open_questions();
-                (Vec::new(), Activity { questions, recent, data, session, limit }.to_string())
+                (Vec::new(), Activity { questions, recent, data, places, session, limit }.to_string())
             }
         };
         for (day, file) in files {
@@ -649,6 +652,9 @@ impl<M: Mac> Firewall<M> {
         if let Err(error) = self.log.lock().unwrap().limit(self.mac.now().day, limit) {
             self.mac.log(&format!("can't limit the log of connections: {error}"));
         }
+        if let Err(error) = self.meter.lock().unwrap().forget_places(limit.days) {
+            self.mac.log(&format!("can't limit the data use of each host: {error}"));
+        }
     }
 
     async fn handle(self: Arc<Self>, mut app: TcpStream) {
@@ -720,7 +726,7 @@ impl<M: Mac> Firewall<M> {
         let total = if connection.is_local() {
             Arc::default() // that costs no mobile data
         } else {
-            self.meter.lock().unwrap().counter(connection.app.bundle())
+            self.meter.lock().unwrap().counter(connection.app.bundle(), Destination::of(&connection).host)
         };
         let count = Count { total: &total, sent: &traffic.sent, received: &traffic.received };
         let pace = Pace::default();

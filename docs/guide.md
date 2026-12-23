@@ -25,10 +25,10 @@ Doorman has two designs. The switch between them is at the top right of the wind
 
 **Simple** is what you see first. It has what you need every day, on one page:
 
-- **Apps,** with the data that each has used, and a switch. Click an app to switch single sites, such as Facebook in your browser.
+- **Apps,** with the data that each has used, and a switch. If one downloads a lot right now, Doorman names the site behind it, such as "YouTube: 7.7 Mbit/s now". Click an app to see its sites with their data, and to switch single ones.
 - **Block ads and trackers** in every app.
 - **Video quality** for YouTube, Facebook, Netflix and others. Doorman slows them down, so they send smaller videos.
-- **Data limit,** such as 1 GB a day. At the limit, every app stops.
+- **Data limit,** such as 1 GB for 24 hours. It counts from the moment you choose it. At the limit, every app stops. **1 GB more** starts the same limit again.
 - **Profile,** once you have more than one.
 
 **Advanced** has everything else in this guide: single connections, your own blocklists and rules, times, networks, large downloads and the log. What you set there also applies in the simple mode.
@@ -42,9 +42,10 @@ doorman set mode advanced
 Click the door to see your apps, with the ones that use the most data first. The numbers count on while you watch. At the top, you can choose between today, this month and the current session.
 
 - **The switch** turns an app's connections on or off, at once and without a password. If you have allowed one of its sites on its own, that site stays on. In the simple mode, the app then says "Off, except Facebook", for example.
-- **Click an app** to see the sites that it uses, such as Facebook or WhatsApp in a browser. Doorman knows which hosts belong to well-known sites. Others go by their domain. In the simple mode, each site has a switch.
-- **Click a site** in the advanced mode to see its connections. A green dot means allowed, a red one blocked.
-- **Click a connection** to block or allow it: always, for an hour, until the app quits, until the Mac restarts, or for every app. You can also limit its speed.
+- **Click an app** to see the sites that it uses, such as Facebook or WhatsApp in a browser, with the most data first. Doorman knows which hosts belong to well-known sites. Others go by their domain. In the simple mode, each site has a switch.
+- **Orange** marks what downloads at 1 Mbit/s or more. The app names the site that makes up most of it.
+- **Click a site** in the advanced mode to see its hosts, each with its data and its speed right now. A green dot means allowed, a red one blocked.
+- **Click a host** to block or allow it: always, for an hour, until the app quits, until the Mac restarts, or for every app. You can also limit its speed.
 - **The profile** in use is at the top. Click it to choose another one.
 - Only administrators can see the apps, because they say which sites you visit.
 
@@ -120,14 +121,18 @@ doorman add-network Travel "Hotel Zur Post"
 
 ## Data use
 
-The menu shows how much data your apps have used today. Click it for each app's share and its speed right now. **This month** and **12 months** show a chart: point at a column for its amount, and click it for the apps of that day or month. Click an app to get to its switches.
+The menu shows how much data your apps have used today. **Data use** in the advanced window has each app's share and its speed right now. Click an app to see which sites and hosts it has used the data for. The busiest are orange. **This month** and **12 months** show a chart: point at a column for its amount, and click it for the apps of that day or month.
 
 **Current session** counts from the moment your Mac connects to a network, such as when you plug in a dongle, until it disconnects. Sleep can disconnect it, too. The numbers stay until the next session begins. It also starts again when Doorman does, such as after an update.
 
-The numbers in Terminal:
+The numbers in Terminal, for each app and for each host:
 
 ```bash
 doorman data
+```
+
+```bash
+doorman data hosts
 ```
 
 This counts what apps send and receive over the internet. It leaves out:
@@ -136,13 +141,22 @@ This counts what apps send and receive over the internet. It leaves out:
 - what doesn't use TCP, such as DNS and most calls and games
 - the few percent that each network adds for sending data in packets
 
-The sums are in `/var/db/doorman`, in a file for each day of the last year.
+The sums are in `/var/db/doorman`, in a file for each day of the last year. Those for each host stay only as long as the [log](#connections).
 
-A profile can have a **data limit**, such as 500 MB a day or 5 GB a month. Doorman warns you at four fifths of it. At the limit, apps can't connect to the internet any more, only to your own network. What you use under another profile doesn't count.
+### Data limits
+
+A profile can have a data limit. It counts from the moment you set it, so it comes on top of what you have already used:
+
+- **1 GB for 24 h** is like a package of mobile data: when the time is over, the limit ends by itself, and Doorman tells you what you used. The end can also be a time, such as `until 18:00` or `until midnight`.
+- **500 MB a day** or **5 GB a month** begins again each day or month. It can end as well: `500 MB a day for 7 days`.
+
+Doorman warns you at four fifths of the limit. At the limit, apps can't connect to the internet any more, only to your own network. What you use under another profile doesn't count.
 
 ```bash
-doorman limit Travel 500 MB a day
+doorman limit Travel 1 GB for 24 h
 ```
+
+Set the same limit again to begin at zero, such as after you have bought more. `none` removes it.
 
 ## Speed limits
 
@@ -378,7 +392,7 @@ Everything that you can click has a command:
 | --- | --- |
 | The latest connections, and an alert that waits for an answer | `doorman status` |
 | Allow or block, always or for a while | `doorman allow`, `doorman block`, `doorman remove` |
-| Data use | `doorman data`, `doorman data 30` |
+| Data use | `doorman data`, `doorman data hosts`, `doorman data 30` |
 | Connections, with their filters | `doorman log 7 --search curl --no-browsers` |
 | Copy for an AI | `doorman log --for-ai` |
 | Map | `doorman log --by-country` |

@@ -15,8 +15,8 @@ use doorman::{
     ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Connection, Countries, DayUse, Exported, HELP,
     ListName, ListSource, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Moment, Options, OwnList,
     OwnLists, Pause, Profiles, Router, Rule, RulesFile, Settings, SpeedLimit, Status, Step, blocklists_text,
-    by_country, countries_csv, coverage_text, csv, data_of_days_csv, data_text, format_for_ai, group, groups_csv,
-    listed, question_for_ai, rule_uses, rule_uses_text, user_folder,
+    by_country, countries_csv, coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai,
+    group, groups_csv, listed, question_for_ai, rule_uses, rule_uses_text, user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -167,6 +167,10 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             expect(lists.forget(&source)? || has_file, || format!("there is no list {source}"))
         }
         Command::Data => show(&data_text(&Activity::read(ACTIVITY_SOCKET).map_err(explain_if_off)?)),
+        Command::DataOfHosts => {
+            let activity = Activity::read(ACTIVITY_SOCKET).map_err(explain_if_off)?;
+            show(&data_of_hosts_text(&activity, Settings::load(&user_folder()).speed_unit))
+        }
         Command::DataOfDays(days) => {
             show(&data_of_days_csv(&DayUse::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)?))
         }

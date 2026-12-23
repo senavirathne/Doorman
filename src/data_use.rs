@@ -1,5 +1,6 @@
 //! How much data each app sends and receives over the internet.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 use std::fs;
@@ -9,22 +10,36 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{AppPath, Day, Invalid, Limit, Moment, Period, ProfileName, activity, records};
+use crate::{
+    AppPath, Day, Destination, Host, Invalid, Limit, LogLimit, Moment, Period, ProfileName, activity, records,
+};
 
 /// A year, and the rest of the month in which it began.
 const DAYS_KEPT: u16 = 366;
 /// Of `2026-12-23 14:05:00`.
 const START_LENGTH: usize = 19;
+/// Videos come in bursts, so a single second says little.
+const SPEED_SECONDS: usize = 5;
+/// Of each app, in each way to sort them.
+const PLACES_TOLD: usize = 20;
 
 /// An app's data in bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataUse {
     pub app: AppPath,
-    pub last_second: u64,
+    /// In a second, on average over the last five.
+    pub speed: u64,
     /// Since `Activity::session`.
     pub this_session: u64,
     pub today: u64,
     pub this_month: u64,
+}
+
+/// What an app exchanges with one host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaceUse {
+    pub host: Host,
+    pub data: DataUse,
 }
 
 /// An app's data on one day.
@@ -43,55 +58,81 @@ impl DayUse {
     }
 }
 
-/// Adds up what the firewall relays, for each app and for each profile.
+/// Adds up what the firewall relays, for each app, each host and each profile.
 pub(crate) struct Meter {
-    counters: BTreeMap<AppPath, Counter>,
+    counters: BTreeMap<Place, Counter>,
     apps: DailySums<AppPath>,
+    places: DailySums<Place>,
     profiles: DailySums<ProfileName>,
     since_start: SinceStart,
 }
 
+/// Where an app connects to. A line has the host first, such as `www.example.com /Applications/Safari.app`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Place {
+    app: AppPath,
+    host: Host,
+}
+
 #[derive(Default)]
 struct Counter {
-    /// What the app's connections have added since the last second.
+    /// What the app's connections to the host have added since the last second.
     new: Arc<AtomicU64>,
-    last_second: u64,
+    /// The latest comes first.
+    seconds_before: [u64; SPEED_SECONDS],
     this_session: u64,
+}
+
+impl Counter {
+    fn speed(&self) -> u64 {
+        self.seconds_before.iter().sum::<u64>() / SPEED_SECONDS as u64
+    }
 }
 
 impl Meter {
     /// Goes on from the sums in the folder.
     pub(crate) fn new(folder: PathBuf, day: Day) -> Self {
-        let profiles = DailySums::new(folder.join("profiles"), day);
+        let profiles = DailySums::new(folder.join("profiles"), day, DAYS_KEPT);
+        let places = DailySums::new(folder.join("places"), day, LogLimit::DAYS);
         let since_start = SinceStart::new(folder.join("since-limits"));
-        Self { counters: BTreeMap::new(), apps: DailySums::new(folder, day), profiles, since_start }
+        let apps = DailySums::new(folder, day, DAYS_KEPT);
+        Self { counters: BTreeMap::new(), apps, places, profiles, since_start }
     }
 
-    /// The app's connections add their bytes to this.
-    pub(crate) fn counter(&mut self, app: AppPath) -> Arc<AtomicU64> {
-        self.counters.entry(app).or_default().new.clone()
+    /// The app's connections to the host add their bytes to this.
+    pub(crate) fn counter(&mut self, app: AppPath, host: Host) -> Arc<AtomicU64> {
+        self.counters.entry(Place { app, host }).or_default().new.clone()
     }
 
     /// Adds up the last second. The data counts for the profile in use, which can have a limit.
     pub(crate) fn tick(&mut self, day: Day, profile: &ProfileName, limit: Option<Limit>) -> io::Result<()> {
-        let saved = self.apps.turn_to(day).and(self.profiles.turn_to(day));
+        let saved = self.apps.turn_to(day).and(self.places.turn_to(day)).and(self.profiles.turn_to(day));
         self.since_start.follow(profile, limit);
-        for (app, counter) in &mut self.counters {
-            counter.last_second = counter.new.swap(0, Ordering::Relaxed);
-            counter.this_session += counter.last_second;
-            self.apps.add(app, counter.last_second);
-            self.profiles.add(profile, counter.last_second);
-            self.since_start.add(profile, counter.last_second);
+        for (place, counter) in &mut self.counters {
+            let bytes = counter.new.swap(0, Ordering::Relaxed);
+            counter.seconds_before.rotate_right(1);
+            counter.seconds_before[0] = bytes;
+            counter.this_session += bytes;
+            self.apps.add(&place.app, bytes);
+            self.places.add(place, bytes);
+            self.profiles.add(profile, bytes);
+            self.since_start.add(profile, bytes);
         }
         saved
     }
 
     pub(crate) fn begin_session(&mut self) {
+        self.counters.retain(|_, counter| Arc::strong_count(&counter.new) > 1); // the others have no open connection
         self.counters.values_mut().for_each(|counter| counter.this_session = 0);
     }
 
     pub(crate) fn save(&self) -> io::Result<()> {
-        self.apps.save().and(self.profiles.save()).and(self.since_start.save())
+        self.apps.save().and(self.places.save()).and(self.profiles.save()).and(self.since_start.save())
+    }
+
+    /// The hosts are in the log of connections too, so they stay no longer than that.
+    pub(crate) fn forget_places(&self, days: u16) -> io::Result<()> {
+        records::tidy(&self.places.folder, self.places.day, days)
     }
 
     /// What today's file for the apps holds once it is saved.
@@ -106,19 +147,33 @@ impl Meter {
 
     /// The apps that have used data this month, or in a session that began before it.
     pub(crate) fn list(&self) -> Vec<DataUse> {
-        let in_session = self.counters.iter().filter(|(_, counter)| counter.this_session > 0).map(|(app, _)| app);
-        let apps: BTreeSet<&AppPath> = self.apps.sums.keys().chain(in_session).collect();
-        let data = apps.into_iter().map(|app| {
-            let (sum, counter) = (self.apps.sums.get(app).copied().unwrap_or_default(), self.counters.get(app));
-            DataUse {
-                app: app.clone(),
-                last_second: counter.map_or(0, |counter| counter.last_second),
-                this_session: counter.map_or(0, |counter| counter.this_session),
-                today: sum.today,
-                this_month: sum.this_month(),
-            }
-        });
-        data.collect()
+        let new = |app: &AppPath, sum: Sum| {
+            let data =
+                DataUse { app: app.clone(), speed: 0, this_session: 0, today: sum.today, this_month: sum.this_month() };
+            (app.clone(), data)
+        };
+        let mut apps: BTreeMap<AppPath, DataUse> = self.apps.sums.iter().map(|(app, sum)| new(app, *sum)).collect();
+        for (Place { app, .. }, counter) in self.counters.iter().filter(|(_, counter)| counter.this_session > 0) {
+            let data = apps.entry(app.clone()).or_insert_with(|| new(app, Sum::default()).1);
+            data.speed += counter.speed();
+            data.this_session += counter.this_session;
+        }
+        apps.into_values().collect()
+    }
+
+    /// Of each app, the hosts that it uses the most, now and in each of the times.
+    pub(crate) fn places(&self) -> Vec<PlaceUse> {
+        let mut apps = BTreeMap::<&AppPath, Vec<PlaceUse>>::new();
+        let in_session = self.counters.iter().filter(|(_, counter)| counter.this_session > 0).map(|(place, _)| place);
+        for place in self.places.sums.keys().chain(in_session).collect::<BTreeSet<_>>() {
+            let sum = self.places.sums.get(place).copied().unwrap_or_default();
+            let (speed, this_session) =
+                self.counters.get(place).map_or((0, 0), |counter| (counter.speed(), counter.this_session));
+            let (today, this_month) = (sum.today, sum.this_month());
+            let data = DataUse { app: place.app.clone(), speed, this_session, today, this_month };
+            apps.entry(&place.app).or_default().push(PlaceUse { host: place.host.clone(), data });
+        }
+        apps.into_values().flat_map(most_used).collect()
     }
 
     /// What counts for the profile's limit.
@@ -130,6 +185,20 @@ impl Meter {
             None => sum.this_month(),
         }
     }
+}
+
+/// Those that are among the first in one way or another.
+fn most_used(mut places: Vec<PlaceUse>) -> Vec<PlaceUse> {
+    let ways: [fn(&DataUse) -> u64; 4] =
+        [|data| data.speed, |data| data.this_session, |data| data.today, |data| data.this_month];
+    let mut first = BTreeSet::new();
+    for way in ways {
+        places.sort_by_key(|place| Reverse(way(&place.data)));
+        let used = places.iter().take(PLACES_TOLD).filter(|place| way(&place.data) > 0);
+        first.extend(used.map(|place| place.host.clone()));
+    }
+    places.retain(|place| first.contains(&place.host));
+    places
 }
 
 /// What profiles have used since the start of their limits. A file has a line for each, such as
@@ -189,6 +258,7 @@ impl SinceStart {
 struct DailySums<Name> {
     folder: PathBuf,
     day: Day,
+    days_kept: u16,
     sums: BTreeMap<Name, Sum>,
 }
 
@@ -206,7 +276,7 @@ impl Sum {
 
 impl<Name: Clone + Ord + fmt::Display + FromStr> DailySums<Name> {
     /// Goes on from the sums in the folder's files. It does without those that it can't read.
-    fn new(folder: PathBuf, day: Day) -> Self {
+    fn new(folder: PathBuf, day: Day, days_kept: u16) -> Self {
         let mut sums = BTreeMap::<Name, Sum>::new();
         for earlier in 1..=day.day {
             let text = fs::read_to_string(folder.join(Day { day: earlier, ..day }.to_string()));
@@ -216,7 +286,7 @@ impl<Name: Clone + Ord + fmt::Display + FromStr> DailySums<Name> {
                 *if earlier == day.day { &mut sum.today } else { &mut sum.earlier_this_month } += bytes;
             }
         }
-        Self { folder, day, sums }
+        Self { folder, day, days_kept, sums }
     }
 
     fn add(&mut self, name: &Name, bytes: u64) {
@@ -231,19 +301,18 @@ impl<Name: Clone + Ord + fmt::Display + FromStr> DailySums<Name> {
             return Ok(());
         }
         let saved = self.save();
-        *self = Self::new(self.folder.clone(), day);
+        *self = Self::new(self.folder.clone(), day, self.days_kept);
         saved
     }
 
     fn save(&self) -> io::Result<()> {
-        let text = self.today();
-        if text.is_empty() {
-            return Ok(());
+        let (text, file) = (self.today(), self.folder.join(self.day.to_string()));
+        if fs::read_to_string(&file).unwrap_or_default() == text {
+            return Ok(()); // while nothing uses the network
         }
-        let file = self.folder.join(self.day.to_string());
         let new = file.with_extension("new");
         if !file.exists() {
-            records::tidy(&self.folder, self.day, DAYS_KEPT)?;
+            records::tidy(&self.folder, self.day, self.days_kept)?;
         }
         fs::write(&new, text)?;
         fs::rename(new, file)
@@ -302,14 +371,44 @@ impl FromStr for DataUse {
     fn from_str(text: &str) -> Result<Self, Invalid> {
         let mut parts = text.splitn(5, ' ');
         let mut number = || parts.next().and_then(|number| number.parse().ok()).ok_or(Invalid);
-        let (last_second, this_session, today, this_month) = (number()?, number()?, number()?, number()?);
-        Ok(Self { app: parts.next().ok_or(Invalid)?.parse()?, last_second, this_session, today, this_month })
+        let (speed, this_session, today, this_month) = (number()?, number()?, number()?, number()?);
+        Ok(Self { app: parts.next().ok_or(Invalid)?.parse()?, speed, this_session, today, this_month })
     }
 }
 
 impl fmt::Display for DataUse {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let Self { app, last_second, this_session, today, this_month } = self;
-        write!(formatter, "{last_second} {this_session} {today} {this_month} {app}")
+        let Self { app, speed, this_session, today, this_month } = self;
+        write!(formatter, "{speed} {this_session} {today} {this_month} {app}")
+    }
+}
+
+impl FromStr for PlaceUse {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let (host, data) = text.split_once(' ').ok_or(Invalid)?;
+        Ok(Self { host: host.parse::<Destination>()?.host, data: data.parse()? })
+    }
+}
+
+impl fmt::Display for PlaceUse {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "{} {}", self.host, self.data)
+    }
+}
+
+impl FromStr for Place {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let (host, app) = text.split_once(' ').ok_or(Invalid)?;
+        Ok(Self { app: app.parse()?, host: host.parse::<Destination>()?.host })
+    }
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "{} {}", self.host, self.app)
     }
 }

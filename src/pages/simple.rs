@@ -6,13 +6,13 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::blocklists::grouped;
-use super::overview::{Entry, Overview, by_site, usage};
+use super::overview::{Entry, Overview, SiteEntry, icon, is_high, usage};
 use super::speed::QUALITIES;
 use super::{Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, state};
 use crate::blocklists::ADS;
 use crate::speed::SITES;
 use crate::{
-    Action, App, BlocklistStatus, Destination, Limit, ListsInUse, MenuData, Mode, Period, Profile, Site, Speed, size,
+    Action, App, BlocklistStatus, Destination, Limit, ListsInUse, MenuData, Mode, Period, Profile, Speed, size,
 };
 
 const AMOUNTS: [&str; 9] = ["100 MB", "250 MB", "500 MB", "1 GB", "2 GB", "5 GB", "10 GB", "20 GB", "50 GB"];
@@ -135,14 +135,14 @@ impl Simple<'_> {
     }
 
     /// It opens to show its sites.
-    fn app(&self, Entry { app: path, bytes, places, .. }: &Entry, most: u64) -> Html {
+    fn app(&self, entry: &Entry, most: u64) -> Html {
+        let Entry { app: path, bytes, sites, addresses, .. } = entry;
         let app = App::At(path.clone());
         let was_clicked = self.clicked.as_ref() == Some(&app);
-        let (sites, addresses) = by_site(places);
         let state = |to: &Destination| state(self.overview.rules, self.overview.listed, &app, to);
-        let is_on = |(_, hosts): &&(Site, Vec<&Destination>)| hosts.iter().any(|to| state(to) == Some(Action::Allow));
+        let is_on = |entry: &&SiteEntry| entry.hosts.iter().any(|place| state(&place.to) == Some(Action::Allow));
         let exceptions: Vec<&str> = match state(&EVERYTHING) {
-            Some(Action::Block) => sites.iter().filter(is_on).map(|(site, _)| site.name.as_str()).collect(),
+            Some(Action::Block) => sites.iter().filter(is_on).map(|entry| entry.site.name.as_str()).collect(),
             _ => Vec::new(),
         };
         html! {
@@ -158,11 +158,14 @@ impl Simple<'_> {
                             [one, other] => { small { "Off, except " (one) " and " (other) } }
                             _ => { small { "Off, except " (exceptions.len()) " sites" } }
                         }
+                        @if let Some(speed) = entry.high_speed(self.overview.settings.speed_unit) {
+                            small.busy { (speed) " now" }
+                        }
                     }
                     span.amount { @if *bytes > 0 { (size(*bytes)) } @else { "–" } }
                     (self.switch(path.name(), state(&EVERYTHING), &[("app", path.as_str())]))
                 }
-                ul data-list { @for (site, hosts) in &sites { (self.site(&app, site, hosts)) } }
+                ul data-list { @for site in sites { (self.site(&app, site)) } }
                 @if sites.is_empty() && addresses.is_empty() {
                     p { "No sites lately." }
                 } @else if !addresses.is_empty() {
@@ -173,12 +176,15 @@ impl Simple<'_> {
     }
 
     /// All of its hosts together.
-    fn site(&self, app: &App, site: &Site, hosts: &[&Destination]) -> Html {
+    fn site(&self, app: &App, entry: &SiteEntry) -> Html {
+        let SiteEntry { site, hosts } = entry;
         let Overview { rules, listed, now, .. } = self.overview;
-        let states: Vec<_> = hosts.iter().map(|to| state(rules, listed, app, to)).collect();
+        // Other speeds would only be a distraction here.
+        let high_speed = self.overview.settings.speed_unit.text(entry.speed()).filter(|_| is_high(entry.speed()));
+        let states: Vec<_> = hosts.iter().map(|place| state(rules, listed, app, &place.to)).collect();
         let state = states[0].filter(|_| states.iter().all(|state| *state == states[0]));
         let blocked = hosts.iter().zip(&states).filter(|(_, state)| **state == Some(Action::Block));
-        let blocked: Vec<_> = blocked.filter_map(|(to, _)| example(app, to)).collect();
+        let blocked: Vec<_> = blocked.filter_map(|(place, _)| example(app, &place.to)).collect();
         let is_blocking = |connection| rules.deciding_rule(connection).filter(|rule| rule.action == Action::Block);
         let until = blocked.iter().find_map(|connection| is_blocking(connection)?.until);
         let note = if let Some(end) = until {
@@ -194,6 +200,8 @@ impl Simple<'_> {
                 img src=(icon("site", home)) alt="" width="18" height="18" loading="lazy";
                 span.app { (site.name) }
                 @if let Some(note) = note { small { (note) } }
+                @if let Some(speed) = high_speed { small.busy { (speed) } }
+                @if entry.bytes() > 0 { small.amount { (size(entry.bytes())) } }
                 (self.switch(&label, state, &[("app", &app.to_string()), ("site", home)]))
             }
         }
@@ -328,8 +336,4 @@ fn ads(is_blocked: bool, list: Option<&BlocklistStatus>) -> Html {
         a.switch role="checkbox" aria-checked=(is_blocked) aria-label="Block ads and trackers"
             href={ "?ads=" (if is_blocked { "off" } else { "on" }) } {}
     }
-}
-
-fn icon(kind: &str, of: &str) -> String {
-    format!("icon?{}", Serializer::new(String::new()).append_pair(kind, of).finish())
 }

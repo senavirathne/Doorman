@@ -1,6 +1,6 @@
 //! The firewall's decisions and relaying, with real sockets on this machine and a stand-in for macOS.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::net::SocketAddr;
@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use doorman::{
     Action, Activity, Answer, AppPath, AveragedOver, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
-    Download, Firewall, Kind, LimitEnded, LimitUse, ListAddress, ListName, ListsInUse, LogLimit, LoggedConnection, Mac,
-    Moment, Network, NewLimit, News, Origin, OwnLists, Profiles, Router, RulesFile, Scope, Signer, Site, Subject,
-    WayOut,
+    Download, Firewall, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName, ListsInUse, LogLimit,
+    LoggedConnection, Mac, Moment, Network, NewLimit, News, Origin, OwnLists, Profiles, Router, RulesFile, Scope,
+    Signer, Site, Subject, WayOut,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -867,6 +867,43 @@ async fn a_blocked_app_uses_no_data() {
     assert!(exchange(setup.connect().await, b"hello").await.is_err());
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert_eq!(setup.activity().await.data, []);
+}
+
+/// So that people see which site is behind an app's data.
+#[tokio::test]
+async fn the_data_of_an_app_is_known_for_each_host() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let send = async |host: &str, bytes: usize| {
+        let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        let request = request.clone() + &"7".repeat(bytes - request.len());
+        exchange(setup.connect().await, request.as_bytes()).await.unwrap();
+    };
+    send("video.example", 5_000).await;
+    send("video.example", 5_000).await;
+    send("www.example.com", 500).await;
+    exchange(setup.connect().await, &[7; 100]).await.unwrap();
+    setup.wait_for_usage(21_200, 21_200).await;
+    let activity = setup.activity().await;
+    let today: BTreeMap<String, u64> =
+        activity.places.iter().map(|place| (place.host.to_string(), place.data.today)).collect();
+    let address = setup.mac.server.unwrap().ip().to_string();
+    let expected = [("video.example", 20_000), ("www.example.com", 1_000), (address.as_str(), 200)];
+    assert_eq!(today, expected.map(|(host, bytes)| (host.to_string(), bytes)).into());
+    let video = &activity.places.iter().find(|place| place.host.to_string() == "video.example").unwrap().data;
+    assert_eq!((video.app.as_str(), video.speed), ("/usr/bin/curl", 20_000 / 5), "on average over five seconds");
+    assert_eq!(activity.data[0].speed, activity.places.iter().map(|place| place.data.speed).sum::<u64>());
+
+    let folder = setup.usage.join("places");
+    setup.firewall.save();
+    fs::write(folder.join("2027-01-20"), "7 old.example /usr/bin/curl\n").unwrap();
+    let setup = setup.restart().await;
+    let hosts = async |setup: &Setup| {
+        setup.activity().await.places.iter().map(|place| place.host.to_string()).collect::<Vec<_>>().join(" ")
+    };
+    assert!(hosts(&setup).await.contains("video.example") && hosts(&setup).await.contains("old.example"));
+    LogLimit::change(&setup.rules, KeepLog::Days(7)).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(!folder.join("2027-01-20").exists(), "it stays only as long as the log");
 }
 
 /// Each byte counts twice here, because the server sends everything back.

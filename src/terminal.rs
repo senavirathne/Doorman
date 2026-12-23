@@ -7,7 +7,7 @@ use crate::blocklists::SUGGESTIONS;
 use crate::report::cell;
 use crate::{
     Activity, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, LimitUse, LineCoverage, ListName, ListSource,
-    Moment, OwnList, Profile, Router, Rule, SpeedUnit, short_names, size,
+    Moment, OwnList, PlaceUse, Profile, Router, Rule, SpeedUnit, short_names, size,
 };
 
 /// What is in use, and what has just happened.
@@ -32,7 +32,7 @@ impl fmt::Display for Status<'_> {
             );
         };
         writeln!(formatter, "Doorman is on, with the profile {profile}.")?;
-        let (today, speed) = (data.iter().map(|data| data.today).sum(), data.iter().map(|data| data.last_second).sum());
+        let (today, speed) = (data.iter().map(|data| data.today).sum(), data.iter().map(|data| data.speed).sum());
         writeln!(formatter, "Data: {} today, {} now", size(today), self.speed_unit.text_or_zero(speed))?;
         if let Some(LimitUse { used, limit }) = limit {
             let now = Moment::now();
@@ -68,12 +68,27 @@ fn list_or(items: &[impl ToString], nothing: &str) -> String {
 pub fn data_text(activity: &Activity) -> String {
     let mut data: Vec<_> = activity.data.iter().collect();
     data.sort_by_key(|data| Reverse((data.today, data.this_month)));
-    let line = |DataUse { app, this_session, today, this_month, .. }: &DataUse| {
-        let [session, today, month] = [this_session, today, this_month].map(|bytes| size(*bytes));
-        format!("{session:>10} this session {today:>10} today {month:>10} this month  {app}\n")
+    let line = |data: &DataUse| format!("{} {}\n", amounts(data), data.app);
+    session_text(activity).into_iter().chain(data.into_iter().map(line)).collect()
+}
+
+/// Of each app, the hosts that it uses the most. What uses the network right now comes first.
+pub fn data_of_hosts_text(activity: &Activity, unit: SpeedUnit) -> String {
+    let mut places: Vec<_> = activity.places.iter().collect();
+    places.sort_by_key(|PlaceUse { data, .. }| Reverse((data.speed, data.today, data.this_month)));
+    let line = |PlaceUse { host, data }: &PlaceUse| {
+        format!("{:>12} now {} {host}  {}\n", unit.text_or_zero(data.speed), amounts(data), data.app)
     };
-    let start = activity.session.map(|start| format!("This session began at {start}.\n"));
-    start.into_iter().chain(data.into_iter().map(line)).collect()
+    session_text(activity).into_iter().chain(places.into_iter().map(line)).collect()
+}
+
+fn session_text(activity: &Activity) -> Option<String> {
+    activity.session.map(|start| format!("This session began at {start}.\n"))
+}
+
+fn amounts(DataUse { this_session, today, this_month, .. }: &DataUse) -> String {
+    let [session, today, month] = [this_session, today, this_month].map(|bytes| size(*bytes));
+    format!("{session:>10} this session {today:>10} today {month:>10} this month ")
 }
 
 /// The data of each day, in bytes.

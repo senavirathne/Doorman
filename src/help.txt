@@ -5,6 +5,7 @@ SEE WHAT HAPPENS
   doorman log [<days>] [<filter>...]        the connections of today, or of the last days, as a table (CSV)
   doorman data                              how much data each app has used today, this month and in
                                             this session, which is the time on the present network
+  doorman data hosts                        the same for the hosts they use the most, and how fast right now
   doorman data <days>                       how much on each of the last days, as a table (CSV)
 
 ALLOW, BLOCK AND SLOW DOWN

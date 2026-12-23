@@ -39,7 +39,7 @@ fn doorman_is_simple_at_first() {
         let texts = texts(&page);
         assert!(texts.contains(&"364.4 MB".into()) && texts.contains(&"268.4 MB".into()), "{page}");
         assert!(page.find("Microsoft Edge").unwrap() < page.find("Dropbox").unwrap(), "who used the most comes first");
-        assert!(!page.contains("<nav") && !texts.iter().any(|text| text.contains("bit/s")), "{page}");
+        assert!(!page.contains("<nav") && texts.iter().filter(|text| text.contains("bit/s")).count() == 1, "{page}");
         assert!(
             tag(&page, "Software Update").is_none() && texts.contains(&"12.0 MB".into()),
             "a part of macOS: {page}"
@@ -101,6 +101,25 @@ fn a_site_of_an_app_has_a_switch() {
     assert_eq!(mac.current_rules(), format!("allow * *\nblock {EDGE} site:facebook.com\n"));
     let page = mac.click(&page, "Microsoft Edge to Facebook");
     assert_eq!((sites(&page), mac.current_rules().as_str()), (["true", "true"].map(String::from), "allow * *\n"));
+}
+
+/// It shows no speeds, unless something uses the network a lot.
+#[test]
+fn high_use_leads_to_its_site() {
+    let places = [
+        "at rr3---sn-a.googlevideo.com 1000000 5000000 200000000 200000000 /Applications/Microsoft Edge.app",
+        "at www.facebook.com 100000 0 60000000 60000000 /Applications/Microsoft Edge.app",
+    ];
+    let mac = FakeDesktop::simple("simple-busy", "allow * *\n", &[&DATA[..], &places].concat());
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        let page = mac.open(address);
+        let texts = texts(&page);
+        for text in ["YouTube: 8.0 Mbit/s now", "200.0 MB", "8.0 Mbit/s", "60.0 MB"] {
+            assert!(texts.contains(&text.into()), "{text}: {page}");
+        }
+        assert!(!page.contains("0.80 Mbit/s"), "{page}");
+        assert!(page.find("to YouTube").unwrap() < page.find("to Facebook").unwrap(), "{page}");
+    }
 }
 
 /// Such as after an alert has allowed it. Then the switch of the app alone would mislead.

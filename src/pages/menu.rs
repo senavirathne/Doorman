@@ -4,10 +4,10 @@
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
-use super::overview::{Entry, Overview, by_site, usage};
+use super::overview::{Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, icon, is_high, usage};
 use super::speed::QUALITIES;
 use super::{EVERYTHING, brief, example, mode_switch, opposite, problem_note, state};
-use crate::{Action, App, Connection, Destination, End, Mode, Rule, Site, Speed, size};
+use crate::{Action, App, Connection, End, Mode, Rule, Speed, size};
 
 impl Overview<'_> {
     pub(super) fn menu(&self, problem: Option<&str>) -> Html {
@@ -49,7 +49,8 @@ impl Overview<'_> {
         }
     }
 
-    fn app(&self, Entry { app: path, bytes, speed, places }: &Entry) -> Html {
+    fn app(&self, entry: &Entry) -> Html {
+        let Entry { app: path, bytes, speed, sites, addresses } = entry;
         let app = App::At(path.clone());
         let state = state(self.rules, self.listed, &app, &EVERYTHING);
         let checked = match state {
@@ -61,42 +62,61 @@ impl Overview<'_> {
             .append_pair("app", path.as_str())
             .append_pair("set", &opposite(state).to_string())
             .finish();
-        let icon = Serializer::new(String::new()).append_pair("app", path.as_str()).finish();
         let (when, unit) = (self.settings.menu_data.when(), self.settings.speed_unit);
-        let (sites, addresses) = by_site(places);
         html! {
             details data-key=(path) {
                 summary title=(path) aria-label={ "Connections of " (path.name()) } {
-                    img src={ "icon?" (icon) } alt="" width="28" height="28";
-                    span.app { strong { (path.name()) } small { @if *bytes > 0 { (size(*bytes)) " " } @else { "No data " } (when) @if let Some(speed) = unit.text(*speed) { " · " (speed) } } }
+                    img src=(icon("app", path.as_str())) alt="" width="28" height="28";
+                    span.app {
+                        strong { (path.name()) }
+                        small {
+                            @if *bytes > 0 { (size(*bytes)) " " } @else { "No data " } (when)
+                            @if let Some(speed) = unit.text(*speed) { " · " (speed) }
+                        }
+                        @if let Some(speed) = entry.high_speed(unit) { small.busy { (speed) } }
+                    }
                     a.switch role="checkbox" aria-checked=(checked) aria-label=(path.name()) href={ "?menu&" (change) } {}
                 }
-                @if places.is_empty() { p { "No connections lately." } }
+                @if sites.is_empty() && addresses.is_empty() { p { "No connections lately." } }
                 div data-list {
-                    @for (site, places) in &sites { (self.site(&app, site, places)) }
-                    @for to in &addresses { (self.connection(&app, to, false)) }
+                    @for site in sites { (self.site(&app, site)) }
+                    @for place in addresses { (self.connection(&app, place, false)) }
                 }
             }
         }
     }
 
-    fn site(&self, app: &App, site: &Site, places: &[&Destination]) -> Html {
-        let is_blocked = |to: &&&Destination| state(self.rules, self.listed, app, to) == Some(Action::Block);
-        let (count, blocked) = (places.len(), places.iter().filter(is_blocked).count());
-        let icon = Serializer::new(String::new()).append_pair("site", site.home.as_str()).finish();
+    fn site(&self, app: &App, entry: &SiteEntry) -> Html {
+        let SiteEntry { site, hosts } = entry;
+        let is_blocked = |place: &&PlaceEntry| state(self.rules, self.listed, app, &place.to) == Some(Action::Block);
+        let (count, blocked) = (hosts.len(), hosts.iter().filter(is_blocked).count());
+        let note = match blocked {
+            0 => String::new(),
+            _ if blocked == count => "blocked".to_string(),
+            _ => format!("{blocked} of {count} blocked"),
+        };
         html! {
             details.site data-key={ "site " (site.name) } {
-                summary aria-label={ (site.name) ": " (count) @if count == 1 { " connection" } @else { " connections" } } {
-                    img src={ "icon?" (icon) } alt="" width="18" height="18" loading="lazy";
+                summary aria-label={ (site.name) ": " (count) @if count == 1 { " host" } @else { " hosts" } } {
+                    img src=(icon("site", site.home.as_str())) alt="" width="18" height="18" loading="lazy";
                     span { (site.name) }
-                    @if blocked == count { small { "blocked" } } @else if blocked > 0 { small { (blocked) " of " (count) " blocked" } }
+                    (self.facts(&note, entry.bytes(), entry.speed()))
                 }
-                div data-list { @for to in places { (self.connection(app, to, count == 1)) } }
+                div data-list { @for place in hosts.iter().take(HOSTS_SHOWN) { (self.connection(app, place, count == 1)) } }
+                @if count > HOSTS_SHOWN { p { "And " (count - HOSTS_SHOWN) " more hosts" } }
             }
         }
     }
 
-    fn connection(&self, app: &App, to: &Destination, is_open: bool) -> Html {
+    /// Such as `1 of 2 blocked · 68.0 MB · 8.0 Mbit/s`.
+    fn facts(&self, note: &str, bytes: u64, speed: u64) -> Html {
+        let speed_text = self.settings.speed_unit.text(speed);
+        let facts = [Some(note.to_string()), (bytes > 0).then(|| size(bytes)), speed_text];
+        let facts: Vec<String> = facts.into_iter().flatten().filter(|fact| !fact.is_empty()).collect();
+        html! { @if !facts.is_empty() { small.busy[is_high(speed)] { (facts.join(" · ")) } } }
+    }
+
+    fn connection(&self, app: &App, PlaceEntry { to, bytes, speed: now }: &PlaceEntry, is_open: bool) -> Html {
         let is_blocked = state(self.rules, self.listed, app, to) == Some(Action::Block);
         let (action, verb) = if is_blocked { (Action::Allow, "Allow") } else { (Action::Block, "Block") };
         let rule = |app: &App, until| Rule { action, app: app.clone(), destination: to.clone(), until }.to_string();
@@ -111,10 +131,15 @@ impl Overview<'_> {
         let is_covered = |connection: &Connection| self.rules.pauses().any(|pause| pause.includes(connection));
         let is_paused = is_blocked && matches!(end, Some(End::At(_))) && connection.as_ref().is_some_and(is_covered);
         let end = end.map(|end| format!(" until {}", brief(end, self.now)));
+        let note = match speed {
+            _ if is_blocked => format!("blocked{}", end.unwrap_or_default()),
+            Some(speed) => format!("at most {}", unit.limit(speed)),
+            None => String::new(),
+        };
         let slow = |speed: &str| shell_words::join(["slow", &app.to_string(), &to.to_string()]) + " " + speed;
         html! {
             details.place open[is_open] data-key=(to) {
-                summary aria-label=(to) { span.dot.blocked-dot[is_blocked] {} (to) @if is_blocked { small { "blocked" (end.unwrap_or_default()) } } @else if let Some(speed) = speed { small { (unit.limit(speed)) } } }
+                summary aria-label=(to) { span.dot.blocked-dot[is_blocked] {} (to) (self.facts(&note, *bytes, if note.is_empty() { *now } else { 0 })) }
                 div.choices {
                     small { @if is_paused { "Allow this large download" } @else { (verb) " it" } }
                     div {
