@@ -1,6 +1,6 @@
 # Doorman's guide
 
-[Install](#install) · [Menu bar](#menu-bar) · [Settings](#settings) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
+[Install](#install) · [Simple and advanced](#simple-and-advanced) · [Menu bar](#menu-bar) · [Settings](#settings) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
 
 > [!NOTE]
 > This guide is about the coming version 0.3. The published version 0.2 doesn't have everything yet.
@@ -20,18 +20,36 @@ bash ~/Downloads/Doorman/install.sh
 
 Doorman now runs in the background and starts with your Mac. To install a newer version, first move the old `Doorman` folder and `Doorman.tar.gz` from Downloads to the Trash, then do the same again. Your profiles and rules stay.
 
+## Simple and advanced
+
+Doorman has two designs. The switch between them is at the top right of the window, and at the bottom of the menu. It changes both.
+
+**Simple** is what you see first. It has what you need every day, on one page:
+
+- **Apps,** with the data that each has used, and a switch. Click an app to switch single sites, such as Facebook in your browser.
+- **Block ads and trackers** in every app.
+- **Video quality** for YouTube, Facebook, Netflix and others. Doorman slows them down, so they send smaller videos.
+- **Data limit,** such as 1 GB a day. At the limit, every app stops.
+- **Profile,** once you have more than one.
+
+**Advanced** has everything else in this guide: single connections, your own blocklists and rules, times, networks, large downloads and the log. What you set there also applies in the simple mode.
+
+```bash
+doorman set mode advanced
+```
+
 ## Menu bar
 
-Click the door to see your apps, with the ones that use the most data today first. Their use and speed count on while you watch. Click the total at the top to see this month or the current session instead.
+Click the door to see your apps, with the ones that use the most data first. The numbers count on while you watch. At the top, you can choose between today, this month and the current session.
 
 - **The switch** turns all of an app's connections on or off, at once and without a password.
-- **Click an app** to see the sites that it uses, such as Facebook or WhatsApp in a browser. Doorman knows which hosts belong to well-known sites. Others go by their domain.
-- **Click a site** to see its connections. A green dot means allowed, a red one blocked.
+- **Click an app** to see the sites that it uses, such as Facebook or WhatsApp in a browser. Doorman knows which hosts belong to well-known sites. Others go by their domain. In the simple mode, each site has a switch.
+- **Click a site** in the advanced mode to see its connections. A green dot means allowed, a red one blocked.
 - **Click a connection** to block or allow it: always, for an hour, until the app quits, until the Mac restarts, or for every app. You can also limit its speed.
-- **The name at the top left** is the profile in use. Click it to choose another one.
+- **The profile** in use is at the top. Click it to choose another one.
 - Only administrators can see the apps, because they say which sites you visit.
 
-The firewall takes such changes only from Doorman's own app. The window and the command `doorman` still ask for a password. A program that you let control your Mac, in System Settings under Accessibility, could click the switches too.
+The menu and the simple mode need no password. The firewall takes such changes only from Doorman's own app. The advanced window and the command `doorman` still ask for a password. A program that you let control your Mac, in System Settings under Accessibility, could click the switches too.
 
 - This hides the door until you next log in. Doorman keeps working without it.
 
@@ -43,7 +61,7 @@ A site's icon comes from the site itself, once a month. Doorman only asks sites 
 
 ## Settings
 
-**Settings** in the window changes how things look, without a password:
+**Settings** in the advanced window changes how things look, without a password:
 
 - **Speeds** in Mbit/s or in MB/s. 8 Mbit/s are 1 MB/s.
 - **Data in the menu** of the current session, of today or of this month.
@@ -304,10 +322,12 @@ block /Applications/Dropbox.app *
 block * 203.0.113.7
 ```
 
-The rule with the most specific destination wins, then the one with the most specific app. Between equals, `block` wins. A `*` stands for any characters, such as in `/Applications/Adobe*`, `ads*.example.com` or `203.0.113.*`. You can edit the file, or use the command. Both apply at once. The file needs an app's real path. Safari and Homebrew's programs have links in the usual places, and only the command follows those.
+`site:facebook.com` stands for all of Facebook, whose hosts have other domains too, such as `fbcdn.net`. For a site that Doorman doesn't know, it stands for the domain.
+
+The rule with the most specific destination wins, then the one with the most specific app. Between equals, `block` wins. A site counts as less specific than a host or a domain. A `*` stands for any characters, such as in `/Applications/Adobe*`, `ads*.example.com` or `203.0.113.*`. You can edit the file, or use the command. Both apply at once. The file needs an app's real path. Safari and Homebrew's programs have links in the usual places, and only the command follows those.
 
 ```bash
-doorman block "/Applications/Google Chrome.app" "*.doubleclick.net"
+doorman block "/Applications/Google Chrome.app" site:facebook.com
 ```
 
 A rule for an app stays with its developer. If somebody else has signed the program at that place, Doorman asks before the rule applies, because another program may have taken the app's place. It can't tell for programs without a signature, such as most of Homebrew's.

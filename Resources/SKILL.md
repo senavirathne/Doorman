@@ -10,5 +10,5 @@ Doorman has a command for everything. Read `doorman help` first: it explains eve
 3. Put all changes into one `doorman do "<command>" "<command>"`. macOS shows them and asks the user for the password, so leave out `sudo`. If they cancel, ask what they want instead.
 4. To stop large downloads, look at `doorman log 7 --by-domain --speed-over 30` first. A pause uses the same average, so choose a limit above what the site needs for small files: `doorman pause /Applications/Dropbox.app "*" above 5 Mbit/s over 30 s for 30 min`.
 5. Before you import a block list, show the user what `doorman check-blocklist <file>` says. `doorman blocklist-format` explains how to write one.
-6. How the menu and the window look are settings of the user, which need no password: `doorman settings`, then `doorman set menu-data month` or `doorman set speeds MB/s`. The menu shows the change at once. Nothing else about its look can be changed.
+6. How the menu and the window look are settings of the user, which need no password: `doorman settings`, then `doorman set menu-data month`, `doorman set speeds MB/s`, or `doorman set mode simple`. The menu shows the change at once. Nothing else about its look can be changed.
 7. If something stops working afterwards, `doorman log --search <name>` says what was blocked, and by which list.

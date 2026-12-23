@@ -221,6 +221,12 @@ check "it is the right page" grep -q "Example Domain" page.html
 check "the answer is remembered" grep -qx "allow /usr/bin/curl example.com" "$rules"
 check "it isn't asked again" fetch https://example.com
 
+open_menu
+check "the menu is simple at first" within 10 menu "Sites of curl"
+check "it has an advanced mode" menu Advanced click
+check "that shows single connections" within 10 menu "Connections of curl"
+click_door
+
 fetch https://www.example.com & request=$!
 waits_for_answer() { doorman status | grep -qx "  doorman allow /usr/bin/curl www.example.com"; }
 check "the command shows what waits for an answer" within 10 waits_for_answer
@@ -563,9 +569,40 @@ check "the menu has a field for any speed" within 10 menu "Another speed" click
 osascript -e 'tell application "System Events" to keystroke "3.3"' -e 'tell application "System Events" to key code 36'
 check "it sets the limit" within 10 shows "^slow /usr/bin/curl www.iana.org to 26.4 Mbit/s$" doorman rules  # 3.3 MB/s
 screencapture -x typed.png
-click_door
-print_menu paused typed
 sudo doorman slow /usr/bin/curl www.iana.org never
+
+sudo security authorizationdb write system.privilege.admin <admin.plist  # macOS would ask for the password again
+check "the menu has a simple mode" within 10 menu Simple click
+check "an app has sites there" within 10 menu "Sites of curl" click
+check "a site has one switch" within 10 menu "curl to iana.org" click
+check "that is one rule" within 10 grep -qx "block /usr/bin/curl site:iana.org" "$rules"
+check "it applies at once" is_refused https://www.iana.org
+check "another click allows the site again" menu "curl to iana.org" click
+check "that is a rule too" within 10 grep -qx "allow /usr/bin/curl site:iana.org" "$rules"
+check "the site is back" fetch https://www.iana.org
+sleep 1
+screencapture -x simple-menu.png
+print_menu paused typed simple-menu
+check "it leads to the window" within 10 menu "Open Doorman…" click
+sleep 2
+check "the data can have a limit there" within 10 page "Data limit" "set focused of part to true"
+osascript -e 'tell application "System Events" to keystroke "1"'  # chooses the first that begins with it
+check "that needs no password" within 10 grep -qx "limit 1 GB a day" "$rules"
+ads=https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
+check "ads can be switched off" within 10 page "Block ads and trackers" click
+has_list_of_ads() { doorman blocklists | grep -Eq "^\* $ads: [0-9]{5,} entries, updated"; }
+check "Doorman downloads the list" within 60 has_list_of_ads
+sleep 2
+screencapture -x simple.png
+print_pictures 620 800 110 $(((width - 800) / 2)) simple
+check "ads can be switched on again" within 10 page "Block ads and trackers" click
+check "then the list isn't in use" within 10 refute grep -q "$ads" /etc/doorman.blocklists
+check "the window has the advanced mode too" within 10 page Advanced click
+check "with its pages" within 10 page Connections click
+check "a command can change the mode" doorman set mode simple
+check "the open window follows" within 20 page "Save data"
+sudo security authorizationdb write system.privilege.admin allow
+sudo doorman limit Default none
 
 # Apple's example comes in many qualities. The title of the page says which one Safari plays.
 stream=https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8
