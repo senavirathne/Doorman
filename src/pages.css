@@ -216,7 +216,6 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .menu .apps > details[open] { margin-bottom: 6px; background: var(--side); }
 .menu .apps > details > summary { padding: 6px 8px; border-radius: 10px; }
 .menu .apps > details > summary:hover { background: var(--side); }
-.menu .apps img { flex: none; }
 .menu .app strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu .app small { overflow: hidden; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .menu .apps p { padding: 0 8px 10px 54px; margin: 0; }
@@ -227,11 +226,16 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .menu .site > summary { font-size: 13px; }
 .menu .site > summary:hover, .menu .place > summary:hover, .menu .place[open] > summary { background: var(--button); }
 .menu .site > summary small, .menu .place > summary small { margin-left: auto; white-space: nowrap; }
-.menu .site > summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .site > summary > [title] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu .place > summary { flex-wrap: wrap; row-gap: 0; }
 .menu .place > summary small { flex-basis: 100%; margin-left: 28px; }
 .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--on); }
 .blocked-dot { background: #d8483b; }
+.icon { position: relative; flex: none; display: flex; }
+.icon .dot { position: absolute; right: -3px; bottom: -3px; width: 9px; height: 9px; box-shadow: 0 0 0 2px var(--page); }
+.trying { animation: blink 1s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: .1; } }
+@media (prefers-reduced-motion: reduce) { .trying { animation: none; } }
 .choices { padding: 6px 6px 10px 34px; }
 .choices div { display: flex; flex-wrap: wrap; gap: 5px; margin: 3px 0 8px; }
 .choices form { margin: 0; }

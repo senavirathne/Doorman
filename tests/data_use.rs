@@ -1,4 +1,4 @@
-use doorman::{Activity, Connection, DataUse, Day, Destination, Moment, PlaceUse, size};
+use doorman::{Activity, Connection, DataUse, Day, Destination, Moment, PlaceUse, RecentConnection, size};
 
 #[test]
 fn sizes_read_as_in_the_finder() {
@@ -32,12 +32,15 @@ fn a_day_is_also_the_name_of_a_file() {
 
 #[test]
 fn activity_is_one_line_for_each_connection_and_app() {
-    let text = "allow /usr/bin/curl example.com:443\t/bin/zsh < /sbin/launchd\nblock /usr/bin/nc 192.168.8.1:80\nused 1 15 20 300 /Applications/Google Chrome.app\nat www.example.com 1 14 18 200 /Applications/Google Chrome.app\nat 203.0.113.7 0 1 2 100 /Applications/Google Chrome.app\nsession 2026-12-22 09:12:30\n";
+    let text = "allow /usr/bin/curl example.com:443\t/bin/zsh < /sbin/launchd\nnew block /usr/bin/nc 192.168.8.1:80\nused 1 15 20 300 /Applications/Google Chrome.app\nat www.example.com 1 14 18 200 /Applications/Google Chrome.app\nat 203.0.113.7 0 1 2 100 /Applications/Google Chrome.app\nsession 2026-12-22 09:12:30\n";
     let activity: Activity = text.parse().unwrap();
-    let recent: Vec<_> = activity.recent.iter().map(|recent| (recent.rule.to_string(), &*recent.started_by)).collect();
-    let expected =
-        [("allow /usr/bin/curl example.com:443", "/bin/zsh < /sbin/launchd"), ("block /usr/bin/nc 192.168.8.1:80", "")];
-    assert_eq!(recent, expected.map(|(rule, started_by)| (rule.to_string(), started_by)));
+    let recent = |rule: &str, started_by: &str, is_new| RecentConnection {
+        rule: rule.parse().unwrap(),
+        started_by: started_by.into(),
+        is_new,
+    };
+    let curl = recent("allow /usr/bin/curl example.com:443", "/bin/zsh < /sbin/launchd", false);
+    assert_eq!(activity.recent, [curl, recent("block /usr/bin/nc 192.168.8.1:80", "", true)]);
     let chrome = |speed, this_session, today, this_month| {
         let app = "/Applications/Google Chrome.app".parse().unwrap();
         DataUse { app, speed, this_session, today, this_month }

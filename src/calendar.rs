@@ -49,6 +49,10 @@ impl Moment {
         minutes(self) - minutes(earlier)
     }
 
+    pub(crate) fn seconds_since(self, earlier: Self) -> i64 {
+        self.minutes_since(earlier) * 60 + i64::from(self.second) - i64::from(earlier.second)
+    }
+
     /// For people, who know what day it is.
     pub(crate) fn brief(self, now: Self) -> String {
         let Self { day, hour, minute, .. } = self;

@@ -6,7 +6,7 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::blocklists::grouped;
-use super::overview::{Entry, Overview, SiteEntry, icon, is_high, usage};
+use super::overview::{Entry, Overview, SiteEntry, icon, is_high, marked, usage};
 use super::speed::QUALITIES;
 use super::terminal::undo;
 use super::{
@@ -150,7 +150,7 @@ impl Simple<'_> {
 
     /// It opens to show its sites.
     fn app(&self, entry: &Entry, most: u64) -> Html {
-        let Entry { app: path, bytes, sites, addresses, .. } = entry;
+        let Entry { app: path, bytes, sites, addresses, is_trying, .. } = entry;
         let app = App::At(path.clone());
         let was_clicked = self.clicked.as_ref() == Some(&app);
         let state = |to: &Destination| state(self.overview.rules, self.overview.listed, &app, to);
@@ -162,7 +162,7 @@ impl Simple<'_> {
         html! {
             details data-key=(path) open[was_clicked] id=[was_clicked.then_some("clicked")] {
                 summary title=(path) aria-label={ "Sites of " (path.name()) } {
-                    img src=(icon("app", path.as_str())) alt="" width="28" height="28";
+                    (marked(html! { img src=(icon("app", path.as_str())) alt="" width="28" height="28"; }, *is_trying))
                     span.app {
                         strong { (path.name()) }
                         // Either of them has the same place, so that nothing moves under the pointer.
@@ -215,7 +215,7 @@ impl Simple<'_> {
         let (label, home) = (format!("{} to {}", app.name(), site.name), site.home.as_str());
         html! {
             li data-key=(site.name) {
-                img src=(icon("site", home)) alt="" width="18" height="18" loading="lazy";
+                (marked(html! { img src=(icon("site", home)) alt="" width="18" height="18" loading="lazy"; }, entry.is_trying()))
                 span.app title=(site.name) { (site.name) }
                 @if let Some(note) = note { small { (note) } }
                 @if let Some(speed) = high_speed { small.busy { (speed) } }

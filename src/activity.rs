@@ -10,12 +10,14 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::{DataUse, Invalid, LimitUse, Moment, PlaceUse, Rule};
+use crate::{Action, DataUse, Invalid, LimitUse, Moment, PlaceUse, Rule};
 
 /// Where the menu bar app finds the firewall.
 pub const ACTIVITY_SOCKET: &str = "/var/run/doorman.sock";
 
 const LIMIT: usize = 200;
+/// So long a connection is new, in seconds.
+const NEW_FOR: i64 = 3;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Activity {
@@ -39,6 +41,15 @@ pub struct RecentConnection {
     pub rule: Rule,
     /// As in `LoggedConnection`.
     pub started_by: String,
+    /// Whether it was in the last seconds.
+    pub is_new: bool,
+}
+
+impl RecentConnection {
+    /// Whether an app wants to connect right now, and Doorman stops it.
+    pub fn is_trying(&self) -> bool {
+        self.is_new && self.rule.action == Action::Block
+    }
 }
 
 impl Activity {
@@ -133,31 +144,36 @@ impl FromStr for RecentConnection {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
+        let (is_new, text) = text.strip_prefix("new ").map_or((false, text), |text| (true, text));
         let (rule, started_by) = text.split_once('\t').unwrap_or((text, ""));
-        Ok(Self { rule: rule.parse()?, started_by: started_by.to_string() })
+        Ok(Self { rule: rule.parse()?, started_by: started_by.to_string(), is_new })
     }
 }
 
 impl fmt::Display for RecentConnection {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        self.rule.fmt(formatter)?;
+        write!(formatter, "{}{}", if self.is_new { "new " } else { "" }, self.rule)?;
         if self.started_by.is_empty() { Ok(()) } else { write!(formatter, "\t{}", self.started_by) }
     }
 }
 
-/// One entry for each app and destination, newest first.
+/// One entry for each app and destination, newest first. Each has its rule, its time, and what started the app.
 #[derive(Default)]
-pub(crate) struct Recent(VecDeque<RecentConnection>);
+pub(crate) struct Recent(VecDeque<(Rule, Moment, String)>);
 
 impl Recent {
-    pub(crate) fn add(&mut self, new: RecentConnection) {
-        let is_same = |old: &Rule| old.app == new.rule.app && old.destination == new.rule.destination;
-        self.0.retain(|old| !is_same(&old.rule));
-        self.0.push_front(new);
+    pub(crate) fn add(&mut self, rule: Rule, now: Moment, started_by: &str) {
+        self.0.retain(|(old, ..)| old.app != rule.app || old.destination != rule.destination);
+        self.0.push_front((rule, now, started_by.to_string()));
         self.0.truncate(LIMIT);
     }
 
-    pub(crate) fn list(&self) -> Vec<RecentConnection> {
-        self.0.iter().cloned().collect()
+    pub(crate) fn list(&self, now: Moment) -> Vec<RecentConnection> {
+        let recent = |(rule, time, started_by): &(Rule, Moment, String)| RecentConnection {
+            rule: rule.clone(),
+            started_by: started_by.clone(),
+            is_new: (0..=NEW_FOR).contains(&now.seconds_since(*time)),
+        };
+        self.0.iter().map(recent).collect()
     }
 }

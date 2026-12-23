@@ -9,8 +9,8 @@ use maud::{Html, html};
 
 use super::{Desktop, EVERYTHING, Listed, Off, Pages, percent};
 use crate::{
-    Action, Activity, App, AppPath, Destination, Host, LimitUse, MenuData, Moment, Period, PlaceUse, Profile, Rules,
-    Settings, Site, Speed, SpeedLimit, SpeedUnit, StreamingAddress, size,
+    Action, Activity, App, AppPath, Destination, Host, LimitUse, MenuData, Moment, Period, PlaceUse, Profile,
+    RecentConnection, Rules, Settings, Site, Speed, SpeedLimit, SpeedUnit, StreamingAddress, size,
 };
 
 /// Of an app, those that use data.
@@ -49,6 +49,8 @@ pub(super) struct Entry {
     pub(super) sites: Vec<SiteEntry>,
     /// Those without a name.
     pub(super) addresses: Vec<PlaceEntry>,
+    /// Whether Doorman has just stopped one of its connections.
+    pub(super) is_trying: bool,
 }
 
 pub(super) struct SiteEntry {
@@ -63,6 +65,8 @@ pub(super) struct PlaceEntry {
     pub(super) to: Destination,
     pub(super) bytes: u64,
     pub(super) speed: u64,
+    /// Whether Doorman has just stopped a connection there.
+    pub(super) is_trying: bool,
 }
 
 impl Overview<'_> {
@@ -90,6 +94,10 @@ impl SiteEntry {
 
     pub(super) fn speed(&self) -> u64 {
         self.hosts.iter().map(|host| host.speed).sum()
+    }
+
+    pub(super) fn is_trying(&self) -> bool {
+        self.hosts.iter().any(|host| host.is_trying)
     }
 }
 
@@ -183,7 +191,8 @@ fn entries(rules: &Rules, activity: &Activity, time: MenuData) -> Vec<Entry> {
     }
     let entry = |(app, (bytes, speed)): (AppPath, (u64, u64))| {
         let (sites, addresses) = by_site(places(activity, &app, time));
-        Entry { app, bytes, speed, sites, addresses }
+        let is_trying = recent_of(activity, &app).any(RecentConnection::is_trying);
+        Entry { app, bytes, speed, sites, addresses, is_trying }
     };
     let mut entries: Vec<Entry> = apps.into_iter().map(entry).collect();
     entries.sort_by_key(|entry| Reverse(entry.bytes));
@@ -193,19 +202,26 @@ fn entries(rules: &Rules, activity: &Activity, time: MenuData) -> Vec<Entry> {
 /// Where the app has used data in this time, the most first, and then where else it has connected to, the latest first.
 pub(super) fn places(activity: &Activity, app: &AppPath, time: MenuData) -> Vec<PlaceEntry> {
     let of_app = activity.places.iter().filter(|place| place.data.app == *app);
-    let place =
-        |host: &Host, bytes, speed| PlaceEntry { to: Destination { host: host.clone(), port: None }, bytes, speed };
+    let place = |host: &Host, bytes, speed| {
+        let is_there = |recent: &RecentConnection| recent.rule.destination.host == *host;
+        let is_trying = recent_of(activity, app).any(|recent| is_there(recent) && recent.is_trying());
+        PlaceEntry { to: Destination { host: host.clone(), port: None }, bytes, speed, is_trying }
+    };
     let mut places: Vec<PlaceEntry> =
         of_app.map(|PlaceUse { host, data }| place(host, time.of(data), data.speed)).collect();
     places.retain(|place| place.bytes > 0 || place.speed > 0);
     places.sort_by_key(|place| Reverse(place.bytes));
-    for recent in activity.recent.iter().filter(|recent| matches!(&recent.rule.app, App::At(other) if other == app)) {
+    for recent in recent_of(activity, app) {
         let host = &recent.rule.destination.host;
         if !places.iter().any(|place| place.to.host == *host) {
             places.push(place(host, 0, 0));
         }
     }
     places
+}
+
+fn recent_of<'a>(activity: &'a Activity, app: &AppPath) -> impl Iterator<Item = &'a RecentConnection> {
+    activity.recent.iter().filter(move |recent| matches!(&recent.rule.app, App::At(other) if other == app))
 }
 
 /// Puts the hosts of a site together. Addresses without a name come on their own.
@@ -253,6 +269,16 @@ pub(super) fn usage(usage: &LimitUse, now: Moment) -> Html {
             }
         }
     }
+}
+
+/// Marks a place where Doorman has just stopped a connection.
+pub(super) fn blinking_dot() -> Html {
+    html! { span.dot.blocked-dot.trying role="img" aria-label="Just blocked" title="Just blocked" {} }
+}
+
+/// An icon, with that dot at its corner if there is something to mark.
+pub(super) fn marked(icon: Html, is_trying: bool) -> Html {
+    html! { span.icon { (icon) @if is_trying { (blinking_dot()) } } }
 }
 
 pub(super) fn icon(kind: &str, of: &str) -> String {

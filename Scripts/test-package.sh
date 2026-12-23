@@ -741,6 +741,11 @@ doorman set mode advanced
 sudo doorman block /usr/bin/curl example.net
 check "a site is blocked at first" is_refused https://example.net
 open_menu
+while true; do fetch https://example.net 2>/dev/null; sleep 1; done & trying=$!
+check "a dot shows that an app tries it" within 10 menu "Just blocked"
+screencapture -x trying.png
+kill $trying
+check "the dot goes away" within 10 refute menu "Just blocked"
 check "the menu has the profile" within 10 menu "Profile: Default" click
 check "Doorman can be off" within 10 menu Off click
 check "then connections pass by it" within 10 refute redirects
@@ -758,6 +763,7 @@ check "a profile can be chosen again" within 10 menu Default click
 check "then Doorman is on" within 10 redirects
 check "the site is blocked again" is_refused https://example.net
 check "the door is as before" within 5 refute door_says "Doorman is off"
+print_menu trying no-profile
 
 open_menu
 check "Doorman can quit" within 10 menu "Quit Doorman…" click

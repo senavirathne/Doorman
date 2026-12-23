@@ -327,7 +327,7 @@ impl<M: Mac> Firewall<M> {
             Host::Name(host) => recent.rule.action == Action::Allow && Site::of(host).home == home,
             _ => false,
         };
-        if !self.recent.lock().unwrap().list().iter().any(is_there) {
+        if !self.recent.lock().unwrap().list(self.mac.now()).iter().any(is_there) {
             return Vec::new();
         }
         if let Some(icon) = self.icons.read(&home) {
@@ -514,7 +514,7 @@ impl<M: Mac> Firewall<M> {
             "log-size" => (Vec::new(), self.log.lock().unwrap().size().to_string()),
             "routers" => (Vec::new(), self.mac.routers().iter().map(|router| format!("{router}\n")).collect()),
             _ => {
-                let recent = self.recent.lock().unwrap().list();
+                let recent = self.recent.lock().unwrap().list(self.mac.now());
                 let (data, places) = {
                     let meter = self.meter.lock().unwrap();
                     (meter.list(), meter.places())
@@ -912,7 +912,7 @@ impl<M: Mac> Firewall<M> {
         let destination = Destination::of(connection);
         self.mac.log(&format!("{action} {} {destination}", connection.app));
         let rule = Rule { action, app: App::At(connection.app.bundle()), destination, until: None };
-        self.recent.lock().unwrap().add(RecentConnection { rule, started_by: started_by.to_string() });
+        self.recent.lock().unwrap().add(rule, self.mac.now(), started_by);
     }
 
     /// Keeps an open connection's speed up to date. Returns once the connection has become blocked, with the list

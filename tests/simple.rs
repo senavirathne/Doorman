@@ -73,6 +73,32 @@ fn a_switch_blocks_an_app() {
     assert!(mac.purposes.borrow().is_empty());
 }
 
+/// The rows, by the label or the name that they begin with, where a red dot blinks.
+fn blinking<'a>(page: &'a str, rows: &str, names: &[&'a str]) -> Vec<&'a str> {
+    let rows = page.split(rows).skip(1).filter(|row| row.contains("aria-label=\"Just blocked\""));
+    rows.filter_map(|row| names.iter().find(|name| row.contains(**name)).copied()).collect()
+}
+
+#[test]
+fn a_red_dot_blinks_while_doorman_stops_a_connection() {
+    let mut mac = mac("trying", "allow * *\nblock * www.facebook.com\nblock /Applications/Dropbox.app *\n");
+    let open = |mac: &FakeDesktop| [mac.open("doorman://window/"), mac.open("doorman://window/?menu")];
+    for page in open(&mac) {
+        assert!(!page.contains("Just blocked"), "that was some time ago: {page}");
+    }
+    let new = [
+        "new block /Applications/Microsoft Edge.app www.facebook.com:443",
+        "new allow /Applications/Dropbox.app www.dropbox.com:443",
+    ];
+    mac.activity = Some([&DATA[..], &new].concat().join("\n").parse().unwrap());
+    for page in open(&mac) {
+        let apps = ["Sites of Microsoft Edge", "Sites of Dropbox"];
+        assert_eq!(blinking(&page, "<details", &apps), ["Sites of Microsoft Edge"], "{page}");
+        let sites = ["title=\"Facebook\"", "title=\"WhatsApp\""];
+        assert_eq!(blinking(&page, "<li", &sites), ["title=\"Facebook\""], "{page}");
+    }
+}
+
 #[test]
 fn an_app_that_is_off_stays_on_the_list() {
     let mac = mac("off", "allow * *\nblock /Applications/Chess.app *\nblock /Applications/Mail.app example.com\n");

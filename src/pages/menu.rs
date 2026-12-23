@@ -4,7 +4,9 @@
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
-use super::overview::{Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, icon, is_high, usage};
+use super::overview::{
+    Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, blinking_dot, icon, is_high, marked, usage,
+};
 use super::speed::QUALITIES;
 use super::{EVERYTHING, brief, example, mode_switch, opposite, problem_note, quit_link, state};
 use crate::{Action, App, Connection, End, Mode, Rule, Speed, size};
@@ -55,7 +57,7 @@ impl Overview<'_> {
     }
 
     fn app(&self, entry: &Entry) -> Html {
-        let Entry { app: path, bytes, speed, sites, addresses } = entry;
+        let Entry { app: path, bytes, speed, sites, addresses, is_trying } = entry;
         let app = App::At(path.clone());
         let state = state(self.rules, self.listed, &app, &EVERYTHING);
         let checked = match state {
@@ -71,7 +73,7 @@ impl Overview<'_> {
         html! {
             details data-key=(path) {
                 summary title=(path) aria-label={ "Connections of " (path.name()) } {
-                    img src=(icon("app", path.as_str())) alt="" width="28" height="28";
+                    (marked(html! { img src=(icon("app", path.as_str())) alt="" width="28" height="28"; }, *is_trying))
                     span.app {
                         strong { (path.name()) }
                         // Always one line, so that nothing moves under the pointer.
@@ -105,7 +107,8 @@ impl Overview<'_> {
         html! {
             details.site data-key={ "site " (site.name) } {
                 summary aria-label={ (site.name) ": " (count) @if count == 1 { " host" } @else { " hosts" } } {
-                    img src=(icon("site", site.home.as_str())) alt="" width="18" height="18" loading="lazy";
+                    @let icon = html! { img src=(icon("site", site.home.as_str())) alt="" width="18" height="18" loading="lazy"; };
+                    (marked(icon, entry.is_trying()))
                     span title=(site.name) { (site.name) }
                     (self.facts(&note, entry.bytes(), entry.speed()))
                 }
@@ -123,7 +126,8 @@ impl Overview<'_> {
         html! { @if !facts.is_empty() { small.busy[is_high(speed)] { (facts.join(" · ")) } } }
     }
 
-    fn connection(&self, app: &App, PlaceEntry { to, bytes, speed: now }: &PlaceEntry, is_open: bool) -> Html {
+    fn connection(&self, app: &App, place: &PlaceEntry, is_open: bool) -> Html {
+        let PlaceEntry { to, bytes, speed: now, is_trying } = place;
         let is_blocked = state(self.rules, self.listed, app, to) == Some(Action::Block);
         let (action, verb) = if is_blocked { (Action::Allow, "Allow") } else { (Action::Block, "Block") };
         let rule = |app: &App, until| Rule { action, app: app.clone(), destination: to.clone(), until }.to_string();
@@ -146,7 +150,11 @@ impl Overview<'_> {
         let slow = |speed: &str| shell_words::join(["slow", &app.to_string(), &to.to_string()]) + " " + speed;
         html! {
             details.place open[is_open] data-key=(to) {
-                summary aria-label=(to) { span.dot.blocked-dot[is_blocked] {} (to) (self.facts(&note, *bytes, if note.is_empty() { *now } else { 0 })) }
+                summary aria-label=(to) {
+                    @if *is_trying { (blinking_dot()) } @else { span.dot.blocked-dot[is_blocked] {} }
+                    (to)
+                    (self.facts(&note, *bytes, if note.is_empty() { *now } else { 0 }))
+                }
                 div.choices {
                     small { @if is_paused { "Allow this large download" } @else { (verb) " it" } }
                     div {

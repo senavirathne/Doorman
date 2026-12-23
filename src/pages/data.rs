@@ -130,7 +130,7 @@ impl Numbers {
         places.retain(|place| place.bytes > 0);
         let (sites, addresses) = by_site(places);
         let shown: u64 = sites.iter().map(SiteEntry::bytes).chain(addresses.iter().map(|place| place.bytes)).sum();
-        let place = |PlaceEntry { to, bytes, speed }: &PlaceEntry, class| {
+        let place = |PlaceEntry { to, bytes, speed, .. }: &PlaceEntry, class| {
             html! {
                 li class=(class) data-key=(to) { span { (to) } (self.columns(*bytes, *speed)) }
             }

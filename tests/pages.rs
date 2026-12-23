@@ -756,6 +756,29 @@ fn the_menu_groups_the_connections_of_an_app_by_site() {
     assert!(addresses.contains("192.168.8.1") && addresses.contains("203.0.113.7"), "they have no name: {menu}");
 }
 
+#[test]
+fn the_dot_of_a_host_blinks_while_doorman_stops_a_connection() {
+    let app = "/Applications/Web Browser.app";
+    let recent = [
+        format!("allow {app} cdn.example.com:443"),
+        format!("new block {app} ads.example.com:443"),
+        format!("new allow {app} www.facebook.com:443"),
+        format!("block {app} static.xx.fbcdn.net:443"),
+        format!("new block {app} 203.0.113.7:443"),
+    ];
+    let rules = "allow * *\nblock * ads.example.com\nblock * static.xx.fbcdn.net\nblock * 203.0.113.7\n";
+    let menu = FakeDesktop::new("trying", rules, &recent.each_ref().map(String::as_str)).open("doorman://window/?menu");
+    let row =
+        |label: &str| menu.split("<summary").find(|row| row.contains(&format!("aria-label=\"{label}\""))).unwrap();
+    let blinks = |label: &str| row(label).split("</summary>").next().unwrap().contains("aria-label=\"Just blocked\"");
+    for label in ["Connections of Web Browser", "example.com: 2 hosts", "ads.example.com", "203.0.113.7"] {
+        assert!(blinks(label), "{label}: {}", row(label));
+    }
+    for label in ["cdn.example.com", "Facebook: 2 hosts", "www.facebook.com", "static.xx.fbcdn.net"] {
+        assert!(!blinks(label), "{label}: {}", row(label));
+    }
+}
+
 /// A permission without an end wouldn't hold off the next pause.
 #[test]
 fn the_menu_lets_a_large_download_through_for_a_while() {
