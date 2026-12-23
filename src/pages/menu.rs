@@ -8,10 +8,11 @@ use std::io;
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
-use super::speed::QUALITIES;
-use super::{Desktop, EVERYTHING, Listed, Pages, Query, opposite, percent, problem_note, state};
+use super::speed::{QUALITIES, speed_of};
+use super::{Desktop, EVERYTHING, Listed, Pages, Query, brief, example, opposite, percent, problem_note, state, words};
 use crate::{
-    Action, Activity, App, AppPath, DataUse, Destination, End, LimitUse, Period, ProfileName, Rule, Rules, Speed, size,
+    Action, Activity, App, AppPath, DataUse, Destination, End, LimitUse, Moment, Period, ProfileName, Rule, Rules,
+    Speed, size,
 };
 
 /// The latest of an app's connections. The window has the others.
@@ -28,7 +29,7 @@ struct Entry<'a> {
 struct Menu<'a> {
     rules: &'a Rules,
     listed: &'a Listed,
-    in_an_hour: End,
+    now: Moment,
 }
 
 impl<D: Desktop> Pages<D> {
@@ -44,6 +45,10 @@ impl<D: Desktop> Pages<D> {
             Some(rule.words())
         } else if let Some(limit) = query.text("slow") {
             shell_words::split(limit).ok()
+        } else if let (Some(app), Some(to), Some(number)) =
+            (query.get::<App>("app"), query.get::<Destination>("to"), query.text("speed"))
+        {
+            Some(words(&[&"slow", &app, &to, &"to", &speed_of(number)?.number(), &"Mbit/s"]))
         } else if let Some(name) = query.get::<ProfileName>("use") {
             Some(vec!["profile".to_string(), name.to_string()])
         } else if let (Some(app), Some(wanted)) = (query.get::<App>("app"), query.get::<Action>("set")) {
@@ -70,7 +75,7 @@ impl<D: Desktop> Pages<D> {
             .zip(&apps)
             .flat_map(|(entry, app)| entry.places.iter().copied().chain([&EVERYTHING]).map(move |to| (app, to)));
         let listed = self.listed(pairs);
-        let menu = Menu { rules: &rules, listed: &listed, in_an_hour: End::At(self.desktop.now().in_an_hour()) };
+        let menu = Menu { rules: &rules, listed: &listed, now: self.desktop.now() };
         let (macos, others): (Vec<&Entry>, Vec<&Entry>) =
             entries.iter().partition(|entry| entry.app.is_part_of_macos());
         let today = activity.data.iter().map(|data| data.today).sum();
@@ -163,15 +168,19 @@ impl Menu<'_> {
         let rule = |app: &App, until| Rule { action, app: app.clone(), destination: to.clone(), until }.to_string();
         let limit = self.rules.speed_limits().find(|limit| limit.app == *app && limit.destination == *to);
         let speed = limit.map(|limit| limit.speed);
+        let is_choice = |speed: &Speed| QUALITIES.iter().any(|(choice, _)| choice.parse() == Ok(*speed));
+        let other_speed = speed.filter(|speed| !is_choice(speed)).map(Speed::number);
+        let deciding = example(app, to).and_then(|connection| self.rules.deciding_rule(&connection));
+        let end = deciding.and_then(|rule| rule.until).map(|end| format!(" until {}", brief(end, self.now)));
         let slow = |speed: &str| shell_words::join(["slow", &app.to_string(), &to.to_string()]) + " " + speed;
         html! {
             details.place data-key=(to) {
-                summary aria-label=(to) { span.dot.blocked-dot[is_blocked] {} (to) @if is_blocked { small { "blocked" } } @else if let Some(speed) = speed { small { (speed) } } }
+                summary aria-label=(to) { span.dot.blocked-dot[is_blocked] {} (to) @if is_blocked { small { "blocked" (end.unwrap_or_default()) } } @else if let Some(speed) = speed { small { (speed) } } }
                 div.choices {
                     small { (verb) " it" }
                     div {
                         a href=(link("rule", &rule(app, None))) { "Always" }
-                        a href=(link("rule", &rule(app, Some(self.in_an_hour)))) { "For an hour" }
+                        a href=(link("rule", &rule(app, Some(End::At(self.now.in_an_hour()))))) { "For an hour" }
                         a href=(link("rule", &rule(app, Some(End::Quit)))) { "Until it quits" }
                         a href=(link("rule", &rule(app, Some(End::Restart)))) { "Until restart" }
                         a href=(link("rule", &rule(&App::Any, None))) { "For every app" }
@@ -182,6 +191,12 @@ impl Menu<'_> {
                             a aria-pressed=(speed.is_none()) href=(link("slow", &slow("never"))) { "Full" }
                             @for (choice, _) in QUALITIES {
                                 a aria-pressed=(choice.parse::<Speed>().ok() == speed) href=(link("slow", &slow(&format!("to {choice}")))) { (choice.trim_end_matches(" Mbit/s")) }
+                            }
+                            form {
+                                input type="hidden" name="menu" value="";
+                                input type="hidden" name="app" value=(app);
+                                input type="hidden" name="to" value=(to);
+                                input type="number" name="speed" min="0.01" max="100000" step="any" placeholder="Other" aria-label="Another speed" value=[&other_speed];
                             }
                         }
                     }

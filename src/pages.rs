@@ -8,6 +8,7 @@ mod connections;
 mod data;
 mod map;
 mod menu;
+mod pause;
 mod profile;
 mod rules;
 mod speed;
@@ -27,7 +28,7 @@ use self::blocklists::Draft;
 use self::connections::Selection;
 use crate::{
     Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, End, HELP, Host, Kind,
-    Limit, LoggedConnection, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Speed, Subject,
+    Limit, LoggedConnection, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject,
 };
 
 /// What the window needs from the Mac.
@@ -174,6 +175,9 @@ impl<D: Desktop> Pages<D> {
             return Ok(Page::Profile(Some(name)));
         }
         let Some(profile) = query.get::<ProfileName>("profile") else { return Ok(Page::Profile(None)) };
+        if query.has("suggest") {
+            return Ok(Page::Profile(Some(profile)));
+        }
         if query.has("use") {
             self.change_profiles(&format!("use the profile {profile}"), &[&"profile", &profile])?;
         } else if query.has("remove") {
@@ -199,12 +203,17 @@ impl<D: Desktop> Pages<D> {
         } else if query.has("unschedule") {
             let purpose = format!("no longer use the profile {profile} by itself");
             self.change_profiles(&purpose, &[&"schedule", &profile, &"never"])?;
-        } else if let (true, Some(speed)) = (query.has("slow"), query.get::<Speed>("speed")) {
+        } else if query.has("slow") {
+            let speed = speed::chosen_speed(query.text("custom"), query.get("speed"))?;
             let domain = query.text("domain").unwrap_or_default().trim();
             let destinations = speed::chosen(query.text("site"), domain)?;
             self.change_rules(&profile, speed::command(&destinations, speed))?;
         } else if let (true, Some(app), Some(to)) = (query.has("fast"), query.get::<App>("app"), query.text("to")) {
             self.change_rules(&profile, words(&[&"slow", &app, &to, &"never"]))?;
+        } else if query.has("pause") {
+            self.change_rules(&profile, pause::command(query)?)?;
+        } else if let (true, Some(app), Some(to)) = (query.has("unpause"), query.get::<App>("app"), query.text("to")) {
+            self.change_rules(&profile, words(&[&"pause", &app, &to, &"never"]))?;
         } else if let (Some(amount), Some(unit), Some(period)) =
             (query.text("amount"), query.text("unit"), query.text("period"))
         {
@@ -489,11 +498,12 @@ fn problem_note(problem: &str) -> Html {
     html! { p.problem role="alert" { (problem) } }
 }
 
-/// The part of an address behind the question mark.
+/// The part of an address behind the question mark. What follows a `#` is only for the web view.
 struct Query(HashMap<String, String>);
 
 impl Query {
     fn of(address: &str) -> Self {
+        let address = address.split_once('#').map_or(address, |(address, _)| address);
         let query = address.split_once('?').map_or("", |(_, query)| query);
         Self(form_urlencoded::parse(query.as_bytes()).into_owned().collect())
     }

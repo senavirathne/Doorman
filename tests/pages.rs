@@ -570,6 +570,72 @@ fn a_streaming_site_can_be_slower() {
     assert!(page.contains("“https://example.com/” isn’t a domain such as example.com or *.example.com."), "{page}");
 }
 
+#[test]
+fn any_speed_can_be_a_limit() {
+    let mac = FakeDesktop::new("custom-speed", "allow * *\n", &["allow /usr/bin/curl example.com:443"]);
+    let save = "doorman://window/?profile=Default&slow&site=YouTube&domain=&speed=5+Mbit/s";
+    mac.open(&format!("{save}&custom=3.3"));
+    assert_eq!(
+        mac.current_rules(),
+        "allow * *\nslow * *.googlevideo.com to 3.3 Mbit/s\n",
+        "it comes before the choice"
+    );
+    mac.open(&format!("{save}&custom="));
+    assert!(mac.current_rules().contains("to 5 Mbit/s"));
+    assert!(mac.open(&format!("{save}&custom=fast")).contains("“fast” isn’t a speed such as 2.5."));
+
+    let menu = mac.open("doorman://window/?menu&app=/usr/bin/curl&to=example.com&speed=3.3");
+    assert!(mac.current_rules().ends_with("slow /usr/bin/curl example.com to 3.3 Mbit/s\n"), "{}", mac.current_rules());
+    assert!(menu.contains("value=\"3.3\""), "{menu}");
+    assert!(!mac.click(&menu, "2.5").contains("value=\"3.3\""));
+    assert!(mac.open("doorman://window/?menu&app=/usr/bin/curl&to=example.com&speed=0").contains("“0” isn’t a speed"));
+}
+
+/// Such as with a limit that someone has read off the connections.
+#[test]
+fn large_downloads_can_be_stopped() {
+    let mut mac = FakeDesktop::new("pause", "allow * *\n", &DATA);
+    let line = "2026-12-22 09:06:00|0|allow|/Applications/My Chat.app/Contents/MacOS/Chat|-|media.example.net|1.2.3.4:443|-|5|7|-|-|1500000,900000,300000,150000|-";
+    mac.log = vec![(1, line.replace('|', "\t").parse().unwrap())];
+    let connections = mac.open("doorman://window/?connections&days=1&over=10&faster=5");
+    let page = mac.click(&connections, "Limit My Chat at media.example.net");
+    assert!(mac.purposes.borrow().is_empty(), "nothing has changed yet");
+    let form = page.split_once("name=\"pause\"").unwrap().1.split_once("</form>").unwrap().0;
+    for part in [
+        "<option value=\"/Applications/My Chat.app\" selected>My Chat</option>",
+        "value=\"media.example.net\"",
+        "value=\"5\"",
+        "<option value=\"10\" selected>",
+        "<option value=\"30 min\" selected>",
+        ">Google Chrome</option>",
+    ] {
+        assert!(form.contains(part), "{part} in {form}");
+    }
+
+    let save = "doorman://window/?profile=Default&pause";
+    let page =
+        mac.open(&format!("{save}&app=/Applications/My+Chat.app&to=media.example.net&above=5&over=10&time=30+min"));
+    let pause = "pause /Applications/My Chat.app media.example.net above 5 Mbit/s over 10 s for 30 min";
+    assert_eq!(mac.current_rules(), format!("allow * *\n{pause}\n"));
+    assert_eq!(mac.purposes.borrow()[0], format!("Doorman will change the profile Default:\n{pause}"));
+    let words = texts(&page).join(" ");
+    assert!(
+        words.contains("My Chat media.example.net above 5 Mbit/s over 10 s 6.2 MB in 10 s, then blocked for 30 min"),
+        "{words}"
+    );
+    mac.click(&page, "Remove the pause for My Chat");
+    assert_eq!(mac.current_rules(), "allow * *\n");
+
+    mac.open(&format!("{save}&app=*&to=&above=0.5&over=60&time=2+h"));
+    assert_eq!(mac.current_rules(), "allow * *\npause * * above 0.5 Mbit/s over 60 s for 2 h\n");
+    let wrong = |fields: &str, problem: &str| {
+        let page = mac.open(&format!("{save}&app=*&time=2+h{fields}"));
+        assert!(page.contains(problem), "{problem}: {page}");
+    };
+    wrong("&to=https://a.com/&above=5", "“https://a.com/” isn’t a domain such as example.com or *.example.com.");
+    wrong("&to=a.com&above=", "“” isn’t a speed such as 2.5.");
+}
+
 /// A limit can be for one app only. The command makes those.
 #[test]
 fn a_speed_limit_of_an_app_shows_too() {
@@ -920,5 +986,5 @@ fn the_menu_switches_apps_and_connections_at_once() {
     let menu = mac.click(&menu, "For an hour");
     let rules = "allow * *\nslow /usr/bin/curl example.com to 1.1 Mbit/s\nblock /usr/bin/curl example.com until 2026-12-22 17:00\n";
     assert_eq!(mac.current_rules(), rules);
-    assert!(texts(&menu).contains(&"blocked".to_string()) && mac.purposes.borrow().is_empty(), "{menu}");
+    assert!(texts(&menu).contains(&"blocked until 17:00".to_string()) && mac.purposes.borrow().is_empty(), "{menu}");
 }

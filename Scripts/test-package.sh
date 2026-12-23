@@ -484,13 +484,19 @@ check "they can be removed there" within 10 page "Remove block /usr/bin/curl exa
 screencapture -x rules.png
 
 # The screenshots go into the log too, for whoever can't open a run's downloads.
+print_pictures() {  # print_pictures <height> <width> <top> <left> <name...>
+    local image
+    for image in "${@:5}"; do
+        sips -c "$1" "$2" --cropOffset "$3" "$4" "$image.png" --out crop.png >/dev/null
+        sips -s format jpeg -s formatOptions 70 crop.png --out "$image.jpg" >/dev/null
+        echo "--- begin $image.jpg"; base64 <"$image.jpg" | fold -w 200; echo "--- end $image.jpg"
+    done
+}
 width=$(sips -g pixelWidth menu.png | awk '/pixelWidth/ {print $2}')
-for image in menu switched permission notification; do sips -c 420 960 --cropOffset 0 $((width - 960)) $image.png --out $image-crop.png >/dev/null; done
-for image in window data month session speed connections map blocklists pasted import settings rules limit signer; do sips -c 620 720 --cropOffset 110 $(((width - 720) / 2)) $image.png --out $image-crop.png >/dev/null; done
-for image in menu switched permission notification window data month session speed connections map blocklists pasted import settings rules limit signer; do
-    sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
-    echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
-done
+print_menu() { print_pictures 420 960 0 $((width - 960)) "$@"; }
+print_menu menu switched permission notification
+print_pictures 620 800 110 $(((width - 800) / 2)) window data month session speed connections map blocklists pasted import \
+    settings rules limit signer
 
 # Another process, WebKit's, makes Safari's connections.
 check "a rule can name Safari" sudo doorman block /Applications/Safari.app example.net
@@ -503,6 +509,33 @@ echo "$speed bytes a second"
 is_half_a_megabyte() { awk "BEGIN { exit !(350000 < $speed && $speed < 560000) }"; }
 check "a site can be slower" is_half_a_megabyte
 sudo doorman slow /usr/bin/curl static.rust-lang.org never
+
+sudo doorman pause /usr/bin/curl "*" above 4 Mbit/s over 5 s for 10 min
+fetch --limit-rate 2M $large_file & download=$!
+site="block /usr/bin/curl static.rust-lang.org"
+check "a large download is too fast" within 10 shows "^$site until " doorman rules
+check "that ends it" within 10 refute kill -0 $download
+check "its site is blocked for a while" is_refused $large_file
+check "other sites aren't" fetch https://www.iana.org
+check "a notification says so" within 20 notification "curl is blocked at static.rust-lang.org until"
+open_menu
+check "the menu has the app" within 10 menu "Connections of curl" click
+check "it says until when the site is blocked" within 10 menu "blocked until"
+screencapture -x paused.png
+click_door
+sudo doorman pause /usr/bin/curl "*" never
+sudo doorman remove /usr/bin/curl static.rust-lang.org
+check "without the limit, it downloads again" fetch --max-time 60 $large_file
+
+open_menu
+check "a site of an app can be opened" within 10 menu "www.iana.org" click
+check "the menu has a field for any speed" within 10 menu "Another speed" click
+osascript -e 'tell application "System Events" to keystroke "3.3"' -e 'tell application "System Events" to key code 36'
+check "it sets the limit" within 10 shows "^slow /usr/bin/curl www.iana.org to 3.3 Mbit/s$" doorman rules
+screencapture -x typed.png
+click_door
+print_menu paused typed
+sudo doorman slow /usr/bin/curl www.iana.org never
 
 # Apple's example comes in many qualities. The title of the page says which one Safari plays.
 stream=https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8

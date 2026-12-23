@@ -6,12 +6,12 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::map;
-use super::{Desktop, Page, Pages, Query, navigation, problem_note};
+use super::{Desktop, Page, Pages, Query, navigation, pause, problem_note};
 use crate::blocklists::title;
 use crate::download_speed::megabits;
 use crate::{
-    Action, AveragedOver, Connection, Country, Destination, Exported, Filter, Host, RulesFile, Signer, Speed, Summary,
-    csv, question_for_ai, short_names, size,
+    Action, AveragedOver, Connection, Country, Destination, Exported, Filter, Host, Profile, RulesFile, Signer, Speed,
+    Summary, csv, question_for_ai, short_names, size,
 };
 
 impl<D: Desktop> Pages<D> {
@@ -44,8 +44,10 @@ impl<D: Desktop> Pages<D> {
             Some("copy") => "Copied, together with a question. Paste it into a chat with an AI.",
             _ => "Saved.",
         };
+        let profiles = self.profiles.list()?;
+        let in_use = profiles.iter().find(|profile| profile.is_in_use);
         Ok(html! {
-            (navigation(&self.profiles.list()?, &Page::Connections))
+            (navigation(&profiles, &Page::Connections))
             // The log of many days takes a while, and an export happens once.
             main data-live[selection.days == 1 && !selection.is_map && export.is_none()] {
                 h1 { "Connections" }
@@ -117,7 +119,7 @@ impl<D: Desktop> Pages<D> {
                         label {
                             "Only above "
                             input type="number" name="faster" min="0.01" max="100000" step="any"
-                                value=[selection.filter.faster_than.map(number)];
+                                value=[selection.filter.faster_than.map(Speed::number)];
                             " Mbit/s"
                         }
                     }
@@ -130,9 +132,11 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 table.connections {
-                    tr { th { "Program" } th { "Where to" } th.number { "Times" } th.number { "Data" } th.number { "Speed" } th.number { "Last" } }
-                    @for summary in summaries.iter().take(LIMIT) {
-                        (connection_row(summary, countries.find(summary.latest.address.ip()), selection))
+                    thead { tr { th { "Program" } th { "Where to" } th.number { "Times" } th.number { "Data" } th.number { "Speed" } th.number { "Last" } } }
+                    tbody data-list="sorted" {
+                        @for summary in summaries.iter().take(LIMIT) {
+                            (connection_row(summary, countries.find(summary.latest.address.ip()), selection, in_use))
+                        }
                     }
                 }
                 @if summaries.len() > LIMIT { p { "The page shows the latest " (LIMIT) ". Search to find the others." } }
@@ -214,7 +218,7 @@ impl Selection {
             fields.extend(is_on.then(|| (key, value.to_string())));
         }
         fields.extend((*speed_over != AveragedOver::default()).then(|| ("over", speed_over.to_string())));
-        fields.extend(faster_than.map(|speed| ("faster", number(speed))));
+        fields.extend(faster_than.map(|speed| ("faster", speed.number())));
         fields
     }
 
@@ -234,17 +238,22 @@ impl Selection {
     }
 }
 
-fn number(speed: Speed) -> String {
-    speed.to_string().trim_end_matches(" Mbit/s").to_string()
-}
-
-fn connection_row(summary: &Summary, country: Option<Country>, selection: &Selection) -> Html {
+fn connection_row(
+    summary: &Summary,
+    country: Option<Country>,
+    selection: &Selection,
+    in_use: Option<&Profile>,
+) -> Html {
     let Summary { latest, place, ports, count, last, sent, received, top_speed, speed, .. } = summary;
     let [top_speed, speed] = [top_speed, speed].map(|speed| megabits(speed.over(selection.filter.speed_over)));
     let unusual: Vec<String> = ports.iter().filter(|port| ![80, 443].contains(port)).map(u16::to_string).collect();
+    let app = latest.program.bundle();
+    let limit = in_use.filter(|_| latest.action == Action::Allow && top_speed.is_some());
+    let limit = limit.map(|profile| pause::link(profile, &app, place, &selection.filter));
     let is_one_place = matches!(place, Host::Name(_) | Host::Address(_));
+    let key = format!("{} {} {} {place} {ports:?}", latest.action, latest.program, latest.started_by);
     html! {
-        tr {
+        tr data-key=(key) {
             td {
                 strong title=(latest.program) { (latest.program.name()) }
                 @if !latest.started_by.is_empty() {
@@ -270,6 +279,7 @@ fn connection_row(summary: &Summary, country: Option<Country>, selection: &Selec
             td.number {
                 @if let Some(top_speed) = top_speed { (top_speed) }
                 @if let Some(speed) = speed { small { (speed) " now" } }
+                @if let Some(limit) = &limit { a.quiet aria-label={ "Limit " (app.name()) " at " (place) } href=(limit) { "Limit…" } }
             }
             td.number { (format!("{:02}:{:02}", last.hour, last.minute)) @if selection.days > 1 { small { (last.day) } } }
         }

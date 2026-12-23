@@ -16,26 +16,34 @@ if (map) addEventListener("pointermove", ({ target, clientX, clientY }) => {
     tip.style.translate = `calc(${clientX - left}px - 50%) ${clientY - top}px`
 })
 
+// Shows another page without loading it, so that everything stays where it is.
+async function show(address) {
+    const text = await (await fetch(address)).text()
+    update(main, new DOMParser().parseFromString(text, "text/html").querySelector("main"))
+}
+
 // The numbers go on counting while someone looks at them. A long log takes a while, so it gets more rest.
 async function count() {
     const start = performance.now()
-    if (!document.hidden) {
-        const text = await (await fetch(location)).text()
-        update(main, new DOMParser().parseFromString(text, "text/html").querySelector("main"))
-    }
+    if (!document.hidden) await show(location)
     setTimeout(count, Math.max(1000, 10 * (performance.now() - start)))
 }
 if ("live" in main.dataset) setTimeout(count, 1000)
 
 // In the menu, a click changes one thing, and everything else stays as it is.
-if (main.matches(".menu")) addEventListener("click", async event => {
-    if (!event.target.closest(".profile summary")) main.querySelector(".profile")?.removeAttribute("open")
-    const address = event.target.closest("a")?.getAttribute("href")
-    if (!address?.startsWith("?")) return
-    event.preventDefault()
-    const text = await (await fetch(address)).text()
-    update(main, new DOMParser().parseFromString(text, "text/html").querySelector("main"))
-})
+if (main.matches(".menu")) {
+    addEventListener("click", event => {
+        if (!event.target.closest(".profile summary")) main.querySelector(".profile")?.removeAttribute("open")
+        const address = event.target.closest("a")?.getAttribute("href")
+        if (!address?.startsWith("?")) return
+        event.preventDefault()
+        show(address)
+    })
+    addEventListener("submit", event => {
+        event.preventDefault()
+        show("?" + new URLSearchParams(new FormData(event.target)))
+    })
+}
 
 // A filter without a button applies once someone leaves its field.
 main.querySelector(".faster")?.addEventListener("change", event => event.currentTarget.submit())
@@ -44,6 +52,7 @@ main.querySelector(".faster")?.addEventListener("change", event => event.current
 function update(old, wanted) {
     if (old.isEqualNode(wanted)) return
     if (old.nodeName !== wanted.nodeName || !old.attributes) return old.replaceWith(wanted)  // texts have none
+    if (old.getAttribute("value") !== wanted.getAttribute("value")) old.value = wanted.value  // instead of what someone typed
     for (const { name } of [...old.attributes]) {
         const isOpened = name === "open"  // by whoever looks at it
         if (!isOpened && !wanted.hasAttribute(name)) old.removeAttribute(name)
@@ -59,14 +68,17 @@ function update(old, wanted) {
     })
 }
 
-// Entries stay where they are while someone looks, so that nothing moves under the pointer.
+// Entries stay where they are while someone looks, so that nothing moves under the pointer. In a sorted list, that is
+// while someone points at it.
 function updateList(old, wanted) {
     const present = new Map([...old.children].map(entry => [entry.dataset.key, entry]))
-    for (const entry of [...wanted.children]) {
+    const entries = [...wanted.children].map(entry => {
         const same = present.get(entry.dataset.key)
         present.delete(entry.dataset.key)
         if (same) update(same, entry)
-        else old.append(entry)
-    }
+        return same ?? entry
+    })
     present.forEach(entry => entry.remove())
+    const canMove = wanted.dataset.list === "sorted" && !old.matches(":hover")
+    old.append(...canMove ? entries : entries.filter(entry => entry.parentNode !== old))
 }

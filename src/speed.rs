@@ -37,6 +37,11 @@ impl Speed {
     pub fn bits_per_second(self) -> u64 {
         self.0
     }
+
+    /// In Mbit/s, without the unit.
+    pub(crate) fn number(self) -> String {
+        (self.0 as f64 / 1e6).to_string()
+    }
 }
 
 impl FromStr for Speed {
@@ -51,7 +56,7 @@ impl FromStr for Speed {
 
 impl fmt::Display for Speed {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{} Mbit/s", self.0 as f64 / 1e6)
+        write!(formatter, "{} Mbit/s", self.number())
     }
 }
 

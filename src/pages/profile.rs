@@ -6,7 +6,7 @@ use std::io;
 use maud::{Html, html};
 
 use super::{
-    DAYS, Desktop, EVERYTHING, KINDS, Listed, Page, Pages, Query, brief, explanation, navigation, opposite,
+    DAYS, Desktop, EVERYTHING, KINDS, Listed, Page, Pages, Query, brief, explanation, navigation, opposite, pause,
     problem_note, speed, state, title,
 };
 use crate::{
@@ -77,6 +77,7 @@ impl<D: Desktop> Pages<D> {
                 }
                 p { a.quiet href=(shown.link(&[("rules", "")])) { "All rules" } " of this profile, and how often they were used" }
                 (speed::section(shown, &rules))
+                (pause::section(shown, &rules, entries.iter().map(|entry| entry.app.clone()).collect(), query))
                 (limit_form(shown))
                 @if let Some(usage) = activity.limit.filter(|_| shown.is_in_use) { (limit_use(&usage)) }
                 @if profiles.len() > 1 { (self.automatic_use(shown, &profiles)) }

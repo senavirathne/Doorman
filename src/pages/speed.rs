@@ -20,6 +20,19 @@ pub(super) fn chosen(site: Option<&str>, domain: &str) -> Result<Vec<Destination
     hosts.iter().map(|host| host.parse().map_err(mistake)).collect()
 }
 
+/// Any number that someone has typed comes before the choice.
+pub(super) fn chosen_speed(typed: Option<&str>, choice: Option<Speed>) -> Result<Speed, String> {
+    match typed.filter(|number| !number.trim().is_empty()) {
+        Some(number) => speed_of(number),
+        None => choice.ok_or("Choose a speed.".to_string()),
+    }
+}
+
+/// In Mbit/s.
+pub(super) fn speed_of(number: &str) -> Result<Speed, String> {
+    format!("{} Mbit/s", number.trim()).parse().map_err(|_| format!("“{number}” isn’t a speed such as 2.5."))
+}
+
 /// Lets every app reach these destinations at this speed.
 pub(super) fn command(destinations: &[Destination], speed: Speed) -> Vec<String> {
     let mut words = vec!["slow".to_string(), App::Any.to_string()];
@@ -41,6 +54,10 @@ pub(super) fn section(profile: &Profile, rules: &Rules) -> Html {
             input type="text" name="domain" placeholder="or *.example.com" aria-label="Another domain";
             select name="speed" aria-label="Speed" {
                 @for (speed, quality) in QUALITIES { option value=(speed) { (speed) ", for about " (quality) } }
+            }
+            label {
+                input.quantity type="number" name="custom" min="0.01" max="100000" step="any" placeholder="or 3" aria-label="Another speed";
+                " Mbit/s"
             }
             button.button { "Save this speed" }
         }
