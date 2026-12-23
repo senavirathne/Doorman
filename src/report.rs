@@ -4,8 +4,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::{
-    Action, AppPath, Connection, Countries, Country, Exported, Host, LoggedConnection, Moment, Range, Rule, Rules,
-    format_for_ai,
+    Action, AppPath, AveragedOver, Connection, Countries, Country, DownloadSpeed, Exported, Host, LoggedConnection,
+    Moment, Range, Rule, Rules, Speed, format_for_ai,
 };
 
 /// All connections of a program to one destination, unless something else started the program, or Doorman
@@ -22,6 +22,9 @@ pub struct Summary {
     pub last: Moment,
     pub sent: u64,
     pub received: u64,
+    /// The highest one of any connection.
+    pub top_speed: DownloadSpeed,
+    pub speed: DownloadSpeed,
     pub is_open: bool,
 }
 
@@ -31,6 +34,10 @@ pub struct Filter {
     /// Only programs and destinations with this text.
     pub search: String,
     pub country: Option<Country>,
+    /// How many seconds the download speeds are averaged over.
+    pub speed_over: AveragedOver,
+    /// Only downloads whose highest speed is above this.
+    pub faster_than: Option<Speed>,
     pub without_browsers: bool,
     /// Leaves out what Doorman blocked, or would block now.
     pub without_blocked: bool,
@@ -62,7 +69,12 @@ impl Filter {
                 !is_blocked && summary.latest.action == Action::Allow
             });
         }
-        if self.by_domain { by_domain(summaries) } else { summaries }
+        let mut summaries = if self.by_domain { by_domain(summaries) } else { summaries };
+        if let Some(speed) = self.faster_than {
+            let bits = |summary: &Summary| summary.top_speed.over(self.speed_over) * 8;
+            summaries.retain(|summary| bits(summary) > speed.bits_per_second());
+        }
+        summaries
     }
 
     fn includes(&self, connection: &LoggedConnection, countries: &Countries) -> bool {
@@ -109,6 +121,8 @@ pub fn summarize(log: &[LoggedConnection]) -> Vec<Summary> {
                 last,
                 sent: 0,
                 received: 0,
+                top_speed: DownloadSpeed::default(),
+                speed: DownloadSpeed::default(),
                 is_open: false,
             });
             summaries.len() - 1
@@ -121,6 +135,8 @@ pub fn summarize(log: &[LoggedConnection]) -> Vec<Summary> {
         summary.count += 1;
         summary.sent += sent;
         summary.received += received;
+        summary.top_speed = summary.top_speed.max(connection.top_speed);
+        summary.speed = summary.speed.max(connection.speed); // each has that of all connections to the host
         summary.is_open |= connection.seconds.is_none();
     }
     summaries.sort_by_key(|summary| Reverse(summary.last));
@@ -176,6 +192,8 @@ fn by_domain(summaries: Vec<Summary>) -> Vec<Summary> {
                 line.first = line.first.min(summary.first);
                 line.sent += summary.sent;
                 line.received += summary.received;
+                line.speed = line.speed + summary.speed;
+                line.top_speed = line.top_speed.max(summary.top_speed).max(line.speed);
                 line.is_open |= summary.is_open;
             }
         }
@@ -210,12 +228,12 @@ impl Summary {
 }
 
 /// A table for a spreadsheet, with commas between its columns.
-pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
-    let mut table =
+pub fn csv(summaries: &[Summary], countries: &Countries, speed_over: AveragedOver) -> String {
+    let mut table = format!(
         "program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,sent bytes,\
-        received bytes,still open\n"
-            .to_string();
-    for Summary { latest, place, ports, count, first, last, sent, received, is_open } in summaries {
+        received bytes,Mbit/s in the fastest {speed_over} s,still open\n"
+    );
+    for Summary { latest, place, ports, count, first, last, sent, received, top_speed, is_open, .. } in summaries {
         let address = latest.address.ip();
         let (domain, address) = match place {
             Host::Range(range) => (String::new(), range.to_string()),
@@ -238,6 +256,7 @@ pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
             last.to_string(),
             sent.to_string(),
             received.to_string(),
+            format!("{:.2}", top_speed.over(speed_over) as f64 * 8.0 / 1e6),
             if *is_open { "yes" } else { "no" }.to_string(),
         ];
         table += &row.map(cell).join(",");
@@ -251,7 +270,7 @@ pub(crate) fn cell(text: String) -> String {
 }
 
 /// Text to paste into a chat with an AI.
-pub fn question_for_ai(summaries: &[Summary], countries: &Countries) -> String {
+pub fn question_for_ai(summaries: &[Summary], countries: &Countries, speed_over: AveragedOver) -> String {
     format!(
         "These are the connections that programs on my Mac made or tried to make, as recorded by the firewall \
         Doorman. Each line is one program and one destination. \"started by\" names the programs and scripts \
@@ -265,7 +284,7 @@ pub fn question_for_ai(summaries: &[Summary], countries: &Countries) -> String {
         3. What could I block without breaking anything, such as ads, trackers and telemetry? Answer that with a \
         block list.\n\n{}\n\nThe connections:\n\n{}",
         format_for_ai(),
-        csv(summaries, countries)
+        csv(summaries, countries, speed_over)
     )
 }
 

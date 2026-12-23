@@ -10,7 +10,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use crate::{Action, AppPath, Connection, Day, Hostname, Invalid, Moment, Signer, activity, records};
+use crate::download_speed::{Gauges, Place};
+use crate::{
+    Action, AppPath, Connection, Day, Destination, DownloadSpeed, Hostname, Invalid, Moment, Signer, activity, records,
+};
 
 const DAYS_KEPT: u16 = 30;
 
@@ -34,6 +37,10 @@ pub struct LoggedConnection {
     pub received: u64,
     /// The blocklist that is the reason for blocking it.
     pub list: Option<String>,
+    /// The highest speed at which the program downloaded from there meanwhile, over all its connections to it.
+    pub top_speed: DownloadSpeed,
+    /// The speed right now. It is zero once the connection has ended.
+    pub speed: DownloadSpeed,
 }
 
 impl LoggedConnection {
@@ -76,43 +83,71 @@ pub fn short_names(started_by: &str) -> String {
 /// What the firewall keeps until it is in a file.
 pub(crate) struct ConnectionLog {
     folder: PathBuf,
-    open: Vec<Arc<OpenConnection>>,
+    open: Vec<OpenConnection>,
+    gauges: Gauges,
     ended: String,
 }
 
-pub(crate) struct OpenConnection {
-    logged: LoggedConnection,
-    start: Instant,
+/// The bytes of an open connection so far.
+#[derive(Default)]
+pub(crate) struct Traffic {
     pub(crate) sent: AtomicU64,
     pub(crate) received: AtomicU64,
 }
 
+struct OpenConnection {
+    logged: LoggedConnection,
+    start: Instant,
+    traffic: Arc<Traffic>,
+    place: Place,
+}
+
 impl OpenConnection {
-    fn now(&self) -> LoggedConnection {
-        let (sent, received) = (self.sent.load(Ordering::Relaxed), self.received.load(Ordering::Relaxed));
-        LoggedConnection { sent, received, ..self.logged.clone() }
+    /// Notes the traffic since the last time.
+    fn measure(&mut self, gauges: &mut Gauges) {
+        let received = self.traffic.received.load(Ordering::Relaxed);
+        gauges.add(&self.place, received - self.logged.received);
+        (self.logged.sent, self.logged.received) = (self.traffic.sent.load(Ordering::Relaxed), received);
     }
 
-    fn ended(&self) -> LoggedConnection {
-        LoggedConnection { seconds: Some(self.start.elapsed().as_secs()), ..self.now() }
+    fn note_speed(&mut self, gauges: &Gauges) {
+        self.logged.speed = gauges.speed(&self.place);
+        self.logged.top_speed = self.logged.top_speed.max(self.logged.speed);
+    }
+
+    fn ended(mut self, gauges: &mut Gauges) -> LoggedConnection {
+        self.measure(gauges);
+        self.note_speed(gauges);
+        let seconds = Some(self.start.elapsed().as_secs());
+        LoggedConnection { seconds, speed: DownloadSpeed::default(), ..self.logged }
     }
 }
 
 impl ConnectionLog {
     pub(crate) fn new(folder: PathBuf) -> Self {
-        Self { folder, open: Vec::new(), ended: String::new() }
+        Self { folder, open: Vec::new(), gauges: Gauges::default(), ended: String::new() }
     }
 
-    pub(crate) fn open(&mut self, logged: LoggedConnection) -> Arc<OpenConnection> {
-        let (sent, received) = (AtomicU64::default(), AtomicU64::default());
-        let connection = Arc::new(OpenConnection { logged, start: Instant::now(), sent, received });
-        self.open.push(connection.clone());
-        connection
+    /// The connection adds its bytes to this.
+    pub(crate) fn open(&mut self, logged: LoggedConnection) -> Arc<Traffic> {
+        let traffic = Arc::<Traffic>::default();
+        let place = (logged.program.clone(), Destination::of(&logged.connection()));
+        self.open.push(OpenConnection { logged, start: Instant::now(), traffic: traffic.clone(), place });
+        traffic
     }
 
-    pub(crate) fn end(&mut self, connection: &Arc<OpenConnection>) {
-        self.open.retain(|open| !Arc::ptr_eq(open, connection));
-        self.add(&connection.ended());
+    pub(crate) fn end(&mut self, traffic: &Arc<Traffic>) {
+        if let Some(index) = self.open.iter().position(|open| Arc::ptr_eq(&open.traffic, traffic)) {
+            let ended = self.open.swap_remove(index).ended(&mut self.gauges);
+            self.add(&ended);
+        }
+    }
+
+    /// Measures the last second.
+    pub(crate) fn tick(&mut self) {
+        self.open.iter_mut().for_each(|open| open.measure(&mut self.gauges));
+        self.open.iter_mut().for_each(|open| open.note_speed(&self.gauges));
+        self.gauges.turn();
     }
 
     pub(crate) fn add(&mut self, connection: &LoggedConnection) {
@@ -136,13 +171,19 @@ impl ConnectionLog {
     /// Writes down the open connections too, as if they ended now.
     pub(crate) fn save_all(&mut self, today: Day) -> io::Result<()> {
         for connection in std::mem::take(&mut self.open) {
-            self.add(&connection.ended());
+            let ended = connection.ended(&mut self.gauges);
+            self.add(&ended);
         }
         self.save(today)
     }
 
     pub(crate) fn open_connections(&self) -> String {
-        self.open.iter().map(|connection| format!("{}\n", connection.now())).collect()
+        let now = |open: &OpenConnection| {
+            let [sent, received] =
+                [&open.traffic.sent, &open.traffic.received].map(|bytes| bytes.load(Ordering::Relaxed));
+            LoggedConnection { sent, received, ..open.logged.clone() }
+        };
+        self.open.iter().map(|open| format!("{}\n", now(open))).collect()
     }
 
     pub(crate) fn recent_files(&self, today: Day, days: u16) -> Vec<(Day, PathBuf)> {
@@ -197,6 +238,8 @@ impl FromStr for LoggedConnection {
             started_by: optional(started_by).unwrap_or_default(),
             signer: rest.first().copied().and_then(optional).map(|signer| read(&signer)).transpose()?,
             list: rest.get(1).copied().and_then(optional),
+            top_speed: rest.get(2).map(|speed| read(speed)).transpose()?.unwrap_or_default(),
+            speed: rest.get(3).map(|speed| read(speed)).transpose()?.unwrap_or_default(),
             host: optional(host).map(|host| read(&host)).transpose()?,
             address: read(address)?,
             path: optional(path),
@@ -209,7 +252,7 @@ impl FromStr for LoggedConnection {
 /// The parts are apart by tabs, which none of them can hold. A dash stands for nothing.
 impl fmt::Display for LoggedConnection {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let Self { start, action, program, address, sent, received, .. } = self;
+        let Self { start, action, program, address, sent, received, top_speed, speed, .. } = self;
         let seconds = self.seconds.map_or("-".to_string(), |seconds| seconds.to_string());
         let started_by = if self.started_by.is_empty() { "-" } else { &self.started_by };
         let host = self.host.as_ref().map_or("-", Hostname::as_str);
@@ -218,7 +261,7 @@ impl fmt::Display for LoggedConnection {
         let list = self.list.as_deref().unwrap_or("-");
         write!(
             formatter,
-            "{start}\t{seconds}\t{action}\t{program}\t{started_by}\t{host}\t{address}\t{path}\t{sent}\t{received}\t{signer}\t{list}"
+            "{start}\t{seconds}\t{action}\t{program}\t{started_by}\t{host}\t{address}\t{path}\t{sent}\t{received}\t{signer}\t{list}\t{top_speed}\t{speed}"
         )
     }
 }

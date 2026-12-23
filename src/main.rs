@@ -204,8 +204,8 @@ fn show_log(LogRequest { days, filter, form }: &LogRequest, rules: &RulesFile) -
     };
     let summaries = filter.summarize(&log, &countries, &exported, are_blocked);
     show(&match form {
-        LogForm::Table => csv(&summaries, &countries),
-        LogForm::ForAi => question_for_ai(&summaries, &countries),
+        LogForm::Table => csv(&summaries, &countries, filter.speed_over),
+        LogForm::ForAi => question_for_ai(&summaries, &countries, filter.speed_over),
         LogForm::ByCountry => countries_csv(&by_country(&summaries, &countries)),
     })?;
     if filter.without_exported { exported.add(&summaries) } else { Ok(()) }

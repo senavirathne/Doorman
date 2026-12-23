@@ -143,6 +143,8 @@ doorman slow "*" "*.googlevideo.com" never
 | Leave out what you exported before | Leaves out the lines that you have copied or saved already |
 | One line for each app and domain | Puts `a.example.com` and `b.example.com` on one line, `*.example.com`, and an app's helpers too |
 
+**Speed** is how fast the program downloaded from there in its fastest 5 seconds, over all its connections to it. Below it is the speed right now, while something loads. Choose above the table how many seconds the average covers: a picture is fast for a moment, but only a large file or a video is fast for 30 seconds. The numbers for today count on while you watch.
+
 Then export what is left:
 
 - **Copy for an AI** puts the list on the clipboard, with a question about unusual connections, and asks for a [block list](#your-own-lists). Paste it into a chat.
@@ -154,6 +156,12 @@ The same in Terminal, here for the last 7 days:
 
 ```bash
 doorman log 7 --by-domain --no-blocked --new
+```
+
+This finds what is fast for longer than a moment:
+
+```bash
+doorman log --speed-over 30
 ```
 
 - HTTPS encrypts everything but the host, so there are full web addresses only for plain HTTP. What follows a question mark is left out, because it can hold passwords.

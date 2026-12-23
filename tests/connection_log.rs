@@ -1,8 +1,8 @@
 //! The log of connections, and what becomes of it for an AI or a spreadsheet.
 
 use doorman::{
-    Countries, Day, LoggedConnection, Moment, Signer, Summary, csv, http_path, is_browser, question_for_ai, script_of,
-    short_names, summarize,
+    AveragedOver, Countries, Day, DownloadSpeed, Filter, LoggedConnection, Moment, Signer, Summary, csv, http_path,
+    is_browser, question_for_ai, script_of, short_names, summarize,
 };
 
 fn logged(line: &str) -> LoggedConnection {
@@ -10,9 +10,9 @@ fn logged(line: &str) -> LoggedConnection {
 }
 
 const CURL: &str = "2026-12-22 09:05:07 | 12 | allow | /usr/bin/curl | /Users/me/router.sh (/bin/bash) < /usr/sbin/cron \
-    | - | 192.168.8.1:80 | /api/status | 90 | 1200 | Apple | -";
+    | - | 192.168.8.1:80 | /api/status | 90 | 1200 | Apple | - | 240,120,40,20 | -";
 const CHROME: &str = "2026-12-22 09:06:00 | - | allow | /Applications/Google Chrome.app/Contents/MacOS/Google Chrome | - \
-    | www.google.com | 142.250.1.1:443 | - | 5 | 7 | Google LLC (EQHXZ8M8AV) | -";
+    | www.google.com | 142.250.1.1:443 | - | 5 | 7 | Google LLC (EQHXZ8M8AV) | - | 900000,600000,200000,100000 | 150000,75000,25000,12500";
 
 /// Everything from 142.0.0.0 to 142.255.255.255 is in the United States.
 fn countries() -> Countries {
@@ -21,7 +21,7 @@ fn countries() -> Countries {
 
 #[test]
 fn a_connection_is_one_line_with_tabs() {
-    let blocked = CURL.replace("allow", "block").replace("Apple | -", "Apple | My ads");
+    let blocked = CURL.replace("allow", "block").replace("Apple | -", "Apple | My ads").replace("240,120,40,20", "-");
     for line in [CURL, CHROME, &blocked] {
         assert_eq!(logged(line).to_string(), line.replace(" | ", "\t"));
     }
@@ -35,9 +35,23 @@ fn a_connection_is_one_line_with_tabs() {
     );
     assert_eq!(logged(CHROME).seconds, None, "it is still open");
     assert_eq!(logged(CURL).signer, Some(Signer::Apple));
-    let from_an_older_version = CURL.strip_suffix(" | Apple | -").unwrap();
-    assert_eq!(logged(from_an_older_version).signer, None);
+    let from_an_older_version = CURL.strip_suffix(" | Apple | - | 240,120,40,20 | -").unwrap();
+    assert_eq!((logged(from_an_older_version).signer, logged(from_an_older_version).top_speed), Default::default());
     assert!("2026-12-22 09:05:07\t12\tallow".parse::<LoggedConnection>().is_err());
+}
+
+/// How many seconds it is over is a choice, because a picture is fast for a moment, and a large file for long.
+#[test]
+fn a_download_speed_is_a_moving_average() {
+    let seconds: Vec<u64> = AveragedOver::choices().map(AveragedOver::seconds).collect();
+    assert_eq!(seconds, [5, 10, 30, 60]);
+    let speeds: Vec<u64> = AveragedOver::choices().map(|time| logged(CHROME).top_speed.over(time)).collect();
+    assert_eq!(speeds, [900_000, 600_000, 200_000, 100_000]);
+    assert_eq!(logged(CHROME).speed.over("10".parse().unwrap()), 75_000);
+    assert_eq!((logged(CURL).speed, AveragedOver::default().seconds()), (DownloadSpeed::default(), 5));
+    for wrong in ["", "7", "0", "5 s", "-5"] {
+        assert!(wrong.parse::<AveragedOver>().is_err(), "{wrong:?}");
+    }
 }
 
 #[test]
@@ -70,7 +84,7 @@ fn the_address_of_a_page_is_as_complete_as_it_can_be() {
     let url = |line: &str| logged(line).url();
     assert_eq!(url(CURL).as_deref(), Some("http://192.168.8.1/api/status"));
     assert_eq!(
-        url(&CURL.replace(":80", ":8080").replace("| -", "| nas.local")).as_deref(),
+        url(&CURL.replace(":80", ":8080").replacen("| -", "| nas.local", 1)).as_deref(),
         Some("http://nas.local:8080/api/status")
     );
     assert_eq!(url(CHROME).as_deref(), Some("https://www.google.com/"));
@@ -127,22 +141,76 @@ fn sums_up_what_a_program_does_at_a_destination() {
 }
 
 #[test]
+fn the_highest_speed_counts() {
+    let chrome = |host: &str, top: &str, now: &str| {
+        let line = CHROME.replace("www.google.com", host).replace("900000,600000,200000,100000", top);
+        logged(&line.replace("150000,75000,25000,12500", now))
+    };
+    let log = [
+        chrome("a.example.com", "900,600,200,100", "50,25,8,4"),
+        chrome("a.example.com", "700,650,300,150", "50,25,8,4"),
+        chrome("b.example.com", "800,400,133,66", "200,100,33,16"),
+    ];
+    let speeds: Vec<(String, String)> =
+        summarize(&log).iter().map(|line| (line.top_speed.to_string(), line.speed.to_string())).collect();
+    let line = |top: &str, now: &str| (top.to_string(), now.to_string());
+    assert_eq!(speeds, [line("900,650,300,150", "50,25,8,4"), line("800,400,133,66", "200,100,33,16")]);
+
+    let by_domain = Filter { by_domain: true, ..Filter::default() };
+    let nowhere = std::env::temp_dir().join("doorman-no-exports");
+    let domain = &by_domain.summarize(&log, &countries(), &doorman::Exported::new(nowhere), |_| Vec::new())[0];
+    assert_eq!(
+        line(&domain.top_speed.to_string(), &domain.speed.to_string()),
+        line("900,650,300,150", "250,125,41,20")
+    );
+}
+
+/// It shows what a limit would have stopped.
+#[test]
+fn slow_downloads_can_be_left_out() {
+    let chrome = |host: &str, top: &str| {
+        logged(&CHROME.replace("www.google.com", host).replace("900000,600000,200000,100000", top))
+    };
+    let log = [
+        chrome("video.example.com", "900000,600000,200000,100000"), // 7.2 and 4.8 Mbit/s over 5 and 10 seconds
+        chrome("pictures.example.com", "800000,400000,133333,66666"), // 6.4 and 3.2
+        chrome("chat.example.com", "-"),
+    ];
+    let nowhere = std::env::temp_dir().join("doorman-no-exports");
+    let hosts = |filter: Filter| -> Vec<String> {
+        let lines = filter.summarize(&log, &countries(), &doorman::Exported::new(&nowhere), |_| Vec::new());
+        lines.iter().map(|line| line.place.to_string()).collect()
+    };
+    let faster = |speed: &str| Filter { faster_than: Some(speed.parse().unwrap()), ..Filter::default() };
+    assert_eq!(hosts(Filter::default()).len(), 3);
+    assert_eq!(hosts(faster("5 Mbit/s")), ["video.example.com", "pictures.example.com"]);
+    assert_eq!(hosts(faster("6.4 Mbit/s")), ["video.example.com"], "it has to be faster");
+    let over_ten_seconds = Filter { speed_over: "10".parse().unwrap(), ..faster("4 Mbit/s") };
+    assert_eq!(hosts(over_ten_seconds.clone()), ["video.example.com"]);
+    assert_eq!(hosts(Filter { by_domain: true, ..over_ten_seconds }), ["*.example.com"], "a domain has the highest");
+}
+
+#[test]
 fn a_spreadsheet_can_read_it() {
     let odd = CHROME.replace("Google Chrome.app", "It's \"Odd\", really.app").replace(" | - | allow", " | 3 | allow");
-    let text = csv(&summarize(&[logged(CURL), logged(&odd)]), &countries());
+    let summaries = summarize(&[logged(CURL), logged(&odd)]);
+    let text = csv(&summaries, &countries(), AveragedOver::default());
     let expected = "\
-program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,sent bytes,received bytes,still open
-\"/Applications/It's \"\"Odd\"\", really.app/Contents/MacOS/Google Chrome\",,Google LLC (EQHXZ8M8AV),allow,,www.google.com,142.250.1.1,United States,443,https://www.google.com/,1,2026-12-22 09:06:00,2026-12-22 09:06:00,5,7,no
-/usr/bin/curl,/Users/me/router.sh (/bin/bash) < /usr/sbin/cron,Apple,allow,,,192.168.8.1,,80,http://192.168.8.1/api/status,1,2026-12-22 09:05:07,2026-12-22 09:05:07,90,1200,no
+program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,sent bytes,received bytes,Mbit/s in the fastest 5 s,still open
+\"/Applications/It's \"\"Odd\"\", really.app/Contents/MacOS/Google Chrome\",,Google LLC (EQHXZ8M8AV),allow,,www.google.com,142.250.1.1,United States,443,https://www.google.com/,1,2026-12-22 09:06:00,2026-12-22 09:06:00,5,7,7.20,no
+/usr/bin/curl,/Users/me/router.sh (/bin/bash) < /usr/sbin/cron,Apple,allow,,,192.168.8.1,,80,http://192.168.8.1/api/status,1,2026-12-22 09:05:07,2026-12-22 09:05:07,90,1200,0.00,no
 ";
     assert_eq!(text, expected);
+    let over_a_minute = csv(&summaries, &countries(), "60".parse().unwrap());
+    assert!(over_a_minute.contains("Mbit/s in the fastest 60 s") && over_a_minute.contains(",7,0.80,"));
 }
 
 #[test]
 fn the_question_comes_with_the_connections() {
     let summaries = summarize(&[logged(CURL)]);
-    let question = question_for_ai(&summaries, &countries());
-    assert!(question.contains("unusual") && question.ends_with(&csv(&summaries, &countries())), "{question}");
+    let over = AveragedOver::default();
+    let question = question_for_ai(&summaries, &countries(), over);
+    assert!(question.contains("unusual") && question.ends_with(&csv(&summaries, &countries(), over)), "{question}");
 }
 
 #[test]

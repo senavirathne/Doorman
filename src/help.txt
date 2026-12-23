@@ -68,6 +68,9 @@ WHAT THE WORDS MEAN
                  --no-browsers      without web browsers
                  --no-blocked       without what is blocked
                  --by-domain        one line for each app and domain
+                 --speed-over <n>   the download speed in the fastest 5, 10, 30 or 60 seconds, instead of 5
+                 --faster-than <speed>
+                                    only what was downloaded faster than this for so many seconds
                  --new              without what an export or an earlier --new had
                  --for-ai           with a question for an AI about unusual connections
                  --by-country       how many connections each country had, instead of the log

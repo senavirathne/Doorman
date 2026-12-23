@@ -8,9 +8,10 @@ use maud::{Html, html};
 use super::map;
 use super::{Desktop, Page, Pages, Query, navigation, problem_note};
 use crate::blocklists::title;
+use crate::download_speed::megabits;
 use crate::{
-    Action, Connection, Country, Destination, Exported, Filter, Host, RulesFile, Signer, Summary, csv, question_for_ai,
-    short_names, size,
+    Action, AveragedOver, Connection, Country, Destination, Exported, Filter, Host, RulesFile, Signer, Speed, Summary,
+    csv, question_for_ai, short_names, size,
 };
 
 impl<D: Desktop> Pages<D> {
@@ -24,13 +25,15 @@ impl<D: Desktop> Pages<D> {
         let rules = RulesFile::new(self.profiles.file_in_use()).load()?;
         let are_blocked = |connections: &[Connection]| rules.block(connections, &self.desktop.listed(connections));
         let summaries = selection.filter.summarize(&log.unwrap_or_default(), countries, &exported, are_blocked);
-        let question = question_for_ai(&summaries, countries);
+        let question = question_for_ai(&summaries, countries, selection.filter.speed_over);
         let is_exported = match export {
             Some("copy") => {
                 self.desktop.copy(&question);
                 Ok(true)
             }
-            Some("save") => self.desktop.save("Doorman connections.csv", &csv(&summaries, countries)),
+            Some("save") => {
+                self.desktop.save("Doorman connections.csv", &csv(&summaries, countries, selection.filter.speed_over))
+            }
             _ => Ok(false),
         };
         let is_exported = is_exported.and_then(|is_exported| {
@@ -43,7 +46,8 @@ impl<D: Desktop> Pages<D> {
         };
         Ok(html! {
             (navigation(&self.profiles.list()?, &Page::Connections))
-            main {
+            // The log of many days takes a while, and an export happens once.
+            main data-live[selection.days == 1 && !selection.is_map && export.is_none()] {
                 h1 { "Connections" }
                 @if is_off { (problem_note("Doorman is off, so it can’t show them.")) }
                 @match &is_exported {
@@ -85,6 +89,12 @@ impl<D: Desktop> Pages<D> {
                         a.quiet href=(selection.with(Filter { country: None, ..selection.filter.clone() }).address(None)) { "Show all countries" }
                     }
                 }
+                @if let Some(speed) = selection.filter.faster_than {
+                    p {
+                        "Only what was faster than " (speed) ". "
+                        a.quiet href=(selection.with(Filter { faster_than: None, ..selection.filter.clone() }).address(None)) { "Show all speeds" }
+                    }
+                }
                 @if selection.is_map {
                     @if countries.is_empty() { (problem_note("The table of countries is missing. Install Doorman again.")) }
                     (map::map(&summaries, countries, selection))
@@ -99,10 +109,30 @@ impl<D: Desktop> Pages<D> {
                     a.button href=(selection.address(Some("copy"))) { "Copy for an AI" }
                     a.button href=(selection.address(Some("save"))) { "Save as a file…" }
                 }
-                table {
-                    tr { th { "Program" } th { "Where to" } th.number { "Times" } th.number { "Data" } th.number { "Last" } }
+                div.controls.speed-over {
+                    form.faster {
+                        @for (key, value) in selection.fields() {
+                            @if key != "faster" { input type="hidden" name=(key) value=(value); }
+                        }
+                        label {
+                            "Only above "
+                            input type="number" name="faster" min="0.01" max="100000" step="any"
+                                value=[selection.filter.faster_than.map(number)];
+                            " Mbit/s"
+                        }
+                    }
+                    span { "Speed in the fastest" }
+                    div.kinds role="radiogroup" aria-label="Average over" {
+                        @for speed_over in AveragedOver::choices() {
+                            a role="radio" aria-checked=(speed_over == selection.filter.speed_over)
+                                href=(selection.with(Filter { speed_over, ..selection.filter.clone() }).address(None)) { (speed_over) " s" }
+                        }
+                    }
+                }
+                table.connections {
+                    tr { th { "Program" } th { "Where to" } th.number { "Times" } th.number { "Data" } th.number { "Speed" } th.number { "Last" } }
                     @for summary in summaries.iter().take(LIMIT) {
-                        (connection_row(summary, countries.find(summary.latest.address.ip()), selection.days > 1))
+                        (connection_row(summary, countries.find(summary.latest.address.ip()), selection))
                     }
                 }
                 @if summaries.len() > LIMIT { p { "The page shows the latest " (LIMIT) ". Search to find the others." } }
@@ -126,6 +156,8 @@ impl Selection {
         let filter = Filter {
             search: query.text("search").unwrap_or_default().trim().to_string(),
             country: query.get("country"),
+            speed_over: query.get("over").unwrap_or_default(),
+            faster_than: query.text("faster").and_then(|speed| format!("{speed} Mbit/s").parse().ok()),
             without_browsers: query.text("browsers") == Some("no"),
             without_blocked: query.text("blocked") == Some("no"),
             without_exported: query.text("exported") == Some("no"),
@@ -167,7 +199,8 @@ impl Selection {
     }
 
     fn fields(&self) -> Vec<(&'static str, String)> {
-        let Filter { search, country, without_browsers, without_blocked, without_exported, by_domain } = &self.filter;
+        let Filter { search, country, speed_over, faster_than, without_browsers, .. } = &self.filter;
+        let Filter { without_blocked, without_exported, by_domain, .. } = &self.filter;
         let mut fields = vec![("connections", String::new()), ("days", self.days.to_string())];
         fields.extend((!search.is_empty()).then(|| ("search", search.clone())));
         fields.extend(country.map(|country| ("country", country.to_string())));
@@ -180,6 +213,8 @@ impl Selection {
         ] {
             fields.extend(is_on.then(|| (key, value.to_string())));
         }
+        fields.extend((*speed_over != AveragedOver::default()).then(|| ("over", speed_over.to_string())));
+        fields.extend(faster_than.map(|speed| ("faster", number(speed))));
         fields
     }
 
@@ -199,8 +234,13 @@ impl Selection {
     }
 }
 
-fn connection_row(summary: &Summary, country: Option<Country>, with_day: bool) -> Html {
-    let Summary { latest, place, ports, count, last, sent, received, .. } = summary;
+fn number(speed: Speed) -> String {
+    speed.to_string().trim_end_matches(" Mbit/s").to_string()
+}
+
+fn connection_row(summary: &Summary, country: Option<Country>, selection: &Selection) -> Html {
+    let Summary { latest, place, ports, count, last, sent, received, top_speed, speed, .. } = summary;
+    let [top_speed, speed] = [top_speed, speed].map(|speed| megabits(speed.over(selection.filter.speed_over)));
     let unusual: Vec<String> = ports.iter().filter(|port| ![80, 443].contains(port)).map(u16::to_string).collect();
     let is_one_place = matches!(place, Host::Name(_) | Host::Address(_));
     html! {
@@ -227,7 +267,11 @@ fn connection_row(summary: &Summary, country: Option<Country>, with_day: bool) -
                 @if *sent > 0 { "↑ " (size(*sent)) }
                 @if *received > 0 { small { "↓ " (size(*received)) } }
             }
-            td.number { (format!("{:02}:{:02}", last.hour, last.minute)) @if with_day { small { (last.day) } } }
+            td.number {
+                @if let Some(top_speed) = top_speed { (top_speed) }
+                @if let Some(speed) = speed { small { (speed) " now" } }
+            }
+            td.number { (format!("{:02}:{:02}", last.hour, last.minute)) @if selection.days > 1 { small { (last.day) } } }
         }
     }
 }

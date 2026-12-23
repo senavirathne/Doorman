@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use doorman::{
-    Action, Activity, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse, Download,
-    Firewall, Kind, ListAddress, ListName, ListsInUse, LoggedConnection, Mac, Moment, Network, Origin, OwnLists,
-    Profiles, Router, RulesFile, Scope, Signer, Subject, WayOut,
+    Action, Activity, Answer, AppPath, AveragedOver, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
+    Download, Firewall, Kind, ListAddress, ListName, ListsInUse, LoggedConnection, Mac, Moment, Network, Origin,
+    OwnLists, Profiles, Router, RulesFile, Scope, Signer, Subject, WayOut,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -942,11 +942,62 @@ async fn logs_each_connection_with_its_details() {
 
     let lines: Vec<String> = setup.log(1).await.iter().map(|line| line.to_string().replace('\t', " ")).collect();
     let expected = [
-        format!("2027-01-31 12:00:00 0 allow /usr/bin/curl /bin/zsh example.com {address} /api 47 47 Apple -"),
-        format!("2027-01-31 12:00:00 0 block /usr/bin/curl /bin/zsh x.ads.com {address} / 0 0 Apple -"),
-        format!("2027-01-31 12:00:00 - allow /usr/bin/curl /bin/zsh - {address} - 5 0 Apple -"),
+        format!(
+            "2027-01-31 12:00:00 0 allow /usr/bin/curl /bin/zsh example.com {address} /api 47 47 Apple - 9,4,1,0 -"
+        ),
+        format!("2027-01-31 12:00:00 0 block /usr/bin/curl /bin/zsh x.ads.com {address} / 0 0 Apple - - -"),
+        format!("2027-01-31 12:00:00 - allow /usr/bin/curl /bin/zsh - {address} - 5 0 Apple - - -"),
     ];
     assert_eq!(lines, expected);
+}
+
+/// Sends so many bytes to whoever connects, and then keeps the connection open.
+async fn download_server(bytes: usize) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(&vec![7; bytes]).await.unwrap();
+            open.push(stream);
+        }
+    });
+    address
+}
+
+/// A large file has a high average, but a picture is over in a moment.
+#[tokio::test]
+async fn measures_how_fast_an_app_downloads() {
+    let setup = Setup::new("allow * *\n", Some(download_server(3_000_000).await), &[]).await;
+    let mut app = setup.connect().await;
+    app.write_all(b"hello").await.unwrap();
+    app.read_exact(&mut vec![0; 3_000_000]).await.unwrap();
+    let speeds = async || {
+        let line = setup.log(1).await.remove(0);
+        (line.top_speed.to_string(), line.speed.to_string())
+    };
+    let is = |top: &str, now: &str| (top.to_string(), now.to_string());
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let all = "600000,300000,100000,50000";
+    assert_eq!(speeds().await, is(all, all));
+    tokio::time::sleep(Duration::from_millis(5_500)).await;
+    assert_eq!(speeds().await, is(all, "0,300000,100000,50000"), "nothing came in the last 5 seconds");
+}
+
+/// An app can use many connections for one file.
+#[tokio::test]
+async fn the_connections_to_a_host_share_their_speed() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let head = |host: &str| format!("POST / HTTP/1.1\r\nHost: {host}\r\n\r\n").into_bytes();
+    for host in ["a.example", "b.example", "a.example"] {
+        let mut request = head(host);
+        request.resize(1_000_000, 7);
+        exchange(setup.connect().await, &request).await.unwrap();
+    }
+    let log = setup.log(1).await;
+    let speeds: Vec<u64> = log.iter().map(|line| line.top_speed.over(AveragedOver::default())).collect();
+    assert_eq!(speeds, [200_000, 200_000, 400_000]);
 }
 
 /// A program that keeps one connection open for weeks is worth knowing about.

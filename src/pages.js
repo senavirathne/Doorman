@@ -16,12 +16,16 @@ if (map) addEventListener("pointermove", ({ target, clientX, clientY }) => {
     tip.style.translate = `calc(${clientX - left}px - 50%) ${clientY - top}px`
 })
 
-// The numbers go on counting while someone looks at them.
-if ("live" in main.dataset) setInterval(async () => {
-    if (document.hidden) return
-    const text = await (await fetch(location)).text()
-    update(main, new DOMParser().parseFromString(text, "text/html").querySelector("main"))
-}, 1000)
+// The numbers go on counting while someone looks at them. A long log takes a while, so it gets more rest.
+async function count() {
+    const start = performance.now()
+    if (!document.hidden) {
+        const text = await (await fetch(location)).text()
+        update(main, new DOMParser().parseFromString(text, "text/html").querySelector("main"))
+    }
+    setTimeout(count, Math.max(1000, 10 * (performance.now() - start)))
+}
+if ("live" in main.dataset) setTimeout(count, 1000)
 
 // In the menu, a click changes one thing, and everything else stays as it is.
 if (main.matches(".menu")) addEventListener("click", async event => {
@@ -33,10 +37,13 @@ if (main.matches(".menu")) addEventListener("click", async event => {
     update(main, new DOMParser().parseFromString(text, "text/html").querySelector("main"))
 })
 
-// Changes only what differs. A click or the focus would get lost with an element that is replaced.
+// A filter without a button applies once someone leaves its field.
+main.querySelector(".faster")?.addEventListener("change", event => event.currentTarget.submit())
+
+// Changes only what differs. A click or what someone types would get lost with an element that is replaced.
 function update(old, wanted) {
     if (old.isEqualNode(wanted)) return
-    if (old.nodeName !== wanted.nodeName || !old.firstChild || !wanted.firstChild) return old.replaceWith(wanted)
+    if (old.nodeName !== wanted.nodeName || !old.attributes) return old.replaceWith(wanted)  // texts have none
     for (const { name } of [...old.attributes]) {
         const isOpened = name === "open"  // by whoever looks at it
         if (!isOpened && !wanted.hasAttribute(name)) old.removeAttribute(name)

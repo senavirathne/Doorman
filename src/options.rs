@@ -8,7 +8,7 @@ use std::str::FromStr;
 use crate::speed::hosts_of;
 use crate::{
     App, Destination, End, Filter, Kind, Limit, ListName, ListSource, Moment, ProfileName, Router, Rule, Schedule,
-    SpeedLimit,
+    Speed, SpeedLimit,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -116,6 +116,7 @@ const LIST: &str = "the https address or the name of a list";
 const LIST_NAME: &str = "a name for a list";
 const DAYS: &str = "a number of days";
 const DAYS_OR_FILTER: &str = "a number of days or a filter such as --by-domain";
+const SPEED_OVER: &str = "a number of seconds that Doorman averages over: 5, 10, 30 or 60";
 const COUNTRY: &str = "a country’s two letters such as LK";
 
 impl Options {
@@ -256,7 +257,7 @@ const EVERYTHING: Destination = Destination { host: crate::Host::Any, port: None
 impl LogRequest {
     fn parse(words: &[&str]) -> Result<Self> {
         let (mut days, mut filter, mut form) = (1, Filter::default(), LogForm::default());
-        let mut words = words.iter();
+        let mut words = words.iter().peekable();
         while let Some(&word) = words.next() {
             let mut value = || words.next().copied().ok_or_else(|| needs_value(word));
             match word {
@@ -266,6 +267,13 @@ impl LogRequest {
                 "--no-blocked" => filter.without_blocked = true,
                 "--new" => filter.without_exported = true,
                 "--by-domain" => filter.by_domain = true,
+                "--speed-over" => filter.speed_over = read(value()?, SPEED_OVER)?,
+                "--faster-than" => {
+                    let number = value()?.trim_end_matches(" Mbit/s");
+                    let speed = format!("{number} Mbit/s").parse();
+                    filter.faster_than = Some(speed.map_err(|_| read::<Speed>(number, SPEED).unwrap_err())?);
+                    words.next_if(|unit| **unit == "Mbit/s");
+                }
                 "--for-ai" => form = LogForm::ForAi,
                 "--by-country" => form = LogForm::ByCountry,
                 _ => days = read(word, DAYS_OR_FILTER)?,

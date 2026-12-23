@@ -49,6 +49,12 @@ fn reads_the_filters_of_the_log() {
     for (word, form) in [("--for-ai", LogForm::ForAi), ("--by-country", LogForm::ByCountry)] {
         assert_eq!(command(&["log", word]), Command::Log(LogRequest { days: 1, filter: Filter::default(), form }));
     }
+    let (speed_over, faster_than) = ("60".parse().unwrap(), Some("5 Mbit/s".parse().unwrap()));
+    let filter = Filter { speed_over, faster_than, ..Filter::default() };
+    for speed in [&["5", "Mbit/s"][..], &["5"], &["5 Mbit/s"]] {
+        let words = [&["log", "--faster-than"], speed, &["--speed-over", "60", "7"]].concat();
+        assert_eq!(command(&words), log(7, filter.clone()), "{words:?}");
+    }
 }
 
 #[test]
@@ -201,6 +207,8 @@ fn says_what_is_wrong() {
         (&["log", "--country", "Sri Lanka"], "“Sri Lanka” isn’t a country’s two letters such as LK."),
         (&["schedule", "Travel"], "\n  doorman schedule <name> <times>"),
         (&["log", "--search"], "--search needs a value."),
+        (&["log", "--faster-than", "fast"], "“fast” isn’t a speed such as 1.1 Mbit/s."),
+        (&["log", "--speed-over", "7"], "“7” isn’t a number of seconds that Doorman averages over: 5, 10, 30 or 60."),
         (&["--rules"], "--rules needs a value."),
     ] {
         assert!(mistake(arguments).contains(part), "{arguments:?}: {}", mistake(arguments));

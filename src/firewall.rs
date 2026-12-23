@@ -25,9 +25,10 @@ use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
-    Action, Activity, App, AppPath, Automatic, BlockedApps, Command, Connection, Day, Destination, Download, End, Host,
-    Hostname, Limit, LimitUse, ListAddress, ListsInUse, LoggedConnection, Moment, OwnLists, Profiles, RecentConnection,
-    Router, Rule, Rules, RulesFile, Signer, Step, WayOut, http_path, http_request, requested_host,
+    Action, Activity, App, AppPath, Automatic, BlockedApps, Command, Connection, Day, Destination, Download,
+    DownloadSpeed, End, Host, Hostname, Limit, LimitUse, ListAddress, ListsInUse, LoggedConnection, Moment, OwnLists,
+    Profiles, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Step, WayOut, http_path, http_request,
+    requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -380,6 +381,7 @@ impl<M: Mac> Firewall<M> {
         loop {
             self.follow_network();
             self.count_data();
+            self.log.lock().unwrap().tick();
             self.save_log(false);
             if last_save.elapsed() >= SAVE_INTERVAL {
                 self.save_data_use();
@@ -548,6 +550,8 @@ impl<M: Mac> Firewall<M> {
             sent: 0,
             received: 0,
             list,
+            top_speed: DownloadSpeed::default(),
+            speed: DownloadSpeed::default(),
         };
         if action == Action::Block {
             self.log.lock().unwrap().add(&logged);
@@ -573,13 +577,13 @@ impl<M: Mac> Firewall<M> {
                 _ => true,
             }
         };
-        let open = self.log.lock().unwrap().open(LoggedConnection { seconds: None, ..logged.clone() });
+        let traffic = self.log.lock().unwrap().open(LoggedConnection { seconds: None, ..logged.clone() });
         let total = if connection.is_local() {
             Arc::default() // that costs no mobile data
         } else {
             self.meter.lock().unwrap().counter(connection.app.bundle())
         };
-        let count = Count { total: &total, sent: &open.sent, received: &open.received };
+        let count = Count { total: &total, sent: &traffic.sent, received: &traffic.received };
         let pace = Pace::default();
         pace.set(self.throttle_for(&connection));
         let result = tokio::select! {
@@ -589,7 +593,7 @@ impl<M: Mac> Firewall<M> {
                 Err(io::ErrorKind::PermissionDenied.into())
             }
         };
-        self.log.lock().unwrap().end(&open);
+        self.log.lock().unwrap().end(&traffic);
         result
     }
 

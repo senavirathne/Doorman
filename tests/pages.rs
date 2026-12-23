@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use doorman::{
-    Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Desktop, HELP, LIST_FORMAT,
-    LoggedConnection, Moment, OwnList, Pages, Profiles, Router, Subject, csv, question_for_ai, summarize,
+    Activity, AppPath, AveragedOver, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Desktop, HELP,
+    LIST_FORMAT, LoggedConnection, Moment, OwnList, Pages, Profiles, Router, Subject, csv, question_for_ai, summarize,
 };
 
 /// A stand-in for the Mac. It changes files in a folder of its own, and never asks for a password.
@@ -427,6 +427,42 @@ fn the_connections_page_says_who_connects_where_and_why() {
     }
 }
 
+/// It says what a limit for a site would do.
+#[test]
+fn the_connections_page_has_the_speed_of_downloads() {
+    let mut mac = FakeDesktop::new("speed-log", "allow * *\n", &[]);
+    let speeds = [
+        ("a.example", "600000,300000,100000,50000", "75000,150000,50000,25000"),
+        ("b.example", "15000000,7500000,2500000,1250000", "-"),
+        ("c.example", "90,45,15,7", "-"),
+    ];
+    for (host, top, now) in speeds {
+        let line = format!("2026-12-22 09:06:00|0|allow|/usr/bin/curl|-|{host}|1.2.3.4:443|-|5|7|-|-|{top}|{now}");
+        mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
+    }
+    let page = mac.open("doorman://window/?connections");
+    assert!(page.contains("<main data-live"), "{page}");
+    let speeds_of = |page: &str| -> Vec<Vec<String>> {
+        let speeds = |row: &&str| texts(&format!("<main{row}")).into_iter().filter(|text| text.contains("Mbit/s"));
+        rows(page).iter().map(|row| speeds(row).collect()).collect()
+    };
+    assert_eq!(speeds_of(&page), [vec!["4.8 Mbit/s", "0.60 Mbit/s now"], vec!["120 Mbit/s"], vec![]], "{page}");
+    let page = mac.click(&page, "10 s");
+    assert_eq!(speeds_of(&page), [vec!["2.4 Mbit/s", "1.2 Mbit/s now"], vec!["60.0 Mbit/s"], vec![]], "{page}");
+    let fast = mac.open("doorman://window/?connections&days=1&over=10&faster=2.4");
+    assert_eq!(speeds_of(&fast), [["60.0 Mbit/s"]], "2.4 isn't more than 2.4: {fast}");
+    assert!(fast.contains("name=\"over\" value=\"10\"") && fast.contains("value=\"2.4\""), "{fast}");
+    assert_eq!(speeds_of(&mac.click(&fast, "5 s")), [vec!["4.8 Mbit/s", "0.60 Mbit/s now"], vec!["120 Mbit/s"]]);
+    mac.click(&fast, "Copy for an AI");
+    assert!(mac.copied.borrow().contains("b.example") && !mac.copied.borrow().contains("a.example"));
+    assert_eq!(speeds_of(&mac.open("doorman://window/?connections&days=1&faster=")).len(), 3);
+
+    let page = mac.click(&page, "7 days");
+    assert!(page.contains("2.4 Mbit/s") && !page.contains("data-live"), "a long log takes a while");
+    let copied = mac.click(&page, "Copy for an AI");
+    assert!(mac.copied.borrow().contains("Mbit/s in the fastest 10 s") && !copied.contains("data-live"));
+}
+
 /// The full paths are in the export.
 #[test]
 fn what_started_a_program_is_short_on_the_page() {
@@ -465,10 +501,12 @@ fn exports_exactly_the_connections_on_the_page() {
     let curl: Vec<LoggedConnection> = mac.log[..2].iter().map(|(_, line)| line.clone()).collect();
     let summaries = summarize(&curl);
     let copied = mac.click(&page, "Copy for an AI");
-    assert_eq!(*mac.copied.borrow(), question_for_ai(&summaries, &mac.countries));
+    let over = AveragedOver::default();
+    assert_eq!(*mac.copied.borrow(), question_for_ai(&summaries, &mac.countries, over));
     assert!(copied.contains("Paste it into a chat with an AI") && rows(&copied).len() == 2, "{copied}");
     mac.click(&page, "Save as a file…");
-    assert_eq!(*mac.saved.borrow(), [("Doorman connections.csv".to_string(), csv(&summaries, &mac.countries))]);
+    let table = csv(&summaries, &mac.countries, over);
+    assert_eq!(*mac.saved.borrow(), [("Doorman connections.csv".to_string(), table)]);
 }
 
 #[test]

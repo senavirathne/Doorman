@@ -334,9 +334,23 @@ fetch https://www.iana.org
 check "it counts there" within 10 page curl
 sleep 2
 screencapture -x session.png
+download="https://github.com/senavirathne/Doorman/releases/download/v0.2.0/Doorman.tar.gz"
+check "a file of 3.95 MB downloads" fetch --location "$download"
+speed_of_curl() { doorman log --speed-over "$1" | sed -nE 's/^.usr.bin.curl,.*,([0-9.]+),(yes|no)$/\1/p' | sort -n | tail -1; }
+is_average() {  # 3.95 MB are 31.6 Mbit
+    awk -v five="$(speed_of_curl 5)" -v minute="$(speed_of_curl 60)" \
+        'BEGIN { print five " Mbit/s over 5 s, " minute " over a minute"; exit !(five > 5 && five < 8 && minute > 0.5 && minute < 0.8) }'
+}
+check "the log has its average speed" is_average
+check "the log can leave out what is slower" shows "^/usr/bin/curl,.*github" doorman log --faster-than 5 Mbit/s
+check "nothing is faster than it was" refute grep /usr/bin/curl <(doorman log --faster-than 8 Mbit/s)
 check "the log says what started a program" \
     grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,,www.iana.org," <(doorman log)
 check "the window has a page for it" page Connections click
+check "it shows the speed" within 10 page "Mbit/s"
+check "the time for the average can be chosen" page "30 s" click
+sleep 2
+screencapture -x speed.png
 check "it has a map" within 10 page Map click
 sleep 1
 screencapture -x map.png
@@ -472,8 +486,8 @@ screencapture -x rules.png
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 width=$(sips -g pixelWidth menu.png | awk '/pixelWidth/ {print $2}')
 for image in menu switched permission notification; do sips -c 420 960 --cropOffset 0 $((width - 960)) $image.png --out $image-crop.png >/dev/null; done
-for image in window data month session connections map blocklists pasted import settings rules limit signer; do sips -c 620 720 --cropOffset 110 $(((width - 720) / 2)) $image.png --out $image-crop.png >/dev/null; done
-for image in menu switched permission notification window data month session connections map blocklists pasted import settings rules limit signer; do
+for image in window data month session speed connections map blocklists pasted import settings rules limit signer; do sips -c 620 720 --cropOffset 110 $(((width - 720) / 2)) $image.png --out $image-crop.png >/dev/null; done
+for image in menu switched permission notification window data month session speed connections map blocklists pasted import settings rules limit signer; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done
