@@ -55,6 +55,8 @@ impl Moment {
         match day {
             _ if day == now.day => format!("{hour:02}:{minute:02}"),
             _ if day == now.day.next() && (hour, minute) == (0, 0) => "midnight".to_string(),
+            _ if day == now.day.next() => format!("tomorrow {hour:02}:{minute:02}"),
+            _ if day.next() == now.day => format!("yesterday {hour:02}:{minute:02}"),
             _ => format!("{} {} {hour:02}:{minute:02}", day.day, day.month_name()),
         }
     }

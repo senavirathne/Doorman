@@ -9,8 +9,8 @@ use maud::{Html, html};
 
 use super::{Desktop, EVERYTHING, Listed, Pages, percent};
 use crate::{
-    Action, Activity, App, AppPath, Destination, Host, LimitUse, MenuData, Moment, PlaceUse, Profile, Rules, Settings,
-    Site, SpeedLimit, SpeedUnit, StreamingAddress, size,
+    Action, Activity, App, AppPath, Destination, Host, LimitUse, MenuData, Moment, Period, PlaceUse, Profile, Rules,
+    Settings, Site, SpeedLimit, SpeedUnit, StreamingAddress, size,
 };
 
 /// Of an app, those that use data.
@@ -214,8 +214,12 @@ pub(super) fn usage(usage: &LimitUse, now: Moment) -> Html {
                 @if is_reached {
                     "The limit of " (size(limit.bytes)) " is reached, so apps can’t connect until " (limit.next(now)) "."
                 } @else {
-                    (size(*used)) " of " (size(limit.bytes)) " " (limit.span(now))
-                    @if let Some(end) = limit.until { ", until " (end.brief(now)) }
+                    (size(*used)) " of " (size(limit.bytes)) " "
+                    @match (limit.period, limit.until) {
+                        (Period::Total, Some(end)) => { "until " (end.brief(now)) }
+                        (_, None) => { (limit.span(now)) }
+                        (_, Some(end)) => { (limit.span(now)) ", until " (end.brief(now)) }
+                    }
                 }
             }
         }

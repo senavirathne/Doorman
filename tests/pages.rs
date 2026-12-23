@@ -145,7 +145,7 @@ fn the_data_page_has_the_current_session() {
 
     let yesterday = FakeDesktop::new("old-session", "allow * *\n", &["session 2026-12-21 23:05:00"]);
     let session = yesterday.open("doorman://window/?data=session");
-    assert!(texts(&session).contains(&"0 B since 21 December 23:05, 0 Mbit/s now".to_string()), "{session}");
+    assert!(texts(&session).contains(&"0 B since yesterday 23:05, 0 Mbit/s now".to_string()), "{session}");
     let offline = FakeDesktop::new("no-session", "allow * *\n", &DATA[..3]);
     let session = offline.open("doorman://window/?data=session");
     assert!(session.contains("This Mac hasn’t been on a network yet."), "{session}");
@@ -466,7 +466,7 @@ fn a_data_limit_can_end() {
     let limit = mac.current_limit().unwrap();
     assert_eq!((limit.bytes, limit.period), (1_000_000_000, Period::Total));
     assert_eq!(limit.from.unwrap().in_minutes(24 * 60), limit.until.unwrap());
-    let expected = "120.0 MB of 1.00 GB used since 14:05, until 23 December 14:05";
+    let expected = "120.0 MB of 1.00 GB used since 14:05, until tomorrow 14:05";
     assert!(texts(&page).contains(&expected.to_string()), "{page}");
     assert!(page.contains("name=\"number\"") && page.contains("value=\"24\""), "the form has it: {page}");
 

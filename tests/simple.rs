@@ -107,7 +107,8 @@ fn high_use_leads_to_its_site() {
     for address in ["doorman://window/", "doorman://window/?menu"] {
         let page = mac.open(address);
         let texts = texts(&page);
-        for text in ["YouTube: 8.0 Mbit/s now", "200.0 MB", "8.0 Mbit/s", "60.0 MB"] {
+        let speed = if address.ends_with("menu") { "YouTube: 8.0 Mbit/s" } else { "YouTube: 8.0 Mbit/s now" };
+        for text in [speed, "200.0 MB", "8.0 Mbit/s", "60.0 MB"] {
             assert!(texts.contains(&text.into()), "{text}: {page}");
         }
         assert!(!page.contains("0.80 Mbit/s"), "{page}");
@@ -230,7 +231,10 @@ fn there_can_be_more_of_the_same() {
     for address in ["doorman://window/", "doorman://window/?menu"] {
         fs::write(mac.folder.join("doorman.rules"), rules).unwrap();
         let page = mac.open(address);
-        let reached = "The limit of 1.00 GB is reached, so apps can’t connect until 23 December 14:05.";
+        let usage = usage.replace("limit 1000000000", "limit 424000000");
+        let other = FakeDesktop::simple("more-used", rules, &[&DATA[..], &[&usage]].concat());
+        assert!(texts(&other.open(address)).contains(&"424.0 MB of 1.00 GB until tomorrow 14:05".into()));
+        let reached = "The limit of 1.00 GB is reached, so apps can’t connect until tomorrow 14:05.";
         assert!(texts(&page).contains(&reached.into()), "{page}");
         mac.click(&page, "1 GB more");
         let limit = mac.current_limit().unwrap();
