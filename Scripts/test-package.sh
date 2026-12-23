@@ -139,6 +139,7 @@ check "the installed app has them too" has_licenses /Applications/Doorman.app/Co
 can_be_changed() { find /Applications/Doorman.app \( ! -user root -o -perm +022 \) | grep .; }
 check "only root can change the installed app" refute can_be_changed
 check "the icon appears" within 10 pgrep -x Doorman
+menu_process=$(pgrep -x Doorman)
 log stream --style compact --predicate 'process == "doorman"' >doorman.log & log_stream=$!
 
 check "every app may connect at first" fetch https://www.iana.org
@@ -271,10 +272,20 @@ echo | /usr/bin/nc -w 5 www.iana.org 80
 check "a notification comes while the menu is open" within 20 notification "nc can’t connect"
 check "the menu leads to the window" within 10 menu "Open Doorman…" click
 check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
+helper=/Library/PrivilegedHelperTools/doorman  # each change takes as long as someone needs for a password
+sudo mv $helper $helper.real
+printf '#!/bin/bash\nsleep 5\nexec %s.real "$@"\n' $helper | sudo tee $helper >/dev/null
+sudo chmod 755 $helper
 check "a switch can be clicked there" within 20 page curl press
-check "it puts the app on the list" within 10 grep -qx "allow /usr/bin/curl \*" "$travel"
-check "the app can connect now" fetch https://www.iana.org
+check "another one can be clicked meanwhile" page nc press
+check "that has to wait" within 4 page "macOS still asks*"
 screencapture -x window.png
+check "another page opens" page "Data use" press
+check "the switch puts the app on the list" within 10 grep -qx "allow /usr/bin/curl \*" "$travel"
+sudo mv $helper.real $helper
+check "not the other one" refute grep -q "^allow /usr/bin/nc" "$travel"
+check "the window is still there" within 5 page "This month"
+check "the app can connect now" fetch https://www.iana.org
 check "the window shows the data use" within 10 page "Data use" press
 check "by month too" within 10 page "This month"
 check "an app opens to show its sites" page "Sites of curl" click
@@ -360,6 +371,7 @@ sudo doorman schedule Travel never
 check "then the one before is back" within 10 in_use Default
 sudo doorman limit Travel 1 KB a day
 sudo doorman profile Travel
+fetch https://www.iana.org  # because it counts from now on
 check "a notice tells about the limit" alert 'get name of first static text of window 1 whose name contains "reached its limit of 1 KB a day"'
 screencapture -x limit.png
 check "it can be closed" alert 'click button "OK" of window 1'
@@ -393,8 +405,10 @@ check "nothing reaches the hosts on it" refute visit_listed
 sudo doorman allow /usr/bin/curl "$listed"
 check "a rule that names a host comes first" visit_listed
 sudo doorman remove /usr/bin/curl "$listed"
+sudo doorman allow /usr/bin/curl  # or it would ask
 check "an address can be switched off" within 10 page "Block List Project: Gambling" press
 check "then its hosts are in reach" within 10 visit_listed
+sudo doorman remove /usr/bin/curl
 last_check() { doorman blocklists | sed -nE 's/.*HaGeZi Gambling.*, checked (.*)$/\1/p'; }
 before=$(last_check)
 check "a click looks for new versions" page "Look for new versions now" press
@@ -536,7 +550,7 @@ check "without the limit, it downloads again" fetch --max-time 60 $large_file
 fetch --limit-rate 1200k $large_file & download=$!
 open_menu
 check "the menu says which site an app downloads from" within 20 menu "MB/s · rust-lang.org*"
-check "so does the command" shows "^ +1[.][0-9] MB/s now .* static.rust-lang.org  /usr/bin/curl$" doorman data hosts
+check "so does the command" within 20 shows "^ +1[.][0-9] MB/s now .* static.rust-lang.org  /usr/bin/curl$" doorman data hosts
 screencapture -x busy.png
 kill $download
 check "the app has the other site too" within 10 menu "Connections of curl" click
@@ -588,7 +602,7 @@ check "the command looks for new versions" shows "^  [*] hBlock .* checked $(dat
 doorman blocklists
 past_doorman /usr/bin/curl --silent --compressed --output /dev/null --write-out 'hBlock sends %{size_download} bytes\n' \
     https://hblock.molinero.dev/hosts
-memory() { sudo vmmap -summary "$(pgrep -f 'doorman run')" | grep "Physical footprint"; }
+memory() { sudo vmmap -summary "$(pgrep -f 'doorman run')" | grep "Physical footprint\|^MALLOC\|^VM_ALLOCATE\|^TOTAL"; }
 memory
 sudo doorman allow /usr/bin/curl  # a list still comes before that
 for site in www.apple.com www.google.com web.whatsapp.com www.facebook.com www.wikipedia.org github.com; do
@@ -675,6 +689,12 @@ system_firewall --setblockall off
 system_firewall --setglobalstate off
 check "it decides after that is off again" within 10 decides
 
+goes_on() {
+    [ "$(pgrep -x Doorman)" = "$menu_process" ] && return
+    head -c 3000 ~/Library/Logs/DiagnosticReports/Doorman*
+    return 1
+}
+check "the icon has never crashed" goes_on
 check "the icon can be hidden" launchctl bootout "gui/$(id -u)/com.local.doorman.menu"
 check "it is hidden" within 10 refute pgrep -x Doorman
 check "a newer version installs over it" bash "$package/install.sh"
@@ -712,7 +732,7 @@ doorman block /usr/bin/curl example.com & asking=$!
 check "macOS asks for the password" within 10 pgrep -qx SecurityAgent
 kill $asking
 check "nothing changes without the password" refute grep -qx "block /usr/bin/curl example.com" "$rules"
-menu_process=$(pgrep -x Doorman)
+menu_process=$(pgrep -x Doorman)  # another one since the update
 kill "$menu_process"
 is_restarted() { pgrep -x Doorman | grep -qvx "$menu_process"; }
 check "launchd brings the icon back" within 20 is_restarted
@@ -731,6 +751,7 @@ sudo doorman add-blocklist https://raw.githubusercontent.com/StevenBlack/hosts/m
 echo casino.example >gambling.txt
 sudo doorman import-blocklist Gambling gambling.txt
 fetch https://www.iana.org
+check "it counts data" within 10 shows "[KM]B today .* /usr/bin/curl$" doorman data
 check "it has the public list" within 60 shows "StevenBlack/hosts/master/hosts: [0-9]{5,} entries" doorman blocklists
 check "an update installs over it" bash "$package/install.sh"
 check "it runs then" within 10 redirects

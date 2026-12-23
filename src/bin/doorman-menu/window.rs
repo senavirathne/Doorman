@@ -85,24 +85,6 @@ pub fn load(web_view: &WKWebView, address: &str) {
 
 type Task = ProtocolObject<dyn WKURLSchemeTask>;
 
-/// Gives the web view what it has asked for.
-fn answer(task: &Task, content_type: &str, body: &NSData) {
-    // SAFETY: this is the main thread, the web view still waits, and the calls come in the order that WebKit asks for.
-    unsafe {
-        let Some(url) = task.request().URL() else { return };
-        let response = NSURLResponse::initWithURL_MIMEType_expectedContentLength_textEncodingName(
-            NSURLResponse::alloc(),
-            &url,
-            Some(&NSString::from_str(content_type)),
-            body.length().cast_signed(),
-            Some(ns_string!("utf-8")),
-        );
-        task.didReceiveResponse(&response);
-        task.didReceiveData(body);
-        task.didFinish();
-    }
-}
-
 /// What an address such as `doorman://window/icon?app=/Applications/Mail.app` is about.
 fn icon_of(address: &str, wanted: &str) -> Option<String> {
     let (_, query) = address.split_once("/icon?")?;
@@ -140,10 +122,7 @@ impl IconRequest {
     fn answer(self, content_type: &'static str, icon: Vec<u8>) {
         DispatchQueue::main().exec_async(move || {
             let main_thread = MainThreadMarker::new().expect("the main queue runs on the main thread");
-            let task = self.task.get(main_thread);
-            if self.server.get(main_thread).forget(task) {
-                answer(task, content_type, &NSData::with_bytes(&icon));
-            }
+            self.server.get(main_thread).answer(self.task.get(main_thread), content_type, &icon);
         });
     }
 }
@@ -165,7 +144,7 @@ fn find(site: Site, request: IconRequest) {
 
 struct Server {
     pages: Pages<Mac>,
-    /// The icons that the web view still waits for.
+    /// What the web view still waits for.
     waiting: RefCell<Vec<Retained<Task>>>,
 }
 
@@ -182,6 +161,7 @@ define_class!(
         /// Answers at once, except for icons.
         #[unsafe(method(webView:startURLSchemeTask:))]
         fn start(&self, _: &WKWebView, task: &Task) {
+            self.ivars().waiting.borrow_mut().push(task.retain());
             // SAFETY: this is the main thread.
             let url = unsafe { task.request() }.URL().and_then(|url| url.absoluteString());
             let address = url.map(|url| url.to_string()).unwrap_or_default();
@@ -198,8 +178,9 @@ define_class!(
                 let _ = ICONS.send((app, self.icon_request(task))); // that thread never ends
                 return;
             }
+            // This takes long if macOS asks for a password. Meanwhile, someone can click something else.
             let PageAnswer { content_type, body } = self.ivars().pages.open(&address);
-            answer(task, content_type, &NSData::with_bytes(body.as_bytes()));
+            self.answer(task, content_type, body.as_bytes());
         }
 
         /// The web view no longer waits.
@@ -219,12 +200,32 @@ impl PageServer {
     }
 
     fn icon_request(&self, task: &Task) -> IconRequest {
-        self.ivars().waiting.borrow_mut().push(task.retain());
         let task = MainThreadBound::new(task.retain(), self.mtm());
         IconRequest { task, server: MainThreadBound::new(self.retain(), self.mtm()) }
     }
 
-    /// Says whether the web view still waited for this icon.
+    /// Gives the web view what it has asked for, but only if it still waits. Otherwise WebKit would end the app.
+    fn answer(&self, task: &Task, content_type: &str, body: &[u8]) {
+        if !self.forget(task) {
+            return;
+        }
+        // SAFETY: this is the main thread, and the calls come in the order that WebKit asks for.
+        unsafe {
+            let Some(url) = task.request().URL() else { return };
+            let response = NSURLResponse::initWithURL_MIMEType_expectedContentLength_textEncodingName(
+                NSURLResponse::alloc(),
+                &url,
+                Some(&NSString::from_str(content_type)),
+                body.len().cast_signed(),
+                Some(ns_string!("utf-8")),
+            );
+            task.didReceiveResponse(&response);
+            task.didReceiveData(&NSData::with_bytes(body));
+            task.didFinish();
+        }
+    }
+
+    /// Says whether the web view still waited for it.
     fn forget(&self, task: &Task) -> bool {
         let mut waiting = self.ivars().waiting.borrow_mut();
         let before = waiting.len();

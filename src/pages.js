@@ -16,12 +16,18 @@ if (map) addEventListener("pointermove", ({ target, clientX, clientY }) => {
     tip.style.translate = `calc(${clientX - left}px - 50%) ${clientY - top}px`
 })
 
+// While a button is down, everything stays. WebKit drops a click if what is under the pointer has been replaced.
+let isPressed = false
+for (const name of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+    addEventListener(name, ({ buttons }) => { isPressed = buttons > 0 })
+}
+
 // Shows another page without loading it, so that everything stays where it is.
 let latest = 0
 async function show(address) {
     const request = ++latest
     const text = await (await fetch(address)).text()
-    if (request < latest) return  // this may be older than what a click has changed
+    if (request < latest || isPressed) return  // it may be older than what a click has changed
     const page = new DOMParser().parseFromString(text, "text/html")
     if (page.body.dataset.mode !== document.body.dataset.mode) return location.replace("?")  // it has another design
     update(main, page.querySelector("main"))
