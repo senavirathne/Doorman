@@ -27,7 +27,7 @@ Doorman has two designs. The switch between them is at the top right of the wind
 
 **Simple** is what you see first. It has what you need every day, on one page:
 
-- **Apps,** with the data that each has used, and a switch. If one downloads a lot right now, Doorman names the site behind it, such as "YouTube: 7.7 Mbit/s now". Click an app to see its sites with their data, and to switch single ones.
+- **Apps,** with the data that each has used, and a switch. If one downloads a lot right now, Doorman names the site behind it, such as "7.7 Mbit/s · YouTube". Click an app to see its sites with their data, and to switch single ones.
 - **Block ads and trackers** in every app.
 - **Video quality** for YouTube, Facebook, Netflix and others. Doorman slows them down, so they send smaller videos.
 - **Data limit,** such as 1 GB for 24 hours. It counts from the moment you choose it. At the limit, every app stops. **1 GB more** starts the same limit again.

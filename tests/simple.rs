@@ -98,7 +98,8 @@ fn a_site_of_an_app_has_a_switch() {
     assert_eq!((sites(&page), mac.current_rules().as_str()), (["true", "true"].map(String::from), "allow * *\n"));
 }
 
-/// It shows no speeds, unless something uses the network a lot.
+/// It shows no speeds, unless something uses the network a lot. That takes the place of the bar, because rows that move
+/// lead to clicks on the wrong one.
 #[test]
 fn high_use_leads_to_its_site() {
     let places = [
@@ -109,11 +110,12 @@ fn high_use_leads_to_its_site() {
     for address in ["doorman://window/", "doorman://window/?menu"] {
         let page = mac.open(address);
         let texts = texts(&page);
-        let speed = if address.ends_with("menu") { "YouTube: 8.0 Mbit/s" } else { "YouTube: 8.0 Mbit/s now" };
-        for text in [speed, "200.0 MB", "8.0 Mbit/s", "60.0 MB"] {
+        for text in ["8.0 Mbit/s · YouTube", "200.0 MB", "8.0 Mbit/s", "60.0 MB"] {
             assert!(texts.contains(&text.into()), "{text}: {page}");
         }
         assert!(!page.contains("0.80 Mbit/s"), "{page}");
+        let rows = page.matches("class=\"share\"").count();
+        assert_eq!(page.matches("class=\"bar\"").count() + 1, rows, "each other app has a bar: {page}");
         assert!(page.find("to YouTube").unwrap() < page.find("to Facebook").unwrap(), "{page}");
     }
 }

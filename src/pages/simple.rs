@@ -154,15 +154,19 @@ impl Simple<'_> {
                     img src=(icon("app", path.as_str())) alt="" width="28" height="28";
                     span.app {
                         strong { (path.name()) }
-                        span.bar { i style={ "width:" (percent(*bytes, most)) "%" } {} }
+                        // Either of them has the same place, so that nothing moves under the pointer.
+                        span.share {
+                            @if let Some(speed) = entry.high_speed(self.overview.settings.speed_unit) {
+                                small.busy { (speed) }
+                            } @else {
+                                span.bar { i style={ "width:" (percent(*bytes, most)) "%" } {} }
+                            }
+                        }
                         @match exceptions[..] {
                             [] => {}
                             [one] => { small { "Off, except " (one) } }
                             [one, other] => { small { "Off, except " (one) " and " (other) } }
                             _ => { small { "Off, except " (exceptions.len()) " sites" } }
-                        }
-                        @if let Some(speed) = entry.high_speed(self.overview.settings.speed_unit) {
-                            small.busy { (speed) @if !self.is_menu { " now" } }
                         }
                     }
                     span.amount { @if *bytes > 0 { (size(*bytes)) } @else { "–" } }
@@ -201,8 +205,9 @@ impl Simple<'_> {
         html! {
             li data-key=(site.name) {
                 img src=(icon("site", home)) alt="" width="18" height="18" loading="lazy";
-                span.app { (site.name) @if let Some(speed) = high_speed { small.busy { (speed) } } }
+                span.app title=(site.name) { (site.name) }
                 @if let Some(note) = note { small { (note) } }
+                @if let Some(speed) = high_speed { small.busy { (speed) } }
                 @if entry.bytes() > 0 { small.amount { (size(entry.bytes())) } }
                 (self.switch(&label, state, &[("app", &app.to_string()), ("site", home)]))
             }

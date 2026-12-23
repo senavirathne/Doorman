@@ -217,7 +217,7 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .menu .apps > details > summary:hover { background: var(--side); }
 .menu .apps img { flex: none; }
 .menu .app strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.menu .app small { font-variant-numeric: tabular-nums; }
+.menu .app small { overflow: hidden; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .menu .apps p { padding: 0 8px 10px 54px; margin: 0; }
 .menu .apps > details > div { padding: 0 8px 8px 44px; }
 .menu .site > div { padding: 0 0 4px 16px; }
@@ -226,7 +226,9 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .menu .site > summary { font-size: 13px; }
 .menu .site > summary:hover, .menu .place > summary:hover, .menu .place[open] > summary { background: var(--button); }
 .menu .site > summary small, .menu .place > summary small { margin-left: auto; white-space: nowrap; }
+.menu .site > summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu .place > summary { flex-wrap: wrap; row-gap: 0; }
+.menu .place > summary small { flex-basis: 100%; margin-left: 28px; }
 .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--on); }
 .blocked-dot { background: #d8483b; }
 .choices { padding: 6px 6px 10px 34px; }
@@ -272,12 +274,16 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .simple .apps summary { display: flex; align-items: center; gap: 12px; padding: 9px 14px; color: inherit; font-size: 13px; list-style: none; }
 .simple .apps summary::-webkit-details-marker { display: none; }
 .simple .apps .app strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.simple .apps .bar { display: block; height: 4px; margin-top: 5px; border-radius: 2px; background: var(--button); }
+.simple .apps .share { display: flex; align-items: center; height: 15px; }
+.simple .apps .share small { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.simple .apps .bar { flex: 1; height: 4px; border-radius: 2px; background: var(--button); }
 .simple .apps .bar i { display: block; height: 4px; border-radius: 2px; background: var(--bar); }
 .simple .apps .app small { margin-top: 3px; }
 .busy, .old { color: var(--busy) !important; }
 .busy { font-weight: 600; }
 .simple .apps .amount { width: 64px; text-align: right; }
+.simple .apps li { gap: 0 8px; }
+.simple .apps li .app { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .simple .apps li small { flex: none; }
 .simple .apps li .amount { width: auto; min-width: 48px; margin: 0; }
 .simple .apps ul { margin: 0 14px 0 70px; padding-bottom: 6px; }

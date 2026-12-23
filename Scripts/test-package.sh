@@ -81,32 +81,15 @@ is_shown() { osascript -e "tell application \"System Events\" to exists ($1)" | 
 
 ui() { ./ui "$(pgrep -x Doorman)" "$@"; }
 
-page() { ui window "$@"; }  # page <label> [press|focus|show]: finds something on the page, and does something with it
+front() { osascript -e 'tell application "System Events" to set frontmost of process "Doorman" to true'; }
+page() {  # page <label> [press|focus|show|click]: finds something on the page, and does something with it
+    if [ "$2" = click ]; then front; fi  # the first click on a window behind others only brings it to the front
+    ui window "$@"
+}
 
-notification() {  # notification <label> [action]: finds a notification, and does something with it
+notification() {  # notification <part of its text> [action]: finds a notification, and does something with it
     if [ -n "$2" ]; then screencapture -x notification.png; fi  # not later, because they move while macOS shows others
-    perl -e 'alarm 30; exec @ARGV' osascript <<EOS
-        set seen to ""
-        tell application "System Events" to tell process "NotificationCenter"
-            repeat with part in (get entire contents of window 1)
-                try
-                    set label to (name of part as text) & " / " & (value of part as text)
-                    set seen to seen & label & linefeed
-                    if name of actions of part contains "AXPress" then set box to contents of part  -- its texts come next
-                    if label contains "$1" then
-                        if "$2" is "" then return label
-                        repeat with n from 1 to count of actions of box
-                            if name of action n of box contains "$2" then
-                                perform action n of box
-                                return label
-                            end if
-                        end repeat
-                    end if
-                end try
-            end repeat
-        end tell
-        error "there is no $1 with $2 among: " & seen
-EOS
+    perl -e 'alarm 30; exec @ARGV' ./ui "$(pgrep -x NotificationCenter)" notification "$@"
 }
 
 doorman_change() {  # asks for a change as another program would
@@ -115,7 +98,7 @@ doorman_change() {  # asks for a change as another program would
 
 popover='pop over 1 of last menu bar of process "Doorman"'
 menu() { ui menu "$@"; }  # menu <label> [click]: the same for what opens below the door
-click_door() { ui door; }
+click_door() { ui door "$@"; }  # click_door [seconds]
 open_menu() { is_shown "$popover" || click_door; }
 
 finish() {
@@ -265,6 +248,11 @@ check "apps that aren't on its list can't connect" is_refused https://www.iana.o
 click_door
 sleep 1
 check "another click on the door closes the menu" refute is_shown "$popover"
+click_door 0.6
+check "a long press opens it" within 5 is_shown "$popover"
+click_door 0.6
+sleep 1
+check "another one closes it" refute is_shown "$popover"
 check "macOS asks whether Doorman may show notifications" within 20 notification "“Doorman” Notifications"
 screencapture -x permission.png
 check "Allow can be chosen" notification "“Doorman” Notifications" "Name:Allow"
@@ -283,15 +271,14 @@ echo | /usr/bin/nc -w 5 www.iana.org 80
 check "a notification comes while the menu is open" within 20 notification "nc can’t connect"
 check "the menu leads to the window" within 10 menu "Open Doorman…" click
 check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
-sleep 2
-check "a switch can be clicked there" page curl press
+check "a switch can be clicked there" within 20 page curl press
 check "it puts the app on the list" within 10 grep -qx "allow /usr/bin/curl \*" "$travel"
 check "the app can connect now" fetch https://www.iana.org
 screencapture -x window.png
 check "the window shows the data use" within 10 page "Data use" press
 check "by month too" within 10 page "This month"
 check "an app opens to show its sites" page "Sites of curl" click
-check "with the hosts" within 10 page www.iana.org
+check "with the hosts" within 10 page "www.iana.org*"
 sleep 2
 screencapture -x data.png
 check "the command shows the data" shows "[MK]B today .* /usr/bin/curl$" doorman data
@@ -416,7 +403,7 @@ check "Doorman asks for them" within 30 is_checked_again
 check "a purpose can be switched off" sudo doorman remove-blocklist Gambling
 
 printf https://example.com/pasted.txt | pbcopy
-osascript -e 'tell application "System Events" to set frontmost of process "Doorman" to true'
+front
 check "a field can have the focus" within 10 page "Another list, by its address" focus
 osascript -e 'tell application "System Events" to keystroke "v" using command down'
 sleep 1
@@ -548,7 +535,7 @@ check "without the limit, it downloads again" fetch --max-time 60 $large_file
 
 fetch --limit-rate 1200k $large_file & download=$!
 open_menu
-check "the menu says which site an app downloads from" within 20 menu "rust-lang.org: 1.*"  # 1.2 MB/s
+check "the menu says which site an app downloads from" within 20 menu "MB/s · rust-lang.org*"
 check "so does the command" shows "^ +1[.][0-9] MB/s now .* static.rust-lang.org  /usr/bin/curl$" doorman data hosts
 screencapture -x busy.png
 kill $download
@@ -601,7 +588,7 @@ check "the command looks for new versions" shows "^  [*] hBlock .* checked $(dat
 doorman blocklists
 past_doorman /usr/bin/curl --silent --compressed --output /dev/null --write-out 'hBlock sends %{size_download} bytes\n' \
     https://hblock.molinero.dev/hosts
-memory() { echo "Doorman uses $(($(ps -axo rss=,command= | awk '/[d]oorman run/ {print $1}') / 1000)) MB of memory"; }
+memory() { sudo vmmap -summary "$(pgrep -f 'doorman run')" | grep "Physical footprint"; }
 memory
 sudo doorman allow /usr/bin/curl  # a list still comes before that
 for site in www.apple.com www.google.com web.whatsapp.com www.facebook.com www.wikipedia.org github.com; do

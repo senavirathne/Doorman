@@ -1004,7 +1004,7 @@ async fn the_data_of_an_app_is_known_for_each_host() {
     let expected = [("video.example", 20_000), ("www.example.com", 1_000), (address.as_str(), 200)];
     assert_eq!(today, expected.map(|(host, bytes)| (host.to_string(), bytes)).into());
     let video = &activity.places.iter().find(|place| place.host.to_string() == "video.example").unwrap().data;
-    assert_eq!((video.app.as_str(), video.speed), ("/usr/bin/curl", 20_000 / 5), "on average over five seconds");
+    assert_eq!((video.app.as_str(), video.speed), ("/usr/bin/curl", 20_000 / 10), "on average over ten seconds");
     assert_eq!(activity.data[0].speed, activity.places.iter().map(|place| place.data.speed).sum::<u64>());
 
     let folder = setup.usage.join("places");

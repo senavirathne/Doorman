@@ -18,8 +18,8 @@ use crate::{
 const DAYS_KEPT: u16 = 366;
 /// Of `2026-12-23 14:05:00`.
 const START_LENGTH: usize = 19;
-/// Videos come in bursts, so a single second says little.
-const SPEED_SECONDS: usize = 5;
+/// Videos come in bursts, so a few seconds say little.
+const SPEED_SECONDS: usize = 10;
 /// Of each app, in each way to sort them.
 const PLACES_TOLD: usize = 20;
 
@@ -27,7 +27,7 @@ const PLACES_TOLD: usize = 20;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataUse {
     pub app: AppPath,
-    /// In a second, on average over the last five.
+    /// In a second, on average over the last ten.
     pub speed: u64,
     /// Since `Activity::session`.
     pub this_session: u64,

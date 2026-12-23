@@ -598,7 +598,7 @@ fn speeds_can_be_in_bytes() {
 
     let has = |page: &str, words: &[&str]| words.iter().all(|word| page.contains(word));
     assert!(has(&mac.open("doorman://window/?data"), &["210.3 MB today, 1.1 MB/s now", ">1.1 MB/s<"]));
-    assert!(has(&mac.open("doorman://window/?menu"), &["210.3 MB today · 1.1 MB/s"]));
+    assert!(has(&mac.open("doorman://window/?menu"), &["1.1 MB/s</span> · 210.3 MB today"]));
     let connections = mac.open("doorman://window/?connections&days=1&faster=1.4");
     assert!(has(&connections, &["1.5 MB/s", "faster than 1.4 MB/s", "value=\"1.4\""]), "{connections}");
     let profile = mac.click(&connections, "Limit curl at b.example");
@@ -651,11 +651,11 @@ fn the_menu_says_which_site_uses_the_network() {
     let texts = texts(&menu);
     let position =
         |text: &str| texts.iter().position(|other| other == text).unwrap_or_else(|| panic!("{text}: {menu}"));
-    assert_eq!(position("YouTube: 8.0 Mbit/s"), position("268.4 MB today · 8.8 Mbit/s") + 1);
+    assert_eq!(position("8.0 Mbit/s · YouTube") + 1, position("· 268.4 MB today"), "in one line");
     let order = ["YouTube", "200.0 MB · 8.0 Mbit/s", "Facebook", "68.0 MB · 0.80 Mbit/s", "ChatGPT", "example.com"];
     assert!(order.map(position).is_sorted(), "the one with the most comes first: {menu}");
     assert!(["www.facebook.com", "60.0 MB · 0.16 Mbit/s", "static.xx.fbcdn.net"].map(position).is_sorted());
-    assert_eq!(menu.matches("<small class=\"busy\"").count(), 3, "the app, YouTube and its host: {menu}");
+    assert_eq!(menu.matches("class=\"busy\"").count(), 3, "the app, YouTube and its host: {menu}");
     position("400 KB");
     let menu = mac.click(&menu, "Show the data of this month");
     let menu = mac.click(&menu, "Show the data of this session");
@@ -1192,7 +1192,8 @@ fn the_menu_switches_apps_and_connections_at_once() {
     let chrome = words.iter().position(|text| text == "Google Chrome").unwrap();
     assert!(chrome < words.iter().position(|text| text == "curl").unwrap(), "it has used the most: {words:?}");
     assert!(
-        menu.contains("210.3 MB today · 8.8 Mbit/s") && menu.contains("icon?app=%2FApplications%2FGoogle+Chrome.app"),
+        menu.contains("8.8 Mbit/s</span> · 210.3 MB today")
+            && menu.contains("icon?app=%2FApplications%2FGoogle+Chrome.app"),
         "{menu}"
     );
     assert_eq!(

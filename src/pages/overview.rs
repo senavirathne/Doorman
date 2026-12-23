@@ -65,13 +65,13 @@ pub(super) struct PlaceEntry {
 }
 
 impl Entry {
-    /// What makes most of a high speed, such as `YouTube: 7.7 Mbit/s`. If nothing does, the speed on its own.
+    /// Of what makes most of a high speed, such as `7.7 Mbit/s · YouTube`. If nothing does, the speed on its own.
     pub(super) fn high_speed(&self, unit: SpeedUnit) -> Option<String> {
         let speed = unit.text(self.speed).filter(|_| is_high(self.speed))?;
         let sites = self.sites.iter().map(|site| (site.speed(), site.site.name.clone()));
         let addresses = self.addresses.iter().map(|place| (place.speed, place.to.to_string()));
         let busiest = sites.chain(addresses).max_by_key(|(speed, _)| *speed).filter(|(busy, _)| busy * 2 >= self.speed);
-        Some(busiest.map_or(speed, |(speed, name)| format!("{name}: {}", unit.text_or_zero(speed))))
+        Some(busiest.map_or(speed, |(speed, name)| format!("{} · {name}", unit.text_or_zero(speed))))
     }
 }
 

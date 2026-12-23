@@ -69,11 +69,13 @@ impl Overview<'_> {
                     img src=(icon("app", path.as_str())) alt="" width="28" height="28";
                     span.app {
                         strong { (path.name()) }
+                        // Always one line, so that nothing moves under the pointer.
+                        @let high_speed = entry.high_speed(unit);
                         small {
+                            @if let Some(speed) = &high_speed { span.busy { (speed) } " · " }
                             @if *bytes > 0 { (size(*bytes)) " " } @else { "No data " } (when)
-                            @if let Some(speed) = unit.text(*speed) { " · " (speed) }
+                            @if let Some(speed) = unit.text(*speed).filter(|_| high_speed.is_none()) { " · " (speed) }
                         }
-                        @if let Some(speed) = entry.high_speed(unit) { small.busy { (speed) } }
                     }
                     a.switch role="checkbox" aria-checked=(checked) aria-label=(path.name()) href={ "?menu&" (change) } {}
                 }
@@ -99,7 +101,7 @@ impl Overview<'_> {
             details.site data-key={ "site " (site.name) } {
                 summary aria-label={ (site.name) ": " (count) @if count == 1 { " host" } @else { " hosts" } } {
                     img src=(icon("site", site.home.as_str())) alt="" width="18" height="18" loading="lazy";
-                    span { (site.name) }
+                    span title=(site.name) { (site.name) }
                     (self.facts(&note, entry.bytes(), entry.speed()))
                 }
                 div data-list { @for place in hosts.iter().take(HOSTS_SHOWN) { (self.connection(app, place, count == 1)) } }

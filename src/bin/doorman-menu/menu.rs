@@ -5,8 +5,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEvent, NSImage, NSMenu, NSMenuItem,
-    NSPopover, NSPopoverBehavior, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSViewController,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEvent, NSEventMask, NSImage, NSMenu,
+    NSMenuItem, NSPopover, NSPopoverBehavior, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSViewController,
 };
 use objc2_foundation::{
     NSObjectNSThreadPerformAdditions, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
@@ -191,6 +191,8 @@ impl Controller {
             button.setTarget(Some(&this));
             button.setAction(Some(sel!(toggleMenu:)));
         }
+        // Not when it's let go: after a long press, an open menu has closed by itself, and would open again.
+        button.sendActionOn(NSEventMask::LeftMouseDown);
         this
     }
 
