@@ -9,10 +9,10 @@ use super::blocklists::grouped;
 use super::overview::{Entry, Overview, SiteEntry, icon, is_high, usage};
 use super::speed::QUALITIES;
 use super::{Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, state};
-use crate::blocklists::ADS;
 use crate::speed::SITES;
 use crate::{
-    Action, App, BlocklistStatus, Destination, Limit, ListsInUse, MenuData, Mode, Period, Profile, Speed, size,
+    Action, App, BlocklistStatus, Destination, Limit, ListSource, ListsInUse, MenuData, Mode, Period, Profile, Purpose,
+    Speed, size,
 };
 
 const AMOUNTS: [&str; 9] = ["100 MB", "250 MB", "500 MB", "1 GB", "2 GB", "5 GB", "10 GB", "20 GB", "50 GB"];
@@ -48,8 +48,9 @@ struct Choice {
 impl<D: Desktop> Pages<D> {
     pub(super) fn simple_window(&self, clicked: Option<App>, problem: Option<String>) -> io::Result<Html> {
         let lists = ListsInUse::new(self.profiles.file_in_use()).list()?;
-        let blocks_ads = lists.iter().any(|source| source.to_string() == ADS);
-        let list = self.desktop.blocklists().into_iter().find(|list| list.source.to_string() == ADS);
+        let blocks_ads = lists.iter().any(|source| source.purpose() == Some(Purpose::Ads));
+        let source = ListSource::Purpose(Purpose::Ads);
+        let list = self.desktop.blocklists().into_iter().find(|list| list.source == source);
         let ads = ads(blocks_ads, list.as_ref());
         self.overview(|overview| Simple { overview, is_menu: false, clicked, problem }.window(&ads))
     }
@@ -327,9 +328,9 @@ fn with_present(mut choices: Vec<Choice>, value: &str, title: &str) -> Vec<Choic
 fn ads(is_blocked: bool, list: Option<&BlocklistStatus>) -> Html {
     let note = match list.filter(|_| is_blocked) {
         Some(BlocklistStatus { problem: Some(problem), .. }) => format!("Couldn’t download the list. {problem}"),
-        Some(list) => format!("{} hosts", grouped(list.entries)),
-        None if is_blocked => "Doorman is downloading the list".to_string(),
-        None => "In every app".to_string(),
+        Some(list) if list.entries > 0 => format!("{} hosts", grouped(list.entries)),
+        _ if is_blocked => "Doorman is downloading the list".to_string(),
+        _ => "In every app".to_string(),
     };
     html! {
         span.app { strong { "Block ads and trackers" } small { (note) } }

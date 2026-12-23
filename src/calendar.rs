@@ -92,6 +92,16 @@ impl Day {
     }
 
     /// From 0 for Monday to 6 for Sunday.
+    /// Such as `today`, `yesterday`, `20 December`, or `20 July 2025` in another year.
+    pub(crate) fn brief(self, today: Self) -> String {
+        match today.number() - self.number() {
+            0 => "today".to_string(),
+            1 => "yesterday".to_string(),
+            _ if self.year == today.year => format!("{} {}", self.day, self.month_name()),
+            _ => format!("{} {} {}", self.day, self.month_name(), self.year),
+        }
+    }
+
     pub(crate) fn weekday(self) -> usize {
         (self.number() + 3).rem_euclid(7) as usize // day 0 was a Thursday
     }

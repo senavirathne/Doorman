@@ -4,7 +4,10 @@ mod fake_desktop;
 
 use std::fs;
 
-use doorman::{AveragedOver, HELP, LIST_FORMAT, LoggedConnection, OwnList, Period, csv, question_for_ai, summarize};
+use doorman::{
+    AveragedOver, BlocklistStatus, HELP, LIST_FORMAT, LoggedConnection, OwnList, Period, Purpose, csv, question_for_ai,
+    summarize,
+};
 
 use fake_desktop::{FakeDesktop, link, open, state, tag, texts};
 
@@ -763,22 +766,63 @@ fn a_profile_can_have_its_networks() {
     assert!(!mac.rules("Travel").contains("use"));
 }
 
-#[test]
-fn a_blocklist_is_a_switch() {
-    let mut mac = FakeDesktop::new("blocklists", "allow * *\n", &[]);
-    let file = mac.folder.join("doorman.blocklists");
-    let gambling = "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts";
-    let page = mac.click(&mac.open("doorman://window/"), "Blocklists");
-    assert_eq!(state(&page, "Gambling"), "false");
-    let page = mac.click(&page, "Gambling");
-    assert_eq!((state(&page, "Gambling"), fs::read_to_string(&file).unwrap()), ("true", format!("{gambling}\n")));
-    assert_eq!(mac.purposes.borrow()[0], format!("Doorman will block what is on this list:\n{gambling}."));
+/// What the firewall says about its lists.
+fn about_lists(lines: &[String]) -> Vec<BlocklistStatus> {
+    lines.iter().map(|line| line.replace(" | ", "\t").parse().unwrap()).collect()
+}
 
-    mac.blocklists = vec![format!("{gambling}\t6753\t2026-12-22 14:03:11\t-").parse().unwrap()];
-    let page = mac.open("doorman://window/?blocklists");
-    assert!(texts(&page).contains(&"6,753 entries".into()) && texts(&page).contains(&"updated 14:03".into()), "{page}");
+/// One list for each purpose, from several addresses. People see whether somebody still looks after each of them.
+#[test]
+fn a_purpose_and_each_of_its_addresses_is_a_switch() {
+    let mut mac = FakeDesktop::new("blocklists", "allow * *\n", &[]);
+    let [first, second, other] = Purpose::Gambling.lists() else { panic!("the test is about three") };
+    let page = mac.click(&mac.open("doorman://window/"), "Blocklists");
+    assert_eq!((state(&page, "Gambling"), state(&page, first.name)), ("false", "false"));
     let page = mac.click(&page, "Gambling");
-    assert_eq!((state(&page, "Gambling"), fs::read_to_string(&file).unwrap()), ("false", String::new()));
+    let states = |page: &str| ["Gambling", first.name, second.name, other.name].map(|name| state(page, name) == "true");
+    assert_eq!(states(&page), [true, true, true, false]);
+    assert_eq!(mac.purposes.borrow()[0], "Doorman will block what is on this list:\nGambling.");
+
+    mac.blocklists = about_lists(&[
+        "Gambling | 436601 | - | - | - | - | -".to_string(),
+        format!("{} | 116547 | 2026-12-22 14:03:11 | 2026-12-22 | 1120 15 | - | -", first.address),
+        format!("{} | 342623 | 2026-12-22 14:03:12 | 2026-07-20 | - | - | -", second.address),
+    ]);
+    let page = mac.open("doorman://window/?blocklists");
+    let texts = texts(&page);
+    for text in [
+        "436,601 entries, without 22,569 duplicates",
+        "2 of 3 addresses",
+        first.address,
+        "116,547 entries",
+        "Changed today: 1,120 added, 15 removed. Checked 14:03.",
+        "342,623 entries",
+        "No change since 20 July. Checked 14:03.",
+    ] {
+        assert!(texts.contains(&text.to_string()), "{text}: {page}");
+    }
+    assert_eq!(page.matches("class=\"old\"").count(), 1, "only the one from July: {page}");
+    let page = mac.click(&page, second.name);
+    assert_eq!(states(&page), [true, true, false, false]);
+    let page = mac.click(&page, "Gambling");
+    assert_eq!(states(&page), [false; 4]);
+    assert_eq!(states(&mac.click(&page, "Gambling")), [true, true, false, false], "it remembers the choice");
+}
+
+#[test]
+fn a_click_looks_for_new_versions() {
+    let mut mac = FakeDesktop::new("update-lists", "allow * *\n", &[]);
+    let address = "https://example.com/ads.txt";
+    let page = mac.open(&format!("doorman://window/?blocklists&add-list={address}"));
+    let page = mac.click(&page, "Look for new versions now");
+    assert!(mac.has_updated.get() && page.contains("data-live=\"?blocklists\""), "{page}");
+    mac.blocklists = about_lists(&[format!("{address} | 0 | - | - | - | waits | -")]);
+    assert!(
+        texts(&mac.open("doorman://window/?blocklists")).contains(&"Doorman is asking for the latest version.".into())
+    );
+    mac.blocklists = about_lists(&[format!("{address} | 0 | - | - | - | - | offline")]);
+    let page = mac.open("doorman://window/?blocklists");
+    assert!(texts(&page).contains(&"Couldn’t download it. offline".into()), "{page}");
 }
 
 #[test]
@@ -826,16 +870,16 @@ fn a_program_on_a_blocklist_is_off_until_a_rule_names_it() {
 #[test]
 fn the_log_says_which_blocklist_blocked_a_connection() {
     let mut mac = FakeDesktop::new("listed-log", "allow * *\n", &[]);
-    let steven_black = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
-    for (host, list) in [("a.example", "My ads"), ("b.example", steven_black), ("c.example", "-")] {
+    let [hagezi, ..] = Purpose::Gambling.lists() else { panic!("it has several") };
+    for (host, list) in [("a.example", "My ads"), ("b.example", hagezi.address), ("c.example", "-")] {
         let line = format!("2026-12-22 09:06:00|0|block|/usr/bin/curl|-|{host}|1.2.3.4:443|-|0|0|-|{list}");
         mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
     }
     let page = mac.open("doorman://window/?connections");
     let words: Vec<String> = texts(&page).into_iter().filter(|text| text.starts_with("Blocked")).collect();
     assert_eq!(words.iter().filter(|text| *text == "Blocked").count(), 1, "{words:?}");
-    for expected in ["Blocked by My ads", "Blocked by Ads, trackers and malware"] {
-        assert!(words.contains(&expected.to_string()), "{words:?}");
+    for expected in ["Blocked by My ads".to_string(), format!("Blocked by Gambling ({})", hagezi.name)] {
+        assert!(words.contains(&expected), "{words:?}");
     }
 }
 

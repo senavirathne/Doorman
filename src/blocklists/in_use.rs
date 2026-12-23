@@ -3,23 +3,36 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
-use super::{Blocklist, BlocklistStatus, Download, ListAddress, ListSource, OwnLists, Subject};
+use super::version::{Version, day_of};
+use super::{Blocklist, BlocklistStatus, Download, ListAddress, ListSource, OwnLists, Purpose, Subject};
 use crate::{Connection, ListName, Moment};
 
+/// Large lists change every day, and each new version costs data.
+const MINUTES_BETWEEN_UPDATES: u32 = 7 * 24 * 60;
 /// After a download that failed.
 const RETRY_INTERVAL: Duration = Duration::from_secs(600);
 
-/// The folder keeps a copy of each public list: a line with its time and version, and then its text.
+/// The folder keeps a copy of each public list: a line about its version, and then its text. Reading the lists takes a
+/// moment. Apps can go on connecting meanwhile, so nothing here holds a lock for long.
 pub(crate) struct Blocklists {
     folder: PathBuf,
     own: OwnLists,
-    lists: BTreeMap<ListSource, List>,
+    lists: Mutex<BTreeMap<ListSource, List>>,
+    purposes: Mutex<BTreeMap<Purpose, Together>>,
+}
+
+/// The lists for a purpose, and how many entries they have together.
+#[derive(Clone)]
+struct Together {
+    lists: Vec<Arc<Blocklist>>,
+    entries: usize,
 }
 
 /// What a list has against a connection.
@@ -30,9 +43,11 @@ pub(crate) struct Listed {
 
 #[derive(Default)]
 struct List {
-    entries: Blocklist,
-    updated: Option<Moment>,
-    version: Option<String>,
+    entries: Arc<Blocklist>,
+    /// None for an imported list, and until there is a copy.
+    version: Option<Version>,
+    /// Whether Doorman is asking the server, or is about to.
+    waits: bool,
     problem: Option<String>,
     last_failure: Option<Instant>,
     /// Of the file, if it is an imported list. That can change at any time.
@@ -41,92 +56,170 @@ struct List {
 
 impl Blocklists {
     pub(crate) fn new(folder: PathBuf, own: OwnLists) -> Self {
-        Self { folder, own, lists: BTreeMap::new() }
+        Self { folder, own, lists: Mutex::default(), purposes: Mutex::default() }
     }
 
     /// The request is the web address without its host, if that is known.
     pub(crate) fn find(&self, connection: &Connection, request: Option<&str>) -> Option<Listed> {
-        let found =
-            self.lists.iter().filter_map(|(source, list)| Some((list.entries.find(connection, request)?, source)));
+        let lists = self.lists.lock().unwrap();
+        let found = lists.iter().filter_map(|(source, list)| Some((list.entries.find(connection, request)?, source)));
         found.max_by_key(|(subject, _)| *subject).map(|(subject, source)| Listed { subject, list: source.to_string() })
     }
 
+    /// First each purpose, and then each list.
     pub(crate) fn status(&self) -> Vec<BlocklistStatus> {
-        let status = self.lists.iter().map(|(source, list)| BlocklistStatus {
-            source: source.clone(),
-            entries: list.entries.len(),
-            updated: list.updated,
-            problem: list.problem.clone(),
-        });
-        status.collect()
+        let lists = self.lists.lock().unwrap();
+        let of_list = |(source, list): (&ListSource, &List)| {
+            let version = list.version.clone();
+            BlocklistStatus {
+                source: source.clone(),
+                entries: list.entries.len(),
+                updated: version.as_ref().map(|version| version.updated),
+                changed: version.as_ref().and_then(|version| version.changed),
+                difference: version.and_then(|version| version.difference),
+                waits: list.waits,
+                problem: list.problem.clone(),
+            }
+        };
+        let of_purpose = |(purpose, Together { entries, .. }): (&Purpose, &Together)| {
+            let is_part = |(source, _): &(&ListSource, &List)| source.purpose() == Some(*purpose);
+            let problem = lists.iter().filter(is_part).find_map(|(_, list)| list.problem.clone());
+            BlocklistStatus {
+                source: ListSource::Purpose(*purpose),
+                entries: *entries,
+                updated: None,
+                changed: None,
+                difference: None,
+                waits: lists.iter().filter(is_part).any(|(_, list)| list.waits),
+                problem: problem.filter(|_| *entries == 0), // the others still work
+            }
+        };
+        let purposes = self.purposes.lock().unwrap();
+        purposes.iter().map(of_purpose).chain(lists.iter().map(of_list)).collect()
     }
 
     /// Uses these lists and no others, with the latest changes of the imported ones. A public one starts with its
     /// copy, if there is one. Says whether anything has changed.
-    pub(crate) fn choose(&mut self, sources: &[ListSource]) -> bool {
-        let before = self.lists.len();
-        self.lists.retain(|source, _| sources.contains(source));
-        let mut has_changed = self.lists.len() < before;
-        for source in sources {
-            let list = match (source, self.lists.get(source)) {
-                (ListSource::Address(_), Some(_)) => continue,
-                (ListSource::Address(address), None) => self.copy(address).unwrap_or_default(),
-                (ListSource::Own(name), Some(list))
-                    if list.modified.is_some() && list.modified == self.modified(name) =>
-                {
-                    continue;
-                }
-                (ListSource::Own(name), _) => self.own_list(name),
+    pub(crate) fn choose(&self, sources: &[ListSource]) -> bool {
+        let (wanted, mut has_changed) = {
+            let mut lists = self.lists.lock().unwrap();
+            let before = lists.len();
+            lists.retain(|source, _| sources.contains(source));
+            let is_wanted = |source: &&ListSource| match (source, lists.get(source)) {
+                (_, None) => true,
+                (ListSource::Own(name), Some(list)) => list.modified.is_none() || list.modified != self.modified(name),
+                _ => false,
             };
-            let is_same =
-                self.lists.get(source).is_some_and(|old| old.problem.is_some() && old.problem == list.problem);
+            let wanted: Vec<&ListSource> = sources.iter().filter(is_wanted).collect();
+            (wanted, lists.len() < before)
+        };
+        for source in wanted {
+            let list = match source {
+                ListSource::Address(address) => self.copy(address).unwrap_or_default(),
+                ListSource::Own(name) => self.own_list(name),
+                ListSource::Purpose(_) => continue, // the file has its addresses
+            };
+            let mut lists = self.lists.lock().unwrap();
+            let is_same = lists.get(source).is_some_and(|old| old.problem.is_some() && old.problem == list.problem);
             has_changed |= !is_same;
-            self.lists.insert(source.clone(), list);
+            lists.insert(source.clone(), list);
+        }
+        if has_changed {
+            self.count();
         }
         has_changed
+    }
+
+    /// Has the next `due` name every public list.
+    pub(crate) fn ask_again(&self) {
+        let mut lists = self.lists.lock().unwrap();
+        let public = lists.iter_mut().filter(|(source, _)| matches!(source, ListSource::Address(_)));
+        public.for_each(|(_, list)| list.waits = true);
     }
 
     /// The lists whose servers have to be asked now, with the versions of the copies.
     pub(crate) fn due(&self, now: Moment) -> Vec<(ListAddress, Option<String>)> {
         let is_due = |list: &List| {
-            let is_old = list.updated.is_none_or(|updated| Moment { day: updated.day.next(), ..updated } <= now);
+            let version = list.version.as_ref();
+            let is_old = version.is_none_or(|version| version.updated.in_minutes(MINUTES_BETWEEN_UPDATES) <= now);
             is_old && list.last_failure.is_none_or(|last| last.elapsed() >= RETRY_INTERVAL)
         };
-        let due = self.lists.iter().filter_map(|(source, list)| match source {
-            ListSource::Address(address) if is_due(list) => Some((address.clone(), list.version.clone())),
-            _ => None,
-        });
-        due.collect()
+        let mut due = Vec::new();
+        for (source, list) in &mut *self.lists.lock().unwrap() {
+            let ListSource::Address(address) = source else { continue };
+            list.waits |= is_due(list);
+            if list.waits {
+                due.push((address.clone(), list.version.as_ref().and_then(|version| version.tag.clone())));
+            }
+        }
+        due
     }
 
     /// Takes note of what the server answered.
-    pub(crate) fn update(
-        &mut self,
-        address: &ListAddress,
-        answer: io::Result<Download>,
-        now: Moment,
-    ) -> io::Result<()> {
-        let file = self.file(address);
-        let Some(list) = self.lists.get_mut(&ListSource::Address(address.clone())) else { return Ok(()) };
-        let (text, version) = match answer {
-            Ok(Download::New { text, version }) => (text, version),
-            Ok(Download::Unchanged) => (read_copy(&file)?.1, list.version.clone()),
+    pub(crate) fn update(&self, address: &ListAddress, answer: io::Result<Download>, now: Moment) -> io::Result<()> {
+        let source = ListSource::Address(address.clone());
+        let result = answer.and_then(|answer| self.save(address, answer, now));
+        let list = match &result {
+            Ok(list) => List { entries: list.entries.clone(), version: list.version.clone(), ..List::default() },
             Err(problem) => {
-                list.problem = Some(problem.to_string());
-                list.last_failure = Some(Instant::now());
-                return Ok(());
+                if let Some(list) = self.lists.lock().unwrap().get_mut(&source) {
+                    (list.waits, list.problem) = (false, Some(problem.to_string()));
+                    list.last_failure = Some(Instant::now());
+                }
+                return result.map(drop);
             }
         };
-        let copy = format!("{now} {}\n{text}", version.as_deref().unwrap_or_default());
-        *list = List { entries: text.as_str().into(), updated: Some(now), version, ..List::default() };
+        // Someone can have switched it off meanwhile.
+        if let Some(old) = self.lists.lock().unwrap().get_mut(&source) {
+            *old = list;
+        }
+        self.count();
+        Ok(())
+    }
+
+    /// Changes the copy, and reads the list from it.
+    fn save(&self, address: &ListAddress, answer: Download, now: Moment) -> io::Result<List> {
+        let before = self.read_copy(address);
+        let (version, text) = match (answer, before) {
+            (Download::Unchanged, before) => {
+                let (version, text) = before?;
+                (Version { updated: now, ..version }, text)
+            }
+            (Download::New { text, version }, before) => {
+                let before = before.as_ref().ok().map(|(version, text)| (version, text.as_str()));
+                (Version::new(&text, version, now, before), text)
+            }
+        };
         fs::create_dir_all(&self.folder)?;
-        fs::write(file, copy)
+        fs::write(self.file(address), format!("{version}\n{text}"))?;
+        Ok(List { entries: Arc::new(text.as_str().into()), version: Some(version), ..List::default() })
+    }
+
+    /// Counts the entries for each purpose, if its lists have changed.
+    fn count(&self) {
+        let mut purposes = BTreeMap::<Purpose, Vec<Arc<Blocklist>>>::new();
+        for (source, list) in &*self.lists.lock().unwrap() {
+            if let Some(purpose) = source.purpose() {
+                purposes.entry(purpose).or_default().push(list.entries.clone());
+            }
+        }
+        let before = self.purposes.lock().unwrap().clone();
+        let count = |(purpose, lists): (Purpose, Vec<Arc<Blocklist>>)| {
+            let is_same = |old: &&Together| {
+                old.lists.len() == lists.len() && old.lists.iter().zip(&lists).all(|(old, new)| Arc::ptr_eq(old, new))
+            };
+            let known = before.get(&purpose).filter(is_same).map(|old| old.entries);
+            let entries = known.unwrap_or_else(|| Blocklist::count_together(&lists));
+            (purpose, Together { lists, entries })
+        };
+        let counted = purposes.into_iter().map(count).collect();
+        *self.purposes.lock().unwrap() = counted;
     }
 
     fn own_list(&self, name: &ListName) -> List {
         let modified = self.modified(name); // before reading, so that no change goes unnoticed
         match self.own.read(name) {
-            Ok(list) => List { entries: list.entries(), modified, ..List::default() },
+            Ok(list) => List { entries: Arc::new(list.entries()), modified, ..List::default() },
             Err(error) => List { problem: Some(error.to_string()), ..List::default() },
         }
     }
@@ -136,22 +229,20 @@ impl Blocklists {
     }
 
     fn copy(&self, address: &ListAddress) -> Option<List> {
-        let (first, text) = read_copy(&self.file(address)).ok()?;
-        let mut parts = first.splitn(3, ' ');
-        let updated = format!("{} {}", parts.next()?, parts.next()?).parse().ok()?;
-        let version = parts.next().filter(|version| !version.is_empty()).map(str::to_string);
-        Some(List { entries: text.as_str().into(), updated: Some(updated), version, ..List::default() })
+        let (version, text) = self.read_copy(address).ok()?;
+        Some(List { entries: Arc::new(text.as_str().into()), version: Some(version), ..List::default() })
+    }
+
+    fn read_copy(&self, address: &ListAddress) -> io::Result<(Version, String)> {
+        let copy = fs::read_to_string(self.file(address))?;
+        let (first, text) = copy.split_once('\n').unwrap_or((&copy, ""));
+        let mut version: Version = first.parse().map_err(io::Error::other)?;
+        version.changed = version.changed.or_else(|| day_of(text)); // Doorman 0.3 didn't note it
+        Ok((version, text.to_string()))
     }
 
     fn file(&self, address: &ListAddress) -> PathBuf {
         let name = Sha256::digest(address.to_string());
         self.folder.join(name.iter().take(16).map(|byte| format!("{byte:02x}")).collect::<String>())
     }
-}
-
-/// The first line, and the rest.
-fn read_copy(file: &Path) -> io::Result<(String, String)> {
-    let copy = fs::read_to_string(file)?;
-    let (first, text) = copy.split_once('\n').unwrap_or((&copy, ""));
-    Ok((first.to_string(), text.to_string()))
 }

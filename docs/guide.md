@@ -4,6 +4,8 @@
 
 > [!NOTE]
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
+>
+> This guide is ahead of version 0.3. Data limits that end, the sites of an app with their data, and ready-made blocklists for more than ads come with version 0.4.
 
 ## Install
 
@@ -279,9 +281,23 @@ doorman log --speed-over 30
 
 ## Blocklists
 
-**Blocklists** in the window has switches for public lists of hosts that serve ads, track people or spread malware. You can add any other list by its address. Doorman blocks the hosts on them for every app and in every profile, and looks for a new version once a day. That takes less than 1 MB for each of the suggested lists, and nothing if a list hasn't changed.
+**Blocklists** in the window has a ready-made list for each purpose: ads, trackers and malware, phishing and scams, gambling, adult sites, social networks, piracy, and fake news. Doorman blocks what is on a list for every app and in every profile.
 
-If a page stops working, look under **Connections** for what was blocked, and by which list. To make an exception, switch the host on in the app's list, or in Terminal:
+Each ready-made list comes from several public lists. Click **5 of 7 addresses** to see them, and switch on those that you want. Doorman counts a host once, however many of them have it. For each address, it says whether somebody still looks after it:
+
+- **Changed today: 1,120 added, 15 removed** is what the latest version has changed.
+- **No change since 20 July,** in orange, means that nothing has changed for more than 30 days.
+- **Checked 14:03** is when Doorman last asked for a new version.
+
+Doorman asks once a week, or when you click **Look for new versions now**. The usual lists for ads take about 10 MB at first, and about 6 MB each week, because some of them change every day. A list that hasn't changed takes nothing.
+
+```bash
+doorman update-blocklists
+```
+
+You can add any other public list by its address.
+
+If a page stops working, look under **Connections** for what was blocked, and by which list. If a list is often wrong, switch off its address. To make a single exception, switch the host on in the app's list, or in Terminal:
 
 ```bash
 doorman allow "*" "*.example.com"
@@ -296,7 +312,7 @@ doorman allow "*" "*.example.com"
 2. Copy its whole answer.
 3. Under **Blocklists**, choose **Import from the clipboard**.
 
-Doorman first shows each line with the connections of the last 30 days that it would have blocked, and by which programs. Leave out what you want to keep, then add the list. Each list has a switch, so if something stops working, you can turn off the last one. **Delete** removes a list that you have added for good. The lists that Doorman suggests stay there, but they do nothing while they are off.
+Doorman first shows each line with the connections of the last 30 days that it would have blocked, and by which programs. Leave out what you want to keep, then add the list. Each list has a switch, so if something stops working, you can turn off the last one. **Delete** removes a list that you have added for good. The ready-made lists stay there, but they do nothing while they are off.
 
 For a chat that doesn't know the format, choose **Copy the format for an AI**. You can also write a list yourself:
 
@@ -396,7 +412,7 @@ Everything that you can click has a command:
 | Connections, with their filters | `doorman log 7 --search curl --no-browsers` |
 | Copy for an AI | `doorman log --for-ai` |
 | Map | `doorman log --by-country` |
-| Blocklists, and your own lists | `doorman blocklists`, `doorman check-blocklist`, `doorman import-blocklist` |
+| Blocklists, and your own lists | `doorman blocklists`, `doorman add-blocklist Gambling`, `doorman update-blocklists`, `doorman check-blocklist`, `doorman import-blocklist` |
 | Profiles, their kind, limits, times and networks | `doorman profiles`, `doorman kind`, `doorman limit`, `doorman schedule`, `doorman add-network` |
 | Speed limits | `doorman slow "*" YouTube to 1.1 Mbit/s` |
 | Settings | `doorman set speeds MB/s` |
@@ -448,7 +464,7 @@ Your rules stay in `/etc/doorman.rules` and `/etc/doorman.profiles`, and your bl
 - Doorman has the [MIT license](../LICENSE). Its folder has the licenses of all the libraries that are built into it, under `Licenses`. The installed app has them too, in `/Applications/Doorman.app/Contents/Resources/Licenses`.
 - The list of public suffixes is [Mozilla's](https://publicsuffix.org), under the Mozilla Public License 2.0.
 - The table of countries is from [ip-location-db](https://github.com/sapics/ip-location-db), and the map from [Natural Earth](https://www.naturalearthdata.com). Both are in the public domain.
-- The suggested blocklists are [Steven Black's](https://github.com/StevenBlack/hosts), under the MIT license. Doorman downloads them when you switch them on.
+- The ready-made blocklists come from [hBlock](https://hblock.molinero.dev) (MIT license), [HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL 3), [OISD](https://oisd.nl) (GPL 3), [1Hosts](https://github.com/badmojr/1Hosts) (Mozilla Public License 2.0), the [Block List Project](https://github.com/blocklistproject/Lists) (public domain) and [Steven Black](https://github.com/StevenBlack/hosts) (MIT license). Doorman doesn't contain them. It downloads them from their authors when you switch them on.
 
 ## Development
 

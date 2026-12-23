@@ -5,7 +5,7 @@ mod fake_desktop;
 
 use std::fs;
 
-use doorman::{Blocklist, Period};
+use doorman::{Blocklist, ListsInUse, Period, Purpose};
 
 use fake_desktop::{FakeDesktop, link, state, tag, texts};
 
@@ -247,20 +247,20 @@ fn there_can_be_more_of_the_same() {
 #[test]
 fn ads_can_be_off() {
     let mut mac = mac("ads", "allow * *\n");
-    let ads = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
-    let in_use = || fs::read_to_string(mac.folder.join("doorman.blocklists")).unwrap();
+    let in_use = || ListsInUse::new(mac.folder.join("doorman.rules")).list().unwrap().len();
+    let usual = Purpose::Ads.lists().iter().filter(|list| list.is_usual).count();
     let page = mac.open("doorman://window/");
     assert_eq!(state(&page, "Block ads and trackers"), "false");
     let page = mac.click(&page, "Block ads and trackers");
-    assert_eq!((state(&page, "Block ads and trackers"), in_use()), ("true", format!("{ads}\n")));
+    assert_eq!((state(&page, "Block ads and trackers"), in_use()), ("true", usual));
     mac.click(&page, "Block ads and trackers");
-    assert_eq!(in_use(), "");
+    assert_eq!(in_use(), 0);
     assert!(mac.purposes.borrow().is_empty());
 
     mac.click(&mac.open("doorman://window/"), "Block ads and trackers");
-    mac.blocklists = vec![format!("{ads}\t91974\t2026-12-22 14:03:11\t-").parse().unwrap()];
+    mac.blocklists = vec!["Ads, trackers and malware\t91974\t-\t-\t-\t-\t-".parse().unwrap()];
     assert!(texts(&mac.open("doorman://window/")).contains(&"91,974 hosts".into()));
-    mac.blocklists = vec![format!("{ads}\t0\t-\tno network").parse().unwrap()];
+    mac.blocklists = vec!["Ads, trackers and malware\t0\t-\t-\t-\t-\tno network".parse().unwrap()];
     assert!(texts(&mac.open("doorman://window/")).contains(&"Couldn’t download the list. no network".into()));
 }
 

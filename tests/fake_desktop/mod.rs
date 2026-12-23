@@ -2,7 +2,7 @@
 
 #![allow(dead_code, reason = "not every test uses all of it")]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -25,6 +25,8 @@ pub struct FakeDesktop {
     pub history: Vec<DayUse>,
     pub routers: Vec<Router>,
     pub blocklists: Vec<BlocklistStatus>,
+    /// Whether someone has looked for new versions of them.
+    pub has_updated: Cell<bool>,
     /// What is on them.
     pub listed: Blocklist,
     pub countries: Countries,
@@ -79,6 +81,10 @@ impl Desktop for &FakeDesktop {
 
     fn blocklists(&self) -> Vec<BlocklistStatus> {
         self.blocklists.clone()
+    }
+
+    fn update_blocklists(&self) {
+        self.has_updated.set(true);
     }
 
     fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>> {
@@ -141,6 +147,7 @@ impl FakeDesktop {
             history,
             routers,
             blocklists,
+            has_updated: Cell::default(),
             listed,
             countries,
             clipboard,

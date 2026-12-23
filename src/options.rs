@@ -64,6 +64,8 @@ pub enum Command {
     /// Use a public list, or one that was imported before.
     AddBlocklist(ListSource),
     RemoveBlocklist(ListSource),
+    /// Look for new versions now.
+    UpdateBlocklists,
     BlocklistFormat,
     /// Show what the list in this file would have blocked.
     CheckBlocklist(PathBuf),
@@ -126,7 +128,7 @@ const KIND: &str = "a kind of profile: allow-list, block-list or ask";
 const SCHEDULE: &str = "a schedule such as mon-fri 09:00-17:00";
 const LIMIT: &str = "a limit such as 1 GB for 24 h or 500 MB a day";
 const ROUTER: &str = "the hardware address of a router such as a4:91:b1:00:11:22";
-const LIST: &str = "the https address or the name of a list";
+const LIST: &str = "the purpose, the https address or the name of a list";
 const LIST_NAME: &str = "a name for a list";
 const DAYS: &str = "a number of days";
 const DAYS_OR_FILTER: &str = "a number of days or a filter such as --by-domain";
@@ -247,6 +249,7 @@ impl Command {
             ["blocklists"] => Self::Blocklists,
             ["add-blocklist", list] => Self::AddBlocklist(read(list, LIST)?),
             ["remove-blocklist", list] => Self::RemoveBlocklist(read(list, LIST)?),
+            ["update-blocklists"] => Self::UpdateBlocklists,
             ["blocklist-format"] => Self::BlocklistFormat,
             ["check-blocklist", file] => Self::CheckBlocklist(file.into()),
             ["import-blocklist", name, file] => Self::ImportBlocklist(read(name, LIST_NAME)?, file.into()),
@@ -277,10 +280,12 @@ impl Command {
             | Self::RuleUses
             | Self::Profiles
             | Self::Blocklists
+            | Self::UpdateBlocklists
             | Self::BlocklistFormat
             | Self::CheckBlocklist(_)
             | Self::ShowBlocklist(_)
             | Self::Data
+            | Self::DataOfHosts
             | Self::DataOfDays(_)
             | Self::LogLimit
             | Self::Settings

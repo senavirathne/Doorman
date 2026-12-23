@@ -6,6 +6,8 @@ use std::fmt;
 use std::net::Ipv4Addr;
 use std::str::FromStr;
 
+use crate::Purpose;
+
 /// The text isn't a rule, or isn't the part of a rule it was read as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Invalid;
@@ -103,9 +105,10 @@ pub struct ListName(String);
 impl FromStr for ListName {
     type Err = Invalid;
 
-    /// Where the names of lists are, a `#` starts a comment.
+    /// Where the names of lists are, a `#` starts a comment, and the name of a purpose stands for Doorman's own list.
     fn from_str(text: &str) -> Result<Self, Invalid> {
-        file_name(text).map(Self).and_then(|name| if name.0.starts_with('#') { Err(Invalid) } else { Ok(name) })
+        let name = file_name(text)?;
+        if name.starts_with('#') || name.parse::<Purpose>().is_ok() { Err(Invalid) } else { Ok(Self(name)) }
     }
 }
 

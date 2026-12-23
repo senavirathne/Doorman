@@ -17,7 +17,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::activity::Recent;
-use crate::blocklists::{Blocklists, Listed, is_suggested};
+use crate::blocklists::{Blocklists, Listed};
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::icons::{Icons, host_of};
@@ -150,7 +150,7 @@ pub struct Firewall<M> {
     automatic: Mutex<Automatic>,
     limit_stage: Mutex<Stage>,
     lists_in_use: ListsInUse,
-    blocklists: Mutex<Blocklists>,
+    blocklists: Blocklists,
     signers: Mutex<KnownSigners>,
     throttles: Mutex<Throttles>,
     icons: Icons,
@@ -204,7 +204,7 @@ impl<M: Mac> Firewall<M> {
         let log = Mutex::new(ConnectionLog::new(records.join("connections")));
         let signers = Mutex::new(KnownSigners::new(records.clone()));
         let lists_in_use = ListsInUse::new(file.path());
-        let blocklists = Mutex::new(Blocklists::new(records.join("blocklists"), OwnLists::new(file.path())));
+        let blocklists = Blocklists::new(records.join("blocklists"), OwnLists::new(file.path()));
         let told = Mutex::new((mac.now().day, HashSet::new()));
         let icons = Icons::new(records.join("icons"));
         let meter = Mutex::new(Meter::new(records, mac.now().day));
@@ -329,7 +329,7 @@ impl<M: Mac> Firewall<M> {
         let Some(host) = host_of(address) else { return true };
         let (Ok(app), address) = ("/usr/bin/curl".parse(), SocketAddr::from(([0, 0, 0, 0], 443))) else { return true };
         let connection = Connection { app, host: Some(host), address };
-        let is_listed = self.blocklists.lock().unwrap().find(&connection, None).is_some();
+        let is_listed = self.blocklists.find(&connection, None).is_some();
         let rules = self.last_good.lock().unwrap();
         let blocks = |rule: &Rule| {
             let names_host = rule.app == App::Any && rule.destination.host != Host::Any;
@@ -372,10 +372,8 @@ impl<M: Mac> Firewall<M> {
                 let limit = limit.map(|limit| limit.starting(self.mac.now()));
                 self.profiles.rules(&name).and_then(|file| file.change(|rules| rules.set_limit(limit)))
             }
-            Command::AddBlocklist(list) if is_suggested(&list.to_string()) => self.lists_in_use.add(&list),
-            Command::RemoveBlocklist(list) if is_suggested(&list.to_string()) => {
-                self.lists_in_use.remove(&list).map(drop)
-            }
+            Command::AddBlocklist(list) if list.purpose().is_some() => self.lists_in_use.add(&list),
+            Command::RemoveBlocklist(list) if list.purpose().is_some() => self.lists_in_use.remove(&list).map(drop),
             _ => return Err("This needs a password.".to_string()),
         };
         result.map_err(|error| error.to_string())
@@ -420,8 +418,12 @@ impl<M: Mac> Firewall<M> {
                 (meter.earlier_files(days), with_day(today, &meter.today()))
             }
             "blocklists" => {
-                let lists = self.blocklists.lock().unwrap().status();
+                let lists = self.blocklists.status();
                 (Vec::new(), lists.iter().map(|list| format!("{list}\n")).collect())
+            }
+            "update-blocklists" => {
+                self.blocklists.ask_again();
+                (Vec::new(), String::new())
             }
             "listed" => {
                 let mut connections = String::new();
@@ -464,8 +466,7 @@ impl<M: Mac> Firewall<M> {
 
     /// What a list's entry is about, if one covers this connection.
     fn subject_of(&self, connection: &str) -> String {
-        let blocklists = self.blocklists.lock().unwrap();
-        let listed = connection.parse().ok().and_then(|connection| blocklists.find(&connection, None));
+        let listed = connection.parse().ok().and_then(|connection| self.blocklists.find(&connection, None));
         listed.map_or("-".to_string(), |listed| listed.subject.to_string())
     }
 
@@ -504,34 +505,28 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
-    /// Loads the blocklists and asks for new versions once a day. Never returns.
+    /// Loads the blocklists, and asks for new versions once a week. Never returns.
     pub async fn keep_blocklists(self: Arc<Self>) {
         loop {
-            // A mistake in the file changes nothing.
-            if let Ok(chosen) = self.lists_in_use.list()
-                && self.blocklists.lock().unwrap().choose(&chosen)
-            {
-                self.rule_changes.send_replace(());
-            }
-            let due = self.blocklists.lock().unwrap().due(self.mac.now());
-            for (address, known) in due {
-                self.update_blocklist(address, known).await;
-            }
+            let firewall = self.clone();
+            // A long list takes a moment.
+            let _ = spawn_blocking(move || firewall.look_after_blocklists()).await;
             sleep(Duration::from_secs(1)).await;
         }
     }
 
-    async fn update_blocklist(self: &Arc<Self>, address: ListAddress, known: Option<String>) {
-        let (firewall, wanted) = (self.clone(), address.clone());
-        let answer = spawn_blocking(move || firewall.mac.download(&wanted, known.as_deref())).await;
-        let answer = answer.unwrap_or_else(|error| Err(io::Error::other(error)));
-        if let Err(error) = &answer {
-            self.mac.log(&format!("can't update the blocklist {address}: {error}"));
+    fn look_after_blocklists(&self) {
+        // A mistake in the file changes nothing.
+        if self.lists_in_use.list().is_ok_and(|chosen| self.blocklists.choose(&chosen)) {
+            self.rule_changes.send_replace(());
         }
-        if let Err(error) = self.blocklists.lock().unwrap().update(&address, answer, self.mac.now()) {
-            self.mac.log(&format!("can't save the blocklist {address}: {error}"));
+        for (address, known) in self.blocklists.due(self.mac.now()) {
+            let answer = self.mac.download(&address, known.as_deref());
+            if let Err(error) = self.blocklists.update(&address, answer, self.mac.now()) {
+                self.mac.log(&format!("can't update the blocklist {address}: {error}"));
+            }
+            self.rule_changes.send_replace(());
         }
-        self.rule_changes.send_replace(());
     }
 
     /// Another network begins another session.
@@ -810,7 +805,7 @@ impl<M: Mac> Firewall<M> {
         }
         let now = self.mac.now();
         rules.remove_where(|rule| matches!(rule.until, Some(End::At(end)) if end <= now));
-        let Some(Listed { subject, list }) = self.blocklists.lock().unwrap().find(connection, request) else {
+        let Some(Listed { subject, list }) = self.blocklists.find(connection, request) else {
             return rules.decide(connection).map(Decision::from);
         };
         let action = rules.decide_listed(connection, subject);

@@ -5,7 +5,7 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use doorman::Moment;
+use doorman::{Moment, Purpose};
 
 /// A folder of its own for each test, removed afterwards.
 struct Folder(PathBuf);
@@ -260,8 +260,18 @@ fn shows_all_lists_with_a_star_at_those_in_use() {
     }
     doorman(&["remove-blocklist", "Old"]);
     let lists = doorman(&["blocklists"]);
-    assert!(lists.starts_with("* Mine\n  Old\n  https://raw.githubusercontent.com/"), "{lists}");
-    assert!(lists.contains("/gambling-only/hosts (Gambling)\n"), "{lists}");
+    assert!(lists.starts_with("  Ads, trackers and malware\n    hBlock  https://hblock."), "{lists}");
+    assert!(lists.ends_with("\n* Mine\n  Old\n"), "{lists}");
+    doorman(&["add-blocklist", "gambling"]);
+    let [usual, other] = [true, false]
+        .map(|is_usual| Purpose::Gambling.lists().iter().find(|list| list.is_usual == is_usual).unwrap().address);
+    let lists = doorman(&["blocklists"]);
+    assert!(lists.contains("\n* Gambling\n  * ") && lists.contains(&format!("  {usual}\n")), "{lists}");
+    doorman(&["add-blocklist", other]);
+    doorman(&["remove-blocklist", usual]);
+    let lines = doorman(&["blocklists"]);
+    let is_in_use = |address| lines.lines().find(|line| line.contains(address)).unwrap().starts_with("  * ");
+    assert!(is_in_use(other) && !is_in_use(usual), "{lines}");
     assert!(doorman(&["blocklist-format"]).contains("doubleclick.net"));
     for list in [doorman(&["check-blocklist", file.to_str().unwrap()]), doorman(&["show-blocklist", "Mine"])] {
         assert!(list.starts_with("Doorman is off, so it can't say what this would have blocked.\n"), "{list}");

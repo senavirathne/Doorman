@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use doorman::{
     Action, Activity, Answer, AppPath, AveragedOver, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
-    Download, Firewall, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName, ListsInUse, LogLimit,
-    LoggedConnection, Mac, Moment, Network, NewLimit, News, Origin, OwnLists, Profiles, Router, RulesFile, Scope,
-    Signer, Site, Subject, WayOut,
+    Difference, Download, Firewall, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName, ListSource, ListsInUse,
+    LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, Origin, OwnLists, Profiles, Purpose, Router,
+    RulesFile, Scope, Signer, Site, Subject, WayOut,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -32,8 +32,10 @@ struct FakeMac {
     way_out: Arc<Mutex<Option<WayOut>>>,
     is_running: Arc<AtomicBool>,
     notices: Arc<Mutex<Vec<String>>>,
-    /// The text of the only blocklist, and its version.
+    /// The text of every other blocklist, and its version.
     blocklist: Arc<Mutex<Option<(String, u32)>>>,
+    /// Those at certain addresses.
+    blocklists: Arc<Mutex<BTreeMap<String, (String, u32)>>>,
     signer: Arc<Mutex<Signer>>,
     /// Who sends each message to the firewall's socket, if it is Doorman's app.
     senders: Arc<Mutex<VecDeque<[u32; 8]>>>,
@@ -69,7 +71,8 @@ impl Mac for FakeMac {
 
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download> {
         self.log(&format!("asked {address} for {known:?}"));
-        let Some((text, version)) = self.blocklist.lock().unwrap().clone() else {
+        let one = self.blocklists.lock().unwrap().get(&address.to_string()).cloned();
+        let Some((text, version)) = one.or_else(|| self.blocklist.lock().unwrap().clone()) else {
             return Err(io::Error::other("offline"));
         };
         let version = Some(version.to_string());
@@ -143,7 +146,7 @@ impl Setup {
         fs::write(&path, rules).unwrap();
         let answers = Arc::new(Mutex::new(answers.iter().copied().collect()));
         let now = Arc::new(Mutex::new(on(LAST_OF_JANUARY)));
-        let (log, routers, is_running, notices, blocklist) = Default::default();
+        let (log, routers, is_running, notices, blocklist, blocklists) = Default::default();
         let signer = Arc::new(Mutex::new(Signer::Apple));
         let mac = FakeMac {
             server,
@@ -155,6 +158,7 @@ impl Setup {
             is_running,
             notices,
             blocklist,
+            blocklists,
             signer,
             senders: Arc::default(),
         };
@@ -677,7 +681,7 @@ async fn a_list_can_block_single_web_addresses() {
 
 /// It only downloads a list again when the server has a new version.
 #[tokio::test]
-async fn updates_a_list_once_a_day() {
+async fn updates_a_list_once_a_week() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
     let asked = |setup: &Setup| {
         let log = setup.mac.log.lock().unwrap();
@@ -691,15 +695,90 @@ async fn updates_a_list_once_a_day() {
     tokio::time::sleep(Duration::from_millis(2_200)).await;
     assert_eq!(asked(&setup), ["None"]);
 
-    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
+    let in_days = |days: u32| on(LAST_OF_JANUARY).in_minutes(days * 24 * 60);
+    *setup.mac.now.lock().unwrap() = in_days(6);
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert_eq!(asked(&setup), ["None"], "large lists change every day, and each version costs data");
+    *setup.mac.now.lock().unwrap() = in_days(7);
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert_eq!(asked(&setup), ["None", "Some(\"1\")"]);
     assert!(!setup.reaches("ads.com").await);
 
     *setup.mac.blocklist.lock().unwrap() = Some(("tracker.com\n".to_string(), 2));
-    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next().next());
+    *setup.mac.now.lock().unwrap() = in_days(14);
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert!(setup.reaches("ads.com").await && !setup.reaches("tracker.com").await);
+}
+
+impl Setup {
+    /// As when someone clicks the button for it.
+    async fn update_blocklists(&self) -> Vec<BlocklistStatus> {
+        let socket = self.socket.clone();
+        spawn_blocking(move || BlocklistStatus::update(socket)).await.unwrap().unwrap();
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        self.blocklists().await
+    }
+}
+
+/// So that people see whether somebody still looks after it.
+#[tokio::test]
+async fn says_what_the_latest_version_of_a_list_has_changed() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let serve = |text: &str, version| *setup.mac.blocklist.lock().unwrap() = Some((text.to_string(), version));
+    let day = |text: &str| Some(text.parse::<Day>().unwrap());
+    serve("# Last modified: 30 Jan 2027 07:49 UTC\nads.com\nold.com  # since 2019\n", 1);
+    ListsInUse::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let status = &setup.blocklists().await[0];
+    assert_eq!((status.changed, status.difference), (day("2027-01-30"), None), "it is the first version");
+
+    serve("# Last modified: 31 Jan 2027 07:49 UTC\nads.com\nnew.com\nmore.com\n", 2);
+    let status = &setup.update_blocklists().await[0];
+    let difference = Some(Difference { added: 2, removed: 1 });
+    assert_eq!((status.entries, status.changed, status.difference), (3, day("2027-01-31"), difference));
+    assert!(!setup.reaches("new.com").await && setup.reaches("old.com").await);
+
+    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
+    serve("# Last modified: 1 Feb 2027 07:49 UTC\nmore.com\nnew.com\nads.com\n", 3);
+    let status = &setup.update_blocklists().await[0];
+    assert_eq!((status.changed, status.difference), (day("2027-01-31"), difference), "only its date is new");
+    assert_eq!(status.updated, Some(on(LAST_OF_JANUARY.next())));
+    let setup = setup.restart().await;
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert_eq!(&setup.blocklists().await[0], status);
+
+    *setup.mac.blocklist.lock().unwrap() = Some(("ads.com\n".to_string(), 4));
+    let status = &setup.update_blocklists().await[0];
+    let difference = Some(Difference { added: 0, removed: 2 });
+    assert_eq!((status.changed, status.difference), (day("2027-02-01"), difference), "without a date, it is today");
+}
+
+/// One list for each purpose, from the addresses that someone has chosen.
+#[tokio::test]
+async fn a_purpose_has_one_list_without_duplicates() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let [domains, hosts, ..] = Purpose::Gambling.lists() else { panic!("it has several") };
+    setup.mac.blocklists.lock().unwrap().extend([
+        (domains.address.to_string(), ("bets.example\ncasino.example\n".to_string(), 1)),
+        (hosts.address.to_string(), ("0.0.0.0 www.bets.example\n0.0.0.0 slots.example\n".to_string(), 1)),
+    ]);
+    let (lists, gambling) = (ListsInUse::new(&setup.rules), ListSource::Purpose(Purpose::Gambling));
+    lists.add(&gambling).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let entries = |status: Vec<BlocklistStatus>| -> BTreeMap<String, usize> {
+        status.into_iter().map(|list| (list.source.to_string(), list.entries)).collect()
+    };
+    let expected = [("Gambling", 3), (domains.address, 2), (hosts.address, 2)];
+    assert_eq!(entries(setup.blocklists().await), expected.map(|(list, count)| (list.to_string(), count)).into());
+    assert!(!setup.reaches("x.casino.example").await && !setup.reaches("slots.example").await);
+    assert!(setup.reaches("x.slots.example").await, "a hosts file names single hosts");
+    let logged: Vec<_> = setup.log(1).await.into_iter().filter_map(|logged| logged.list).collect();
+    assert_eq!(logged, [domains.address, hosts.address], "the log says which one to switch off");
+
+    lists.remove(&hosts.address.parse().unwrap()).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(setup.reaches("slots.example").await && !setup.reaches("www.bets.example").await);
+    assert_eq!(entries(setup.blocklists().await)["Gambling"], 2);
 }
 
 #[tokio::test]
@@ -714,7 +793,7 @@ async fn a_list_stays_in_force_without_its_server() {
     let setup = setup.restart().await;
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     *setup.mac.blocklist.lock().unwrap() = None;
-    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
+    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY).in_minutes(7 * 24 * 60);
     let setup = setup.restart().await;
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert!(!setup.reaches("ads.com").await);
@@ -1385,10 +1464,12 @@ async fn only_doormans_app_changes_rules_without_a_password() {
     let now = *setup.mac.now.lock().unwrap();
     let limit = "1 GB a day".parse::<NewLimit>().unwrap().starting(now);
     assert!(setup.rules().ends_with(&format!("\nlimit {limit}\n")), "it counts from now on");
-    let ads = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
-    let lists = || fs::read_to_string(setup.rules.with_extension("blocklists")).unwrap();
-    assert_eq!(change(&[app, app], &format!("add-blocklist {ads}")).await, Ok(()));
-    assert_eq!(lists(), format!("{ads}\n"));
-    assert_eq!(change(&[app, app], &format!("remove-blocklist {ads}")).await, Ok(()));
-    assert_eq!(lists(), "");
+    let ads = Purpose::Ads.lists()[0].address;
+    let lists = || ListsInUse::new(&setup.rules).list().unwrap();
+    for list in ["Gambling", ads] {
+        assert_eq!(change(&[app, app], &format!("add-blocklist {list}")).await, Ok(()));
+        assert!(!lists().is_empty(), "{list}");
+        assert_eq!(change(&[app, app], &format!("remove-blocklist {list}")).await, Ok(()));
+        assert!(lists().is_empty(), "{list}");
+    }
 }

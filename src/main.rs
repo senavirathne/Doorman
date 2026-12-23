@@ -10,6 +10,8 @@ use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::thread::sleep;
+use std::time::Duration;
 
 use doorman::{
     ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Connection, Countries, DayUse, Exported, HELP,
@@ -143,6 +145,15 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         }
         Command::RemoveBlocklist(source) => {
             expect(lists.remove(&source)?, || format!("the blocklist {source} isn't in use"))
+        }
+        Command::UpdateBlocklists => {
+            BlocklistStatus::update(ACTIVITY_SOCKET).map_err(explain_if_off)?;
+            let mut status = BlocklistStatus::read(ACTIVITY_SOCKET)?;
+            while status.iter().any(|list| list.waits) {
+                sleep(Duration::from_secs(1));
+                status = BlocklistStatus::read(ACTIVITY_SOCKET)?;
+            }
+            show(&blocklists_text(&lists.known()?, &own_lists.names()?, &status))
         }
         Command::BlocklistFormat => show(&format!("{}\n", format_for_ai())),
         Command::CheckBlocklist(list) => show_coverage(&read_list(&list)?),

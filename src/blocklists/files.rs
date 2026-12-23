@@ -1,15 +1,26 @@
 //! The files that say which lists to use, and those with the lists that someone has imported.
 
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{ListSource, OwnList, is_suggested};
+use super::{ListSource, OwnList};
 use crate::ListName;
 
 /// The lists to use, in a file with an address or a name on each line. The address of a list that is off is a comment.
 pub struct ListsInUse {
     file: PathBuf,
+}
+
+/// Of that file.
+enum Line {
+    List {
+        source: ListSource,
+        is_in_use: bool,
+    },
+    /// Another comment, or nothing.
+    Note(String),
 }
 
 impl ListsInUse {
@@ -18,6 +29,7 @@ impl ListsInUse {
         Self { file: rules.as_ref().with_extension("blocklists") }
     }
 
+    /// For a purpose, these are its addresses.
     pub fn list(&self) -> io::Result<Vec<ListSource>> {
         let known = self.known()?.into_iter();
         Ok(known.filter(|(_, is_in_use)| *is_in_use).map(|(source, _)| source).collect())
@@ -25,60 +37,123 @@ impl ListsInUse {
 
     /// Also those that are off. Each says whether it is in use.
     pub fn known(&self) -> io::Result<Vec<(ListSource, bool)>> {
-        let parse = |line: &str| match line.strip_prefix('#') {
-            Some(comment) => Ok(comment.trim().parse().ok().map(|address| (ListSource::Address(address), false))),
-            None if line.is_empty() => Ok(None),
-            None => {
-                let mistake =
-                    || format!("{}: “{line}” is neither the address nor the name of a list", self.file.display());
-                let source = line.parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, mistake()))?;
-                Ok(Some((source, true)))
-            }
-        };
-        self.read()?.lines().map(str::trim).filter_map(|line| parse(line).transpose()).collect()
+        let lists = self.lines()?.into_iter().filter_map(|line| match line {
+            Line::List { source, is_in_use } => Some((source, is_in_use)),
+            Line::Note(_) => None,
+        });
+        Ok(lists.collect())
     }
 
+    /// For a purpose, uses the lists that were in use for it before, or else the usual ones.
     pub fn add(&self, source: &ListSource) -> io::Result<()> {
-        let is_known = self.known()?.iter().any(|(other, _)| other == source);
-        if is_known {
-            self.change(source, Some(source.to_string()))
-        } else {
-            replace(&self.file, format!("{}{source}\n", self.read()?))
+        let mut lines = self.lines()?;
+        let purpose = source.purpose().map(ListSource::Purpose);
+        let is_on = purpose.as_ref().is_some_and(|purpose| lines.iter().any(|line| line.uses(purpose)));
+        match (source, purpose) {
+            (ListSource::Purpose(_), _) if is_on => return Ok(()),
+            (ListSource::Address(_), Some(purpose)) if !is_on => {
+                lines.retain(|line| !line.is_about(&purpose)); // someone begins another choice
+            }
+            _ => {}
         }
+        let mut known = lines.iter_mut().filter(|line| line.is_about(source)).peekable();
+        if known.peek().is_some() {
+            known.for_each(|line| line.switch(true));
+        } else {
+            drop(known);
+            lines.extend(source.usual().into_iter().map(|source| Line::List { source, is_in_use: true }));
+        }
+        self.save(&lines)
     }
 
     /// No longer uses it. An address stays as a comment, so that nobody has to find it again, unless it is one that
-    /// Doorman suggests. Says whether the list was in use.
+    /// comes with Doorman. A purpose remembers its lists. Says whether the list was in use.
     pub fn remove(&self, source: &ListSource) -> io::Result<bool> {
-        let is_in_use = self.list()?.contains(source);
-        let stays = matches!(source, ListSource::Address(_)) && !is_suggested(&source.to_string());
-        self.change(source, stays.then(|| format!("# {source}")))?;
+        let mut lines = self.lines()?;
+        let is_in_use = lines.iter().any(|line| line.uses(source));
+        let stays = match source {
+            ListSource::Purpose(_) => true,
+            ListSource::Address(_) => source.purpose().is_none(),
+            ListSource::Own(_) => false,
+        };
+        if stays {
+            lines.iter_mut().filter(|line| line.is_about(source)).for_each(|line| line.switch(false));
+        } else {
+            lines.retain(|line| !line.is_about(source));
+        }
+        self.save(&lines)?;
         Ok(is_in_use)
     }
 
     /// Says whether it was there, in use or not.
     pub fn forget(&self, source: &ListSource) -> io::Result<bool> {
-        let is_known = self.known()?.iter().any(|(other, _)| other == source);
-        self.change(source, None)?;
-        Ok(is_known)
+        let mut lines = self.lines()?;
+        let before = lines.len();
+        lines.retain(|line| !line.is_about(source));
+        self.save(&lines)?;
+        Ok(lines.len() < before)
     }
 
-    /// Puts another line in place of the source's, or none.
-    fn change(&self, source: &ListSource, new: Option<String>) -> io::Result<()> {
-        let (text, source) = (self.read()?, source.to_string());
-        let lines = text.lines().filter_map(|line| {
-            let is_it =
-                line.trim() == source || line.trim().strip_prefix('#').is_some_and(|line| line.trim() == source);
-            if is_it { new.clone() } else { Some(line.to_string()) }
-        });
-        let new: String = lines.map(|line| line + "\n").collect();
-        if new == text { Ok(()) } else { replace(&self.file, new) }
+    fn lines(&self) -> io::Result<Vec<Line>> {
+        let parse = |line: &str| {
+            let address = |text: &str| text.trim().parse().map(ListSource::Address);
+            let source = match line.trim().strip_prefix('#') {
+                Some(comment) => address(comment),
+                None => address(line).or_else(|_| line.trim().parse().map(ListSource::Own)),
+            };
+            let is_in_use = !line.trim().starts_with('#');
+            match source {
+                Ok(source) => Ok(Line::List { source, is_in_use }),
+                Err(_) if !is_in_use || line.trim().is_empty() => Ok(Line::Note(line.to_string())),
+                Err(_) => {
+                    let mistake = format!("“{}” is neither the address nor the name of a list", line.trim());
+                    Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: {mistake}", self.file.display())))
+                }
+            }
+        };
+        self.read()?.lines().map(parse).collect()
+    }
+
+    fn save(&self, lines: &[Line]) -> io::Result<()> {
+        let new: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        if new == self.read()? { Ok(()) } else { replace(&self.file, new) }
     }
 
     fn read(&self) -> io::Result<String> {
         match fs::read_to_string(&self.file) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
             text => text,
+        }
+    }
+}
+
+impl Line {
+    /// A purpose stands for each of its lists.
+    fn is_about(&self, wanted: &ListSource) -> bool {
+        let Self::List { source, .. } = self else { return false };
+        match wanted {
+            ListSource::Purpose(purpose) => source.purpose() == Some(*purpose),
+            _ => source == wanted,
+        }
+    }
+
+    fn uses(&self, wanted: &ListSource) -> bool {
+        matches!(self, Self::List { is_in_use: true, .. }) && self.is_about(wanted)
+    }
+
+    fn switch(&mut self, is_on: bool) {
+        if let Self::List { is_in_use, .. } = self {
+            *is_in_use = is_on;
+        }
+    }
+}
+
+impl fmt::Display for Line {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::List { source, is_in_use: true } => source.fmt(formatter),
+            Self::List { source, is_in_use: false } => write!(formatter, "# {source}"),
+            Self::Note(text) => formatter.write_str(text),
         }
     }
 }

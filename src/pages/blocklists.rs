@@ -6,14 +6,22 @@ use std::io;
 use form_urlencoded::byte_serialize;
 use maud::{Html, html};
 
-use super::{Desktop, Page, Pages, Query, brief, mode_switch, navigation, problem_note};
-use crate::blocklists::{SUGGESTIONS, is_suggested, title};
+use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note};
 use crate::{
-    BlocklistStatus, Coverage, End, LIST_FORMAT, LineCoverage, ListName, ListSource, ListsInUse, Mode, OwnList,
-    OwnLists, format_for_ai,
+    BlocklistStatus, Coverage, Difference, LIST_FORMAT, LineCoverage, ListName, ListSource, ListsInUse, Mode, Moment,
+    OwnList, OwnLists, PublicList, Purpose, format_for_ai,
 };
 
 const DAYS_OF_LOG: u16 = 30;
+/// After so many days, it looks as if nobody looks after a list any more.
+const OLD: i64 = 30;
+
+/// All lists, and what the firewall knows about those in use.
+struct Lists {
+    known: Vec<(ListSource, bool)>,
+    status: Vec<BlocklistStatus>,
+    now: Moment,
+}
 
 /// A list on its page, before someone saves it.
 pub(super) struct Draft {
@@ -52,6 +60,9 @@ impl<D: Desktop> Pages<D> {
         }
         if let Some(source) = query.get::<ListSource>("delete") {
             self.change_profiles(&format!("delete the list {source}"), &[&"delete-blocklist", &source])?;
+        }
+        if query.has("update") {
+            self.desktop.update_blocklists();
         }
         if query.has("format") {
             self.desktop.copy(&format_for_ai());
@@ -100,36 +111,39 @@ impl<D: Desktop> Pages<D> {
 
     pub(super) fn blocklists_page(&self, note: Option<&str>, problem: Option<String>) -> io::Result<Html> {
         let rules = self.profiles.file_in_use();
-        let (known, own) = (ListsInUse::new(rules).known()?, OwnLists::new(rules));
-        let is_in_use = |source: &str| known.iter().any(|(other, is_in_use)| *is_in_use && other.to_string() == source);
-        let public = known.iter().filter_map(|(source, _)| match source {
-            ListSource::Address(address) => Some(address.to_string()).filter(|address| !is_suggested(address)),
-            ListSource::Own(_) => None,
-        });
-        let public: Vec<String> =
-            SUGGESTIONS.map(|(_, address)| address.to_string()).into_iter().chain(public).collect();
-        let status = self.desktop.blocklists();
-        let now = self.desktop.now();
+        let own = OwnLists::new(rules);
+        let lists = Lists {
+            known: ListsInUse::new(rules).known()?,
+            status: self.desktop.blocklists(),
+            now: self.desktop.now(),
+        };
+        let added = lists.known.iter().map(|(source, _)| source).filter(|source| source.purpose().is_none());
+        let added = added.filter(|source| matches!(source, ListSource::Address(_)));
         Ok(html! {
             (navigation(&self.profiles.list()?, &Page::Blocklists(None)))
-            main {
+            main data-live="?blocklists" {
                 h1 { "Blocklists" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 @if let Some(note) = note { p.note role="status" { (note) } }
                 p { "Doorman blocks what is on these lists for every app and in every profile. Only a rule that names a host or its domain comes first." }
+                h2.section { "Ready-made lists" }
+                p { "Each of them comes from public lists, and you choose from which. Doorman looks for new versions once a week, and says what they have changed." }
+                ul { @for purpose in Purpose::ALL { (lists.purpose(purpose)) } }
+                div.buttons { a.button href="?blocklists&update" { "Look for new versions now" } }
                 h2.section { "Your own lists" }
                 p { "Under Connections, copy the log for an AI. It answers with a block list, which you copy and import here. You see what the list blocks before anything changes." }
                 ul {
                     @for name in own.names()? {
-                        li {
-                            (switch(&name.to_string(), is_in_use(&name.to_string())))
+                        @let source = ListSource::Own(name.clone());
+                        li data-key=(name) {
+                            (switch(&source, &name.to_string(), lists.uses(&source)))
                             span.app { strong { (name) } }
                             @match own.read(&name) {
                                 Ok(list) => { span.amount { (count(list.lines().count(), "entry", "entries")) } }
                                 Err(error) => { span.amount { (error) } }
                             }
                             a.quiet aria-label={ "Show " (name) } href=(link("list", &name)) { "Show" }
-                            (delete(&name.to_string()))
+                            (delete(&source))
                         }
                     }
                 }
@@ -138,25 +152,8 @@ impl<D: Desktop> Pages<D> {
                     a.button href="?blocklists&import=file" { "Import a file…" }
                     a.quiet href="?blocklists&format" { "Copy the format for an AI" }
                 }
-                h2.section { "Public lists" }
-                ul {
-                    @for address in &public {
-                        @let is_chosen = is_in_use(address);
-                        @let list = status.iter().find(|list| is_chosen && list.source.to_string() == *address);
-                        li {
-                            (switch(address, is_chosen))
-                            span.app {
-                                strong { (title(address)) }
-                                @if title(address) != address { small { (address) } }
-                                @if let Some(problem) = list.and_then(|list| list.problem.as_ref()) { small { "Couldn’t download it. " (problem) } }
-                            }
-                            @if let Some(BlocklistStatus { entries, updated: Some(updated), .. }) = list {
-                                span.amount { (count(*entries, "entry", "entries")) small { "updated " (brief(End::At(*updated), now)) } }
-                            }
-                            @if !is_suggested(address) { (delete(address)) }
-                        }
-                    }
-                }
+                h2.section { "Other public lists" }
+                ul { @for source in added { li data-key=(source) { (lists.address(source, None)) (delete(source)) } } }
                 form {
                     input type="hidden" name="blocklists" value="";
                     label for="add-list" { "Another list" }
@@ -222,6 +219,100 @@ impl<D: Desktop> Pages<D> {
     }
 }
 
+impl Lists {
+    fn uses(&self, source: &ListSource) -> bool {
+        self.known.iter().any(|(other, is_in_use)| *is_in_use && other == source)
+    }
+
+    /// Of a list in use.
+    fn status(&self, source: &ListSource) -> Option<&BlocklistStatus> {
+        self.status.iter().find(|status| status.source == *source).filter(|_| self.uses(source))
+    }
+
+    /// The list for a purpose, which opens to show where it comes from.
+    fn purpose(&self, purpose: Purpose) -> Html {
+        let lists: Vec<(ListSource, &PublicList)> =
+            purpose.lists().iter().filter_map(|list| Some((list.address.parse().ok()?, list))).collect();
+        let chosen: Vec<&ListSource> = lists.iter().map(|(source, _)| source).filter(|list| self.uses(list)).collect();
+        let source = ListSource::Purpose(purpose);
+        let status = self.status.iter().find(|status| status.source == source).filter(|_| !chosen.is_empty());
+        let entries: usize = chosen.iter().filter_map(|list| Some(self.status(list)?.entries)).sum();
+        html! {
+            li data-key=(purpose) {
+                (switch(&source, &purpose.to_string(), !chosen.is_empty()))
+                span.app {
+                    strong { (purpose) }
+                    @if let Some(BlocklistStatus { problem: Some(problem), .. }) = status {
+                        small { "Couldn’t download its lists. " (problem) }
+                    } @else if let Some(status) = status {
+                        small {
+                            @if status.entries == 0 && status.waits { "Doorman is downloading its lists." }
+                            @else { (without_duplicates(status.entries, entries)) }
+                        }
+                    }
+                }
+                details {
+                    summary aria-label={ "Addresses of " (purpose) } {
+                        @if !chosen.is_empty() { (chosen.len()) " of " } (count(lists.len(), "address", "addresses"))
+                    }
+                    ul { @for (source, list) in &lists { li { (self.address(source, Some(list.name))) } } }
+                }
+            }
+        }
+    }
+
+    /// A public list, with a switch.
+    fn address(&self, source: &ListSource, name: Option<&str>) -> Html {
+        let address = source.to_string();
+        let status = self.status(source);
+        html! {
+            (switch(source, name.unwrap_or(&address), self.uses(source)))
+            span.app {
+                strong { (name.unwrap_or(&address)) }
+                @if name.is_some() { small { (address) } }
+                @if let Some(status) = status { (self.state(status)) }
+            }
+            @if let Some(BlocklistStatus { entries: entries @ 1.., .. }) = status {
+                span.amount { (count(*entries, "entry", "entries")) }
+            }
+        }
+    }
+
+    /// Whether somebody still looks after the list, such as `Changed today: 120 added, 15 removed. Checked 14:03.`
+    fn state(&self, status: &BlocklistStatus) -> Html {
+        let BlocklistStatus { updated, changed, difference, waits, problem, .. } = status;
+        let today = self.now.day;
+        let is_old = changed.is_some_and(|changed| today.number() - changed.number() > OLD);
+        let change = match (changed, difference) {
+            (None, _) => String::new(),
+            (Some(changed), _) if is_old => format!("No change since {}. ", changed.brief(today)),
+            (Some(changed), None) => format!("Changed {}. ", changed.brief(today)),
+            (Some(changed), Some(Difference { added, removed })) => {
+                format!("Changed {}: {} added, {} removed. ", changed.brief(today), grouped(*added), grouped(*removed))
+            }
+        };
+        html! {
+            @if *waits {
+                small { "Doorman is asking for the latest version." }
+            } @else if let Some(problem) = problem {
+                small { "Couldn’t download it. " (problem) }
+            } @else if let Some(updated) = updated {
+                small.old[is_old] { (change + "Checked " + &updated.brief(self.now) + ".") }
+            }
+        }
+    }
+}
+
+/// Such as "522,190 entries, without 373,899 duplicates".
+fn without_duplicates(entries: usize, with_duplicates: usize) -> String {
+    let duplicates = with_duplicates.saturating_sub(entries);
+    let without = match duplicates {
+        0 => String::new(),
+        _ => format!(", without {}", count(duplicates, "duplicate", "duplicates")),
+    };
+    count(entries, "entry", "entries") + &without
+}
+
 /// A line of the draft, with the programs that it would have stopped.
 fn row(coverage: &LineCoverage) -> Html {
     let LineCoverage { line, connections, .. } = coverage;
@@ -251,13 +342,13 @@ fn free_name(list: &OwnList, own: &OwnLists) -> io::Result<String> {
     Ok(names.find(|name| !taken.contains(name)).expect("there are enough numbers"))
 }
 
-fn switch(source: &str, is_chosen: bool) -> Html {
+fn switch(source: &ListSource, label: &str, is_chosen: bool) -> Html {
     let change = if is_chosen { "remove-list" } else { "add-list" };
-    html! { a.switch role="checkbox" aria-checked=(is_chosen) aria-label=(title(source)) href=(link(change, source)) {} }
+    html! { a.switch role="checkbox" aria-checked=(is_chosen) aria-label=(label) href=(link(change, source)) {} }
 }
 
 /// macOS asks for the password first, with the name of the list.
-fn delete(source: &str) -> Html {
+fn delete(source: &ListSource) -> Html {
     html! { a.quiet aria-label={ "Delete " (source) } href=(link("delete", source)) { "Delete" } }
 }
 

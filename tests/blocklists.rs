@@ -1,5 +1,6 @@
 //! Public lists of hosts that serve ads, track people or spread malware.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
@@ -7,7 +8,7 @@ use std::path::PathBuf;
 
 use doorman::{
     Blocklist, BlocklistStatus, Connection, Destination, Host, ListAddress, ListName, ListSource, ListsInUse, OwnList,
-    OwnLists,
+    OwnLists, PublicList, Purpose,
 };
 
 /// Whether a public list has something against a host.
@@ -255,11 +256,81 @@ fn an_imported_list_has_a_file() {
 }
 
 #[test]
+fn each_purpose_has_public_lists_to_choose_from() {
+    let mut addresses = HashSet::new();
+    for purpose in Purpose::ALL {
+        assert!(purpose.lists().iter().any(|list| list.is_usual), "{purpose}");
+        for list in purpose.lists() {
+            assert!(list.address.parse::<ListAddress>().is_ok(), "{}", list.address);
+            assert!(addresses.insert(list.address), "it has one place: {}", list.address);
+        }
+        let title = purpose.to_string();
+        assert_eq!(title.to_lowercase().parse(), Ok(ListSource::Purpose(purpose)));
+        assert!(title.parse::<ListName>().is_err(), "an imported list can't be called like this");
+    }
+}
+
+/// So it can be off for a while without another click for each address.
+#[test]
+fn a_purpose_remembers_which_lists_someone_has_chosen() {
+    let folder = Folder::new("purpose");
+    let lists = ListsInUse::new(folder.0.join("doorman.rules"));
+    let of_ads = |is_wanted: fn(&PublicList) -> bool| -> Vec<ListSource> {
+        Purpose::Ads.lists().iter().filter(|list| is_wanted(list)).map(|list| list.address.parse().unwrap()).collect()
+    };
+    let (ads, usual) = (ListSource::Purpose(Purpose::Ads), of_ads(|list| list.is_usual));
+    let other = of_ads(|list| !list.is_usual).remove(0);
+    let mine: ListSource = "https://example.com/ads.txt".parse().unwrap();
+    lists.add(&mine).unwrap();
+    lists.add(&ads).unwrap();
+    lists.add(&ads).unwrap();
+    assert_eq!(lists.list().unwrap(), [&[mine.clone()][..], &usual].concat());
+
+    assert!(lists.remove(&usual[0]).unwrap());
+    let chosen = [&[mine.clone()][..], &usual[1..]].concat();
+    assert_eq!(lists.list().unwrap(), chosen);
+    assert!(lists.remove(&ads).unwrap() && !lists.remove(&ads).unwrap());
+    assert_eq!(lists.list().unwrap(), std::slice::from_ref(&mine));
+    lists.add(&ads).unwrap();
+    assert_eq!(lists.list().unwrap(), chosen);
+
+    lists.remove(&ads).unwrap();
+    lists.add(&other).unwrap();
+    assert_eq!(lists.list().unwrap(), [mine.clone(), other.clone()], "that is another choice");
+    lists.remove(&ads).unwrap();
+    lists.add(&ads).unwrap();
+    assert_eq!(lists.list().unwrap(), [mine.clone(), other.clone()]);
+    lists.remove(&other).unwrap();
+    lists.add(&ads).unwrap();
+    assert_eq!(lists.list().unwrap(), [&[mine][..], &usual].concat(), "without a choice, it has the usual ones");
+}
+
+/// They are in order and close together, so each one has to be found from both sides.
+#[test]
+fn a_long_list_has_all_of_its_names() {
+    let names: Vec<String> =
+        (0..5_000).map(|number| format!("host-{:x}.example-{}.com", number * 7919, number % 50)).collect();
+    let hosts: String = names.iter().rev().map(|name| format!("0.0.0.0 {name}\n")).collect();
+    let (hosts, domains) = (Blocklist::from(hosts.as_str()), Blocklist::from(names.join("\n").as_str()));
+    let finds = |list: &Blocklist, host: &str| {
+        list.find(&format!("/usr/bin/curl\t{host}\t198.51.100.1:443").parse().unwrap(), None).is_some()
+    };
+    assert_eq!((hosts.len(), domains.len()), (5_000, 5_000));
+    for name in &names {
+        assert!(finds(&hosts, name) && finds(&domains, name), "{name}");
+        assert!(!finds(&hosts, &format!("x.{name}")) && finds(&domains, &format!("x.{name}")), "{name}");
+        assert!(!finds(&hosts, &name[1..]) && !finds(&domains, &format!("x{name}")), "{name}");
+    }
+    assert!(!finds(&Blocklist::from(""), "example.com"));
+}
+
+#[test]
 fn the_state_of_a_list_is_one_line_with_tabs() {
     for line in [
-        "https://example.com/ads.txt | 91974 | 2026-12-22 14:03:11 | -",
-        "https://example.com/ads.txt | 0 | - | curl: (6) Could not resolve host: example.com",
-        "My ads | 12 | - | -",
+        "https://example.com/ads.txt | 91974 | 2026-12-22 14:03:11 | 2026-12-20 | 120 15 | - | -",
+        "https://example.com/ads.txt | 0 | - | - | - | waits | curl: (6) Could not resolve host: example.com",
+        "Ads, trackers and malware | 522190 | - | - | - | - | -",
+        "My ads | 12 | - | - | - | - | -",
     ] {
         let line = line.replace(" | ", "\t");
         assert_eq!(line.parse::<BlocklistStatus>().unwrap().to_string(), line);

@@ -45,8 +45,8 @@ pub use administrator::{administrator_answer, administrator_script};
 pub use arrange::{Column, Group, GroupBy, Order, group, groups_csv};
 pub use automatic::{Automatic, Schedule};
 pub use blocklists::{
-    Blocklist, BlocklistStatus, Coverage, Download, Entry, LIST_FORMAT, Line, LineCoverage, ListAddress, ListSource,
-    ListsInUse, Mistake, OwnList, OwnLists, Subject, format_for_ai, listed,
+    Blocklist, BlocklistStatus, Coverage, Difference, Download, Entry, LIST_FORMAT, Line, LineCoverage, ListAddress,
+    ListSource, ListsInUse, Mistake, OwnList, OwnLists, PublicList, Purpose, Subject, format_for_ai, listed,
 };
 pub use calendar::{Day, Moment};
 pub use connection_log::{LoggedConnection, script_of, short_names};

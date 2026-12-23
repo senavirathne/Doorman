@@ -6,9 +6,8 @@ use std::io;
 use super::overview::places;
 use super::speed::speed_of;
 use super::{Desktop, EVERYTHING, Listed, Pages, Query, example, state, words};
-use crate::blocklists::ADS;
 use crate::speed::SITES;
-use crate::{Action, App, Destination, Host, MenuData, ProfileName, Rule, Rules, Site};
+use crate::{Action, App, Destination, Host, MenuData, ProfileName, Purpose, Rule, Rules, Site};
 
 type Command = Vec<String>;
 
@@ -46,7 +45,7 @@ impl<D: Desktop> Pages<D> {
             let limit = if amount == "none" { amount.to_string() } else { format!("{amount} {time}") };
             vec![[words(&[&"limit", &profile]), split(&limit)].concat()]
         } else if let Some(ads) = query.text("ads") {
-            vec![words(&[&if ads == "off" { "remove-blocklist" } else { "add-blocklist" }, &ADS])]
+            vec![words(&[&if ads == "off" { "remove-blocklist" } else { "add-blocklist" }, &Purpose::Ads])]
         } else {
             Vec::new()
         })

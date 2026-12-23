@@ -62,9 +62,7 @@ impl OwnList {
 
     /// What it blocks.
     pub fn entries(&self) -> Blocklist {
-        let mut entries = Blocklist::default();
-        entries.extend(self.lines().flat_map(|line| line.entries.clone()));
-        entries
+        self.lines().flat_map(|line| line.entries.clone()).collect()
     }
 }
 

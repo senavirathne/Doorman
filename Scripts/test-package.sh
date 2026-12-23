@@ -380,24 +380,40 @@ check "nothing can connect to the internet then" is_refused https://www.iana.org
 sudo doorman limit Travel none
 sudo doorman profile Default
 check "without the limit it works again" within 10 fetch https://www.iana.org
-gambling=https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts
-past_doorman /usr/bin/curl --silent --output page.html $gambling
-listed=$(awk '$1 == "0.0.0.0" && $2 != "0.0.0.0" {print $2; exit}' page.html)
+hosts=https://raw.githubusercontent.com/blocklistproject/Lists/master/gambling.txt
+domains=https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling.medium-onlydomains.txt
+past_doorman /usr/bin/curl --silent --compressed $hosts --output hosts.txt $domains --output domains.txt
+listed=$(awk 'NR == FNR { on_other_list[$1]; next }
+    $1 == "0.0.0.0" {
+        name = $2
+        while (!(name in on_other_list) && sub(/^[^.]*[.]/, "", name));
+        if (!(name in on_other_list)) { print $2; exit }
+    }' domains.txt hosts.txt)
 site_address() { /usr/bin/curl --silent --output /dev/null --write-out '%{remote_ip}' http://www.iana.org; }
 address=$(site_address)
 visit_listed() { fetch --max-time 5 --resolve "$listed:80:$address" "http://$listed"; }  # at another server
 check "the window has a page for blocklists" within 10 page Blocklists press
 check "a list can be switched on there" within 10 page Gambling press
-is_downloaded() { doorman blocklists | grep -Eq "gambling-only/hosts: [0-9]{4,} entries, updated"; }
-check "Doorman downloads it" within 30 is_downloaded
+check "Doorman makes it from two lists" \
+    within 60 shows "^[*] Gambling: [0-9]{6,} entries, without [0-9]+ duplicates$" doorman blocklists
+check "each says how old it is" \
+    shows "^  [*] Block List Project: Gambling  $hosts: [0-9]{6} entries, changed 20[-0-9]+, checked 20" doorman blocklists
 check "its own downloads pass by it" refute logs "curl \(raw.githubusercontent.com\|iana.org\):"
-page Blocklists press
-sleep 1
+check "the page shows the addresses" within 10 page "Addresses of Gambling" press
+sleep 2
 screencapture -x blocklists.png
 check "nothing reaches the hosts on it" refute visit_listed
 sudo doorman allow /usr/bin/curl "$listed"
 check "a rule that names a host comes first" visit_listed
-check "a list can be removed" sudo doorman remove-blocklist $gambling
+sudo doorman remove /usr/bin/curl "$listed"
+check "an address can be switched off" within 10 page "Block List Project: Gambling" press
+check "then its hosts are in reach" within 10 visit_listed
+last_check() { doorman blocklists | sed -nE 's/.*HaGeZi Gambling.*, checked (.*)$/\1/p'; }
+before=$(last_check)
+check "a click looks for new versions" page "Look for new versions now" press
+is_checked_again() { [[ $(last_check) > "$before" ]]; }
+check "Doorman asks for them" within 30 is_checked_again
+check "a purpose can be switched off" sudo doorman remove-blocklist Gambling
 
 printf https://example.com/pasted.txt | pbcopy
 osascript -e 'tell application "System Events" to set frontmost of process "Doorman" to true'
@@ -562,15 +578,23 @@ check "the data can have a limit there" within 10 page "Data limit" focus
 osascript -e 'tell application "System Events" to keystroke "1"'  # chooses the first that begins with it
 check "that needs no password" within 10 grep -Eqx "limit 100 MB from .* until .*" "$rules"
 check "it counts from now on" shows "^Limit: .* of 100.0 MB used since [0-9:]+$" doorman status
-ads=https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
 check "ads can be switched off" within 10 page "Block ads and trackers" press
-has_list_of_ads() { doorman blocklists | grep -Eq "^\* $ads: [0-9]{5,} entries, updated"; }
-check "Doorman downloads the list" within 60 has_list_of_ads
+has_every_list() { [[ $(doorman blocklists | grep -Ec "^  [*] .* [0-9]{5,} entries, changed 20.*, checked 20") == 5 ]]; }
+check "Doorman downloads all five lists for that" within 120 has_every_list
+check "it has one list without duplicates" \
+    shows "^[*] Ads, trackers and malware: [0-9]{6,} entries, without [0-9]{6,} duplicates$" doorman blocklists
+check "the command looks for new versions" shows "^  [*] hBlock .* checked $(date +%F)" doorman update-blocklists
+doorman blocklists
+ps -axo rss,command | grep "[d]oorman run"
+for site in www.apple.com www.google.com web.whatsapp.com www.facebook.com www.wikipedia.org github.com; do
+    check "$site isn't on it" fetch --location "https://$site"
+done
+check "an ad is" is_refused https://googleads.g.doubleclick.net
 sleep 2
 screencapture -x simple.png
 print_pictures 620 800 110 $(((width - 800) / 2)) simple
 check "ads can be switched on again" within 10 page "Block ads and trackers" press
-check "then the list isn't in use" within 10 refute grep -q "$ads" /etc/doorman.blocklists
+check "then no list is in use" within 10 refute grep -q "^https" /etc/doorman.blocklists
 check "the window has the advanced mode too" within 10 page Advanced press
 check "with its pages" within 10 page Connections press
 check "a command can change the mode" doorman set mode simple

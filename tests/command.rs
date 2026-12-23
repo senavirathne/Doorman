@@ -24,6 +24,7 @@ fn reads_each_command() {
     assert_eq!(command(&["status"]), Command::Status);
     assert_eq!((command(&["data"]), command(&["data", "30"])), (Command::Data, Command::DataOfDays(30)));
     assert_eq!(command(&["data", "hosts"]), Command::DataOfHosts);
+    assert_eq!(command(&["update-blocklists"]), Command::UpdateBlocklists);
     for help in [&[][..], &["help"], &["--help"], &["-h"]] {
         assert_eq!(command(help), Command::Help);
     }
@@ -262,7 +263,10 @@ fn says_what_is_wrong() {
         (&["schedule", "Travel", "now"], "“now” isn’t a schedule such as mon-fri 09:00-17:00."),
         (&["limit", "Travel", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 1 GB for 24 h or 500 MB a day."),
         (&["slow", "*", "example.com", "to", "1.1", "MB"], "“1.1 MB” isn’t a speed such as 1.1 Mbit/s."),
-        (&["add-blocklist", "http://example.com/ads.txt"], "isn’t the https address or the name of a list."),
+        (
+            &["add-blocklist", "http://example.com/ads.txt"],
+            "isn’t the purpose, the https address or the name of a list.",
+        ),
         (&["add-network", "Travel", "Hotel", "192.168.1.1"], "“192.168.1.1” isn’t the hardware address of a router"),
         (&["log", "--country", "Sri Lanka"], "“Sri Lanka” isn’t a country’s two letters such as LK."),
         (&["schedule", "Travel"], "\n  doorman schedule <name> <times>"),

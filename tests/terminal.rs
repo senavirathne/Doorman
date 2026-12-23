@@ -1,9 +1,9 @@
 //! What the `doorman` command shows.
 
 use doorman::{
-    Activity, BlocklistStatus, Countries, DayUse, ListSource, LoggedConnection, OwnList, Profiles, Router, Rules,
-    SpeedUnit, Status, blocklists_text, by_country, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,
-    data_text, rule_uses, rule_uses_text, summarize,
+    Activity, BlocklistStatus, Countries, DayUse, ListSource, LoggedConnection, OwnList, Profiles, Purpose, Router,
+    Rules, SpeedUnit, Status, blocklists_text, by_country, countries_csv, coverage_text, data_of_days_csv,
+    data_of_hosts_text, data_text, rule_uses, rule_uses_text, summarize,
 };
 
 const ACTIVITY: &str = "\
@@ -136,14 +136,32 @@ Line 3 can't be used: https://example.com/ads
 
 #[test]
 fn shows_the_lists() {
+    let [first, second, ..] = Purpose::Gambling.lists() else { panic!("it has several") };
     let ads = "https://example.com/ads.txt";
-    let known = [("Mine", true), (ads, true), ("https://example.com/off.txt", false)];
+    let known = [("Mine", true), (first.address, true), (ads, true), ("https://example.com/off.txt", false)];
     let known = known.map(|(source, is_in_use)| (source.parse::<ListSource>().unwrap(), is_in_use));
-    let status = ["Mine\t1\t-\t-".to_string(), format!("{ads}\t9000\t2026-12-22 14:03:11\t-")];
-    let status = status.map(|line| line.parse::<BlocklistStatus>().unwrap());
+    let status = [
+        "Mine | 1 | - | - | - | - | -",
+        "Gambling | 9000 | - | - | - | - | -",
+        &format!("{} | 9005 | 2026-12-22 14:03:11 | 2026-12-20 | 120 15 | - | -", first.address),
+        &format!("{ads} | 0 | - | - | - | waits | offline"),
+    ];
+    let status = status.map(|line| line.replace(" | ", "\t").parse::<BlocklistStatus>().unwrap());
     let text = blocklists_text(&known, &["Mine".parse().unwrap(), "Old".parse().unwrap()], &status);
+    let state = "9005 entries, changed 2026-12-20 (120 added, 15 removed), checked 2026-12-22 14:03:11";
     let expected = format!(
-        "* Mine: 1 entry\n* {ads}: 9000 entries, updated 2026-12-22 14:03:11\n  https://example.com/off.txt\n  Old\n"
+        "\n  Phishing and scams\n    {}  {}\n",
+        Purpose::Scams.lists()[0].name,
+        Purpose::Scams.lists()[0].address
     );
-    assert!(text.starts_with(&expected), "{text}");
+    assert!(text.contains(&expected), "{text}");
+    let expected = format!(
+        "\n* Gambling: 9000 entries, without 5 duplicates\n  * {}  {}: {state}\n    {}  {}\n",
+        first.name, first.address, second.name, second.address
+    );
+    assert!(text.contains(&expected), "{text}");
+    let expected = format!(
+        "\n* Mine: 1 entry\n* {ads}: 0 entries, never checked (offline)\n  https://example.com/off.txt\n  Old\n"
+    );
+    assert!(text.ends_with(&expected), "{text}");
 }

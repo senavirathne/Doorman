@@ -59,6 +59,9 @@ pub trait Desktop {
     /// What the firewall has of the blocklists in use. None if it is off.
     fn blocklists(&self) -> Vec<BlocklistStatus>;
 
+    /// Has the firewall look for new versions of the blocklists now.
+    fn update_blocklists(&self);
+
     /// What the entries of blocklists are about that cover each of these connections.
     fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>>;
 

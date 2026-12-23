@@ -3,11 +3,10 @@
 use std::cmp::Reverse;
 use std::fmt;
 
-use crate::blocklists::SUGGESTIONS;
 use crate::report::cell;
 use crate::{
-    Activity, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, LimitUse, LineCoverage, ListName, ListSource,
-    Moment, OwnList, PlaceUse, Profile, Router, Rule, SpeedUnit, short_names, size,
+    Activity, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Difference, LimitUse, LineCoverage, ListName,
+    ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, Router, Rule, SpeedUnit, short_names, size,
 };
 
 /// What is in use, and what has just happened.
@@ -116,32 +115,63 @@ pub fn rule_uses_text(uses: &[(&Rule, u64, Option<Moment>)]) -> String {
     [line("connections", "last", "rule")].into_iter().chain(uses).collect()
 }
 
-/// All lists that someone can use, with a star at those in use.
-/// The first ones say whether they are in use.
+/// All lists that someone can use, with a star at those in use. The known ones say whether they are in use.
 pub fn blocklists_text(known: &[(ListSource, bool)], own: &[ListName], status: &[BlocklistStatus]) -> String {
+    let is_in_use = |source: &ListSource| known.iter().any(|(other, is_in_use)| *is_in_use && other == source);
+    let status_of = |source: &ListSource| status.iter().find(|status| status.source == *source);
+    let line = |source: &ListSource, title: &str| {
+        let status = status_of(source).filter(|_| is_in_use(source));
+        let state = status.map_or(String::new(), |status| format!(": {}", state(status)));
+        format!("{} {title}{state}\n", if is_in_use(source) { "*" } else { " " })
+    };
     let mut text = String::new();
-    for (source, _) in known.iter().filter(|(_, is_in_use)| *is_in_use) {
-        let status = status.iter().find(|status| status.source == *source);
-        text += &format!("* {source}{}\n", status.map_or(String::new(), |status| format!(": {}", state(status))));
+    for purpose in Purpose::ALL {
+        let lists: Vec<(ListSource, String)> = purpose
+            .lists()
+            .iter()
+            .filter_map(|list| Some((list.address.parse().ok()?, format!("{}  {}", list.name, list.address))))
+            .collect();
+        let chosen: Vec<&ListSource> = lists.iter().map(|(source, _)| source).filter(|list| is_in_use(list)).collect();
+        let entries: usize = chosen.iter().filter_map(|list| Some(status_of(list)?.entries)).sum();
+        text += &match status_of(&ListSource::Purpose(purpose)).filter(|_| !chosen.is_empty()) {
+            Some(status) => format!("* {purpose}: {}\n", without_duplicates(status, entries)),
+            None => format!("{} {purpose}\n", if chosen.is_empty() { " " } else { "*" }),
+        };
+        text += &lists.iter().map(|(source, title)| format!("  {}", line(source, title))).collect::<String>();
     }
-    let off = known.iter().filter(|(_, is_in_use)| !is_in_use).map(|(source, _)| (source.to_string(), String::new()));
-    let own = own.iter().map(|name| (ListSource::Own(name.clone()).to_string(), String::new()));
-    let public = SUGGESTIONS.iter().map(|(title, address)| (address.to_string(), format!(" ({title})")));
-    let is_in_use = |source: &String| known.iter().any(|(other, is_in_use)| *is_in_use && other.to_string() == *source);
-    for (source, title) in off.chain(own).chain(public).filter(|(source, _)| !is_in_use(source)) {
-        text += &format!("  {source}{title}\n");
-    }
+    let others = known.iter().map(|(source, _)| source).filter(|source| source.purpose().is_none());
+    let own = own.iter().map(|name| ListSource::Own(name.clone()));
+    let (in_use, off): (Vec<ListSource>, Vec<ListSource>) = others.cloned().partition(is_in_use);
+    let own = own.filter(|name| !in_use.contains(name));
+    text += &in_use.iter().chain(&off).map(|source| line(source, &source.to_string())).collect::<String>();
+    text += &own.map(|source| line(&source, &source.to_string())).collect::<String>();
     text
 }
 
-fn state(BlocklistStatus { source, entries, updated, problem }: &BlocklistStatus) -> String {
+/// Of a purpose, whose lists have so many entries.
+fn without_duplicates(status: &BlocklistStatus, entries: usize) -> String {
+    let duplicates = match entries.saturating_sub(status.entries) {
+        0 => String::new(),
+        1 => ", without 1 duplicate".to_string(),
+        duplicates => format!(", without {duplicates} duplicates"),
+    };
+    let problem = status.problem.as_ref().map_or(String::new(), |problem| format!(" ({problem})"));
+    format!("{} {}{duplicates}{problem}", status.entries, if status.entries == 1 { "entry" } else { "entries" })
+}
+
+fn state(status: &BlocklistStatus) -> String {
+    let BlocklistStatus { source, entries, updated, changed, difference, problem, .. } = status;
+    let changed = changed.map_or(String::new(), |changed| format!(", changed {changed}"));
+    let difference = difference
+        .map_or(String::new(), |Difference { added, removed }| format!(" ({added} added, {removed} removed)"));
     let updated = match (source, updated) {
         (ListSource::Own(_), _) => String::new(),
-        (_, None) => ", never updated".to_string(),
-        (_, Some(updated)) => format!(", updated {updated}"),
+        (_, None) => ", never checked".to_string(),
+        (_, Some(updated)) => format!(", checked {updated}"),
     };
     let problem = problem.as_ref().map_or(String::new(), |problem| format!(" ({problem})"));
-    format!("{entries} {}{updated}{problem}", if *entries == 1 { "entry" } else { "entries" })
+    let entries = format!("{entries} {}", if *entries == 1 { "entry" } else { "entries" });
+    format!("{entries}{changed}{difference}{updated}{problem}")
 }
 
 /// A list, with what each line would have blocked in the last days, and with the lines that Doorman can't use.

@@ -41,8 +41,10 @@ PROFILES
 BLOCKLISTS
 They are for every app and every profile.
   doorman blocklists                        show them, with a star at those in use
-  doorman add-blocklist <list>              use a public list by its https address, or your own by its name
+  doorman add-blocklist <list>              use a list, by its purpose such as Gambling, by its https address
+                                            or by its name. A purpose has several addresses to choose from.
   doorman remove-blocklist <list>           no longer use it. It stays, so that you can use it again.
+  doorman update-blocklists                 look for new versions now, rather than once a week
   doorman blocklist-format                  explain how to write a list
   doorman check-blocklist <file>            show what a list would have blocked in the last 30 days
   doorman import-blocklist <name> <file>    add a list of your own, or replace it, and use it
