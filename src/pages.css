@@ -251,6 +251,7 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .simple .card > * + * { border-top: 1px solid var(--line); }
 .simple .card > li { flex-wrap: nowrap; min-height: 34px; padding: 9px 14px; border-top-width: 1px; }
 .simple .card > li:first-child { border-top: 0; }
+.simple .apps > details, .simple .apps > details[open] { margin: 0; border-radius: 0; background: none; }
 .simple .apps summary { display: flex; align-items: center; gap: 12px; padding: 9px 14px; color: inherit; font-size: 13px; list-style: none; }
 .simple .apps summary::-webkit-details-marker { display: none; }
 .simple .apps .app strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
