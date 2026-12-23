@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use doorman::{
     Action, Activity, Answer, AppPath, AveragedOver, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
-    Download, Firewall, Kind, ListAddress, ListName, ListsInUse, LoggedConnection, Mac, Moment, Network, Origin,
+    Download, Firewall, Kind, ListAddress, ListName, ListsInUse, LoggedConnection, Mac, Moment, Network, News, Origin,
     OwnLists, Profiles, Router, RulesFile, Scope, Signer, Subject, WayOut,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -229,10 +229,10 @@ impl Setup {
     }
 
     /// What the firewall tells from now on.
-    async fn news(&self) -> mpsc::UnboundedReceiver<BlockedApps> {
+    async fn news(&self) -> mpsc::UnboundedReceiver<News> {
         let (sender, receiver) = mpsc::unbounded_channel();
         let socket = self.socket.clone();
-        std::thread::spawn(move || BlockedApps::watch(socket, |news| drop(sender.send(news))));
+        std::thread::spawn(move || News::watch(socket, |news| drop(sender.send(news))));
         tokio::time::sleep(Duration::from_millis(100)).await;
         receiver
     }
@@ -715,7 +715,7 @@ async fn tells_once_a_day_about_an_app_without_a_rule() {
     for _ in 0..3 {
         assert!(!setup.reaches("example.com").await);
     }
-    let curl = BlockedApps(vec!["/usr/bin/curl".parse().unwrap()]);
+    let curl = News::Blocked(BlockedApps(vec!["/usr/bin/curl".parse().unwrap()]));
     assert_eq!(news.recv().await.unwrap(), curl);
     *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
     assert!(!setup.reaches("example.com").await);
@@ -983,6 +983,82 @@ async fn measures_how_fast_an_app_downloads() {
     assert_eq!(speeds().await, is(all, all));
     tokio::time::sleep(Duration::from_millis(5_500)).await;
     assert_eq!(speeds().await, is(all, "0,300000,100000,50000"), "nothing came in the last 5 seconds");
+}
+
+/// Such as a large file. It costs the first 3 MB, but not the rest.
+#[tokio::test]
+async fn a_download_that_is_too_fast_is_blocked_for_a_while() {
+    let rules = "allow * *\npause /usr/bin/curl * above 4 Mbit/s over 5 s for 30 min\n";
+    let setup = Setup::new(rules, Some(download_server(3_000_000).await), &[]).await; // 4.8 Mbit/s over 5 seconds
+    let mut news = setup.news().await;
+    *setup.mac.now.lock().unwrap() = Moment { second: 10, ..on(LAST_OF_JANUARY) };
+    let mut app = setup.connect().await;
+    app.write_all(b"hello").await.unwrap();
+    app.read_exact(&mut vec![0; 3_000_000]).await.unwrap();
+    let end = tokio::time::timeout(Duration::from_secs(4), app.read(&mut [0; 8])).await;
+    assert_eq!(end.expect("it ends").unwrap_err().kind(), ErrorKind::ConnectionReset);
+
+    let blocked = "block /usr/bin/curl 127.0.0.1 until 2027-01-31 12:31\n"; // no less than half an hour
+    assert_eq!(setup.rules(), format!("{rules}{blocked}"), "only the host that was too fast");
+    assert_eq!(setup.connect().await.read(&mut [0; 8]).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+    let News::Paused(paused) = news.recv().await.unwrap() else { panic!("it says so") };
+    assert_eq!(paused.to_string(), "/usr/bin/curl 127.0.0.1 until 2027-01-31 12:31");
+
+    *setup.mac.now.lock().unwrap() = Moment { minute: 31, ..on(LAST_OF_JANUARY) };
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    assert_eq!(setup.rules(), rules);
+    let mut app = setup.connect().await;
+    app.write_all(b"hello").await.unwrap();
+    assert!(app.read(&mut [0; 8]).await.unwrap() > 0, "it can connect again");
+}
+
+async fn downloads(setup: &Setup, host: &str) {
+    let mut request = format!("POST / HTTP/1.1\r\nHost: {host}\r\n\r\n").into_bytes();
+    request.resize(3_000_000, 7); // 4.8 Mbit/s over 5 seconds
+    exchange(setup.connect().await, &request).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_pause_is_for_what_it_names() {
+    let rules = "\
+allow * *
+pause /usr/bin/curl *.video.com above 4 Mbit/s over 5 s for 1 h
+pause * b.example above 4 Mbit/s over 5 s for 1 h
+pause * c.example above 5 Mbit/s over 5 s for 1 h
+pause * d.example above 4 Mbit/s over 10 s for 1 h
+pause /usr/bin/nc e.example above 4 Mbit/s over 5 s for 1 h
+";
+    let setup = Setup::new(rules, Some(echo_server().await), &[]).await;
+    for host in ["x.video.com", "b.example", "c.example", "d.example", "e.example"] {
+        downloads(&setup, host).await;
+    }
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let mut blocked: Vec<String> =
+        setup.rules().lines().filter(|line| line.starts_with("block")).map(str::to_string).collect();
+    blocked.sort();
+    let expected = [
+        "block /usr/bin/curl *.video.com until 2027-01-31 13:00",
+        "block /usr/bin/curl b.example until 2027-01-31 13:00",
+    ];
+    assert_eq!(blocked, expected);
+}
+
+/// Otherwise nobody could let one large file through.
+#[tokio::test]
+async fn a_rule_can_make_an_exception_from_a_pause() {
+    for (rule, is_exception) in [
+        ("allow /usr/bin/curl x.video.com", true),
+        ("allow /usr/bin/curl *.video.com until 2027-01-31 12:30", true),
+        ("allow /usr/bin/curl *.video.com", false),
+        ("allow /usr/bin/curl * until 2027-01-31 12:30", false),
+        ("allow /usr/bin/curl *", false),
+    ] {
+        let rules = format!("block * *\n{rule}\npause * *.video.com above 4 Mbit/s over 5 s for 1 h\n");
+        let setup = Setup::new(&rules, Some(echo_server().await), &[]).await;
+        downloads(&setup, "x.video.com").await;
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        assert_eq!(setup.rules() == rules, is_exception, "{rule}: {}", setup.rules());
+    }
 }
 
 /// An app can use many connections for one file.

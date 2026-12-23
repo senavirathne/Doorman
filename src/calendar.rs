@@ -33,12 +33,14 @@ impl Moment {
         Self { day, hour: now.tm_hour as u8, minute: now.tm_min as u8, second: now.tm_sec as u8 }
     }
 
+    pub fn in_minutes(self, minutes: u32) -> Self {
+        let minutes = u32::from(self.hour) * 60 + u32::from(self.minute) + minutes;
+        let day = (0..minutes / (24 * 60)).fold(self.day, |day, _| day.next());
+        Self { day, hour: (minutes / 60 % 24) as u8, minute: (minutes % 60) as u8, ..self }
+    }
+
     pub fn in_an_hour(self) -> Self {
-        if self.hour < 23 {
-            Self { hour: self.hour + 1, ..self }
-        } else {
-            Self { day: self.day.next(), hour: 0, ..self }
-        }
+        self.in_minutes(60)
     }
 }
 

@@ -13,9 +13,10 @@ use std::process::ExitCode;
 
 use doorman::{
     ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Connection, Countries, DayUse, Exported, HELP,
-    ListName, ListSource, ListsInUse, LogForm, LogRequest, LoggedConnection, Options, OwnList, OwnLists, Profiles,
-    Router, Rule, RulesFile, SpeedLimit, Status, Step, blocklists_text, by_country, countries_csv, coverage_text, csv,
-    data_of_days_csv, data_text, format_for_ai, listed, question_for_ai, rule_uses, rule_uses_text, user_folder,
+    ListName, ListSource, ListsInUse, LogForm, LogRequest, LoggedConnection, Options, OwnList, OwnLists, Pause,
+    Profiles, Router, Rule, RulesFile, SpeedLimit, Status, Step, blocklists_text, by_country, countries_csv,
+    coverage_text, csv, data_of_days_csv, data_text, format_for_ai, listed, question_for_ai, rule_uses, rule_uses_text,
+    user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -99,6 +100,18 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
                 destinations.iter().filter(|destination| rules.remove_speed_limit(&app, destination)).count() > 0
             })?;
             expect(is_removed, || format!("there is no such speed limit for {app}"))
+        }
+        Command::Pause(pauses) => file.change(|rules| {
+            for pause in pauses {
+                rules.add_pause(Pause { app: real(pause.app), ..pause });
+            }
+        }),
+        Command::Unpause(app, destinations) => {
+            let app = real(app);
+            let is_removed = file.change(|rules| {
+                destinations.iter().filter(|destination| rules.remove_pause(&app, destination)).count() > 0
+            })?;
+            expect(is_removed, || format!("there is no such pause for {app}"))
         }
         Command::Profiles => show(&profiles.list()?.iter().map(|profile| format!("{profile}\n")).collect::<String>()),
         Command::AddProfile(name, kind) => profiles.add(&name, kind),

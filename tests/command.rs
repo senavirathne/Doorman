@@ -141,6 +141,22 @@ fn reads_the_command_for_speed_limits() {
 }
 
 #[test]
+fn reads_the_command_that_blocks_large_downloads() {
+    let words = |text: &str| command(&text.split(' ').collect::<Vec<_>>());
+    let pauses = |hosts: &[&str], rest: &str| {
+        Command::Pause(hosts.iter().map(|host| format!("/usr/bin/curl {host} {rest}").parse().unwrap()).collect())
+    };
+    let ten = "above 5 Mbit/s over 10 s for 30 min";
+    assert_eq!(words(&format!("pause /usr/bin/curl *.a.com {ten}")), pauses(&["*.a.com"], ten));
+    let five = "above 0.5 Mbit/s over 5 s for 2 h";
+    assert_eq!(words("pause /usr/bin/curl * above 0.5 Mbit/s for 2 h"), pauses(&["*"], five));
+    let instagram = ["*.cdninstagram.com", "instagram*.fbcdn.net"];
+    assert_eq!(words(&format!("pause /usr/bin/curl Instagram {ten}")), pauses(&instagram, ten));
+    let never = Command::Unpause("/usr/bin/curl".parse().unwrap(), vec!["*.a.com".parse().unwrap()]);
+    assert_eq!(words("pause /usr/bin/curl *.a.com never"), never);
+}
+
+#[test]
 fn reads_the_commands_for_blocklists() {
     let address = "https://example.com/ads.txt";
     assert_eq!(command(&["blocklists"]), Command::Blocklists);
@@ -198,6 +214,8 @@ fn says_what_is_wrong() {
         (&["allow", "/usr/bin/curl", "until", "soon"], "“soon” isn’t a time such as 18:00"),
         (&["add-profile", "Travel", "allow"], "“allow” isn’t a kind of profile: allow-list, block-list or ask."),
         (&["profile", "a/b"], "“a/b” isn’t a name for a profile."),
+        (&["pause", "*", "a.com", "above", "5", "for", "1", "h"], "“5” isn’t a speed such as 1.1 Mbit/s."),
+        (&["pause", "*", "a.com", "above", "5", "Mbit/s", "for", "ever"], "“ever” isn’t a time such as 30 min or 2 h."),
         (&["log", "week"], "“week” isn’t a number of days or a filter such as --by-domain."),
         (&["schedule", "Travel", "now"], "“now” isn’t a schedule such as mon-fri 09:00-17:00."),
         (&["limit", "Travel", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 500 MB a day."),
@@ -232,6 +250,9 @@ fn rejects_wrong_arguments() {
         &["slow", "*", "to", "1.1", "Mbit/s"],
         &["slow", "*", "*.example.com", "to", "1.1"],
         &["slow", "*.example.com", "to", "1.1", "Mbit/s"],
+        &["pause", "*", "*.example.com", "above", "5", "Mbit/s"],
+        &["pause", "*", "above", "5", "Mbit/s", "for", "1", "h"],
+        &["pause", "*", "*.example.com", "for", "1", "h"],
         &["limit", "Travel"],
         &["add-network", "Travel"],
         &["add-profile", "Travel"],
@@ -269,6 +290,7 @@ fn the_help_shows_every_command() {
         "block",
         "remove",
         "slow",
+        "pause",
         "profiles",
         "profile",
         "add-profile",

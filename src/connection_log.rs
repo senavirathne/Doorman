@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use crate::download_speed::{Gauges, Place};
+use crate::download_speed::Gauges;
 use crate::{
-    Action, AppPath, Connection, Day, Destination, DownloadSpeed, Hostname, Invalid, Moment, Signer, activity, records,
+    Action, AppPath, Connection, Day, DownloadSpeed, Hostname, Invalid, Moment, Rule, Signer, activity, records,
 };
 
 const DAYS_KEPT: u16 = 30;
@@ -99,19 +99,18 @@ struct OpenConnection {
     logged: LoggedConnection,
     start: Instant,
     traffic: Arc<Traffic>,
-    place: Place,
 }
 
 impl OpenConnection {
     /// Notes the traffic since the last time.
     fn measure(&mut self, gauges: &mut Gauges) {
         let received = self.traffic.received.load(Ordering::Relaxed);
-        gauges.add(&self.place, received - self.logged.received);
+        gauges.add(&self.logged.connection(), received - self.logged.received);
         (self.logged.sent, self.logged.received) = (self.traffic.sent.load(Ordering::Relaxed), received);
     }
 
     fn note_speed(&mut self, gauges: &Gauges) {
-        self.logged.speed = gauges.speed(&self.place);
+        self.logged.speed = gauges.speed(&self.logged.connection());
         self.logged.top_speed = self.logged.top_speed.max(self.logged.speed);
     }
 
@@ -131,8 +130,7 @@ impl ConnectionLog {
     /// The connection adds its bytes to this.
     pub(crate) fn open(&mut self, logged: LoggedConnection) -> Arc<Traffic> {
         let traffic = Arc::<Traffic>::default();
-        let place = (logged.program.clone(), Destination::of(&logged.connection()));
-        self.open.push(OpenConnection { logged, start: Instant::now(), traffic: traffic.clone(), place });
+        self.open.push(OpenConnection { logged, start: Instant::now(), traffic: traffic.clone() });
         traffic
     }
 
@@ -143,11 +141,18 @@ impl ConnectionLog {
         }
     }
 
-    /// Measures the last second.
-    pub(crate) fn tick(&mut self) {
+    /// Measures the last second. Returns how fast each app downloads from each host now, over all its connections.
+    pub(crate) fn tick(&mut self) -> Vec<(Connection, DownloadSpeed)> {
         self.open.iter_mut().for_each(|open| open.measure(&mut self.gauges));
         self.open.iter_mut().for_each(|open| open.note_speed(&self.gauges));
+        let downloads = self.gauges.all().collect();
         self.gauges.turn();
+        downloads
+    }
+
+    /// What it has measured for these connections doesn't count any more.
+    pub(crate) fn forget_speed(&mut self, rule: &Rule) {
+        self.gauges.forget(rule);
     }
 
     pub(crate) fn add(&mut self, connection: &LoggedConnection) {

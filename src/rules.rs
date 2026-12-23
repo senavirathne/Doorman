@@ -3,7 +3,9 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::rule::specificity;
-use crate::{Action, App, Connection, Destination, Host, Kind, Limit, Network, Rule, Schedule, SpeedLimit, Subject};
+use crate::{
+    Action, App, Connection, Destination, Host, Kind, Limit, Network, Pause, Rule, Schedule, SpeedLimit, Subject,
+};
 
 /// The text of a rules file, with its comments. The order of the rules doesn't matter.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -19,6 +21,7 @@ enum Line {
     /// How much data may be used under these rules.
     Limit(Limit),
     Speed(SpeedLimit),
+    Pause(Pause),
     /// A comment or a blank line.
     Note(String),
 }
@@ -62,10 +65,7 @@ impl Rules {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Rule> {
-        self.0.iter().filter_map(|line| match line {
-            Line::Rule(rule) => Some(rule),
-            Line::Times(_) | Line::Network(_) | Line::Limit(_) | Line::Speed(_) | Line::Note(_) => None,
-        })
+        self.0.iter().filter_map(|line| if let Line::Rule(rule) = line { Some(rule) } else { None })
     }
 
     /// When Doorman uses these rules by itself.
@@ -110,6 +110,25 @@ impl Rules {
         let before = self.0.len();
         self.0.retain(
             |line| !matches!(line, Line::Speed(limit) if limit.app == *app && limit.destination == *destination),
+        );
+        self.0.len() < before
+    }
+
+    pub fn pauses(&self) -> impl Iterator<Item = &Pause> {
+        self.0.iter().filter_map(|line| if let Line::Pause(pause) = line { Some(pause) } else { None })
+    }
+
+    /// Adds a pause, in place of any other for the same app and destination.
+    pub fn add_pause(&mut self, new: Pause) {
+        self.remove_pause(&new.app, &new.destination);
+        self.0.push(Line::Pause(new));
+    }
+
+    /// Says whether there was one.
+    pub fn remove_pause(&mut self, app: &App, destination: &Destination) -> bool {
+        let before = self.0.len();
+        self.0.retain(
+            |line| !matches!(line, Line::Pause(pause) if pause.app == *app && pause.destination == *destination),
         );
         self.0.len() < before
     }
@@ -200,6 +219,7 @@ impl FromStr for Rules {
                 },
                 Some(("limit", limit)) => limit.parse().map(Line::Limit),
                 Some(("slow", limit)) => limit.parse().map(Line::Speed),
+                Some(("pause", pause)) => pause.parse().map(Line::Pause),
                 _ => text.parse().map(Line::Rule),
             };
             line.map_err(|_| InvalidLine { number: index + 1, text: text.to_string() })
@@ -216,6 +236,7 @@ impl fmt::Display for Rules {
             Line::Network(network) => writeln!(formatter, "use network {network}"),
             Line::Limit(limit) => writeln!(formatter, "limit {limit}"),
             Line::Speed(limit) => writeln!(formatter, "slow {limit}"),
+            Line::Pause(pause) => writeln!(formatter, "pause {pause}"),
             Line::Note(text) => writeln!(formatter, "{text}"),
         })
     }

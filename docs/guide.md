@@ -1,6 +1,6 @@
 # Doorman's guide
 
-[Install](#install) · [Menu bar](#menu-bar) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
+[Install](#install) · [Menu bar](#menu-bar) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
 
 > [!NOTE]
 > Doorman is built for macOS 13 and later, but so far it has only been tested on macOS 15, because GitHub no longer has Macs with Ventura.
@@ -130,6 +130,26 @@ This ends a limit:
 
 ```bash
 doorman slow "*" "*.googlevideo.com" never
+```
+
+## Large downloads
+
+A **pause** stops what downloads too fast. Once an app downloads from a site faster than you allow, on average over so many seconds, Doorman ends the connection and blocks the site for that app for a while. Slower downloads go on. This stops large files, while messages and pictures still arrive:
+
+```bash
+doorman pause /Applications/WhatsApp.app "*" above 5 Mbit/s over 10 s for 30 min
+```
+
+- **Find the limit** under [Connections](#connections). It shows the same average for each app and site. A picture is fast for a moment, but only a large file is fast for 30 or 60 seconds, so a longer time tells them apart better.
+- **It costs what arrives until then.** 5 Mbit/s over 10 seconds are 6 MB. Doorman can't know the size of a file before, because HTTPS hides it.
+- With `"*"`, only the site that was too fast is blocked. If you name sites, such as `"media*.example.net"`, all of them are measured together and blocked together.
+- You get a notification. To let the file through, allow the site in the menu, for good or for an hour. A rule that names a site more exactly than the pause comes first.
+- Your own network can be as fast as it likes.
+
+This ends it:
+
+```bash
+doorman pause /Applications/WhatsApp.app "*" never
 ```
 
 ## Connections
@@ -288,6 +308,7 @@ Everything that you can click has a command:
 | Blocklists, and your own lists | `doorman blocklists`, `doorman check-blocklist`, `doorman import-blocklist` |
 | Profiles, their kind, limits, times and networks | `doorman profiles`, `doorman kind`, `doorman limit`, `doorman schedule`, `doorman add-network` |
 | Speed limits | `doorman slow "*" YouTube to 1.1 Mbit/s` |
+| Pauses for large downloads | `doorman pause "*" "*" above 5 Mbit/s over 30 s for 1 h` |
 | All rules, and how often they were used | `doorman rules --uses` |
 
 An alert closes by itself when a command answers it. Only one question needs someone at the screen: whether an app may keep its rules although somebody else has signed it now.

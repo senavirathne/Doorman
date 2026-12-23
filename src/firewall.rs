@@ -21,14 +21,15 @@ use crate::blocklists::{Blocklists, Listed};
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::limit::Stage;
+use crate::pause::too_fast;
 use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
     Action, Activity, App, AppPath, Automatic, BlockedApps, Command, Connection, Day, Destination, Download,
-    DownloadSpeed, End, Host, Hostname, Limit, LimitUse, ListAddress, ListsInUse, LoggedConnection, Moment, OwnLists,
-    Profiles, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Step, WayOut, http_path, http_request,
-    requested_host,
+    DownloadSpeed, End, Host, Hostname, Limit, LimitUse, ListAddress, ListsInUse, LoggedConnection, Moment, News,
+    OwnLists, Paused, Profiles, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Step, WayOut, http_path,
+    http_request, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -148,7 +149,7 @@ pub struct Firewall<M> {
     blocklists: Mutex<Blocklists>,
     signers: Mutex<KnownSigners>,
     throttles: Mutex<Throttles>,
-    news: broadcast::Sender<AppPath>,
+    news: broadcast::Sender<News>,
     /// The apps that the news of this day were about.
     told: Mutex<(Day, HashSet<AppPath>)>,
     signer_questions: Questions<(AppPath, Signer), Action>,
@@ -302,13 +303,21 @@ impl<M: Mac> Firewall<M> {
         let mut news = self.news.subscribe();
         loop {
             let first = tokio::select! {
-                app = news.recv() => app.map_err(io::Error::other)?,
+                first = news.recv() => first.map_err(io::Error::other)?,
                 _ = client.read_u8() => return Ok(()),
             };
             sleep(GATHERING_TIME).await;
             let others = std::iter::from_fn(|| news.try_recv().ok());
-            let apps = BlockedApps(std::iter::once(first).chain(others).collect());
-            client.write_all(format!("{apps}\n").as_bytes()).await?;
+            let mut blocked = Vec::new();
+            for news in std::iter::once(first).chain(others) {
+                match news {
+                    News::Blocked(BlockedApps(apps)) => blocked.extend(apps),
+                    News::Paused(_) => client.write_all(format!("{news}\n").as_bytes()).await?,
+                }
+            }
+            if !blocked.is_empty() {
+                client.write_all(format!("{}\n", BlockedApps(blocked)).as_bytes()).await?;
+            }
         }
     }
 
@@ -381,7 +390,7 @@ impl<M: Mac> Firewall<M> {
         loop {
             self.follow_network();
             self.count_data();
-            self.log.lock().unwrap().tick();
+            let downloads = self.log.lock().unwrap().tick();
             self.save_log(false);
             if last_save.elapsed() >= SAVE_INTERVAL {
                 self.save_data_use();
@@ -390,7 +399,7 @@ impl<M: Mac> Firewall<M> {
             self.use_fitting_profile();
             // A mistake in the file changes nothing.
             if let Ok(rules) = self.file.load() {
-                let rules = self.without_ended(rules);
+                let rules = self.with_pauses(self.without_ended(rules), &downloads);
                 let in_force = Some((self.watch_limit(rules.limit()), rules));
                 if last != in_force {
                     last = in_force;
@@ -461,6 +470,20 @@ impl<M: Mac> Firewall<M> {
             && let Err(error) = self.file.change(|rules| rules.remove_where(|rule| self.has_ended(rule)))
         {
             self.mac.log(&format!("can't remove a rule that has ended: {error}"));
+        }
+        rules
+    }
+
+    /// Blocks for a while what downloads too fast, in the file too.
+    fn with_pauses(&self, mut rules: Rules, downloads: &[(Connection, DownloadSpeed)]) -> Rules {
+        for rule in too_fast(&rules, downloads, self.mac.now()) {
+            self.mac.log(&format!("{rule}, because it downloads too fast"));
+            if let Err(error) = self.file.change(|rules| rules.add(rule.clone())) {
+                self.mac.log(&format!("can't save that: {error}"));
+            }
+            self.log.lock().unwrap().forget_speed(&rule);
+            let _ = self.news.send(News::Paused(Paused(rule.clone()))); // it's fine if nobody listens
+            rules.add(rule);
         }
         rules
     }
@@ -609,7 +632,7 @@ impl<M: Mac> Firewall<M> {
             *told = (today, HashSet::new());
         }
         if told.1.insert(app.clone()) {
-            let _ = self.news.send(app); // it's fine if nobody listens
+            let _ = self.news.send(News::Blocked(BlockedApps(vec![app]))); // it's fine if nobody listens
         }
     }
 

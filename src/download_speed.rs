@@ -5,7 +5,7 @@ use std::ops::Add;
 use std::str::FromStr;
 use std::{array, fmt, mem};
 
-use crate::{AppPath, Destination, Invalid};
+use crate::{AppPath, Connection, Destination, Invalid, Rule};
 
 /// The seconds that an average can cover.
 const CHOICES: [u64; 4] = [5, 10, 30, 60];
@@ -47,46 +47,62 @@ impl Add for DownloadSpeed {
     }
 }
 
-/// An app and where it downloads from.
-pub(crate) type Place = (AppPath, Destination);
-
 /// Measures how fast the apps download from each place, over all of their connections there.
 #[derive(Default)]
-pub(crate) struct Gauges(HashMap<Place, Gauge>);
+pub(crate) struct Gauges(HashMap<(AppPath, Destination), Gauge>);
 
 /// Counts bytes.
-#[derive(Default)]
 struct Gauge {
+    /// One of the connections that share it.
+    connection: Connection,
     this_second: u64,
     /// The latest comes first.
     seconds_before: VecDeque<u64>,
 }
 
 impl Gauges {
-    pub(crate) fn add(&mut self, place: &Place, bytes: u64) {
-        let gauge = match self.0.get_mut(place) {
-            Some(gauge) => gauge,
-            None if bytes == 0 => return,
-            None => self.0.entry(place.clone()).or_default(),
-        };
-        gauge.this_second += bytes;
+    pub(crate) fn add(&mut self, connection: &Connection, bytes: u64) {
+        if bytes == 0 {
+            return;
+        }
+        let new = || Gauge { connection: connection.clone(), this_second: 0, seconds_before: VecDeque::new() };
+        self.0.entry(place(connection)).or_insert_with(new).this_second += bytes;
     }
 
     /// The speed up to now.
-    pub(crate) fn speed(&self, place: &Place) -> DownloadSpeed {
-        let Some(Gauge { this_second, seconds_before }) = self.0.get(place) else { return DownloadSpeed::default() };
-        let bytes = |seconds: u64| this_second + seconds_before.iter().take(seconds as usize - 1).sum::<u64>();
-        DownloadSpeed(CHOICES.map(|seconds| bytes(seconds) / seconds))
+    pub(crate) fn speed(&self, connection: &Connection) -> DownloadSpeed {
+        self.0.get(&place(connection)).map(Gauge::speed).unwrap_or_default()
+    }
+
+    pub(crate) fn all(&self) -> impl Iterator<Item = (Connection, DownloadSpeed)> {
+        self.0.values().map(|gauge| (gauge.connection.clone(), gauge.speed()))
+    }
+
+    /// Begins from zero for what the rule is about.
+    pub(crate) fn forget(&mut self, rule: &Rule) {
+        self.0.retain(|_, gauge| !rule.matches(&gauge.connection));
     }
 
     /// Begins another second, and forgets the places without a download.
     pub(crate) fn turn(&mut self) {
-        self.0.retain(|_, Gauge { this_second, seconds_before }| {
+        self.0.retain(|_, Gauge { this_second, seconds_before, .. }| {
             seconds_before.push_front(mem::take(this_second));
             seconds_before.truncate(CHOICES[CHOICES.len() - 1] as usize);
             seconds_before.iter().any(|bytes| *bytes > 0)
         });
     }
+}
+
+impl Gauge {
+    fn speed(&self) -> DownloadSpeed {
+        let before = |seconds: u64| self.seconds_before.iter().take(seconds as usize - 1).sum::<u64>();
+        DownloadSpeed(CHOICES.map(|seconds| (self.this_second + before(seconds)) / seconds))
+    }
+}
+
+/// A host can have many addresses.
+fn place(connection: &Connection) -> (AppPath, Destination) {
+    (connection.app.clone(), Destination::of(connection))
 }
 
 /// Such as `4.8 Mbit/s`. None if it is nothing to speak of.

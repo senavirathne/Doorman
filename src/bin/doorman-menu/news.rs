@@ -1,10 +1,10 @@
-//! Shows a notification about apps that Doorman blocks although nobody has decided about them.
+//! Shows a notification about what Doorman blocks although nobody has just decided that.
 
 use std::thread;
 use std::time::Duration;
 
 use block2::RcBlock;
-use doorman::{ACTIVITY_SOCKET, AppPath, BlockedApps, Profiles, RULES};
+use doorman::{ACTIVITY_SOCKET, App, BlockedApps, News, Paused, Profiles, RULES, Rule};
 use objc2::runtime::Bool;
 use objc2_foundation::{NSBundle, NSError, NSString};
 use objc2_user_notifications::{
@@ -21,7 +21,7 @@ pub fn listen() -> bool {
     if is_app {
         thread::spawn(|| {
             loop {
-                let _ = BlockedApps::watch(ACTIVITY_SOCKET, show);
+                let _ = News::watch(ACTIVITY_SOCKET, show);
                 thread::sleep(RETRY_INTERVAL);
             }
         });
@@ -30,25 +30,32 @@ pub fn listen() -> bool {
 }
 
 /// The first time, macOS asks for the permission. It remembers the answer.
-fn show(apps: BlockedApps) {
+fn show(news: News) {
     let show = RcBlock::new(move |is_allowed: Bool, _: *mut NSError| {
-        if is_allowed.as_bool()
-            && let [first, ..] = &apps.0[..]
-        {
-            post(&apps, first);
+        if is_allowed.as_bool() {
+            post(&news);
         }
     });
     let center = UNUserNotificationCenter::currentNotificationCenter();
     center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &show);
 }
 
-/// A click on the notification leads to its identifier, which is the first app.
-fn post(apps: &BlockedApps, first: &AppPath) {
-    let Ok(profile) = Profiles::new(RULES).current() else { return };
+/// A click on the notification leads to its identifier, which is an app.
+fn post(news: &News) {
+    let (app, title, text) = match news {
+        News::Blocked(apps @ BlockedApps(list)) => {
+            let (Some(first), Ok(profile)) = (list.first(), Profiles::new(RULES).current()) else { return };
+            (first.to_string(), apps.title(), apps.text(&profile))
+        }
+        News::Paused(paused @ Paused(Rule { app: App::At(app), .. })) => {
+            (app.to_string(), paused.title(), paused.text())
+        }
+        News::Paused(paused) => (String::new(), paused.title(), paused.text()),
+    };
     let content = UNMutableNotificationContent::new();
-    content.setTitle(&NSString::from_str(&apps.title()));
-    content.setBody(&NSString::from_str(&apps.text(&profile)));
-    let identifier = NSString::from_str(first.as_str());
+    content.setTitle(&NSString::from_str(&title));
+    content.setBody(&NSString::from_str(&text));
+    let identifier = NSString::from_str(&app);
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&identifier, &content, None);
     UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, None);
 }

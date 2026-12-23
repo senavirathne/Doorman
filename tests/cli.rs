@@ -83,6 +83,11 @@ fn adds_uses_and_removes_profiles() {
     doorman(&["slow", "*", "*.googlevideo.com", "never"]);
     assert_eq!(doorman(&["rules"]), "allow * *\n");
     assert!(!folder.doorman(&["slow", "*", "*.googlevideo.com", "never"]).status.success());
+    doorman(&["pause", "*", "*.a.com", "above", "5", "Mbit/s", "over", "30", "s", "for", "1", "h"]);
+    assert_eq!(doorman(&["rules"]), "allow * *\npause * *.a.com above 5 Mbit/s over 30 s for 1 h\n");
+    doorman(&["pause", "*", "*.a.com", "never"]);
+    assert_eq!(doorman(&["rules"]), "allow * *\n");
+    assert!(!folder.doorman(&["pause", "*", "*.a.com", "never"]).status.success());
     doorman(&["limit", "Travel", "500", "MB", "a", "day"]);
     assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n  Travel (allow-list, 500 MB a day)\n");
     doorman(&["limit", "Travel", "none"]);

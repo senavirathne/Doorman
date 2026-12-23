@@ -1,6 +1,6 @@
 //! What Doorman tells people while they do something else.
 
-use doorman::BlockedApps;
+use doorman::{BlockedApps, News, Paused};
 
 #[test]
 fn many_apps_make_one_sentence() {
@@ -16,9 +16,23 @@ fn many_apps_make_one_sentence() {
 }
 
 #[test]
+fn a_pause_says_what_and_until_when() {
+    let paused = |line: &str| line.parse::<Paused>().unwrap();
+    let chat = paused("/Applications/My Chat.app media*.example.net until 2026-12-23 15:30");
+    assert_eq!(chat.title(), "My Chat is blocked at media*.example.net until 15:30");
+    assert!(chat.text().contains("faster than its limit"));
+    assert!("/usr/bin/curl example.com".parse::<Paused>().is_err(), "without an end");
+}
+
+#[test]
 fn it_is_one_line_with_tabs() {
     let line = "/Applications/Dropbox.app\t/System/Applications/Mail.app";
     let apps: BlockedApps = line.parse().unwrap();
     assert_eq!((apps.0.len(), apps.to_string().as_str()), (2, line));
     assert!("Dropbox".parse::<BlockedApps>().is_err() && "".parse::<BlockedApps>().is_err());
+    let paused = "paused /usr/bin/curl example.com until 2026-12-23 15:30";
+    for news in [line, paused] {
+        assert_eq!(news.parse::<News>().unwrap().to_string(), news);
+    }
+    assert!(matches!(line.parse(), Ok(News::Blocked(_))) && matches!(paused.parse(), Ok(News::Paused(_))));
 }

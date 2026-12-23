@@ -7,8 +7,8 @@ use std::str::FromStr;
 
 use crate::speed::hosts_of;
 use crate::{
-    App, Destination, End, Filter, Kind, Limit, ListName, ListSource, Moment, ProfileName, Router, Rule, Schedule,
-    Speed, SpeedLimit,
+    App, Destination, End, Filter, Kind, Limit, ListName, ListSource, Moment, Pause, ProfileName, Router, Rule,
+    Schedule, Speed, SpeedLimit,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -46,6 +46,9 @@ pub enum Command {
     Slow(Vec<SpeedLimit>),
     /// Remove the speed limits.
     FullSpeed(App, Vec<Destination>),
+    Pause(Vec<Pause>),
+    /// Remove the pauses.
+    Unpause(App, Vec<Destination>),
     Profiles,
     AddProfile(ProfileName, Kind),
     UseProfile(ProfileName),
@@ -107,6 +110,7 @@ const APP: &str = "an app. Write its full path, such as /Applications/Slack.app,
 const DESTINATION: &str = "a destination such as example.com, \"*.example.com\", 203.0.113.7 or example.com:443";
 const TIME: &str = "a time such as 18:00 or 2026-12-24 18:00, quit or restart";
 const SPEED: &str = "a speed such as 1.1 Mbit/s";
+const PAUSE_TIME: &str = "a time such as 30 min or 2 h";
 const PROFILE: &str = "a name for a profile";
 const KIND: &str = "a kind of profile: allow-list, block-list or ask";
 const SCHEDULE: &str = "a schedule such as mon-fri 09:00-17:00";
@@ -144,6 +148,8 @@ impl Step {
                 | Command::RemoveRule(_)
                 | Command::Slow(_)
                 | Command::FullSpeed(..)
+                | Command::Pause(_)
+                | Command::Unpause(..)
         );
         if profile.is_some() && !is_about_rules {
             return Err(WrongArguments("--profile is only for the commands that show or change rules.".to_string()));
@@ -188,11 +194,23 @@ impl Command {
                 Self::FullSpeed(read(app, APP)?, read_places(places)?)
             }
             ["slow", app, ref rest @ ..] => {
-                let to = rest.iter().position(|word| *word == "to").filter(|at| *at > 0 && at + 1 < rest.len());
-                let at = to.ok_or_else(|| usage(&words))?;
-                let (app, speed) = (read::<App>(app, APP)?, read(&rest[at + 1..].join(" "), SPEED)?);
+                let (places, speed) = split_at(rest, "to").ok_or_else(|| usage(&words))?;
+                let (app, speed) = (read::<App>(app, APP)?, read(&speed.join(" "), SPEED)?);
                 let limit = |destination| SpeedLimit { app: app.clone(), destination, speed };
-                Self::Slow(read_places(&rest[..at])?.into_iter().map(limit).collect())
+                Self::Slow(read_places(places)?.into_iter().map(limit).collect())
+            }
+            ["pause", app, ref places @ .., "never"] if !places.is_empty() => {
+                Self::Unpause(read(app, APP)?, read_places(places)?)
+            }
+            ["pause", app, ref rest @ ..] => {
+                let (places, rest) = split_at(rest, "above").ok_or_else(|| usage(&words))?;
+                let (speed, time) = split_at(rest, "for").ok_or_else(|| usage(&words))?;
+                let (speed, over) = split_at(speed, "over").unwrap_or((speed, &["5"]));
+                let over = read(over.join(" ").trim_end_matches(" s"), SPEED_OVER)?;
+                let (app, speed) = (read::<App>(app, APP)?, read(&speed.join(" "), SPEED)?);
+                let time = read(&time.join(" "), PAUSE_TIME)?;
+                let pause = |destination| Pause { app: app.clone(), destination, speed, over, time };
+                Self::Pause(read_places(places)?.into_iter().map(pause).collect())
             }
             ["profiles"] => Self::Profiles,
             ["profile", name] => Self::UseProfile(read(name, PROFILE)?),
@@ -288,6 +306,12 @@ fn take(words: &mut Vec<String>, option: &str) -> Result<Option<String>> {
     let Some(at) = words.iter().position(|word| word == option) else { return Ok(None) };
     words.remove(at);
     if at < words.len() { Ok(Some(words.remove(at))) } else { Err(needs_value(option)) }
+}
+
+/// The words before and after this one. None if there aren't any.
+fn split_at<'a, 'b>(words: &'a [&'b str], word: &str) -> Option<(&'a [&'b str], &'a [&'b str])> {
+    let at = words.iter().position(|other| *other == word).filter(|at| *at > 0 && at + 1 < words.len())?;
+    Some((&words[..at], &words[at + 1..]))
 }
 
 fn read<T: FromStr>(text: &str, expected: &str) -> Result<T> {
