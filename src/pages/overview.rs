@@ -10,7 +10,7 @@ use maud::{Html, html};
 use super::{Desktop, EVERYTHING, Listed, Pages, percent};
 use crate::{
     Action, Activity, App, AppPath, Destination, Host, LimitUse, MenuData, Moment, Period, PlaceUse, Profile, Rules,
-    Settings, Site, SpeedLimit, SpeedUnit, StreamingAddress, size,
+    Settings, Site, Speed, SpeedLimit, SpeedUnit, StreamingAddress, size,
 };
 
 /// Of an app, those that use data.
@@ -26,8 +26,8 @@ const HIGH_SPEED: u64 = 125_000;
 pub(super) struct Overview<'a> {
     pub(super) profiles: &'a [Profile],
     pub(super) rules: &'a Rules,
-    /// Whether a streaming site has a speed limit that isn't the one for all of them.
-    pub(super) has_own_speeds: bool,
+    /// How fast the videos of all streaming sites may be, or as fast as they can. An error if they differ.
+    pub(super) video_speed: Result<Option<Speed>, Different>,
     pub(super) listed: &'a Listed,
     pub(super) settings: Settings,
     pub(super) now: Moment,
@@ -85,13 +85,30 @@ impl SiteEntry {
     }
 }
 
+/// Single streaming sites have speed limits of their own.
+pub(super) struct Different;
+
+fn video_speed(rules: &Rules, streaming: &[StreamingAddress]) -> Result<Option<Speed>, Different> {
+    let own: Vec<&SpeedLimit> = own_speeds(rules, streaming).collect();
+    match (own.first(), rules.streaming_speed()) {
+        (None, speed) => Ok(speed),
+        // Doorman 0.3 had a line for each of the hosts that it knew.
+        (Some(first), None) if own.len() == 8 && own.iter().all(|limit| limit.speed == first.speed) => {
+            Ok(Some(first.speed))
+        }
+        _ => Err(Different),
+    }
+}
+
 /// The speed limits for single streaming sites, in every app. They come before the one for all of them.
 pub(super) fn own_speeds<'a>(
     rules: &'a Rules,
     streaming: &'a [StreamingAddress],
 ) -> impl Iterator<Item = &'a SpeedLimit> {
     let is_streaming = |limit: &&SpeedLimit| {
-        limit.app == App::Any && streaming.iter().any(|address| address.host == limit.destination.host)
+        let host = &limit.destination.host;
+        let is_part = |address: &Host| address == host || matches!(host, Host::Name(name) if address.has(name));
+        limit.app == App::Any && streaming.iter().any(|address| is_part(&address.host))
     };
     rules.speed_limits().filter(is_streaming)
 }
@@ -120,12 +137,11 @@ impl<D: Desktop> Pages<D> {
         let listed =
             self.listed(apps.iter().zip(&places).flat_map(|(app, places)| places.iter().map(move |to| (app, to))));
         let streaming = self.streaming_sites().list().unwrap_or_default();
-        let has_own_speeds = own_speeds(&rules, &streaming).next().is_some();
         let (macos, apps) = entries.into_iter().partition(|entry| entry.app.is_part_of_macos());
         Ok(show(&Overview {
             profiles: &profiles,
             rules: &rules,
-            has_own_speeds,
+            video_speed: video_speed(&rules, &streaming),
             listed: &listed,
             settings,
             now: self.desktop.now(),

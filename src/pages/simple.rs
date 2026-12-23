@@ -221,8 +221,8 @@ impl Simple<'_> {
 
     /// One for the videos of every site.
     fn qualities(&self) -> Html {
-        let Overview { rules, has_own_speeds, .. } = self.overview;
-        let is_present = |speed: Option<Speed>| !has_own_speeds && rules.streaming_speed() == speed;
+        let present = &self.overview.video_speed;
+        let is_present = |speed: Option<Speed>| present.as_ref().is_ok_and(|present| *present == speed);
         let mut choices = vec![Choice::new("never", "Full", is_present(None))];
         choices.extend(QUALITIES.iter().rev().map(|(speed, quality)| {
             Choice::new(speed, &format!("About {quality}"), speed.parse().is_ok_and(|speed| is_present(Some(speed))))

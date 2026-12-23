@@ -182,6 +182,17 @@ fn videos_can_be_smaller_on_every_site() {
     assert!(mac.purposes.borrow().is_empty());
 }
 
+/// It had a line for each host instead of one for all streaming sites.
+#[test]
+fn the_video_quality_of_doorman_0_3_still_counts() {
+    let hosts = "*.googlevideo.com video*.fbcdn.net *.cdninstagram.com instagram*.fbcdn.net v*.tiktok.com video.twimg.com *.nflxvideo.net *.ttvnw.net";
+    let lines: String = hosts.split(' ').map(|host| format!("slow * {host} to 1.1 Mbit/s\n")).collect();
+    let mac = mac("old-video", &format!("allow * *\n{lines}"));
+    assert_eq!(choice(&mac.open("doorman://window/"), "Video quality"), "About 480p");
+    assert_eq!(choice(&mac.open("doorman://window/?quality=2.5+Mbit/s"), "Video quality"), "About 720p");
+    assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 2.5 Mbit/s\n");
+}
+
 /// It counts from now on, and most limits end by themselves.
 #[test]
 fn the_data_can_have_a_limit() {
