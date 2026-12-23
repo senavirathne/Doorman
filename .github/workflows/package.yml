@@ -1,0 +1,62 @@
+name: Package
+
+# Tests what people download, on one Mac.
+on:
+  workflow_call:
+    inputs:
+      chip:
+        type: string
+        required: true
+      mac:
+        type: string
+        required: true
+      run:
+        description: The Build run that has the package, if it is another run than this one
+        type: string
+      commit:
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit }}
+
+      - name: Show the Mac
+        run: |
+          sw_vers
+          sysctl machdep.cpu.brand_string
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Doorman-${{ inputs.chip }}.tar.gz
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      # It crashes there again and again, and everything that needs an icon waits, such as macOS's notifications:
+      # https://github.com/actions/runner-images/issues/14751
+      - name: Switch off the broken icon service
+        if: ${{ inputs.mac == 'macos-26-intel' }}
+        run: |
+          launchctl bootout "gui/$UID/com.apple.iconservices.iconservicesagent"
+          launchctl disable "gui/$UID/com.apple.iconservices.iconservicesagent"
+
+      - name: Test the package
+        run: |
+          tar -xzf Doorman-*.tar.gz
+          Scripts/test-package.sh Doorman
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: Screenshots of ${{ inputs.mac }}
+          path: |
+            *.png
+            !*-crop.png

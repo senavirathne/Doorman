@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15-intel, macos-26]  # the second one has Apple silicon
+        mac: [macos-15-intel, macos-15]  # the second one has Apple silicon
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 15
     steps:
@@ -93,7 +93,8 @@ jobs:
           path: Doorman-Apple-silicon.tar.gz
           archive: false
 
-  # The files that people download, on every macOS that GitHub has. macOS 26 is the last one for Intel Macs.
+  # The files that people download. The Macs with macOS 26 and Apple silicon have a workflow of their own. macOS 26 is
+  # the last one for Intel Macs.
   package:
     needs: build
     strategy:
@@ -103,38 +104,10 @@ jobs:
           - { chip: Intel, mac: macos-15-intel }
           - { chip: Intel, mac: macos-26-intel }
           - { chip: Apple-silicon, mac: macos-15 }
-          - { chip: Apple-silicon, mac: macos-26 }
-    runs-on: ${{ matrix.mac }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Show the Mac
-        run: |
-          sw_vers
-          sysctl machdep.cpu.brand_string
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: Doorman-${{ matrix.chip }}.tar.gz
-
-      # It crashes there again and again, and everything that needs an icon waits, such as macOS's notifications:
-      # https://github.com/actions/runner-images/issues/14751
-      - name: Switch off the broken icon service
-        if: ${{ matrix.mac == 'macos-26-intel' }}
-        run: |
-          launchctl bootout "gui/$UID/com.apple.iconservices.iconservicesagent"
-          launchctl disable "gui/$UID/com.apple.iconservices.iconservicesagent"
-
-      - name: Test the package
-        run: |
-          tar -xzf Doorman-*.tar.gz
-          Scripts/test-package.sh Doorman
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: Screenshots of ${{ matrix.mac }}
-          path: |
-            *.png
-            !*-crop.png
+    uses: ./.github/workflows/package.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      chip: ${{ matrix.chip }}
+      mac: ${{ matrix.mac }}
