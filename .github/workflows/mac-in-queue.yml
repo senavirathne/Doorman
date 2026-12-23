@@ -33,50 +33,50 @@ jobs:
 
   try-2:
     needs: [try-1]
-    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    if: ${{ !cancelled() && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/mac.yml
     with: *mac
 
   try-3:
     needs: [try-1, try-2]
-    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    if: ${{ !cancelled() && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/mac.yml
     with: *mac
 
   try-4:
     needs: [try-1, try-2, try-3]
-    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    if: ${{ !cancelled() && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/mac.yml
     with: *mac
 
   try-5:
     needs: [try-1, try-2, try-3, try-4]
-    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    if: ${{ !cancelled() && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/mac.yml
     with: *mac
 
   try-6:
     needs: [try-1, try-2, try-3, try-4, try-5]
-    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    if: ${{ !cancelled() && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/mac.yml
     with: *mac
 
   try-7:
     needs: [try-1, try-2, try-3, try-4, try-5, try-6]
-    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    if: ${{ !cancelled() && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/mac.yml
     with: *mac
 
   try-8:
     needs: [try-1, try-2, try-3, try-4, try-5, try-6, try-7]
-    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    if: ${{ !cancelled() && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/mac.yml
     with: *mac
 
   # This decides about the run. The tries without a Mac don't count.
   result:
     needs: [try-1, try-2, try-3, try-4, try-5, try-6, try-7, try-8]
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

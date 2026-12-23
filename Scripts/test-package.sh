@@ -772,6 +772,8 @@ open_menu
 check "the menu can be pinned" within 10 menu Pin click
 check "it gets a window of its own" within 10 is_pinned
 check "the menu itself closes" within 5 refute is_shown "$popover"
+# Away from the notifications of macOS, which are above it and would take the clicks.
+check "it can be moved" osascript -e "tell application \"System Events\" to set position of window \"Doorman live\" of process \"Doorman\" to {$((width - 900)), 60}"
 osascript -e 'tell application "Finder" to activate'
 check "another app comes to the front" within 10 is_in_front Finder
 check "the pinned menu stays" pinned "Connections of curl"

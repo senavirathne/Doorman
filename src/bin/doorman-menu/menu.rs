@@ -191,17 +191,17 @@ define_class!(
             if pinned.take().is_some_and(Pinned::close) {
                 return;
             }
-            let next = MenuView::new(self.mtm()).into_super();
-            let view = view.replace(next.clone());
-            let Some(window) = view.window() else { return };
-            let place = window.convertRectToScreen(view.convertRect_toView(view.bounds(), None));
+            let menu = view.borrow().clone();
+            let (Some(window), Some(content)) = (menu.window(), popover.contentViewController()) else { return };
+            let place = window.convertRectToScreen(menu.convertRect_toView(menu.bounds(), None));
             popover.setAnimates(false); // it would fade away without its view
             popover.close();
             popover.setAnimates(true);
-            pinned.replace(Some(Pinned::new(&view, place, self.mtm())));
-            if let Some(content) = popover.contentViewController() {
-                content.setView(&next);
-            }
+            // The popover gets its next view first, because it takes the old one out of any window.
+            let next = MenuView::new(self.mtm()).into_super();
+            content.setView(&next);
+            view.replace(next);
+            pinned.replace(Some(Pinned::new(&menu, place, self.mtm())));
         }
 
         #[unsafe(method(openWindow:))]
