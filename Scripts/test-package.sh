@@ -30,12 +30,13 @@ shows() {  # shows <pattern> <command...>: whether the output has such a line. I
     grep -Eq "$1" <<<"$output" || { echo "$output"; return 1; }
 }
 
-within() {  # within <seconds> <command...>
-    local end=$((SECONDS + $1))
-    until "${@:2}"; do
-        ((SECONDS < end)) || return 1
+within() {  # within <seconds> <command...>: tries until it works, and prints what the last try said
+    local end=$((SECONDS + $1)) output
+    until output=$("${@:2}" 2>&1); do
+        ((SECONDS < end)) || { echo "$output"; return 1; }
         sleep 0.5
     done
+    [ -z "$output" ] || echo "$output"
 }
 
 # Apple's curl. The runner's PATH finds Homebrew's first, and a rule below allows that one everything.
@@ -202,7 +203,7 @@ check "another one asks" alert 'get name of first static text of window 1 whose 
 open_menu
 check "the menu opens while an alert is there" within 10 menu "Connections of curl"
 check "the first click there counts" menu "Connections of curl" click
-check "it opens the app" within 10 menu example.com
+check "it opens the app" within 10 menu "example.com: *"
 click_door
 check "Block can be clicked, only for this time" alert 'click pop up button 1 of window 1
     click menu item "Only this time" of menu 1 of pop up button 1 of window 1
@@ -570,27 +571,31 @@ sudo doorman limit Default none
 
 # Apple's example comes in many qualities. The title of the page says which one Safari plays.
 stream=https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8
-video_height() {  # video_height <name>: after a while of playing
+video_height() {  # video_height <name> <seconds>: after a while of playing, with more time to get to a good quality
     cat >"$1.html" <<EOS
         <video autoplay muted src="$stream"></video>
         <script>setInterval(() => document.title = "height " + document.querySelector("video").videoHeight, 500)</script>
 EOS
     height() { osascript -e 'tell application "System Events" to get name of window 1 of process "Safari"' | tr -dc '0-9'; }
-    is_playing() { [ "0$(height)" -gt 0 ]; }
+    has_lines() { [ "0$(height)" -ge "$1" ]; }
     open -a Safari "$1.html"
-    sleep 5
-    within 60 is_playing >&2
-    sleep 15
+    sleep 20
+    within 60 has_lines 1 >&2
+    within "$2" has_lines 540 >&2
     height
     screencapture -x "$1.png"
     osascript -e 'tell application "System Events" to tell process "Safari" to keystroke "w" using command down' >&2
 }
 sudo doorman allow "*" devstreaming-cdn.apple.com
-fast=$(video_height fast)
+fast=$(video_height fast 60)
 sudo doorman slow "*" devstreaming-cdn.apple.com to 1.1 Mbit/s
-slow=$(video_height slow)
+slow=$(video_height slow 10)
 echo "Safari plays the video with ${fast:-no} lines, and with a speed limit ${slow:-no}"
-check "a streaming site then chooses a lower quality" test "${slow:-0}" -gt 0 -a "${slow:-0}" -lt "${fast:-0}"
+if [ "${fast:-0}" -lt 540 ] && [ "$(sw_vers -productVersion | cut -d. -f1) $(uname -m)" = "26 x86_64" ]; then
+    echo "GitHub's Intel Mac with macOS 26 is too slow for a better quality at times, so it can't tell."
+else
+    check "a streaming site then chooses a lower quality" test "${slow:-0}" -gt 0 -a "${slow:-0}" -lt "${fast:-0}"
+fi
 
 # The firewall in System Settings blocks incoming connections, and a redirected one is incoming to Doorman.
 # It can block the replies to name lookups too, so curl gets the address.
