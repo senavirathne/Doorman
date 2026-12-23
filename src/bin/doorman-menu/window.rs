@@ -178,7 +178,7 @@ define_class!(
                 let _ = ICONS.send((app, self.icon_request(task))); // that thread never ends
                 return;
             }
-            // This takes long if macOS asks for a password. Meanwhile, someone can click something else.
+            // Until this is there, the web view can have left for another page.
             let PageAnswer { content_type, body } = self.ivars().pages.open(&address);
             self.answer(task, content_type, body.as_bytes());
         }

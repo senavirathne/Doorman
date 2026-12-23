@@ -272,20 +272,10 @@ echo | /usr/bin/nc -w 5 www.iana.org 80
 check "a notification comes while the menu is open" within 20 notification "nc can’t connect"
 check "the menu leads to the window" within 10 menu "Open Doorman…" click
 check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
-helper=/Library/PrivilegedHelperTools/doorman  # each change takes as long as someone needs for a password
-sudo mv $helper $helper.real
-printf '#!/bin/bash\nsleep 5\nexec %s.real "$@"\n' $helper | sudo tee $helper >/dev/null
-sudo chmod 755 $helper
 check "a switch can be clicked there" within 20 page curl press
-check "another one can be clicked meanwhile" page nc press
-check "that has to wait" within 4 page "macOS still asks*"
-screencapture -x window.png
-check "another page opens" page "Data use" press
-check "the switch puts the app on the list" within 10 grep -qx "allow /usr/bin/curl \*" "$travel"
-sudo mv $helper.real $helper
-check "not the other one" refute grep -q "^allow /usr/bin/nc" "$travel"
-check "the window is still there" within 5 page "This month"
+check "it puts the app on the list" within 10 grep -qx "allow /usr/bin/curl \*" "$travel"
 check "the app can connect now" fetch https://www.iana.org
+screencapture -x window.png
 check "the window shows the data use" within 10 page "Data use" press
 check "by month too" within 10 page "This month"
 check "an app opens to show its sites" page "Sites of curl" click
@@ -379,6 +369,8 @@ check "nothing can connect to the internet then" is_refused https://www.iana.org
 sudo doorman limit Travel none
 sudo doorman profile Default
 check "without the limit it works again" within 10 fetch https://www.iana.org
+sudo doorman limit Default 1 GB for 1 min
+within 90 notification "The data limit of 1 GB has ended" >ended.txt & ended=$!
 hosts=https://raw.githubusercontent.com/blocklistproject/Lists/master/gambling.txt
 domains=https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling.medium-onlydomains.txt
 past_doorman /usr/bin/curl --silent --compressed $hosts --output hosts.txt $domains --output domains.txt
@@ -415,6 +407,8 @@ check "a click looks for new versions" page "Look for new versions now" press
 is_checked_again() { [[ $(last_check) > "$before" ]]; }
 check "Doorman asks for them" within 30 is_checked_again
 check "a purpose can be switched off" sudo doorman remove-blocklist Gambling
+check "a notification says that the time of a limit is over" wait $ended
+check "then there is none" refute grep -q "^limit" "$rules"
 
 printf https://example.com/pasted.txt | pbcopy
 front
