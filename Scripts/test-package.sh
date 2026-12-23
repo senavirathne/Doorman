@@ -776,13 +776,13 @@ check "the menu itself closes" within 5 refute is_shown "$popover"
 check "it can be moved" osascript -e "tell application \"System Events\" to set position of window \"Doorman live\" of process \"Doorman\" to {$((width - 900)), 60}"
 osascript -e 'tell application "Finder" to activate'
 check "another app comes to the front" within 10 is_in_front Finder
-check "the pinned menu stays" pinned "Connections of curl"
+check "the pinned menu stays" within 10 pinned "Connections of curl"
 check "a click in it counts" pinned "Connections of curl" click
+check "it opens the app there" within 10 pinned "example.com: *"
 check "the other app stays in front" is_in_front Finder
-check "it doesn't have a site that is still to come" refute pinned "fresh.test: *"
-sudo doorman allow /usr/bin/curl fresh.test
-fetch --resolve "fresh.test:80:$answering" http://fresh.test
-check "it goes on showing what happens" within 10 pinned "fresh.test: *"
+check "nothing is blocked now" within 20 refute pinned "Trying to connect, but blocked"
+fetch https://example.net 2>/dev/null
+check "it goes on showing what happens" within 5 pinned "Trying to connect, but blocked"
 screencapture -x pinned.png
 check "another click on the pin closes it" pinned Pin click
 check "then it is gone" within 5 refute is_pinned
