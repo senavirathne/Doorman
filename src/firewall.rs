@@ -28,9 +28,9 @@ use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
     Action, Activity, App, AppPath, Automatic, BlockedApps, Command, Connection, Day, Destination, Download,
-    DownloadSpeed, End, Host, Hostname, Limit, LimitUse, ListAddress, ListsInUse, LogLimit, LoggedConnection, Moment,
-    News, OwnLists, Paused, Profiles, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step, WayOut,
-    http_path, http_request, icon_in_header, image_type, requested_host,
+    DownloadSpeed, End, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit,
+    LoggedConnection, Moment, News, OwnLists, Paused, Profiles, RecentConnection, Router, Rule, Rules, RulesFile,
+    Signer, Site, Step, WayOut, http_path, http_request, icon_in_header, image_type, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -369,6 +369,7 @@ impl<M: Mac> Firewall<M> {
             }),
             Command::UseProfile(name) => self.profiles.switch_to(&name),
             Command::Limit(name, limit) => {
+                let limit = limit.map(|limit| limit.starting(self.mac.now()));
                 self.profiles.rules(&name).and_then(|file| file.change(|rules| rules.set_limit(limit)))
             }
             Command::AddBlocklist(list) if is_suggested(&list.to_string()) => self.lists_in_use.add(&list),
@@ -394,7 +395,7 @@ impl<M: Mac> Firewall<M> {
             for news in std::iter::once(first).chain(others) {
                 match news {
                     News::Blocked(BlockedApps(apps)) => blocked.extend(apps),
-                    News::Paused(_) => client.write_all(format!("{news}\n").as_bytes()).await?,
+                    _ => client.write_all(format!("{news}\n").as_bytes()).await?,
                 }
             }
             if !blocked.is_empty() {
@@ -488,7 +489,8 @@ impl<M: Mac> Firewall<M> {
             self.use_fitting_profile();
             // A mistake in the file changes nothing.
             if let Ok(rules) = self.file.load() {
-                let rules = self.with_pauses(self.without_ended(rules), &downloads);
+                let rules = self.without_ended_limit(self.without_ended(rules));
+                let rules = self.with_pauses(rules, &downloads);
                 let in_force = Some((self.watch_limit(rules.limit()), rules));
                 if last != in_force {
                     last = in_force;
@@ -537,9 +539,10 @@ impl<M: Mac> Firewall<M> {
     }
 
     fn count_data(&self) {
+        let limit = self.file.load().ok().and_then(|rules| rules.limit());
         let counted = self.profiles.current().and_then(|profile| {
             let today = self.mac.now().day;
-            self.meter.lock().unwrap().tick(today, &profile)
+            self.meter.lock().unwrap().tick(today, &profile, limit)
         });
         if let Err(error) = counted {
             self.mac.log(&format!("can't save the data use: {error}"));
@@ -559,6 +562,24 @@ impl<M: Mac> Firewall<M> {
             && let Err(error) = self.file.change(|rules| rules.remove_where(|rule| self.has_ended(rule)))
         {
             self.mac.log(&format!("can't remove a rule that has ended: {error}"));
+        }
+        rules
+    }
+
+    /// Removes the limit once its time is over, from the file too.
+    fn without_ended_limit(&self, mut rules: Rules) -> Rules {
+        let Some(limit) = rules.limit().filter(|limit| limit.has_ended(self.mac.now())) else { return rules };
+        rules.set_limit(None);
+        let usage = self.use_of(limit);
+        let removed = self.file.change(|rules| {
+            if rules.limit() == Some(limit) {
+                rules.set_limit(None); // rather than another one that someone has just set
+            }
+        });
+        match (removed, usage) {
+            (Ok(()), Some(usage)) => drop(self.news.send(News::LimitEnded(LimitEnded(usage)))),
+            (Ok(()), None) => {}
+            (Err(error), _) => self.mac.log(&format!("can't remove a limit that has ended: {error}")),
         }
         rules
     }
@@ -592,7 +613,7 @@ impl<M: Mac> Firewall<M> {
         let last = mem::replace(&mut *self.limit_stage.lock().unwrap(), stage);
         if stage > last
             && let Ok(profile) = self.profiles.current()
-            && let Some((title, text)) = usage.and_then(|usage| usage.notice(&profile))
+            && let Some((title, text)) = usage.and_then(|usage| usage.notice(&profile, self.mac.now()))
         {
             self.mac.tell(&title, &text);
         }
@@ -601,7 +622,7 @@ impl<M: Mac> Firewall<M> {
 
     fn use_of(&self, limit: Limit) -> Option<LimitUse> {
         let profile = self.profiles.current().ok()?;
-        Some(LimitUse { used: self.meter.lock().unwrap().used_by(&profile, limit.period), limit })
+        Some(LimitUse { used: self.meter.lock().unwrap().used_by(&profile, &limit), limit })
     }
 
     /// Writes down what isn't in a file yet, before the firewall stops.

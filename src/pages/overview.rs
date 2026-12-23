@@ -103,18 +103,18 @@ fn entries<'a>(rules: &Rules, activity: &Activity, places: &'a [Destination], ti
 }
 
 /// How much of the limit is used.
-pub(super) fn usage(usage: &LimitUse) -> Html {
+pub(super) fn usage(usage: &LimitUse, now: Moment) -> Html {
     let LimitUse { used, limit } = usage;
-    let (now, next) = limit.period.names();
     let is_reached = used >= &limit.bytes;
     html! {
         div.limit {
             span.bar.reached[is_reached] { i style={ "width:" (percent(*used, limit.bytes).min(100)) "%" } {} }
             small {
                 @if is_reached {
-                    "The limit of " (size(limit.bytes)) " is reached, so apps can’t connect until " (next) "."
+                    "The limit of " (size(limit.bytes)) " is reached, so apps can’t connect until " (limit.next(now)) "."
                 } @else {
-                    (size(*used)) " of " (size(limit.bytes)) " " (now)
+                    (size(*used)) " of " (size(limit.bytes)) " " (limit.span(now))
+                    @if let Some(end) = limit.until { ", until " (end.brief(now)) }
                 }
             }
         }

@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use doorman::{
     Action, Activity, Answer, AppPath, AveragedOver, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
-    Download, Firewall, Kind, ListAddress, ListName, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network,
-    News, Origin, OwnLists, Profiles, Router, RulesFile, Scope, Signer, Site, Subject, WayOut,
+    Download, Firewall, Kind, LimitEnded, LimitUse, ListAddress, ListName, ListsInUse, LogLimit, LoggedConnection, Mac,
+    Moment, Network, NewLimit, News, Origin, OwnLists, Profiles, Router, RulesFile, Scope, Signer, Site, Subject,
+    WayOut,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -899,6 +900,67 @@ async fn a_limit_warns_first_and_then_blocks() {
     exchange(setup.connect().await, b"hello").await.unwrap();
 }
 
+/// Like a package of mobile data. What the profile has used before doesn't count.
+#[tokio::test]
+async fn a_limit_can_count_from_a_moment_on_and_end() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    exchange(setup.connect().await, &[7; 1_000]).await.unwrap();
+    setup.wait_for_usage(2_000, 2_000).await;
+    let new: NewLimit = "1 KB for 1 h".parse().unwrap();
+    let limit = new.starting(*setup.mac.now.lock().unwrap());
+    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(Some(limit))).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert_eq!(setup.activity().await.limit, Some(LimitUse { used: 0, limit }));
+
+    exchange(setup.connect().await, &[7; 100]).await.unwrap();
+    setup.wait_for_usage(2_200, 2_200).await;
+    assert_eq!(setup.activity().await.limit.unwrap().used, 200);
+    exchange(setup.connect().await, &[7; 450]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
+    let notices = setup.mac.notices.lock().unwrap().clone();
+    assert_eq!(notices.last().unwrap(), "Doorman: The profile Default has reached its limit of 1 KB");
+
+    let mut news = setup.news().await;
+    *setup.mac.now.lock().unwrap() = limit.until.unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(5), news.recv()).await.unwrap().unwrap();
+    assert_eq!(ended, News::LimitEnded(LimitEnded(LimitUse { used: 1_100, limit })));
+    assert_eq!(setup.rules(), "allow * *\n");
+    exchange(setup.connect().await, b"hello").await.unwrap();
+}
+
+/// On the first day, it counts from the moment on. Then each day counts as a whole.
+#[tokio::test]
+async fn a_limit_for_each_day_starts_with_what_comes_after_it() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    exchange(setup.connect().await, &[7; 1_000]).await.unwrap();
+    setup.wait_for_usage(2_000, 2_000).await;
+    let limit = "1 KB a day".parse::<NewLimit>().unwrap().starting(*setup.mac.now.lock().unwrap());
+    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(Some(limit))).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    exchange(setup.connect().await, &[7; 100]).await.unwrap();
+    setup.wait_for_usage(2_200, 2_200).await;
+    assert_eq!(setup.activity().await.limit.unwrap().used, 200);
+
+    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    exchange(setup.connect().await, &[7; 50]).await.unwrap();
+    setup.wait_for_usage(100, 100).await;
+    assert_eq!(setup.activity().await.limit.unwrap().used, 100);
+}
+
+#[tokio::test]
+async fn what_counts_for_a_limit_survives_a_restart() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let limit = "1 KB for 1 h".parse::<NewLimit>().unwrap().starting(*setup.mac.now.lock().unwrap());
+    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(Some(limit))).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    exchange(setup.connect().await, &[7; 100]).await.unwrap();
+    setup.wait_for_usage(200, 200).await;
+    setup.firewall.save();
+    assert_eq!(setup.restart().await.activity().await.limit, Some(LimitUse { used: 200, limit }));
+}
+
 #[tokio::test]
 async fn a_profile_counts_only_its_own_data() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
@@ -1283,7 +1345,9 @@ async fn only_doormans_app_changes_rules_without_a_password() {
     assert!(!setup.reaches("example.com").await);
 
     assert_eq!(change(&[app, app], "limit Default 1 GB a day").await, Ok(()));
-    assert!(setup.rules().ends_with("\nlimit 1 GB a day\n"));
+    let now = *setup.mac.now.lock().unwrap();
+    let limit = "1 GB a day".parse::<NewLimit>().unwrap().starting(now);
+    assert!(setup.rules().ends_with(&format!("\nlimit {limit}\n")), "it counts from now on");
     let ads = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
     let lists = || fs::read_to_string(setup.rules.with_extension("blocklists")).unwrap();
     assert_eq!(change(&[app, app], &format!("add-blocklist {ads}")).await, Ok(()));

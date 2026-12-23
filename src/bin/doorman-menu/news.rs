@@ -51,6 +51,7 @@ fn post(news: &News) {
             (app.to_string(), paused.title(), paused.text())
         }
         News::Paused(paused) => (String::new(), paused.title(), paused.text()),
+        News::LimitEnded(ended) => (String::new(), ended.title(), ended.text()),
     };
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(&title));

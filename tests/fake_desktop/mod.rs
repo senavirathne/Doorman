@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use doorman::{
-    Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Desktop, LoggedConnection, Moment,
-    Pages, Profiles, Router, Subject,
+    Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Desktop, Limit, LoggedConnection,
+    Moment, Pages, Profiles, Router, Rules, Subject,
 };
 
 /// A stand-in for the Mac. It changes files in a folder of its own, and never asks for a password.
@@ -167,6 +167,10 @@ impl FakeDesktop {
 
     pub fn current_rules(&self) -> String {
         fs::read_to_string(self.folder.join("doorman.rules")).unwrap()
+    }
+
+    pub fn current_limit(&self) -> Option<Limit> {
+        self.current_rules().parse::<Rules>().unwrap().limit()
     }
 }
 

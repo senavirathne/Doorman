@@ -6,12 +6,12 @@ use std::io;
 use maud::{Html, html};
 
 use super::{
-    DAYS, Desktop, EVERYTHING, KINDS, Listed, Page, Pages, Query, brief, explanation, mode_switch, navigation,
+    DAYS, Desktop, EVERYTHING, KINDS, Listed, Page, Pages, Query, brief, explanation, limit, mode_switch, navigation,
     opposite, pause, problem_note, speed, state, title,
 };
 use crate::{
-    Action, Activity, App, DataUse, Destination, Kind, LimitUse, Mode, Moment, Network, Period, Profile, ProfileName,
-    RecentConnection, Rules, size,
+    Action, Activity, App, DataUse, Destination, Kind, Mode, Moment, Network, Profile, ProfileName, RecentConnection,
+    Rules, size,
 };
 
 impl<D: Desktop> Pages<D> {
@@ -78,8 +78,7 @@ impl<D: Desktop> Pages<D> {
                 p { a.quiet href=(shown.link(&[("rules", "")])) { "All rules" } " of this profile, and how often they were used" }
                 (speed::section(shown, &rules, unit))
                 (pause::section(shown, &rules, entries.iter().map(|entry| entry.app.clone()).collect(), query, unit))
-                (limit_form(shown))
-                @if let Some(usage) = activity.limit.filter(|_| shown.is_in_use) { (limit_use(&usage)) }
+                (limit::section(shown, activity.limit.as_ref().filter(|_| shown.is_in_use), now))
                 @if profiles.len() > 1 { (self.automatic_use(shown, &profiles)) }
                 (mode_switch(Mode::Advanced, false))
             }
@@ -227,40 +226,6 @@ impl List<'_> {
 
     fn address(&self, app: &App, to: &Destination, set: &str) -> String {
         self.profile.link(&[("app", &app.to_string()), ("to", &to.to_string()), ("set", set)])
-    }
-}
-
-fn limit_form(profile: &Profile) -> Html {
-    let limit = profile.limit.map_or_else(|| "a day".to_string(), |limit| limit.to_string());
-    let mut words = limit.split(' ').rev(); // such as "500 MB a day"
-    let (period, unit, amount) = (words.next(), words.nth(1), words.next());
-    html! {
-        h2.section { "Data limit" }
-        p { "At the limit, apps can’t connect to the internet any more. Doorman warns you before." }
-        form.settings {
-            input type="hidden" name="profile" value=(profile.name);
-            input.quantity type="text" name="amount" required inputmode="decimal" placeholder="500" aria-label="Amount" value=[amount];
-            select name="unit" aria-label="Unit" {
-                @for name in ["MB", "GB"] { option selected[unit == Some(name)] { (name) } }
-            }
-            select name="period" aria-label="Time" {
-                @for (name, title) in [("day", "a day"), ("month", "a month")] {
-                    option value=(name) selected[period == Some(name)] { (title) }
-                }
-            }
-            button.button { "Save this limit" }
-            @if profile.limit.is_some() { a.quiet href=(profile.link(&[("unlimit", "")])) { "Remove this limit" } }
-        }
-    }
-}
-
-fn limit_use(LimitUse { used, limit }: &LimitUse) -> Html {
-    let period = if limit.period == Period::Day { "today" } else { "this month" };
-    html! {
-        p.usage {
-            meter value=(used) max=(limit.bytes) high=(limit.bytes / 5 * 4) {}
-            (size(*used)) " of " (size(limit.bytes)) " used " (period)
-        }
     }
 }
 

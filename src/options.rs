@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use crate::speed::hosts_of;
 use crate::{
-    App, Destination, End, Filter, GroupBy, KeepLog, Kind, Limit, ListName, ListSource, Moment, Pause, ProfileName,
+    App, Destination, End, Filter, GroupBy, KeepLog, Kind, ListName, ListSource, Moment, NewLimit, Pause, ProfileName,
     Router, Rule, Schedule, Setting, Speed, SpeedLimit,
 };
 
@@ -55,7 +55,7 @@ pub enum Command {
     RemoveProfile(ProfileName),
     ChangeKind(ProfileName, Kind),
     Schedule(ProfileName, Option<Schedule>),
-    Limit(ProfileName, Option<Limit>),
+    Limit(ProfileName, Option<NewLimit>),
     /// Use the profile on the network with this name and router. Without a router, that is the network that this
     /// Mac is on.
     AddNetwork(ProfileName, String, Option<Router>),
@@ -123,7 +123,7 @@ const PAUSE_TIME: &str = "a time such as 30 min or 2 h";
 const PROFILE: &str = "a name for a profile";
 const KIND: &str = "a kind of profile: allow-list, block-list or ask";
 const SCHEDULE: &str = "a schedule such as mon-fri 09:00-17:00";
-const LIMIT: &str = "a limit such as 500 MB a day";
+const LIMIT: &str = "a limit such as 1 GB for 24 h or 500 MB a day";
 const ROUTER: &str = "the hardware address of a router such as a4:91:b1:00:11:22";
 const LIST: &str = "the https address or the name of a list";
 const LIST_NAME: &str = "a name for a list";

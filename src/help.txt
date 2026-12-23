@@ -31,7 +31,8 @@ PROFILES
   doorman add-profile <name> <kind>         add a profile
   doorman remove-profile <name>             remove a profile
   doorman kind <name> <kind>                change what happens to apps without a rule
-  doorman limit <name> <amount>             limit its data, such as 500 MB a day, 5 GB a month or none
+  doorman limit <name> <amount>             limit its data from now on, such as 1 GB for 24 h,
+                                            1 GB until 18:00, 500 MB a day, 5 GB a month for 60 days or none
   doorman schedule <name> <times>           use it at times such as mon-fri 09:00-17:00, or never
   doorman add-network <name> <network>      use it on the network that this Mac is on now, which you name
   doorman remove-network <name> <network>   no longer use it there
@@ -118,7 +119,7 @@ EXAMPLES
   doorman pause /Applications/Dropbox.app "*" above 5 Mbit/s over 30 s for 2 h
   doorman log 7 --by-domain --no-blocked --new
   doorman rules --profile Travel
-  doorman limit Travel 500 MB a day
+  doorman limit Travel 1 GB for 7 days
   doorman schedule Travel sat-sun 08:00-20:00
   doorman import-blocklist "Ads and trackers" list.txt
   doorman do "add-profile Travel ask" "allow /Applications/Mail.app --profile Travel" "profile Travel"

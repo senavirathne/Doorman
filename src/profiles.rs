@@ -302,7 +302,8 @@ impl fmt::Display for Profile {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         write!(formatter, "{} {} ({}", if self.is_in_use { '*' } else { ' ' }, self.name, self.kind)?;
         if let Some(limit) = &self.limit {
-            write!(formatter, ", {limit}")?;
+            write!(formatter, ", {}", limit.amount())?;
+            limit.until.map_or(Ok(()), |end| write!(formatter, " until {}", End::At(end)))?;
         }
         if let Some(schedule) = &self.schedule {
             write!(formatter, ", {schedule}")?;

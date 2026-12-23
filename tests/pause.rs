@@ -41,7 +41,8 @@ fn its_time_is_in_minutes_or_hours() {
         assert_eq!((time.minutes(), time.to_string().as_str()), (minutes, text));
     }
     assert_eq!("120 min".parse::<PauseTime>().unwrap().to_string(), "2 h");
-    for wrong in ["", "30", "0 min", "-1 h", "1.5 h", "30min", "30 minutes", "169 h", "2 days"] {
+    assert_eq!("2 days".parse::<PauseTime>().unwrap().to_string(), "48 h");
+    for wrong in ["", "30", "0 min", "-1 h", "1.5 h", "30min", "30 minutes", "169 h", "8 days"] {
         assert!(wrong.parse::<PauseTime>().is_err(), "{wrong:?}");
     }
 }

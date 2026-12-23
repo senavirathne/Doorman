@@ -13,10 +13,10 @@ use std::process::ExitCode;
 
 use doorman::{
     ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Connection, Countries, DayUse, Exported, HELP,
-    ListName, ListSource, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Options, OwnList, OwnLists,
-    Pause, Profiles, Router, Rule, RulesFile, Settings, SpeedLimit, Status, Step, blocklists_text, by_country,
-    countries_csv, coverage_text, csv, data_of_days_csv, data_text, format_for_ai, group, groups_csv, listed,
-    question_for_ai, rule_uses, rule_uses_text, user_folder,
+    ListName, ListSource, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Moment, Options, OwnList,
+    OwnLists, Pause, Profiles, Router, Rule, RulesFile, Settings, SpeedLimit, Status, Step, blocklists_text,
+    by_country, countries_csv, coverage_text, csv, data_of_days_csv, data_text, format_for_ai, group, groups_csv,
+    listed, question_for_ai, rule_uses, rule_uses_text, user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -119,7 +119,10 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         Command::RemoveProfile(name) => profiles.remove(&name),
         Command::ChangeKind(name, kind) => profiles.rules(&name)?.change(|rules| rules.set_kind(kind)),
         Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
-        Command::Limit(name, limit) => profiles.rules(&name)?.change(|rules| rules.set_limit(limit)),
+        Command::Limit(name, limit) => {
+            let limit = limit.map(|limit| limit.starting(Moment::now()));
+            profiles.rules(&name)?.change(|rules| rules.set_limit(limit))
+        }
         Command::AddNetwork(name, network, router) => {
             let router = router.map_or_else(current_router, Ok)?;
             let network = format!("{router} {network}").parse().map_err(io::Error::other)?;

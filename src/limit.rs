@@ -3,7 +3,8 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{Invalid, ProfileName, size};
+use crate::calendar::minutes_of;
+use crate::{Day, End, Invalid, Moment, ProfileName, size};
 
 const UNITS: [(&str, f64); 4] = [("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("KB", 1e3)];
 
@@ -21,22 +22,48 @@ pub(crate) fn amount(bytes: u64) -> String {
     format!("{} {unit}", bytes / size)
 }
 
-/// Such as `500 MB a day` or `1.5 GB a month`.
+/// Such as `500 MB a day`, or `1 GB from 2026-12-23 14:05 until 2026-12-24 14:05`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limit {
     pub bytes: u64,
     pub period: Period,
+    /// What was used before this doesn't count.
+    pub from: Option<Moment>,
+    /// Then there is no limit any more.
+    pub until: Option<Moment>,
 }
 
+/// When the count starts again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Period {
     Day,
     Month,
+    /// Never, because the limit is for everything between its start and its end.
+    Total,
+}
+
+/// What someone asks for, such as `1 GB for 24 h`, `2 GB until midnight` or `500 MB a day for 7 days`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewLimit {
+    bytes: u64,
+    period: Period,
+    end: Option<NewEnd>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NewEnd {
+    AfterMinutes(u32),
+    /// The next time that clocks show this.
+    Clock {
+        hour: u8,
+        minute: u8,
+    },
+    At(Moment),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LimitUse {
-    /// In bytes, since the day or the month began.
+    /// In bytes, since the limit counts.
     pub used: u64,
     pub limit: Limit,
 }
@@ -60,55 +87,199 @@ impl LimitUse {
     }
 
     /// The title and the text for the person at the Mac. None below the limit.
-    pub(crate) fn notice(&self, profile: &ProfileName) -> Option<(String, String)> {
-        let (now, next) = self.limit.period.names();
-        let (used, bytes) = (size(self.used), size(self.limit.bytes));
+    pub(crate) fn notice(&self, profile: &ProfileName, now: Moment) -> Option<(String, String)> {
+        let Self { used, limit } = self;
         match self.stage() {
             Stage::Below => None,
             Stage::Near => Some((
-                format!("Doorman: The profile {profile} has used {used} of {bytes} {now}"),
+                format!(
+                    "Doorman: The profile {profile} has used {} of {} {}",
+                    size(*used),
+                    size(limit.bytes),
+                    limit.span(now)
+                ),
                 "At the limit, apps can’t connect to the internet any more.".to_string(),
             )),
             Stage::Reached => Some((
-                format!("Doorman: The profile {profile} has reached its limit of {}", self.limit),
+                format!("Doorman: The profile {profile} has reached its limit of {}", limit.amount()),
                 format!(
-                    "Apps can’t connect to the internet until {next}. To go on now, raise the limit or use another \
-                     profile."
+                    "Apps can’t connect to the internet until {}. To go on now, raise the limit or use another profile.",
+                    limit.next(now)
                 ),
             )),
         }
     }
 }
 
-impl Period {
-    /// The present one, and the next.
-    pub(crate) fn names(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Day => ("today", "tomorrow"),
-            Self::Month => ("this month", "next month"),
+impl Limit {
+    const LONGEST: u32 = 366 * 24 * 60;
+
+    /// Where the count began, if that was in the present day or month. None if all of that counts.
+    pub(crate) fn start(&self, today: Day) -> Option<Moment> {
+        self.from.filter(|from| match self.period {
+            Period::Day => from.day == today,
+            Period::Month => (from.day.year, from.day.month) == (today.year, today.month),
+            Period::Total => true,
+        })
+    }
+
+    /// What counts now, such as `today` or `since 14:05`.
+    pub(crate) fn span(&self, now: Moment) -> String {
+        match (self.start(now.day), self.period) {
+            (Some(start), _) => format!("since {}", start.brief(now)),
+            (None, Period::Month) => "this month".to_string(),
+            (None, _) => "today".to_string(),
         }
     }
+
+    /// When apps can connect again once the limit is reached.
+    pub(crate) fn next(&self, now: Moment) -> String {
+        let (again, name) = match self.period {
+            Period::Day => (Some(now.day.next()), "tomorrow"),
+            Period::Month => (Some(now.day.end_of_month().next()), "next month"),
+            Period::Total => (None, ""),
+        };
+        let ends_first = |end: &Moment| again.is_none_or(|again| end.day < again);
+        self.until.filter(ends_first).map_or(name.to_string(), |end| end.brief(now))
+    }
+
+    pub(crate) fn has_ended(&self, now: Moment) -> bool {
+        self.until.is_some_and(|end| end <= now)
+    }
+
+    /// Such as `1 GB a day` or `1 GB`.
+    pub(crate) fn amount(&self) -> String {
+        format!("{}{}", self.size(), self.period)
+    }
+
+    /// Such as `1 GB`.
+    pub(crate) fn size(&self) -> String {
+        amount(self.bytes)
+    }
+
+    /// From its start to its end, such as `24 h` or `7 days`.
+    pub(crate) fn duration(&self) -> Option<String> {
+        let minutes = self.until?.minutes_since(self.from?);
+        Some(match (minutes / (24 * 60), minutes % (24 * 60)) {
+            (days @ 2.., 0) => format!("{days} days"),
+            _ if minutes % 60 == 0 => format!("{} h", minutes / 60),
+            _ => format!("{minutes} min"),
+        })
+    }
+
+    /// What someone asks for behind the amount to get the same again, such as `for 24 h` or `a day until midnight`.
+    pub(crate) fn time(&self) -> String {
+        let is_midnight =
+            |from: Moment, end: Moment| end == Moment { day: from.day.next(), hour: 0, minute: 0, second: 0 };
+        let end = match (self.from, self.until) {
+            (_, None) => String::new(),
+            (Some(from), Some(end)) if is_midnight(from, end) => " until midnight".to_string(),
+            (_, Some(end)) => match self.duration().filter(|time| !time.ends_with("min")) {
+                Some(time) => format!(" for {time}"),
+                None => format!(" until {}", End::At(end)),
+            },
+        };
+        format!("{}{end}", self.period).trim_start().to_string()
+    }
+}
+
+impl NewLimit {
+    /// What someone has used before comes on top, because it counts from now on.
+    pub fn starting(self, now: Moment) -> Limit {
+        let from = Moment { second: 0, ..now };
+        let until = self.end.map(|end| match end {
+            NewEnd::AfterMinutes(minutes) => from.in_minutes(minutes),
+            NewEnd::Clock { hour, minute } => {
+                let today = Moment { hour, minute, ..from };
+                if today > from { today } else { Moment { day: from.day.next(), ..today } }
+            }
+            NewEnd::At(moment) => moment,
+        });
+        Limit { bytes: self.bytes, period: self.period, from: Some(from), until }
+    }
+}
+
+/// Reads the start of a limit, such as `1 GB` or `500 MB a day`.
+fn amount_and_period(text: &str) -> Result<(u64, Period), Invalid> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let (number, unit, period) = match words[..] {
+        [number, unit] => (number, unit, Period::Total),
+        [number, unit, "a", "day"] => (number, unit, Period::Day),
+        [number, unit, "a", "month"] => (number, unit, Period::Month),
+        _ => return Err(Invalid),
+    };
+    Ok((bytes_of(number, unit).ok_or(Invalid)?, period))
+}
+
+fn split_at<'a>(text: &'a str, word: &str) -> (&'a str, Option<&'a str>) {
+    text.split_once(word).map_or((text, None), |(text, rest)| (text, Some(rest)))
 }
 
 impl FromStr for Limit {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
-        let words: Vec<&str> = text.split_whitespace().collect();
-        let [number, unit, "a", period] = words[..] else { return Err(Invalid) };
-        let period = match period {
-            "day" => Period::Day,
-            "month" => Period::Month,
-            _ => return Err(Invalid),
+        let (text, until) = split_at(text, " until ");
+        let (text, from) = split_at(text, " from ");
+        let (bytes, period) = amount_and_period(text)?;
+        if period == Period::Total && (from.is_none() || until.is_none()) {
+            return Err(Invalid);
+        }
+        Ok(Self { bytes, period, from: from.map(str::parse).transpose()?, until: until.map(str::parse).transpose()? })
+    }
+}
+
+impl FromStr for NewLimit {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let (text, until) = split_at(text, " until ");
+        let (text, time) = split_at(text, " for ");
+        let (bytes, period) = amount_and_period(text)?;
+        let end = match (time, until) {
+            (Some(_), Some(_)) => return Err(Invalid),
+            (None, None) if period == Period::Total => return Err(Invalid),
+            (None, None) => None,
+            (Some(time), None) => {
+                Some(minutes_of(time).filter(|time| *time <= Limit::LONGEST).map(NewEnd::AfterMinutes).ok_or(Invalid)?)
+            }
+            (None, Some(until)) => Some(until.parse()?),
         };
-        Ok(Self { bytes: bytes_of(number, unit).ok_or(Invalid)?, period })
+        Ok(Self { bytes, period, end })
+    }
+}
+
+impl FromStr for NewEnd {
+    type Err = Invalid;
+
+    /// Such as `midnight`, `18:00` or `2026-12-24 18:00`.
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        if text == "midnight" {
+            return Ok(Self::Clock { hour: 0, minute: 0 });
+        }
+        if text.contains(' ') {
+            return text.parse().map(Self::At);
+        }
+        let Moment { hour, minute, .. } = format!("2000-01-01 {text}").parse()?; // any day will do
+        Ok(Self::Clock { hour, minute })
     }
 }
 
 impl fmt::Display for Limit {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let period = if self.period == Period::Day { "day" } else { "month" };
-        write!(formatter, "{} a {period}", amount(self.bytes))
+        formatter.write_str(&self.amount())?;
+        self.from.map_or(Ok(()), |from| write!(formatter, " from {}", End::At(from)))?;
+        self.until.map_or(Ok(()), |until| write!(formatter, " until {}", End::At(until)))
+    }
+}
+
+impl fmt::Display for Period {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Day => " a day",
+            Self::Month => " a month",
+            Self::Total => "",
+        })
     }
 }
 

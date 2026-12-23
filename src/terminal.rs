@@ -7,7 +7,7 @@ use crate::blocklists::SUGGESTIONS;
 use crate::report::cell;
 use crate::{
     Activity, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, LimitUse, LineCoverage, ListName, ListSource,
-    Moment, OwnList, Period, Profile, Router, Rule, SpeedUnit, short_names, size,
+    Moment, OwnList, Profile, Router, Rule, SpeedUnit, short_names, size,
 };
 
 /// What is in use, and what has just happened.
@@ -35,8 +35,9 @@ impl fmt::Display for Status<'_> {
         let (today, speed) = (data.iter().map(|data| data.today).sum(), data.iter().map(|data| data.last_second).sum());
         writeln!(formatter, "Data: {} today, {} now", size(today), self.speed_unit.text_or_zero(speed))?;
         if let Some(LimitUse { used, limit }) = limit {
-            let period = if limit.period == Period::Day { "today" } else { "this month" };
-            writeln!(formatter, "Limit: {} of {} used {period}", size(*used), size(limit.bytes))?;
+            let now = Moment::now();
+            writeln!(formatter, "Limit: {} of {} used {}", size(*used), size(limit.bytes), limit.span(now))?;
+            limit.until.map_or(Ok(()), |end| writeln!(formatter, "It ends at {}", end.brief(now)))?;
         }
         writeln!(formatter, "Blocklists: {}", list_or(self.blocklists, "none"))?;
         writeln!(formatter, "Network: {}", list_or(self.routers, "none"))?;

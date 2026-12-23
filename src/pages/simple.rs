@@ -11,17 +11,21 @@ use super::speed::QUALITIES;
 use super::{Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, state};
 use crate::blocklists::ADS;
 use crate::speed::SITES;
-use crate::{Action, App, BlocklistStatus, Destination, ListsInUse, MenuData, Mode, Profile, Site, Speed, size};
+use crate::{
+    Action, App, BlocklistStatus, Destination, Limit, ListsInUse, MenuData, Mode, Period, Profile, Site, Speed, size,
+};
 
-const LIMITS: [&str; 8] = [
-    "250 MB a day",
-    "500 MB a day",
-    "1 GB a day",
-    "2 GB a day",
-    "5 GB a month",
-    "10 GB a month",
-    "20 GB a month",
-    "50 GB a month",
+const AMOUNTS: [&str; 9] = ["100 MB", "250 MB", "500 MB", "1 GB", "2 GB", "5 GB", "10 GB", "20 GB", "50 GB"];
+/// Most limits are for once, like a package of mobile data. The first one is for a new limit.
+const TIMES: [(&str, &str); 8] = [
+    ("for 24 h", "For 24 hours"),
+    ("for 1 h", "For 1 hour"),
+    ("for 3 h", "For 3 hours"),
+    ("until midnight", "Until midnight"),
+    ("for 7 days", "For 7 days"),
+    ("for 30 days", "For 30 days"),
+    ("a day", "Each day"),
+    ("a month", "Each month"),
 ];
 
 /// What the simple menu and the simple window have in common.
@@ -108,7 +112,14 @@ impl Simple<'_> {
         html! {
             @if self.overview.is_off { (problem_note("Doorman is off, so every app can connect.")) }
             @if let Some(problem) = &self.problem { (problem_note(problem)) }
-            @if let Some(limit) = &self.overview.limit { (usage(limit)) }
+            @if let Some(use_of_limit) = &self.overview.limit {
+                div.limit-use {
+                    (usage(use_of_limit, self.overview.now))
+                    @if let Some(limit) = self.limit() {
+                        a.quiet href=(self.address(&[("amount", &limit.size()), ("time", &limit.time())])) { (limit.size()) " more" }
+                    }
+                }
+            }
         }
     }
 
@@ -215,16 +226,44 @@ impl Simple<'_> {
                 is_one && limits[0].is_some() && limits[0] == speed.parse().ok(),
             )
         }));
-        self.list("quality", "Video quality", with_present(choices, "As in the advanced mode"))
+        self.list("quality", "Video quality", with_present(choices, "", "As in the advanced mode"))
     }
 
+    /// How much, and for how long. A new choice counts from now on.
     fn limits(&self) -> Html {
-        let present = self.overview.profiles.iter().find(|profile| profile.is_in_use).and_then(|profile| profile.limit);
-        let mut choices = vec![Choice::new("none", "None", present.is_none())];
-        choices
-            .extend(LIMITS.map(|limit| Choice::new(limit, limit, present.is_some() && present == limit.parse().ok())));
-        let present = present.map(|limit| limit.to_string()).unwrap_or_default();
-        self.list("limit", "Data limit", with_present(choices, &present))
+        let present = self.limit();
+        let is_amount = |amount: &str| present.is_some_and(|limit| limit.size() == amount);
+        let mut amounts = vec![Choice::new("none", "None", present.is_none())];
+        amounts.extend(AMOUNTS.map(|amount| Choice::new(amount, amount, is_amount(amount))));
+        let size = present.map(|limit| limit.size()).unwrap_or_default();
+        html! {
+            form.at-once {
+                (select("amount", "Data limit", &with_present(amounts, &size, &size)))
+                @if let Some(limit) = present {
+                    @let time = limit.time();
+                    @let times = TIMES.map(|(value, title)| Choice::new(value, title, value == time)).into();
+                    (select("time", "Time of the limit", &with_present(times, &time, &self.time_title(&limit))))
+                } @else {
+                    input type="hidden" name="time" value=(TIMES[0].0);
+                }
+            }
+        }
+    }
+
+    /// Of the profile in use.
+    fn limit(&self) -> Option<Limit> {
+        self.overview.profiles.iter().find(|profile| profile.is_in_use)?.limit
+    }
+
+    /// For one from the advanced mode, such as `Each day until 25 December 18:00`.
+    fn time_title(&self, limit: &Limit) -> String {
+        let end = limit.until.map(|end| format!("until {}", end.brief(self.overview.now)));
+        let title = match limit.period {
+            Period::Day => ["Each day".to_string(), end.unwrap_or_default()].join(" "),
+            Period::Month => ["Each month".to_string(), end.unwrap_or_default()].join(" "),
+            Period::Total => end.unwrap_or_default().replacen('u', "U", 1),
+        };
+        title.trim_end().to_string()
     }
 
     /// What someone chooses applies at once.
@@ -232,9 +271,7 @@ impl Simple<'_> {
         html! {
             form.at-once {
                 @if self.is_menu { input type="hidden" name="menu"; }
-                select name=(name) aria-label=(label) {
-                    @for Choice { value, title, is_chosen } in &choices { option value=(value) selected[*is_chosen] { (title) } }
-                }
+                (select(name, label, &choices))
             }
         }
     }
@@ -245,11 +282,15 @@ impl Simple<'_> {
             Some(Action::Block) => "false",
             None => "mixed",
         };
-        let menu = self.is_menu.then_some(("menu", ""));
         let set = opposite(state).to_string();
-        let change = place.iter().copied().chain([("set", set.as_str())]);
-        let change = Serializer::new(String::new()).extend_pairs(menu).extend_pairs(change).finish();
-        html! { a.switch role="checkbox" aria-checked=(checked) aria-label=(label) href={ "?" (change) } {} }
+        let address = self.address(&[place, &[("set", &set)]].concat());
+        html! { a.switch role="checkbox" aria-checked=(checked) aria-label=(label) href=(address) {} }
+    }
+
+    /// Changes something, and shows the page again.
+    fn address(&self, change: &[(&str, &str)]) -> String {
+        let menu = self.is_menu.then_some(("menu", ""));
+        format!("?{}", Serializer::new(String::new()).extend_pairs(menu).extend_pairs(change).finish())
     }
 }
 
@@ -259,10 +300,18 @@ impl Choice {
     }
 }
 
+fn select(name: &str, label: &str, choices: &[Choice]) -> Html {
+    html! {
+        select name=(name) aria-label=(label) {
+            @for Choice { value, title, is_chosen } in choices { option value=(value) selected[*is_chosen] { (title) } }
+        }
+    }
+}
+
 /// Adds what is chosen if that is none of the choices.
-fn with_present(mut choices: Vec<Choice>, title: &str) -> Vec<Choice> {
+fn with_present(mut choices: Vec<Choice>, value: &str, title: &str) -> Vec<Choice> {
     if !choices.iter().any(|choice| choice.is_chosen) {
-        choices.push(Choice::new("", title, true));
+        choices.push(Choice::new(value, title, true));
     }
     choices
 }

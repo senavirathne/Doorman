@@ -6,7 +6,7 @@ use std::io;
 
 use maud::{Html, html};
 
-use super::{Desktop, Page, Pages, brief_time, mode_switch, navigation, percent, problem_note};
+use super::{Desktop, Page, Pages, mode_switch, navigation, percent, problem_note};
 use crate::{Activity, AppPath, DataUse, Day, DayUse, Mode, size};
 
 const DAYS_OF_HISTORY: u16 = 366;
@@ -25,7 +25,7 @@ impl<D: Desktop> Pages<D> {
                 (app, if span == Span::Session { this_session } else { today }, last_second)
             };
             let when = match (span, session) {
-                (Span::Session, Some(start)) => Some(format!("since {}", brief_time(start, now))),
+                (Span::Session, Some(start)) => Some(format!("since {}", start.brief(now))),
                 (Span::Session, None) => None,
                 _ => Some("today".to_string()),
             };

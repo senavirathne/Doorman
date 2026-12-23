@@ -6,13 +6,14 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::str::FromStr;
 
-use crate::{AppPath, End, Invalid, Moment, ProfileName, Rule};
+use crate::{AppPath, End, Invalid, LimitUse, Moment, ProfileName, Rule, size};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
     /// Once a day about each app.
     Blocked(BlockedApps),
     Paused(Paused),
+    LimitEnded(LimitEnded),
 }
 
 /// Apps that can't connect because nobody has put them on the list.
@@ -22,6 +23,10 @@ pub struct BlockedApps(pub Vec<AppPath>);
 /// What is blocked for a while because it downloaded too fast.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Paused(pub Rule);
+
+/// A limit whose time is over, and what was used of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LimitEnded(pub LimitUse);
 
 impl News {
     /// Has a running firewall tell its news. Returns when the firewall stops.
@@ -52,6 +57,16 @@ impl Paused {
     }
 }
 
+impl LimitEnded {
+    pub fn title(&self) -> String {
+        format!("The data limit of {} has ended", self.0.limit.amount())
+    }
+
+    pub fn text(&self) -> String {
+        format!("Apps have used {} of it. Now there is no limit any more.", size(self.0.used))
+    }
+}
+
 impl BlockedApps {
     pub fn title(&self) -> String {
         let names: Vec<&str> = self.0.iter().map(AppPath::name).collect();
@@ -75,9 +90,12 @@ impl FromStr for News {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
-        match text.strip_prefix("paused ") {
-            Some(paused) => paused.parse().map(Self::Paused),
-            None => text.parse().map(Self::Blocked),
+        if let Some(paused) = text.strip_prefix("paused ") {
+            paused.parse().map(Self::Paused)
+        } else if let Some(usage) = text.strip_prefix("limit-ended ") {
+            Ok(Self::LimitEnded(LimitEnded(usage.parse()?)))
+        } else {
+            text.parse().map(Self::Blocked)
         }
     }
 }
@@ -87,6 +105,7 @@ impl fmt::Display for News {
         match self {
             Self::Blocked(apps) => apps.fmt(formatter),
             Self::Paused(paused) => write!(formatter, "paused {paused}"),
+            Self::LimitEnded(LimitEnded(usage)) => write!(formatter, "limit-ended {usage}"),
         }
     }
 }

@@ -7,6 +7,7 @@ mod at_once;
 mod blocklists;
 mod connections;
 mod data;
+mod limit;
 mod map;
 mod menu;
 mod overview;
@@ -33,7 +34,7 @@ use self::connections::Selection;
 use self::simple::Simple;
 use crate::{
     Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, End, HELP, Host, Kind,
-    Limit, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject,
+    LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject,
 };
 
 /// What the window needs from the Mac.
@@ -243,13 +244,11 @@ impl<D: Desktop> Pages<D> {
             self.change_rules(&profile, pause::command(query, self.settings().speed_unit)?)?;
         } else if let (true, Some(app), Some(to)) = (query.has("unpause"), query.get::<App>("app"), query.text("to")) {
             self.change_rules(&profile, words(&[&"pause", &app, &to, &"never"]))?;
-        } else if let (Some(amount), Some(unit), Some(period)) =
-            (query.text("amount"), query.text("unit"), query.text("period"))
-        {
-            let limit = format!("{amount} {unit} a {period}");
-            limit.parse::<Limit>().map_err(|_| format!("“{amount}” isn’t an amount."))?;
-            let purpose = format!("limit the profile {profile} to {limit}");
-            self.change_profiles(&purpose, &[&"limit", &profile, &amount, &unit, &"a", &period])?;
+        } else if query.has("amount") {
+            let limit = limit::command(query)?;
+            let purpose = format!("limit the profile {profile} to {}", limit.join(" "));
+            let parts: Vec<&dyn Display> = limit.iter().map(|word| word as &dyn Display).collect();
+            self.change_profiles(&purpose, &[&[&"limit" as &dyn Display, &profile][..], &parts].concat())?;
         } else if query.has("unlimit") {
             self.change_profiles(
                 &format!("remove the limit of the profile {profile}"),
@@ -453,13 +452,7 @@ fn brief(end: End, now: Moment) -> String {
         End::Quit => return "it quits".to_string(),
         End::Restart => return "the Mac restarts".to_string(),
     };
-    brief_time(moment, now)
-}
-
-/// Without the day if that is today.
-fn brief_time(Moment { day, hour, minute, .. }: Moment, now: Moment) -> String {
-    let time = format!("{hour:02}:{minute:02}");
-    if day == now.day { time } else { format!("{} {} {time}", day.day, day.month_name()) }
+    moment.brief(now)
 }
 
 /// What blocklists have against connections.

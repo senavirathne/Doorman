@@ -116,8 +116,10 @@ fn reads_the_commands_for_profiles() {
     let weekdays = Some("mon-fri 09:00-17:00".parse().unwrap());
     assert_eq!(command(&["schedule", "Travel light", "mon-fri", "9:00-17:00"]), Command::Schedule(travel(), weekdays));
     assert_eq!(command(&["schedule", "Travel light", "never"]), Command::Schedule(travel(), None));
-    let limit = Some("1.5 GB a month".parse().unwrap());
-    assert_eq!(command(&["limit", "Travel light", "1.5", "GB", "a", "month"]), Command::Limit(travel(), limit));
+    for limit in ["1.5 GB a month", "1 GB for 24 h", "500 MB a day until 2027-01-05 12:00", "2 GB until midnight"] {
+        let words = [&["limit", "Travel light"][..], &limit.split(' ').collect::<Vec<_>>()].concat();
+        assert_eq!(command(&words), Command::Limit(travel(), Some(limit.parse().unwrap())));
+    }
     assert_eq!(command(&["limit", "Travel light", "none"]), Command::Limit(travel(), None));
     let hotel = || "Hotel Zur Post".to_string();
     assert_eq!(
@@ -257,7 +259,7 @@ fn says_what_is_wrong() {
         (&["do", "set speeds MB/s"], "set speeds MB/s: This only works on its own."),
         (&["log", "week"], "“week” isn’t a number of days or a filter such as --by-domain."),
         (&["schedule", "Travel", "now"], "“now” isn’t a schedule such as mon-fri 09:00-17:00."),
-        (&["limit", "Travel", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 500 MB a day."),
+        (&["limit", "Travel", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 1 GB for 24 h or 500 MB a day."),
         (&["slow", "*", "example.com", "to", "1.1", "MB"], "“1.1 MB” isn’t a speed such as 1.1 Mbit/s."),
         (&["add-blocklist", "http://example.com/ads.txt"], "isn’t the https address or the name of a list."),
         (&["add-network", "Travel", "Hotel", "192.168.1.1"], "“192.168.1.1” isn’t the hardware address of a router"),

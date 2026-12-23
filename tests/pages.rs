@@ -4,7 +4,7 @@ mod fake_desktop;
 
 use std::fs;
 
-use doorman::{AveragedOver, HELP, LIST_FORMAT, LoggedConnection, OwnList, csv, question_for_ai, summarize};
+use doorman::{AveragedOver, HELP, LIST_FORMAT, LoggedConnection, OwnList, Period, csv, question_for_ai, summarize};
 
 use fake_desktop::{FakeDesktop, link, open, state, tag, texts};
 
@@ -400,13 +400,44 @@ fn a_profile_can_have_a_data_limit() {
     let mac = FakeDesktop::new("limit", "allow * *\n", &["limit 400000000 500 MB a day"]);
     let save = "doorman://window/?profile=Default&limit&unit=GB&period=month&amount";
     let page = mac.open(&format!("{save}=1.5"));
-    assert_eq!(mac.current_rules(), "allow * *\nlimit 1.5 GB a month\n");
+    let limit = mac.current_limit().unwrap();
+    assert_eq!((limit.bytes, limit.period, limit.until), (1_500_000_000, Period::Month, None));
+    assert!(limit.from.is_some(), "it counts from now on: {}", mac.current_rules());
     assert_eq!(mac.purposes.borrow()[0], "Doorman will limit the profile Default to 1.5 GB a month.");
     assert!(page.contains("value=\"1.5\""), "{page}");
     assert!(texts(&page).contains(&"400.0 MB of 500.0 MB used today".to_string()), "{page}");
     assert!(mac.open(&format!("{save}=much")).contains("“much” isn’t an amount."));
     mac.click(&page, "Remove this limit");
     assert_eq!(mac.current_rules(), "allow * *\n");
+}
+
+/// Like a package of mobile data.
+#[test]
+fn a_data_limit_can_end() {
+    let usage = "limit 120000000 1 GB from 2026-12-22 14:05 until 2026-12-23 14:05";
+    let mac = FakeDesktop::new("limit-end", "allow * *\n", &[usage]);
+    let save = "doorman://window/?profile=Default&limit&unit=GB&amount=1&period";
+    let page = mac.open(&format!("{save}=total&number=24&span=h"));
+    assert_eq!(mac.purposes.borrow()[0], "Doorman will limit the profile Default to 1 GB for 24 h.");
+    let limit = mac.current_limit().unwrap();
+    assert_eq!((limit.bytes, limit.period), (1_000_000_000, Period::Total));
+    assert_eq!(limit.from.unwrap().in_minutes(24 * 60), limit.until.unwrap());
+    let expected = "120.0 MB of 1.00 GB used since 14:05, until 23 December 14:05";
+    assert!(texts(&page).contains(&expected.to_string()), "{page}");
+    assert!(page.contains("name=\"number\"") && page.contains("value=\"24\""), "the form has it: {page}");
+
+    mac.open(&format!("{save}=day&number=7&span=days"));
+    let limit = mac.current_limit().unwrap();
+    assert_eq!((limit.period, limit.until), (Period::Day, Some(limit.from.unwrap().in_minutes(7 * 24 * 60))));
+    mac.open(&format!("{save}=day&number=&span=h"));
+    assert_eq!(mac.current_limit().unwrap().until, None);
+    assert!(mac.open(&format!("{save}=total&number=&span=h")).contains("Say after how many hours or days it ends."));
+    let wrong = mac.open(&format!("{save}=total&number=0&span=h"));
+    assert!(wrong.contains("“0 h” isn’t a time such as 24 h or 7 days."), "{wrong}");
+
+    let old = "allow * *\nlimit 1 GB from 2026-12-20 14:05 until 2026-12-21 14:05\n";
+    fs::write(mac.folder.join("doorman.rules"), old).unwrap();
+    assert!(link(&mac.open("doorman://window/"), "Remove this limit").is_none(), "that one has ended");
 }
 
 #[test]

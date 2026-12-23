@@ -41,9 +41,10 @@ impl<D: Desktop> Pages<D> {
             let hosts = SITES.iter().flat_map(|(_, hosts)| *hosts).map(ToString::to_string);
             let end = if quality == "never" { quality.to_string() } else { format!("to {quality}") };
             vec![words(&[&"slow", &App::Any]).into_iter().chain(hosts).chain(split(&end)).collect()]
-        } else if let Some(limit) = query.text("limit") {
+        } else if let (Some(amount), Some(time)) = (query.text("amount"), query.text("time")) {
             let profile = self.profiles.current().map_err(error)?;
-            vec![[words(&[&"limit", &profile]), split(limit)].concat()]
+            let limit = if amount == "none" { amount.to_string() } else { format!("{amount} {time}") };
+            vec![[words(&[&"limit", &profile]), split(&limit)].concat()]
         } else if let Some(ads) = query.text("ads") {
             vec![words(&[&if ads == "off" { "remove-blocklist" } else { "add-blocklist" }, &ADS])]
         } else {

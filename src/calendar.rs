@@ -42,6 +42,34 @@ impl Moment {
     pub fn in_an_hour(self) -> Self {
         self.in_minutes(60)
     }
+
+    pub(crate) fn minutes_since(self, earlier: Self) -> i64 {
+        let minutes =
+            |moment: Self| moment.day.number() * 24 * 60 + i64::from(moment.hour) * 60 + i64::from(moment.minute);
+        minutes(self) - minutes(earlier)
+    }
+
+    /// For people, who know what day it is.
+    pub(crate) fn brief(self, now: Self) -> String {
+        let Self { day, hour, minute, .. } = self;
+        match day {
+            _ if day == now.day => format!("{hour:02}:{minute:02}"),
+            _ if day == now.day.next() && (hour, minute) == (0, 0) => "midnight".to_string(),
+            _ => format!("{} {} {hour:02}:{minute:02}", day.day, day.month_name()),
+        }
+    }
+}
+
+/// Such as of `30 min`, `3 h` or `7 days`.
+pub(crate) fn minutes_of(text: &str) -> Option<u32> {
+    let (number, unit) = text.split_once(' ')?;
+    let minutes = match unit {
+        "min" => 1,
+        "h" => 60,
+        "day" | "days" => 24 * 60,
+        _ => return None,
+    };
+    number.parse::<u32>().ok()?.checked_mul(minutes).filter(|minutes| *minutes > 0)
 }
 
 impl Day {

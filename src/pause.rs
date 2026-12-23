@@ -3,6 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::calendar::minutes_of;
 use crate::rule::specificity;
 use crate::{
     Action, App, AveragedOver, Connection, Destination, DownloadSpeed, End, Host, Invalid, Moment, Rule, Rules, Speed,
@@ -115,14 +116,7 @@ impl FromStr for PauseTime {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
-        let (number, unit) = text.split_once(' ').ok_or(Invalid)?;
-        let number: u32 = number.parse().map_err(|_| Invalid)?;
-        let minutes = match unit {
-            "min" => Some(number),
-            "h" => number.checked_mul(60),
-            _ => None,
-        };
-        minutes.filter(|minutes| (1..=Self::LONGEST).contains(minutes)).map(Self).ok_or(Invalid)
+        minutes_of(text).filter(|minutes| *minutes <= Self::LONGEST).map(Self).ok_or(Invalid)
     }
 }
 

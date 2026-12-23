@@ -5,7 +5,7 @@ mod fake_desktop;
 
 use std::fs;
 
-use doorman::Blocklist;
+use doorman::{Blocklist, Period};
 
 use fake_desktop::{FakeDesktop, link, state, tag, texts};
 
@@ -167,27 +167,62 @@ fn videos_can_be_smaller_on_every_site() {
     assert!(mac.purposes.borrow().is_empty());
 }
 
+/// It counts from now on, and most limits end by themselves.
 #[test]
 fn the_data_can_have_a_limit() {
     let mut mac = mac("limit", "allow * *\n");
-    assert_eq!(choice(&mac.open("doorman://window/"), "Data limit"), "None");
-    let page = mac.open("doorman://window/?limit=1+GB+a+day");
-    assert_eq!(
-        (choice(&page, "Data limit"), mac.current_rules().as_str()),
-        ("1 GB a day", "allow * *\nlimit 1 GB a day\n")
-    );
-    mac.open("doorman://window/?limit=none");
+    let page = mac.open("doorman://window/");
+    assert_eq!(choice(&page, "Data limit"), "None");
+    assert!(!page.contains("aria-label=\"Time of the limit\"") && page.contains("name=\"time\" value=\"for 24 h\""));
+    let page = mac.open("doorman://window/?amount=1+GB&time=for+24+h");
+    assert_eq!((choice(&page, "Data limit"), choice(&page, "Time of the limit")), ("1 GB", "For 24 hours"));
+    let limit = mac.current_limit().unwrap();
+    assert_eq!((limit.bytes, limit.period), (1_000_000_000, Period::Total));
+    assert_eq!(limit.from.unwrap().in_minutes(24 * 60), limit.until.unwrap());
+    for (time, title) in [("for 7 days", "For 7 days"), ("until midnight", "Until midnight"), ("a day", "Each day")] {
+        let page = mac.open(&format!("doorman://window/?amount=500+MB&time={}", time.replace(' ', "+")));
+        assert_eq!((choice(&page, "Data limit"), choice(&page, "Time of the limit")), ("500 MB", title));
+    }
+    mac.open("doorman://window/?amount=none&time=a+day");
     assert_eq!(mac.current_rules(), "allow * *\n");
-    fs::write(mac.folder.join("doorman.rules"), "allow * *\nlimit 300 MB a day\n").unwrap();
-    assert_eq!(choice(&mac.open("doorman://window/"), "Data limit"), "300 MB a day", "one from the advanced mode");
     assert!(mac.purposes.borrow().is_empty());
 
-    let with_limit = |used: u64| [&DATA[..], &[&format!("limit {used} 300 MB a day")]].concat().join("\n").parse().ok();
-    mac.activity = with_limit(120_000_000);
+    for (limit, amount, time) in [
+        ("300 MB a day", "300 MB", "Each day"),
+        ("2 GB from 2026-12-22 14:05 until 2026-12-25 18:00", "2 GB", "Until 25 December 18:00"),
+        ("1 GB a day from 2026-12-22 14:05 until 2026-12-25 18:00", "1 GB", "Each day until 25 December 18:00"),
+    ] {
+        fs::write(mac.folder.join("doorman.rules"), format!("allow * *\nlimit {limit}\n")).unwrap();
+        let page = mac.open("doorman://window/");
+        assert_eq!((choice(&page, "Data limit"), choice(&page, "Time of the limit")), (amount, time), "{limit}");
+    }
+
+    let with_limit =
+        |used: u64, limit: &str| [&DATA[..], &[&format!("limit {used} {limit}")]].concat().join("\n").parse().ok();
+    mac.activity = with_limit(120_000_000, "300 MB a day");
     assert!(texts(&mac.open("doorman://window/?menu")).contains(&"120.0 MB of 300.0 MB today".into()));
-    mac.activity = with_limit(300_000_000);
+    mac.activity = with_limit(300_000_000, "300 MB a day");
     let reached = "The limit of 300.0 MB is reached, so apps can’t connect until tomorrow.";
     assert!(texts(&mac.open("doorman://window/")).contains(&reached.into()), "{}", mac.open("doorman://window/"));
+}
+
+/// Such as after buying more. It needs one click, and no arithmetic.
+#[test]
+fn there_can_be_more_of_the_same() {
+    let rules = "allow * *\nlimit 1 GB from 2026-12-22 14:05 until 2026-12-23 14:05\n";
+    let mut mac = mac("more", rules);
+    let usage = "limit 1000000000 1 GB from 2026-12-22 14:05 until 2026-12-23 14:05";
+    mac.activity = [&DATA[..], &[usage]].concat().join("\n").parse().ok();
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        fs::write(mac.folder.join("doorman.rules"), rules).unwrap();
+        let page = mac.open(address);
+        let reached = "The limit of 1.00 GB is reached, so apps can’t connect until 23 December 14:05.";
+        assert!(texts(&page).contains(&reached.into()), "{page}");
+        mac.click(&page, "1 GB more");
+        let limit = mac.current_limit().unwrap();
+        assert_ne!(limit.from, Some("2026-12-22 14:05".parse().unwrap()), "it counts from now on");
+        assert_eq!(limit.from.unwrap().in_minutes(24 * 60), limit.until.unwrap());
+    }
 }
 
 #[test]

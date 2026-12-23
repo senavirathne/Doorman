@@ -24,6 +24,16 @@ fn a_pause_says_what_and_until_when() {
     assert!("/usr/bin/curl example.com".parse::<Paused>().is_err(), "without an end");
 }
 
+/// Because apps can use as much as they want again.
+#[test]
+fn says_that_a_limit_has_ended() {
+    let line = "limit-ended 640000000 1 GB from 2026-12-23 14:05 until 2026-12-24 14:05";
+    let Ok(News::LimitEnded(ended)) = line.parse() else { panic!("{line}") };
+    assert_eq!(ended.title(), "The data limit of 1 GB has ended");
+    assert_eq!(ended.text(), "Apps have used 640.0 MB of it. Now there is no limit any more.");
+    assert_eq!(News::LimitEnded(ended).to_string(), line);
+}
+
 #[test]
 fn it_is_one_line_with_tabs() {
     let line = "/Applications/Dropbox.app\t/System/Applications/Mail.app";

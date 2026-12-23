@@ -9,10 +9,12 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{AppPath, Day, Invalid, Period, ProfileName, activity, records};
+use crate::{AppPath, Day, Invalid, Limit, Moment, Period, ProfileName, activity, records};
 
 /// A year, and the rest of the month in which it began.
 const DAYS_KEPT: u16 = 366;
+/// Of `2026-12-23 14:05:00`.
+const START_LENGTH: usize = 19;
 
 /// An app's data in bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +48,7 @@ pub(crate) struct Meter {
     counters: BTreeMap<AppPath, Counter>,
     apps: DailySums<AppPath>,
     profiles: DailySums<ProfileName>,
+    since_start: SinceStart,
 }
 
 #[derive(Default)]
@@ -60,7 +63,8 @@ impl Meter {
     /// Goes on from the sums in the folder.
     pub(crate) fn new(folder: PathBuf, day: Day) -> Self {
         let profiles = DailySums::new(folder.join("profiles"), day);
-        Self { counters: BTreeMap::new(), apps: DailySums::new(folder, day), profiles }
+        let since_start = SinceStart::new(folder.join("since-limits"));
+        Self { counters: BTreeMap::new(), apps: DailySums::new(folder, day), profiles, since_start }
     }
 
     /// The app's connections add their bytes to this.
@@ -68,14 +72,16 @@ impl Meter {
         self.counters.entry(app).or_default().new.clone()
     }
 
-    /// Adds up the last second. The data counts for the profile in use.
-    pub(crate) fn tick(&mut self, day: Day, profile: &ProfileName) -> io::Result<()> {
+    /// Adds up the last second. The data counts for the profile in use, which can have a limit.
+    pub(crate) fn tick(&mut self, day: Day, profile: &ProfileName, limit: Option<Limit>) -> io::Result<()> {
         let saved = self.apps.turn_to(day).and(self.profiles.turn_to(day));
+        self.since_start.follow(profile, limit);
         for (app, counter) in &mut self.counters {
             counter.last_second = counter.new.swap(0, Ordering::Relaxed);
             counter.this_session += counter.last_second;
             self.apps.add(app, counter.last_second);
             self.profiles.add(profile, counter.last_second);
+            self.since_start.add(profile, counter.last_second);
         }
         saved
     }
@@ -85,7 +91,7 @@ impl Meter {
     }
 
     pub(crate) fn save(&self) -> io::Result<()> {
-        self.apps.save().and(self.profiles.save())
+        self.apps.save().and(self.profiles.save()).and(self.since_start.save())
     }
 
     /// What today's file for the apps holds once it is saved.
@@ -115,9 +121,67 @@ impl Meter {
         data.collect()
     }
 
-    pub(crate) fn used_by(&self, profile: &ProfileName, period: Period) -> u64 {
+    /// What counts for the profile's limit.
+    pub(crate) fn used_by(&self, profile: &ProfileName, limit: &Limit) -> u64 {
         let sum = self.profiles.sums.get(profile).copied().unwrap_or_default();
-        if period == Period::Day { sum.today } else { sum.this_month() }
+        match limit.start(self.profiles.day) {
+            Some(start) => self.since_start.get(profile, start),
+            None if limit.period == Period::Day => sum.today,
+            None => sum.this_month(),
+        }
+    }
+}
+
+/// What profiles have used since the start of their limits. A file has a line for each, such as
+/// `242100000 2026-12-23 14:05:00 Travel`.
+struct SinceStart {
+    file: PathBuf,
+    counts: BTreeMap<ProfileName, (Moment, u64)>,
+}
+
+impl SinceStart {
+    fn new(file: PathBuf) -> Self {
+        let count = |line: &str| {
+            let (bytes, rest) = line.split_once(' ')?;
+            let (start, name) = rest.split_at_checked(START_LENGTH)?;
+            Some((name.trim_start().parse().ok()?, (start.parse().ok()?, bytes.parse().ok()?)))
+        };
+        let counts = fs::read_to_string(&file).unwrap_or_default().lines().filter_map(count).collect();
+        Self { file, counts }
+    }
+
+    /// Another limit starts again.
+    fn follow(&mut self, profile: &ProfileName, limit: Option<Limit>) {
+        match limit.and_then(|limit| limit.from) {
+            Some(start) if self.counts.get(profile).is_none_or(|(other, _)| *other != start) => {
+                self.counts.insert(profile.clone(), (start, 0));
+            }
+            Some(_) => {}
+            None => drop(self.counts.remove(profile)),
+        }
+    }
+
+    fn add(&mut self, profile: &ProfileName, bytes: u64) {
+        if let Some((_, sum)) = self.counts.get_mut(profile) {
+            *sum += bytes;
+        }
+    }
+
+    fn get(&self, profile: &ProfileName, start: Moment) -> u64 {
+        self.counts.get(profile).filter(|(other, _)| *other == start).map_or(0, |(_, bytes)| *bytes)
+    }
+
+    fn save(&self) -> io::Result<()> {
+        if self.counts.is_empty() && !self.file.exists() {
+            return Ok(());
+        }
+        let line = |(name, (start, bytes)): (&ProfileName, &(Moment, u64))| format!("{bytes} {start} {name}\n");
+        let new = self.file.with_extension("new");
+        if let Some(folder) = self.file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(&new, self.counts.iter().map(line).collect::<String>())?;
+        fs::rename(new, &self.file)
     }
 }
 
