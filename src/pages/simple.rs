@@ -11,7 +11,7 @@ use super::speed::QUALITIES;
 use super::{Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, state};
 use crate::blocklists::ADS;
 use crate::speed::SITES;
-use crate::{Action, App, BlocklistStatus, Destination, ListsInUse, MenuData, Mode, Site, Speed, size};
+use crate::{Action, App, BlocklistStatus, Destination, ListsInUse, MenuData, Mode, Profile, Site, Speed, size};
 
 const LIMITS: [&str; 8] = [
     "250 MB a day",
@@ -128,7 +128,12 @@ impl Simple<'_> {
         let app = App::At(path.clone());
         let was_clicked = self.clicked.as_ref() == Some(&app);
         let (sites, addresses) = by_site(places);
-        let state = state(self.overview.rules, self.overview.listed, &app, &EVERYTHING);
+        let state = |to: &Destination| state(self.overview.rules, self.overview.listed, &app, to);
+        let is_on = |(_, hosts): &&(Site, Vec<&Destination>)| hosts.iter().any(|to| state(to) == Some(Action::Allow));
+        let exceptions: Vec<&str> = match state(&EVERYTHING) {
+            Some(Action::Block) => sites.iter().filter(is_on).map(|(site, _)| site.name.as_str()).collect(),
+            _ => Vec::new(),
+        };
         html! {
             details data-key=(path) open[was_clicked] id=[was_clicked.then_some("clicked")] {
                 summary title=(path) aria-label={ "Sites of " (path.name()) } {
@@ -136,9 +141,15 @@ impl Simple<'_> {
                     span.app {
                         strong { (path.name()) }
                         span.bar { i style={ "width:" (percent(*bytes, most)) "%" } {} }
+                        @match exceptions[..] {
+                            [] => {}
+                            [one] => { small { "Off, except " (one) } }
+                            [one, other] => { small { "Off, except " (one) " and " (other) } }
+                            _ => { small { "Off, except " (exceptions.len()) " sites" } }
+                        }
                     }
                     span.amount { @if *bytes > 0 { (size(*bytes)) } @else { "–" } }
-                    (self.switch(path.name(), state, &[("app", path.as_str())]))
+                    (self.switch(path.name(), state(&EVERYTHING), &[("app", path.as_str())]))
                 }
                 ul data-list { @for (site, hosts) in &sites { (self.site(&app, site, hosts)) } }
                 @if sites.is_empty() && addresses.is_empty() {
@@ -179,7 +190,7 @@ impl Simple<'_> {
 
     /// Only if there is a choice.
     fn profiles(&self) -> Html {
-        let choice = |profile: &crate::Profile| {
+        let choice = |profile: &Profile| {
             let name = profile.name.to_string();
             Choice::new(&name, &name, profile.is_in_use)
         };

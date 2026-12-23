@@ -103,6 +103,20 @@ fn a_site_of_an_app_has_a_switch() {
     assert_eq!((sites(&page), mac.current_rules().as_str()), (["true", "true"].map(String::from), "allow * *\n"));
 }
 
+/// Such as after an alert has allowed it. Then the switch of the app alone would mislead.
+#[test]
+fn an_app_that_is_off_names_the_sites_that_are_on() {
+    let rules = format!("allow * *\nblock {EDGE} *\nallow {EDGE} site:facebook.com\n");
+    let mac = mac("exceptions", &rules);
+    let page = mac.open("doorman://window/");
+    assert_eq!((state(&page, "Microsoft Edge"), state(&page, "Microsoft Edge to Facebook")), ("false", "true"));
+    assert!(texts(&page).contains(&"Off, except Facebook".into()), "{page}");
+    let page = mac.click(&page, "Microsoft Edge to WhatsApp");
+    assert!(texts(&page).contains(&"Off, except Facebook and WhatsApp".into()), "{page}");
+    let page = mac.click(&page, "Microsoft Edge");
+    assert!(!page.contains("except "), "now it is on: {page}");
+}
+
 /// The advanced mode, an alert or a blocklist may have decided about single hosts.
 #[test]
 fn a_site_is_on_or_off_whatever_the_rules_say_about_its_hosts() {

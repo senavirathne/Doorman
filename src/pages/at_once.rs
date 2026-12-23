@@ -15,9 +15,7 @@ type Command = Vec<String>;
 impl<D: Desktop> Pages<D> {
     /// Does what someone has clicked or chosen, if the address says so.
     pub(super) fn change_at_once(&self, query: &Query) -> Result<(), String> {
-        for name in ["mode", "menu-data"] {
-            query.text(name).map_or(Ok(()), |value| self.change_setting(name, value))?;
-        }
+        query.text("menu-data").map_or(Ok(()), |data| self.change_setting("menu-data", data))?;
         self.commands(query)?.iter().try_for_each(|command| self.desktop.change(command))
     }
 

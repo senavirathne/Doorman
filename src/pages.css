@@ -257,6 +257,7 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .simple .apps .app strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .simple .apps .bar { display: block; height: 4px; margin-top: 5px; border-radius: 2px; background: var(--button); }
 .simple .apps .bar i { display: block; height: 4px; border-radius: 2px; background: var(--bar); }
+.simple .apps .app small { margin-top: 3px; }
 .simple .apps .amount { width: 64px; text-align: right; }
 .simple .apps ul { margin: 0 14px 0 70px; padding-bottom: 6px; }
 .simple .apps li { flex-wrap: nowrap; padding: 5px 0; border: 0; }

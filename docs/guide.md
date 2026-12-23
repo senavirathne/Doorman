@@ -42,7 +42,7 @@ doorman set mode advanced
 
 Click the door to see your apps, with the ones that use the most data first. The numbers count on while you watch. At the top, you can choose between today, this month and the current session.
 
-- **The switch** turns all of an app's connections on or off, at once and without a password.
+- **The switch** turns an app's connections on or off, at once and without a password. If you have allowed one of its sites on its own, that site stays on. In the simple mode, the app then says "Off, except Facebook", for example.
 - **Click an app** to see the sites that it uses, such as Facebook or WhatsApp in a browser. Doorman knows which hosts belong to well-known sites. Others go by their domain. In the simple mode, each site has a switch.
 - **Click a site** in the advanced mode to see its connections. A green dot means allowed, a red one blocked.
 - **Click a connection** to block or allow it: always, for an hour, until the app quits, until the Mac restarts, or for every app. You can also limit its speed.
