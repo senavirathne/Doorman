@@ -212,11 +212,14 @@ impl<M: Mac> Firewall<M> {
         let records = records.into();
         let log = Mutex::new(ConnectionLog::new(records.join("connections")));
         let signers = Mutex::new(KnownSigners::new(records.clone()));
-        let lists_in_use = ListsInUse::new(file.path());
+        let (lists_in_use, own_lists) = (ListsInUse::new(file.path()), OwnLists::new(file.path()));
+        if let Err(error) = own_lists.rename_older(&lists_in_use) {
+            mac.log(&format!("can't rename an older blocklist: {error}"));
+        }
         let ai_changes = Mutex::new(AiChanges::new(file.path()));
         let streaming_sites = StreamingSites::new(file.path());
         let streaming_hosts = Mutex::new(streaming_sites.hosts().unwrap_or_default());
-        let blocklists = Blocklists::new(records.join("blocklists"), OwnLists::new(file.path()));
+        let blocklists = Blocklists::new(records.join("blocklists"), own_lists);
         let told = Mutex::new((mac.now().day, HashSet::new()));
         let icons = Icons::new(records.join("icons"));
         let meter = Mutex::new(Meter::new(records, mac.now().day));
@@ -592,10 +595,13 @@ impl<M: Mac> Firewall<M> {
     }
 
     fn count_data(&self) {
-        let limit = self.file.load().ok().and_then(|rules| rules.limit());
         let counted = self.profiles.current().and_then(|profile| {
-            let today = self.mac.now().day;
-            self.meter.lock().unwrap().tick(today, &profile, limit)
+            let mut meter = self.meter.lock().unwrap();
+            // A mistake in the file changes nothing.
+            if let Ok(rules) = self.file.load() {
+                meter.follow_limit(&profile, rules.limit());
+            }
+            meter.tick(self.mac.now().day, &profile)
         });
         if let Err(error) = counted {
             self.mac.log(&format!("can't save the data use: {error}"));

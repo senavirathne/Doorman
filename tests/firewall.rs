@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read as _};
 use std::net::SocketAddr;
 use std::os::fd::BorrowedFd;
 use std::path::PathBuf;
@@ -671,6 +671,23 @@ async fn an_imported_list_applies_as_soon_as_it_changes() {
     assert_eq!((status.source.to_string().as_str(), status.entries, &status.updated), ("Mine", 1, &None));
 }
 
+/// Since version 0.4, "Gambling" stands for Doorman's own list.
+#[tokio::test]
+async fn an_older_list_with_the_name_of_a_purpose_gets_another_one() {
+    let old = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let folder = old.rules.with_extension("lists");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("gambling.txt"), "# name: gambling\ncasino.example\n").unwrap();
+    fs::write(old.rules.with_extension("blocklists"), "gambling\n# other.example is fine\n").unwrap();
+    let setup = old.restart().await;
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(!setup.reaches("casino.example").await);
+    let status = &setup.blocklists().await[0];
+    assert_eq!((status.source.to_string().as_str(), status.entries), ("gambling (imported)", 1));
+    let in_use = fs::read_to_string(old.rules.with_extension("blocklists")).unwrap();
+    assert_eq!(in_use, "gambling (imported)\n# other.example is fine\n");
+}
+
 #[tokio::test]
 async fn a_program_can_be_on_a_list() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
@@ -794,6 +811,25 @@ async fn says_what_the_latest_version_of_a_list_has_changed() {
     let status = &setup.update_blocklists().await[0];
     let difference = Some(Difference { added: 0, removed: 2 });
     assert_eq!((status.changed, status.difference), (day("2027-02-01"), difference), "without a date, it is today");
+}
+
+/// Otherwise half a list could remain when the disk is full or the Mac loses power, and the server would call it the
+/// latest version.
+#[tokio::test]
+async fn a_new_version_replaces_the_copy_in_one_step() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    *setup.mac.blocklist.lock().unwrap() = Some(("ads.com\n".to_string(), 1));
+    ListsInUse::new(&setup.rules).add(&LIST.parse().unwrap()).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let copies = || fs::read_dir(setup.usage.join("blocklists")).unwrap().map(|file| file.unwrap().path());
+    let mut reader = fs::File::open(copies().next().unwrap()).unwrap();
+    *setup.mac.blocklist.lock().unwrap() = Some(("tracker.com\n".to_string(), 2));
+    setup.update_blocklists().await;
+    let mut old = String::new();
+    reader.read_to_string(&mut old).unwrap();
+    assert!(old.ends_with("\nads.com\n"), "{old}");
+    let files: Vec<_> = copies().map(|copy| fs::read_to_string(copy).unwrap()).collect();
+    assert!(files.len() == 1 && files[0].ends_with("\ntracker.com\n"), "{files:?}");
 }
 
 /// One list for each purpose, from the addresses that someone has chosen.
@@ -1109,13 +1145,19 @@ async fn a_limit_for_each_day_starts_with_what_comes_after_it() {
 }
 
 #[tokio::test]
-async fn what_counts_for_a_limit_survives_a_restart() {
+async fn what_counts_for_a_limit_survives_a_restart_and_a_mistake_in_the_rules() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
     let limit = "1 KB for 1 h".parse::<NewLimit>().unwrap().starting(*setup.mac.now.lock().unwrap());
     RulesFile::new(&setup.rules).change(|rules| rules.set_limit(Some(limit))).unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     exchange(setup.connect().await, &[7; 100]).await.unwrap();
     setup.wait_for_usage(200, 200).await;
+    let rules = setup.rules();
+    for text in ["alow * *\n", &rules] {
+        fs::write(&setup.rules, text).unwrap();
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+    }
+    assert_eq!(setup.activity().await.limit, Some(LimitUse { used: 200, limit }));
     setup.firewall.save();
     assert_eq!(setup.restart().await.activity().await.limit, Some(LimitUse { used: 200, limit }));
 }

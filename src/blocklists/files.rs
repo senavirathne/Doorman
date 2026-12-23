@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{ListSource, OwnList};
+use super::{ListSource, OwnList, Purpose};
 use crate::ListName;
 
 /// The lists to use, in a file with an address or a name on each line. The address of a list that is off is a comment.
@@ -94,6 +94,14 @@ impl ListsInUse {
         Ok(lines.len() < before)
     }
 
+    fn rename(&self, old: &str, new: &ListName) -> io::Result<()> {
+        let rename =
+            |line: &str| if line.trim().eq_ignore_ascii_case(old) { new.to_string() } else { line.to_string() };
+        let text = self.read()?;
+        let renamed: String = text.lines().map(|line| rename(line) + "\n").collect();
+        if renamed == text { Ok(()) } else { replace(&self.file, renamed) }
+    }
+
     fn lines(&self) -> io::Result<Vec<Line>> {
         let parse = |line: &str| {
             let address = |text: &str| text.trim().parse().map(ListSource::Address);
@@ -171,14 +179,30 @@ impl OwnLists {
 
     /// Sorted.
     pub fn names(&self) -> io::Result<Vec<ListName>> {
-        let files = match fs::read_dir(&self.folder) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            files => files?.map(|file| Ok(file?.file_name())).collect::<io::Result<Vec<_>>>()?,
-        };
-        let name = |file: &std::ffi::OsString| file.to_str()?.strip_suffix(".txt")?.parse().ok();
-        let mut names: Vec<ListName> = files.iter().filter_map(name).collect();
+        let mut names: Vec<ListName> = self.file_names()?.iter().filter_map(|name| name.parse().ok()).collect();
         names.sort();
         Ok(names)
+    }
+
+    /// Since version 0.4, the name of a purpose stands for Doorman's own list. An older one with such a name gets
+    /// another.
+    pub(crate) fn rename_older(&self, in_use: &ListsInUse) -> io::Result<()> {
+        for old in self.file_names()?.iter().filter(|name| name.parse::<Purpose>().is_ok()) {
+            let new = format!("{old} (imported)").parse().expect("a short name");
+            in_use.rename(old, &new)?;
+            fs::rename(self.folder.join(format!("{old}.txt")), self.file(&new))?;
+        }
+        Ok(())
+    }
+
+    /// Without their endings.
+    fn file_names(&self) -> io::Result<Vec<String>> {
+        let files = match fs::read_dir(&self.folder) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            files => files?.collect::<io::Result<Vec<_>>>()?,
+        };
+        let name = |file: &fs::DirEntry| Some(file.file_name().to_str()?.strip_suffix(".txt")?.to_string());
+        Ok(files.iter().filter_map(name).collect())
     }
 
     pub fn read(&self, name: &ListName) -> io::Result<OwnList> {
@@ -211,7 +235,7 @@ impl OwnLists {
 }
 
 /// Changes the file in one step: a reader sees the old text or the new one.
-fn replace(file: &Path, text: String) -> io::Result<()> {
+pub(super) fn replace(file: &Path, text: String) -> io::Result<()> {
     let new = file.with_extension(format!("new-{}", std::process::id()));
     fs::write(&new, text)?;
     fs::rename(new, file)

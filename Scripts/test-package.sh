@@ -717,4 +717,30 @@ kill "$menu_process"
 is_restarted() { pgrep -x Doorman | grep -qvx "$menu_process"; }
 check "launchd brings the icon back" within 20 is_restarted
 
+# What everyone does who has version 0.3. The name of the imported list stands for one of Doorman's own since then.
+bash "$package/uninstall.sh"
+sudo rm -rf /etc/doorman.*
+mkdir before
+/usr/bin/curl --silent --show-error --fail --location --max-time 60 \
+    "https://github.com/senavirathne/Doorman/releases/download/v0.3.0/$(echo Doorman-*.tar.gz)" | tar -xz -C before
+check "version 0.3 installs" bash before/Doorman/install.sh
+check "it runs" within 10 redirects
+sudo doorman block /usr/bin/nc old.example
+sudo doorman limit Default 1 GB a month
+sudo doorman add-blocklist https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
+echo casino.example >gambling.txt
+sudo doorman import-blocklist Gambling gambling.txt
+fetch https://www.iana.org
+check "it has the public list" within 60 shows "StevenBlack/hosts/master/hosts: [0-9]{5,} entries" doorman blocklists
+check "an update installs over it" bash "$package/install.sh"
+check "it runs then" within 10 redirects
+check "its icon appears" within 10 pgrep -x Doorman
+check "the rules are still there" grep -qx "block /usr/bin/nc old.example" "$rules"
+check "so is the limit" shows "1 GB a month" doorman profiles
+check "so is the data use" shows "[KM]B today .* /usr/bin/curl$" doorman data
+check "so is the public list" within 30 shows "^  [*] StevenBlack  .*: [0-9]{5,} entries" doorman blocklists
+check "the imported list has another name" shows "^[*] Gambling [(]imported[)]: 1 entry" doorman blocklists
+check "it still blocks" refute fetch --max-time 5 --resolve "casino.example:80:$address" http://casino.example
+check "other sites aren't blocked" fetch --max-time 5 --resolve "www.iana.org:80:$address" http://www.iana.org
+
 finish

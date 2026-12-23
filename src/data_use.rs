@@ -104,10 +104,14 @@ impl Meter {
         self.counters.entry(Place { app, host }).or_default().new.clone()
     }
 
-    /// Adds up the last second. The data counts for the profile in use, which can have a limit.
-    pub(crate) fn tick(&mut self, day: Day, profile: &ProfileName, limit: Option<Limit>) -> io::Result<()> {
-        let saved = self.apps.turn_to(day).and(self.places.turn_to(day)).and(self.profiles.turn_to(day));
+    /// The profile's limit can count from a moment on. Another one starts again.
+    pub(crate) fn follow_limit(&mut self, profile: &ProfileName, limit: Option<Limit>) {
         self.since_start.follow(profile, limit);
+    }
+
+    /// Adds up the last second. The data counts for the profile in use.
+    pub(crate) fn tick(&mut self, day: Day, profile: &ProfileName) -> io::Result<()> {
+        let saved = self.apps.turn_to(day).and(self.places.turn_to(day)).and(self.profiles.turn_to(day));
         for (place, counter) in &mut self.counters {
             let bytes = counter.new.swap(0, Ordering::Relaxed);
             counter.seconds_before.rotate_right(1);
