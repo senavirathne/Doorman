@@ -36,7 +36,7 @@ pub struct Summary {
 pub struct Filter {
     /// Only programs and destinations with this text, whatever the case.
     pub search: String,
-    /// Takes the text as a regular expression.
+    /// Takes the text as a regular expression. With a `!` in front, it is about what doesn't match.
     pub is_regex: bool,
     pub country: Option<Country>,
     /// How many seconds the download speeds are averaged over.
@@ -57,13 +57,17 @@ pub struct Filter {
 enum Search {
     Text(String),
     Regex(Regex),
+    Without(Regex),
 }
 
 impl Search {
-    fn finds(&self, text: &str) -> bool {
+    /// A regular expression can also be about several of the texts.
+    fn finds(&self, texts: [&str; 4]) -> bool {
+        let matches = |regex: &Regex| texts.iter().any(|text| regex.is_match(text)) || regex.is_match(&texts.join(" "));
         match self {
-            Self::Text(wanted) => text.to_lowercase().contains(wanted),
-            Self::Regex(regex) => regex.is_match(text),
+            Self::Text(wanted) => texts.iter().any(|text| text.to_lowercase().contains(wanted)),
+            Self::Regex(regex) => matches(regex),
+            Self::Without(regex) => !matches(regex),
         }
     }
 }
@@ -78,8 +82,12 @@ impl Filter {
         if !self.is_regex {
             return Ok(Search::Text(self.search.to_lowercase()));
         }
-        let regex = RegexBuilder::new(&self.search).case_insensitive(true).build();
-        regex.map(Search::Regex).map_err(|error| format!("“{}” isn’t a regular expression: {error}.", self.search))
+        let (pattern, search) = match self.search.strip_prefix('!') {
+            Some(pattern) => (pattern, Search::Without as fn(Regex) -> Search),
+            None => (self.search.as_str(), Search::Regex as fn(Regex) -> Search),
+        };
+        let regex = RegexBuilder::new(pattern).case_insensitive(true).build();
+        regex.map(search).map_err(|error| format!("“{pattern}” isn’t a regular expression: {error}."))
     }
 
     /// The report's lines in the filter's order. `are_blocked` says for each connection whether Doorman would block it.
@@ -116,8 +124,8 @@ impl Filter {
     fn includes(&self, connection: &LoggedConnection, search: &Search, countries: &Countries) -> bool {
         let LoggedConnection { program, started_by, host, address, .. } = connection;
         let host = host.as_ref().map(ToString::to_string).unwrap_or_default();
-        let texts = [program.to_string(), started_by.clone(), host, address.to_string()];
-        texts.iter().any(|text| search.finds(text))
+        let address_text = address.to_string();
+        search.finds([started_by, program.as_str(), &host, &address_text])
             && !(self.without_browsers && is_browser(program))
             && (self.country.is_none() || self.country == countries.find(address.ip()))
     }

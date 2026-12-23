@@ -87,7 +87,11 @@ fn a_search_can_be_a_regular_expression() {
     assert_eq!(found(r"^(www|static)\."), ["Microsoft Edge static.xx.fbcdn.net", "Microsoft Edge www.facebook.com"]);
     assert_eq!(found("^/usr/bin/(curl|nc)$").len(), 2);
     assert_eq!(found("FBCDN").len(), 1, "whatever the case");
+    assert_eq!(found("Edge.*facebook"), ["Microsoft Edge www.facebook.com"], "a line as a whole counts, too");
+    assert_eq!(found("^142[.]0[.]0[.][12]:443$").len(), 2, "so does the address");
+    assert_eq!(found("!Edge|example"), ["nc 192.168.8.1"], "what doesn't match");
     assert_eq!(found("").len(), 5);
+    assert_eq!((found("!").len(), found("!ads(").len()), (0, 0));
     assert!(found("ads(").is_empty(), "rather nothing than everything");
     let problem = Filter { search: "ads(".into(), is_regex: true, ..Filter::default() }.problem().unwrap();
     assert!(problem.starts_with("“ads(” isn’t a regular expression: "), "{problem}");

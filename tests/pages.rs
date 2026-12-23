@@ -506,6 +506,7 @@ fn the_connections_can_be_sorted_and_grouped() {
     let page =
         mac.click(&mac.open("doorman://window/?connections&days=1&search=^static"), "Search with a regular expression");
     assert_eq!(order(&page), ["static.xx.fbcdn.net"]);
+    assert!(page.contains("placeholder=\"Regular expression, such as ^(ads|track)\""), "{page}");
     let page = mac.open("doorman://window/?connections&days=1&regex=yes&search=ads(");
     assert!(page.contains("“ads(” isn’t a regular expression") && order(&page).is_empty(), "{page}");
 }

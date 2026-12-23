@@ -79,7 +79,8 @@ WHAT THE WORDS MEAN
                  0.7 Mbit/s, 480p at 1.1, 720p at 2.5 and 1080p at 5.
   <time>         30 min or 2 h, up to a week
   <filter>       --search <text>    programs and destinations with this text
-                 --regex <pattern>  the same with a regular expression, such as "^(ads|track).*\.com$"
+                 --regex <pattern>  the same with a regular expression, such as '^(ads|track)'. With a !
+                                    in front, what doesn't match, such as '!google|apple'
                  --country <code>   connections to a country, by its two letters
                  --no-browsers      without web browsers
                  --no-blocked       without what is blocked

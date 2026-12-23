@@ -86,7 +86,11 @@ impl<D: Desktop> Pages<D> {
                     @for (key, value) in selection.fields() {
                         @if key != "search" { input type="hidden" name=(key) value=(value); }
                     }
-                    input type="search" name="search" value=(selection.filter.search) placeholder="Search programs and destinations";
+                    @let placeholder = if selection.filter.is_regex { "Regular expression, such as ^(ads|track)" } else { "Search programs and destinations" };
+                    input type="search" name="search" value=(selection.filter.search) placeholder=(placeholder);
+                }
+                @if selection.filter.is_regex {
+                    p { "It looks at each program, what started it, its host and its address. With a ! in front, you see what doesn’t match, such as !google|apple." }
                 }
                 div.options {
                     @for (label, is_on, other) in selection.options() {
