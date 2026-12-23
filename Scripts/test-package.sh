@@ -147,6 +147,15 @@ check "it is the right page" grep -q "Internet Assigned Numbers Authority" page.
 check "Doorman saw it" lists "allow /usr/bin/curl www.iana.org:443"
 if ((failures)); then finish; fi  # the runner may be offline too
 
+# macOS tells an app that it is connected before Doorman is. So Doorman has to find an address that answers.
+answering=$(/usr/bin/curl --silent --output /dev/null --write-out '%{remote_ip}' http://example.com)
+printf '\n%s two.example.com\n' 192.0.2.1 "$answering" | sudo tee -a /etc/hosts >/dev/null
+has_two_addresses() { [ "$(dscacheutil -q host -a name two.example.com | grep -c "^ip_address:")" = 2 ]; }
+check "a host has two addresses" within 10 has_two_addresses
+check "an app reaches it at the one that answers" \
+    fetch --max-time 10 --resolve two.example.com:80:192.0.2.1 http://two.example.com
+check "the log has that address" shows "^/usr/bin/curl,.*,allow,,two.example.com,$answering," doorman log
+
 allow_runner() {  # allow_runner <rules>: its own programs can't wait for an answer
     local folder
     for folder in /Users /opt /private /usr/local /Library /Applications; do sudo doorman --rules "$1" allow "$folder"; done
@@ -766,15 +775,18 @@ check "launchd opens the door again" within 10 pgrep -x Doorman
 
 # Last, because the dialog stays on the screen.
 sudo security authorizationdb write system.privilege.admin <admin.plist
+open_menu
+check "Doorman can only quit with the password" within 10 menu "Quit Doorman…" click
+check "macOS asks for it" within 10 pgrep -qx SecurityAgent
+sleep 2
+check "nothing stops without it" redirects
+sudo pkill -x SecurityAgent
+sleep 2
 fetch https://example.com
 doorman block /usr/bin/curl example.com & asking=$!
-check "macOS asks for the password" within 10 pgrep -qx SecurityAgent
+check "macOS asks for the password after a command too" within 10 pgrep -qx SecurityAgent
 kill $asking
 check "nothing changes without the password" refute grep -qx "block /usr/bin/curl example.com" "$rules"
-open_menu
-check "quitting needs the password too" within 10 menu "Quit Doorman…" click
-sleep 5
-check "nothing stops without it" redirects
 menu_process=$(pgrep -x Doorman)  # another one since the update
 kill "$menu_process"
 is_restarted() { pgrep -x Doorman | grep -qvx "$menu_process"; }

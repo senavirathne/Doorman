@@ -3,7 +3,7 @@ use std::fs;
 use std::hash::Hash;
 use std::io::{self, Read};
 use std::mem;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,14 +11,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
+use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::sync::{OnceCell, broadcast, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::activity::Recent;
 use crate::blocklists::{Blocklists, Listed};
-use crate::connection_log::ConnectionLog;
+use crate::connect::{Route, connect, usual_source};
+use crate::connection_log::{ConnectionLog, Traffic};
 use crate::data_use::Meter;
 use crate::icons::{Icons, host_of};
 use crate::limit::Stage;
@@ -83,6 +84,12 @@ pub trait Mac: Send + Sync + 'static {
 
     /// The scripts and programs that led to the program at the other end of the socket, the nearest first.
     fn started_by(&self, client: BorrowedFd) -> String;
+
+    /// All addresses of a host, as apps get them.
+    fn addresses(&self, host: &Hostname) -> io::Result<Vec<IpAddr>>;
+
+    /// The network interface that has this own address, such as `en0`.
+    fn interface(&self, own_address: IpAddr) -> Option<String>;
 
     /// Gets a small file from the web, or a page up to the end of its header.
     fn page(&self, address: &str) -> io::Result<Vec<u8>>;
@@ -821,7 +828,10 @@ impl<M: Mac> Firewall<M> {
         let pace = Pace::default();
         pace.set(self.throttle_for(&connection));
         let result = tokio::select! {
-            result = relay(app, app_end, &first_bytes, connection.address, count, &pace, may_send) => result,
+            result = async {
+                let server = self.reach(&connection, app_end.ip(), &traffic).await?;
+                relay(app, server, &first_bytes, count, &pace, may_send).await
+            } => result,
             list = self.follow_rules(&connection, rule_changes, &pace) => {
                 block(logged.path.clone(), list);
                 Err(io::ErrorKind::PermissionDenied.into())
@@ -829,6 +839,49 @@ impl<M: Mac> Firewall<M> {
         };
         self.log.lock().unwrap().end(&traffic);
         result
+    }
+
+    /// Connects an app to its server, from the app's own address. The log gets the address that answers.
+    async fn reach(
+        self: &Arc<Self>,
+        connection: &Connection,
+        from: IpAddr,
+        traffic: &Arc<Traffic>,
+    ) -> io::Result<TcpStream> {
+        let route = Route { from, to: connection.address };
+        let (firewall, wanted) = (self.clone(), connection.clone());
+        let others = async { spawn_blocking(move || firewall.other_routes(&wanted, from)).await.unwrap_or_default() };
+        let server = connect(route, others).await?;
+        let address = server.peer_addr()?;
+        if address != connection.address {
+            let (destination, wanted) = (Destination::of(connection), connection.address.ip());
+            self.mac.log(&format!("{destination} answers at {}, not at {wanted}", address.ip()));
+            self.log.lock().unwrap().move_to(address, traffic);
+        }
+        Ok(server)
+    }
+
+    /// Where else the host is. Only on the same network, because an app may count on its VPN. Nowhere if the app has its
+    /// address from elsewhere, such as to test one server.
+    fn other_routes(&self, connection: &Connection, from: IpAddr) -> Vec<Route> {
+        const MOST: usize = 3; // of each kind
+        let (Some(host), Some(network)) = (&connection.host, self.mac.interface(from)) else { return Vec::new() };
+        let (addresses, wanted) = (self.mac.addresses(host).unwrap_or_default(), connection.address);
+        if !addresses.contains(&wanted.ip()) {
+            return Vec::new();
+        }
+        let is_same_kind = |address: SocketAddr| address.is_ipv4() == wanted.is_ipv4();
+        let route = |to: SocketAddr| {
+            let from = if is_same_kind(to) { from } else { usual_source(to)? };
+            let decision = self.decide(&Connection { address: to, ..connection.clone() }, None)?;
+            (decision.action == Action::Allow).then_some(Route { from, to })
+        };
+        let is_on_network = |route: &Route| self.mac.interface(route.from).as_ref() == Some(&network);
+        let others = addresses.iter().map(|&ip| SocketAddr::new(ip, wanted.port())).filter(|&to| to != wanted);
+        let (same_kind, other_kind): (Vec<Route>, Vec<Route>) =
+            others.filter_map(route).filter(is_on_network).partition(|route| is_same_kind(route.to));
+        // Often, only IPv4 or only IPv6 works. So the other kind comes first.
+        other_kind.into_iter().take(MOST).chain(same_kind.into_iter().take(MOST)).collect()
     }
 
     /// Tells that an app can't connect, unless someone has decided that. Once a day is enough for each app.
@@ -1008,17 +1061,12 @@ struct Count<'a> {
 
 async fn relay(
     app: &mut TcpStream,
-    app_end: SocketAddr,
+    mut server: TcpStream,
     first_bytes: &[u8],
-    address: SocketAddr,
     count: Count<'_>,
     pace: &Pace,
     may_send: impl Fn(&[u8]) -> bool,
 ) -> io::Result<()> {
-    let socket = if address.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
-    // The app's own address, so the traffic leaves through the network the app chose, such as a VPN.
-    socket.bind(SocketAddr::new(app_end.ip(), 0))?;
-    let mut server = socket.connect(address).await?;
     app.set_nodelay(true)?;
     server.set_nodelay(true)?;
     let relayed = async {

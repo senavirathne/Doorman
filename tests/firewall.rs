@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{self, ErrorKind, Read as _};
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::os::fd::BorrowedFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -12,12 +12,12 @@ use std::time::{Duration, Instant};
 
 use doorman::{
     Action, Activity, AiApps, Answer, AppPath, AveragedOver, BlockedApps, BlocklistStatus, Connection, DataUse, Day,
-    DayUse, Difference, Download, Firewall, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName, ListSource,
-    ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, Origin, OwnLists, Profiles, Purpose,
-    Router, RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut,
+    DayUse, Difference, Download, Firewall, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
+    ListSource, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, Origin, OwnLists,
+    Profiles, Purpose, Router, RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream, UnixListener};
+use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 
@@ -39,6 +39,10 @@ struct FakeMac {
     signer: Arc<Mutex<Signer>>,
     /// Who sends each message to the firewall's socket, if it is Doorman's app.
     senders: Arc<Mutex<VecDeque<[u32; 8]>>>,
+    /// Of every host.
+    addresses: Arc<Mutex<Vec<IpAddr>>>,
+    /// Those of own addresses that aren't at "en0".
+    interfaces: Arc<Mutex<BTreeMap<IpAddr, String>>>,
 }
 
 impl Mac for FakeMac {
@@ -77,6 +81,14 @@ impl Mac for FakeMac {
         };
         let version = Some(version.to_string());
         if known == version.as_deref() { Ok(Download::Unchanged) } else { Ok(Download::New { text, version }) }
+    }
+
+    fn addresses(&self, _: &Hostname) -> io::Result<Vec<IpAddr>> {
+        Ok(self.addresses.lock().unwrap().clone())
+    }
+
+    fn interface(&self, own_address: IpAddr) -> Option<String> {
+        Some(self.interfaces.lock().unwrap().get(&own_address).cloned().unwrap_or("en0".into()))
     }
 
     fn page(&self, address: &str) -> io::Result<Vec<u8>> {
@@ -165,6 +177,8 @@ impl Setup {
             blocklists,
             signer,
             senders: Arc::default(),
+            addresses: Arc::default(),
+            interfaces: Arc::default(),
         };
         Self::start(mac, path).await
     }
@@ -290,7 +304,10 @@ impl Drop for Setup {
 
 /// Answers each connection with everything it received, once the app has finished sending.
 async fn echo_server() -> SocketAddr {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    echo(TcpListener::bind("127.0.0.1:0").await.unwrap())
+}
+
+fn echo(listener: TcpListener) -> SocketAddr {
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {
         loop {
@@ -564,6 +581,101 @@ async fn a_change_ends_the_open_connections_that_it_blocks() {
     assert!(allowed.read(&mut [0; 8]).await.unwrap() > 0, "the other one goes on");
     let port = setup.mac.server.unwrap().port();
     assert_eq!(setup.recent().await[0], format!("block /usr/bin/curl x.ads.com:{port}"));
+}
+
+/// Never answers, like an address behind a broken route, because the queue in front of it is full.
+struct SilentServer {
+    address: SocketAddr,
+    _queue: (TcpListener, Vec<std::net::TcpStream>),
+}
+
+impl SilentServer {
+    fn new() -> Self {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let server = socket.listen(1).unwrap();
+        let address = server.local_addr().unwrap();
+        let connect = || std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200)).ok();
+        let queue = std::iter::from_fn(connect).take(100).collect();
+        Self { address, _queue: (server, queue) }
+    }
+}
+
+/// At the same port of another address of this computer. macOS has only one for IPv4.
+async fn echo_server_beside(port: u16) -> SocketAddr {
+    for address in [IpAddr::V6(Ipv6Addr::LOCALHOST), IpAddr::from([127, 0, 0, 2])] {
+        if let Ok(listener) = TcpListener::bind((address, port)).await {
+            return echo(listener);
+        }
+    }
+    panic!("this computer has no other address");
+}
+
+async fn unused_address() -> SocketAddr {
+    TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap()
+}
+
+/// macOS has told the app that it is connected before Doorman has reached the server. So the app can't notice that an
+/// address doesn't answer, such as when only IPv6 works, and doesn't try another one.
+#[tokio::test]
+async fn an_address_that_does_not_answer_gives_way_to_another_one_of_the_host() {
+    let silent = SilentServer::new();
+    let refused = unused_address().await;
+    for address in [silent.address, refused] {
+        let setup = Setup::new("allow * *\n", Some(address), &[]).await;
+        let other = echo_server_beside(address.port()).await;
+        *setup.mac.addresses.lock().unwrap() = vec![address.ip(), other.ip()];
+        let start = Instant::now();
+        assert!(setup.reaches("example.com").await, "{address}");
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        assert_eq!(setup.log(1).await[0].address, other, "the log says where the data went");
+    }
+}
+
+#[tokio::test]
+async fn an_app_keeps_an_address_that_it_has_from_elsewhere() {
+    let address = unused_address().await;
+    let other = echo_server_beside(address.port()).await;
+    let setup = Setup::new("allow * *\n", Some(address), &[]).await;
+    *setup.mac.addresses.lock().unwrap() = vec![other.ip()];
+    assert!(!setup.reaches("example.com").await, "someone tests this server, for example");
+    *setup.mac.addresses.lock().unwrap() = vec![address.ip(), other.ip()];
+    assert!(setup.reaches("example.com").await);
+    assert!(exchange(setup.connect().await, b"hello").await.is_err(), "nobody knows which host that is");
+}
+
+/// With a VPN for IPv4 only, IPv6 would lead past it.
+#[tokio::test]
+async fn an_app_stays_on_its_network() {
+    let address = unused_address().await;
+    let Ok(listener) = TcpListener::bind((Ipv6Addr::LOCALHOST, address.port())).await else { return };
+    let other = echo(listener);
+    let setup = Setup::new("allow * *\n", Some(address), &[]).await;
+    *setup.mac.addresses.lock().unwrap() = vec![address.ip(), other.ip()];
+    setup.mac.interfaces.lock().unwrap().insert(address.ip(), "utun4".into());
+    assert!(!setup.reaches("example.com").await);
+    setup.mac.interfaces.lock().unwrap().clear();
+    assert!(setup.reaches("example.com").await);
+}
+
+#[tokio::test]
+async fn rules_apply_to_the_other_address_too() {
+    let address = unused_address().await;
+    let other = echo_server_beside(address.port()).await;
+    let setup = Setup::new(&format!("allow * *\nblock * {}\n", other.ip()), Some(address), &[]).await;
+    *setup.mac.addresses.lock().unwrap() = vec![address.ip(), other.ip()];
+    assert!(!setup.reaches("example.com").await);
+}
+
+/// macOS would try for 75 seconds.
+#[tokio::test]
+async fn an_app_hears_soon_that_nothing_answers() {
+    let silent = SilentServer::new();
+    let setup = Setup::new("allow * *\n", Some(silent.address), &[]).await;
+    let start = Instant::now();
+    let error = exchange(setup.connect().await, b"hello").await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ConnectionReset, "a normal close would look like an empty answer");
+    assert!((15..25).contains(&start.elapsed().as_secs()), "{:?}", start.elapsed());
 }
 
 /// Players open several connections, so the limit is for all of them together.

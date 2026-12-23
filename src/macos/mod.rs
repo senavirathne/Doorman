@@ -20,7 +20,7 @@ pub use launchd::{quit, start};
 use std::ffi::{CString, c_int, c_void};
 use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::os::fd::BorrowedFd;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
@@ -28,8 +28,8 @@ use std::ptr;
 use std::sync::Arc;
 
 use doorman::{
-    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, ListAddress, Mac, Moment, Origin,
-    Profiles, Router, RulesFile, Signer, WayOut, refuse_quic,
+    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, Hostname, ListAddress, Mac, Moment,
+    Origin, Profiles, Router, RulesFile, Signer, WayOut, refuse_quic,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
@@ -89,6 +89,14 @@ impl Mac for ThisMac {
 
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download> {
         blocklists::download(address, known)
+    }
+
+    fn addresses(&self, host: &Hostname) -> io::Result<Vec<IpAddr>> {
+        Ok((host.as_str(), 0).to_socket_addrs()?.map(|address| address.ip()).collect())
+    }
+
+    fn interface(&self, own_address: IpAddr) -> Option<String> {
+        networks::interface(own_address)
     }
 
     fn page(&self, address: &str) -> io::Result<Vec<u8>> {

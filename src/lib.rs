@@ -8,6 +8,7 @@ mod arrange;
 mod automatic;
 mod blocklists;
 mod calendar;
+mod connect;
 mod connection_log;
 mod countries;
 mod data_use;

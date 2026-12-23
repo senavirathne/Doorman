@@ -133,6 +133,13 @@ impl ConnectionLog {
         traffic
     }
 
+    /// Another address of the host has answered than the one that the app wanted.
+    pub(crate) fn move_to(&mut self, address: SocketAddr, traffic: &Arc<Traffic>) {
+        if let Some(open) = self.open.iter_mut().find(|open| Arc::ptr_eq(&open.traffic, traffic)) {
+            open.logged.address = address;
+        }
+    }
+
     pub(crate) fn end(&mut self, traffic: &Arc<Traffic>) {
         if let Some(index) = self.open.iter().position(|open| Arc::ptr_eq(&open.traffic, traffic)) {
             let ended = self.open.swap_remove(index).ended(&mut self.gauges);

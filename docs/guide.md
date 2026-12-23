@@ -479,11 +479,13 @@ An alert closes by itself when a command answers it. Only one question needs som
 1. macOS has a packet filter, `pf`. Doorman has it send each new outgoing TCP connection to Doorman first.
 2. The kernel's socket table says which app made the connection, and where to.
 3. The app's first bytes name the host it wants, in TLS and in HTTP. Doorman can't read encrypted content.
-4. The rules decide, or you do. Doorman then passes the data along, or resets the connection. When the rules change, it resets the open connections that are now blocked.
+4. The rules decide, or you do. Doorman then connects to the server and passes the data along, or it resets the connection. When the rules change, it resets the open connections that are now blocked.
+5. If the server doesn't answer within 0.4 seconds, Doorman also tries the host's other addresses, such as an IPv6 address when only IPv6 works on your network. The rules apply to each of them, and it stays on the network that the app uses, such as your VPN. If nothing answers within 20 seconds, it resets the connection.
 
 ## Limits
 
 - **TCP only.** Doorman refuses QUIC (UDP on port 443), so that apps use TCP instead. Other UDP traffic, such as DNS, calls and games, isn't filtered.
+- **Every address seems to answer.** macOS tells an app that it is connected as soon as its connection has come to Doorman, before Doorman has reached the server. So a tool that only tests whether a port is open finds every port open, and `curl -4` can succeed over IPv6. The [log](#connections) has the address that answered. An app that doesn't name its host, such as SSH, stays at its address.
 - **An app can lie about the host.** If you don't trust an app, block it for every address.
 - **Programs that nobody signed can be replaced.** Doorman knows an app by its path, and only notices when its signature is another developer's.
 - **Not filtered:** connections that were open before Doorman started, devices nearby over link-local IPv6, and virtual machines and other devices that share this Mac's internet connection.

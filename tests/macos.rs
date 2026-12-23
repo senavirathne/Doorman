@@ -9,7 +9,7 @@ use std::env;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::iter;
-use std::net::{IpAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
@@ -114,6 +114,47 @@ fn wait_until(condition: impl Fn() -> bool) {
     while !condition() {
         assert!(Instant::now() < deadline, "still waiting after 10 seconds");
         thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// An IPv6 network at en0, where this Mac has the address 2001:db8::5. Nothing at 2001:db8:1::/48 answers.
+struct DeadNetwork;
+
+impl DeadNetwork {
+    fn new() -> Self {
+        run("/sbin/ifconfig", &["en0", "inet6", "2001:db8::5", "prefixlen", "64", "alias"]);
+        run("/sbin/route", &["-n", "add", "-inet6", "2001:db8:1::", "-prefixlen", "48", "2001:db8::1"]);
+        // The kernel doesn't use the address until it knows that no other device has it.
+        wait_until(|| !run("/sbin/ifconfig", &["en0", "inet6"]).contains("tentative"));
+        Self
+    }
+}
+
+impl Drop for DeadNetwork {
+    fn drop(&mut self) {
+        run("/sbin/route", &["-n", "delete", "-inet6", "2001:db8:1::", "-prefixlen", "48"]);
+        run("/sbin/ifconfig", &["en0", "inet6", "2001:db8::5", "-alias"]);
+    }
+}
+
+/// Gives a host two addresses. This has what `/etc/hosts` contained before.
+struct TwoAddresses(String);
+
+impl TwoAddresses {
+    fn new(host: &str, addresses: [&str; 2]) -> Self {
+        let before = fs::read_to_string("/etc/hosts").unwrap();
+        fs::write("/etc/hosts", format!("{before}\n{} {host}\n{} {host}\n", addresses[0], addresses[1])).unwrap();
+        let has_all = |found: Vec<SocketAddr>| {
+            addresses.iter().all(|wanted| found.iter().any(|address| address.ip().to_string() == *wanted))
+        };
+        wait_until(|| (host, 80).to_socket_addrs().is_ok_and(|found| has_all(found.collect())));
+        Self(before)
+    }
+}
+
+impl Drop for TwoAddresses {
+    fn drop(&mut self) {
+        fs::write("/etc/hosts", &self.0).unwrap();
     }
 }
 
@@ -275,18 +316,41 @@ fn leaves_connections_within_this_mac_alone() {
 #[test]
 #[ignore = "takes over the network"]
 fn covers_ipv6() {
-    run("/sbin/ifconfig", &["en0", "inet6", "2001:db8::5", "prefixlen", "64", "alias"]);
-    run("/sbin/route", &["-n", "add", "-inet6", "2001:db8:1::", "-prefixlen", "48", "2001:db8::1"]);
-    // The kernel doesn't use the address until it knows that no other device has it.
-    wait_until(|| !run("/sbin/ifconfig", &["en0", "inet6"]).contains("tentative"));
+    let _network = DeadNetwork::new();
     let doorman = Doorman::start("block /usr/bin/curl 2001:db8:1::1");
     let result = curl(&["http://[2001:db8:1::1]/"]);
     let refuses_quic = refuses_quic("[2001:db8:1::1]:443");
-    run("/sbin/route", &["-n", "delete", "-inet6", "2001:db8:1::", "-prefixlen", "48"]);
-    run("/sbin/ifconfig", &["en0", "inet6", "2001:db8::5", "-alias"]);
     doorman.expect("block /usr/bin/curl [2001:db8:1::1]:80");
     assert!(result.contains("reset"), "{result}");
     assert!(refuses_quic);
+}
+
+/// An app hears that it is connected before Doorman is. So it stays at an address that doesn't answer.
+#[test]
+#[ignore = "takes over the network"]
+fn finds_the_address_of_a_host_that_answers() {
+    let _network = DeadNetwork::new();
+    let doorman = Doorman::start("allow * *");
+    let page = |dead: &str, alive: SocketAddr| {
+        let _host = TwoAddresses::new("two.example.com", [dead, &alive.ip().to_string()]);
+        let wanted = format!("two.example.com:{}:{dead}", alive.port());
+        curl(&["--resolve", &wanted, &format!("http://two.example.com:{}/", alive.port())])
+    };
+
+    let server = TcpListener::bind("[2001:db8::5]:0").unwrap();
+    let alive = server.local_addr().unwrap();
+    thread::spawn(move || {
+        let (mut app, _) = server.accept().unwrap();
+        let _ = app.read(&mut [0; 1000]);
+        app.write_all(b"HTTP/1.0 200 OK\r\n\r\nIPv6 works").unwrap();
+    });
+    let result = page("192.0.2.1", alive);
+    assert!(result.contains("IPv6 works"), "without IPv4: {result}");
+
+    let alive = "example.com:80".to_socket_addrs().unwrap().find(SocketAddr::is_ipv4).unwrap();
+    let result = page("2001:db8:1::1", alive);
+    assert!(!result.contains("curl: ("), "without IPv6: {result}");
+    doorman.expect(&format!("/usr/bin/curl two.example.com:80 answers at {}, not at 2001:db8:1::1", alive.ip()));
 }
 
 #[test]

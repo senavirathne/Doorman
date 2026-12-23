@@ -1,7 +1,7 @@
 name: macOS 26 on Apple silicon
 
 # GitHub has few of these Macs, and gives up after 15 minutes without one. So this test waits on its own and holds up
-# nothing. Each try follows one that has found no Mac.
+# nothing. Another try follows as long as none has found a Mac.
 on:
   workflow_run:
     workflows: [Build]
@@ -45,42 +45,42 @@ jobs:
 
   try-2:
     needs: [build, try-1]
-    if: ${{ always() && needs.try-1.result == 'cancelled' }}
+    if: ${{ always() && needs.build.result == 'success' && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/package.yml
     with: *package
 
   try-3:
-    needs: [build, try-2]
-    if: ${{ always() && needs.try-2.result == 'cancelled' }}
+    needs: [build, try-1, try-2]
+    if: ${{ always() && needs.build.result == 'success' && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/package.yml
     with: *package
 
   try-4:
-    needs: [build, try-3]
-    if: ${{ always() && needs.try-3.result == 'cancelled' }}
+    needs: [build, try-1, try-2, try-3]
+    if: ${{ always() && needs.build.result == 'success' && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/package.yml
     with: *package
 
   try-5:
-    needs: [build, try-4]
-    if: ${{ always() && needs.try-4.result == 'cancelled' }}
+    needs: [build, try-1, try-2, try-3, try-4]
+    if: ${{ always() && needs.build.result == 'success' && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/package.yml
     with: *package
 
   try-6:
-    needs: [build, try-5]
-    if: ${{ always() && needs.try-5.result == 'cancelled' }}
+    needs: [build, try-1, try-2, try-3, try-4, try-5]
+    if: ${{ always() && needs.build.result == 'success' && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/package.yml
     with: *package
 
   try-7:
-    needs: [build, try-6]
-    if: ${{ always() && needs.try-6.result == 'cancelled' }}
+    needs: [build, try-1, try-2, try-3, try-4, try-5, try-6]
+    if: ${{ always() && needs.build.result == 'success' && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/package.yml
     with: *package
 
   try-8:
-    needs: [build, try-7]
-    if: ${{ always() && needs.try-7.result == 'cancelled' }}
+    needs: [build, try-1, try-2, try-3, try-4, try-5, try-6, try-7]
+    if: ${{ always() && needs.build.result == 'success' && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/package.yml
     with: *package
