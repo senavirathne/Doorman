@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 use doorman::{
-    Command, End, Filter, GroupBy, HELP, KeepLog, Kind, LogForm, LogRequest, Moment, Options, Setting, SpeedUnit, Step,
+    Column, Command, End, Filter, GroupBy, HELP, KeepLog, Kind, LogForm, LogRequest, Moment, Options, Setting,
+    SpeedUnit, Step,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -54,6 +55,9 @@ fn reads_the_filters_of_the_log() {
     let filter =
         Filter { search: "^ads?".into(), is_regex: true, order: "-data".parse().unwrap(), ..Filter::default() };
     assert_eq!(command(&["log", "--regex", "^ads?", "--sort", "-data"]), log(1, filter));
+    let columns = vec![(Column::Program, "Edge".to_string()), (Column::Site, "^static".to_string())];
+    let words = ["log", "--regex-in", "program", "Edge", "--regex-in", "site", "^static"];
+    assert_eq!(command(&words), log(1, Filter { columns, ..Filter::default() }));
     let form = LogForm::Groups(GroupBy::Site);
     let by_site = LogRequest { days: 7, filter: Filter::default(), form };
     assert_eq!(command(&["log", "7", "--group-by", "site"]), Command::Log(by_site));
@@ -261,6 +265,8 @@ fn says_what_is_wrong() {
         (&["schedule", "Travel"], "\n  doorman schedule <name> <times>"),
         (&["log", "--search"], "--search needs a value."),
         (&["log", "--sort", "size"], "“size” isn’t a column: program, site, times, data, speed or last."),
+        (&["log", "--regex-in", "size", "1"], "“size” isn’t a column: program, site, times, data, speed or last."),
+        (&["log", "--regex-in", "site"], "--regex-in needs a value."),
         (&["log", "--group-by", "color"], "“color” isn’t a kind of group: app, site or country."),
         (&["log", "--faster-than", "fast"], "“fast” isn’t a speed such as 1.1 Mbit/s."),
         (&["log", "--speed-over", "7"], "“7” isn’t a number of seconds that Doorman averages over: 5, 10, 30 or 60."),

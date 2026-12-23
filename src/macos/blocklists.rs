@@ -1,28 +1,24 @@
-//! Downloads blocklists with the curl that comes with macOS, as a user without any rights.
+//! Downloads blocklists.
 
 use std::io;
-use std::os::unix::process::CommandExt;
-use std::process::Command;
 
 use doorman::{Download, ListAddress};
 
-use super::packet_filter::EXEMPT_GROUP;
+use super::curl::curl;
 
-pub(super) const NOBODY: libc::uid_t = -2i32 as libc::uid_t;
 const MAX_SECONDS: &str = "120";
 const MAX_BYTES: &str = "100000000";
 
 /// Unless the server still has the version that Doorman knows, by the server's ETag.
 pub fn download(address: &ListAddress, known: Option<&str>) -> io::Result<Download> {
-    let mut curl = Command::new("/usr/bin/curl");
-    curl.args(["--disable", "--silent", "--show-error", "--fail", "--location", "--compressed"]);
-    curl.args(["--proto", "=https", "--max-time", MAX_SECONDS, "--max-filesize", MAX_BYTES]);
+    let mut curl = curl();
+    curl.args(["--fail", "--max-time", MAX_SECONDS, "--max-filesize", MAX_BYTES]);
     curl.args(["--write-out", "%{stderr}%{http_code} %header{etag}"]);
     if let Some(version) = known {
         curl.args(["--header", &format!("If-None-Match: {version}")]);
     }
     curl.args(["--url", &address.to_string()]);
-    let output = curl.env_clear().uid(NOBODY).gid(EXEMPT_GROUP).output()?;
+    let output = curl.output()?;
     let result = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
         return Err(io::Error::other(result.lines().next().unwrap_or("curl failed").to_string()));

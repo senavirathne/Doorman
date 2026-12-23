@@ -5,6 +5,7 @@ mod address_changes;
 mod administrator;
 mod alert;
 mod blocklists;
+mod curl;
 mod networks;
 mod own_app;
 mod packet_filter;

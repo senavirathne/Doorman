@@ -87,10 +87,10 @@ impl<D: Desktop> Pages<D> {
                         @if key != "search" { input type="hidden" name=(key) value=(value); }
                     }
                     @let placeholder = if selection.filter.is_regex { "Regular expression, such as ^(ads|track)" } else { "Search programs and destinations" };
-                    input type="search" name="search" value=(selection.filter.search) placeholder=(placeholder);
+                    input type="search" name="search" value=(selection.filter.search) placeholder=(placeholder) aria-label="Search programs and destinations";
                 }
                 @if selection.filter.is_regex {
-                    p { "It looks at each program, what started it, its host and its address. With a ! in front, you see what doesn’t match, such as !google|apple." }
+                    p { "It looks at each program, what started it, its host and its address. With a ! in front, you see what doesn’t match, such as !google|apple. The fields below the titles search one column each." }
                 }
                 div.options {
                     @for (label, is_on, other) in selection.options() {
@@ -108,7 +108,7 @@ impl<D: Desktop> Pages<D> {
                 }
                 @if let Some(speed) = selection.filter.faster_than {
                     p {
-                        "Only what was faster than " (selection.unit.limit(speed)) ". "
+                        "Only what was faster than " (selection.filter.speed_unit.limit(speed)) ". "
                         a.quiet href=(selection.with(Filter { faster_than: None, ..selection.filter.clone() }).address(None)) { "Show all speeds" }
                     }
                 }
@@ -139,15 +139,15 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 div.controls.speed-over {
-                    form.faster {
+                    form.faster.at-once {
                         @for (key, value) in selection.fields() {
                             @if key != "faster" { input type="hidden" name=(key) value=(value); }
                         }
                         label {
                             "Only above "
                             input type="number" name="faster" min="0.01" max="100000" step="any"
-                                value=[selection.filter.faster_than.map(|speed| selection.unit.number(speed))];
-                            " " (selection.unit)
+                                value=[selection.filter.faster_than.map(|speed| selection.filter.speed_unit.number(speed))];
+                            " " (selection.filter.speed_unit)
                         }
                     }
                     span { "Speed in the fastest" }
@@ -158,12 +158,22 @@ impl<D: Desktop> Pages<D> {
                         }
                     }
                 }
+                @if selection.filter.is_regex {
+                    form #columns .at-once hidden {
+                        @for (key, value) in selection.fields() {
+                            @if !key.starts_with("in-") { input type="hidden" name=(key) value=(value); }
+                        }
+                    }
+                }
                 table.connections {
                     thead {
                         tr {
                             (selection.title(Column::Program, "Program")) (selection.title(Column::Site, "Where to"))
                             (selection.title(Column::Times, "Times")) (selection.title(Column::Data, "Data"))
                             (selection.title(Column::Speed, "Speed")) (selection.title(Column::Last, "Last"))
+                        }
+                        @if selection.filter.is_regex {
+                            tr.searches { @for column in Column::ALL { th { (selection.column_search(column)) } } }
                         }
                     }
                     @if selection.group.is_none() { (rows(&summaries, LIMIT)) }
@@ -194,7 +204,6 @@ impl<D: Desktop> Pages<D> {
 pub(super) struct Selection {
     days: u16,
     filter: Filter,
-    unit: SpeedUnit,
     group: Option<GroupBy>,
     /// Shows a map instead of a list.
     is_map: bool,
@@ -202,9 +211,14 @@ pub(super) struct Selection {
 
 impl Selection {
     pub(super) fn of(query: &Query, unit: SpeedUnit) -> Self {
+        let is_regex = query.text("regex") == Some("yes");
+        let pattern = |column: Column| Some((column, query.text(field(column))?.trim().to_string()));
+        let columns = Column::ALL.into_iter().filter_map(pattern).filter(|(_, pattern)| !pattern.is_empty()).collect();
         let filter = Filter {
             search: query.text("search").unwrap_or_default().trim().to_string(),
-            is_regex: query.text("regex") == Some("yes"),
+            is_regex,
+            columns: if is_regex { columns } else { Vec::new() },
+            speed_unit: unit,
             order: query.get("sort").unwrap_or_default(),
             country: query.get("country"),
             speed_over: query.get("over").unwrap_or_default(),
@@ -217,7 +231,6 @@ impl Selection {
         Self {
             days: query.get("days").unwrap_or(1),
             filter,
-            unit,
             group: query.get("group"),
             is_map: query.text("view") == Some("map"),
         }
@@ -225,6 +238,15 @@ impl Selection {
 
     fn with(&self, filter: Filter) -> Self {
         Self { filter, ..self.clone() }
+    }
+
+    /// The field for a regular expression about what a column shows. It belongs to the form before the table.
+    fn column_search(&self, column: Column) -> Html {
+        let pattern = self.filter.columns.iter().find(|(other, _)| *other == column).map(|(_, pattern)| pattern);
+        html! {
+            input type="search" form="columns" name=(field(column)) value=[pattern]
+                aria-label={ "Regular expression for the column " (column) };
+        }
     }
 
     /// The title of a column, which sorts by it. Another click sorts the other way round.
@@ -278,7 +300,7 @@ impl Selection {
 
     fn fields(&self) -> Vec<(&'static str, String)> {
         let Filter { search, country, speed_over, faster_than, without_browsers, .. } = &self.filter;
-        let Filter { without_blocked, without_exported, by_domain, is_regex, order, .. } = &self.filter;
+        let Filter { without_blocked, without_exported, by_domain, is_regex, columns, order, .. } = &self.filter;
         let mut fields = vec![("connections", String::new()), ("days", self.days.to_string())];
         fields.extend((!search.is_empty()).then(|| ("search", search.clone())));
         fields.extend(country.map(|country| ("country", country.to_string())));
@@ -293,9 +315,12 @@ impl Selection {
             fields.extend(is_on.then(|| (key, value.to_string())));
         }
         fields.extend((*speed_over != AveragedOver::default()).then(|| ("over", speed_over.to_string())));
+        if *is_regex {
+            fields.extend(columns.iter().map(|(column, pattern)| (field(*column), pattern.clone())));
+        }
         fields.extend((*order != Order::default()).then(|| ("sort", order.to_string())));
         fields.extend(self.group.map(|group| ("group", group.to_string())));
-        fields.extend(faster_than.map(|speed| ("faster", self.unit.number(speed))));
+        fields.extend(faster_than.map(|speed| ("faster", self.filter.speed_unit.number(speed))));
         fields
     }
 
@@ -315,11 +340,23 @@ impl Selection {
     }
 }
 
+/// The name of a column's field for its regular expression.
+fn field(column: Column) -> &'static str {
+    match column {
+        Column::Program => "in-program",
+        Column::Site => "in-site",
+        Column::Times => "in-times",
+        Column::Data => "in-data",
+        Column::Speed => "in-speed",
+        Column::Last => "in-last",
+    }
+}
+
 /// The sums of a group, below the titles of the columns.
 fn group_summary(group: &Group, by: GroupBy, selection: &Selection) -> Html {
     let Group { name, lines, count, sent, received, top_speed, speed, last } = group;
     let [top_speed, speed] =
-        [top_speed, speed].map(|speed| selection.unit.text(speed.over(selection.filter.speed_over)));
+        [top_speed, speed].map(|speed| selection.filter.speed_unit.text(speed.over(selection.filter.speed_over)));
     let latest = lines.first().map(|line| &line.latest);
     let icon = match by {
         GroupBy::App => latest.map(|latest| ("app", latest.program.bundle().to_string())),
@@ -330,7 +367,7 @@ fn group_summary(group: &Group, by: GroupBy, selection: &Selection) -> Html {
     html! {
         summary {
             span {
-                @if let Some(icon) = icon { img src={ "icon?" (icon) } alt="" width="18" height="18"; }
+                @if let Some(icon) = icon { img src={ "icon?" (icon) } alt="" width="18" height="18" loading="lazy"; }
                 strong { (name) }
                 small { (lines.len()) @if lines.len() == 1 { " line" } @else { " lines" } }
             }
@@ -367,7 +404,7 @@ fn connection_row(
     in_use: Option<&Profile>,
 ) -> Html {
     let Summary { latest, place, ports, count, last, sent, received, top_speed, speed, .. } = summary;
-    let unit = selection.unit;
+    let unit = selection.filter.speed_unit;
     let [top_speed, speed] = [top_speed, speed].map(|speed| unit.text(speed.over(selection.filter.speed_over)));
     let unusual: Vec<String> = ports.iter().filter(|port| ![80, 443].contains(port)).map(u16::to_string).collect();
     let app = latest.program.bundle();

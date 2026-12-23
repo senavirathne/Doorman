@@ -204,6 +204,15 @@ The search can also take a [regular expression](https://docs.rs/regex-lite/lates
 | Other ports than 443 | `!:443$` |
 | Everything but two companies | `!google\|apple` |
 
+Below the titles, each column has a field of its own. With several, all have to match:
+
+| Column | Regular expression | What you see |
+| --- | --- | --- |
+| Program | `^Microsoft` | Apps whose name begins with Microsoft |
+| Where to | `!google\|apple` | Everything but these two. The country counts, too, such as `^Germany$`. |
+| Data | `GB$` | A gigabyte or more |
+| Last | `^(22\|23\|0[0-5]):` | From 22:00 until 6:00 |
+
 It doesn't have look-around, such as `(?!…)`, or references back, such as `\1`. The `!` in front is Doorman's own.
 
 **Speed** is how fast the program downloaded from there in its fastest 5 seconds, over all its connections to it. Below it is the speed right now, while something loads. Choose above the table how many seconds the average covers: a picture is fast for a moment, but only a large file or a video is fast for 30 seconds. The numbers for today count on while you watch.

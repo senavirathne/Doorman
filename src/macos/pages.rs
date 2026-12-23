@@ -1,11 +1,9 @@
-//! Gets small files from the web, such as icons, with the curl that comes with macOS, as a user without any rights.
+//! Gets small files from the web, such as icons.
 
 use std::io::{self, Read};
-use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
-use super::blocklists::NOBODY;
-use super::packet_filter::EXEMPT_GROUP;
+use super::curl::curl;
 
 const MAX_SECONDS: &str = "4";
 const MAX_BYTES: usize = 200_000;
@@ -13,11 +11,9 @@ const END_OF_HEADER: &[u8] = b"</head>";
 
 /// No more than an icon or the header of a page needs.
 pub fn download(address: &str) -> io::Result<Vec<u8>> {
-    let mut curl = Command::new("/usr/bin/curl");
-    curl.args(["--disable", "--silent", "--show-error", "--location", "--max-redirs", "3", "--compressed"]);
-    curl.args(["--proto", "=https", "--max-time", MAX_SECONDS, "--url", address]);
-    curl.env_clear().uid(NOBODY).gid(EXEMPT_GROUP).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut curl = curl.spawn()?;
+    let mut curl = curl();
+    curl.args(["--max-redirs", "3", "--max-time", MAX_SECONDS, "--url", address]);
+    let mut curl = curl.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let mut output = curl.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let (mut bytes, mut buffer) = (Vec::new(), [0; 16 * 1024]);
     loop {

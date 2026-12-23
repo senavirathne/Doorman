@@ -45,8 +45,8 @@ if (main.matches(".menu")) {
     })
 }
 
-// A filter without a button applies once someone leaves its field.
-main.querySelector(".faster")?.addEventListener("change", event => event.currentTarget.submit())
+// A form without a button applies once someone leaves one of its fields.
+main.addEventListener("change", ({ target }) => { if (target.form?.matches(".at-once")) target.form.submit() })
 
 // Changes only what differs. A click or what someone types would get lost with an element that is replaced.
 function update(old, wanted) {

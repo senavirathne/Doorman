@@ -77,6 +77,9 @@ impl Mac for FakeMac {
 
     fn page(&self, address: &str) -> io::Result<Vec<u8>> {
         self.log(&format!("asked for {address}"));
+        if address.contains("down.example") {
+            return Err(io::Error::other("no answer"));
+        }
         let has_image = address.ends_with(".png") || address == "https://www.facebook.com/favicon.ico";
         Ok(match address {
             _ if has_image => [&[0x89][..], format!("PNG {address}").as_bytes()].concat(),
@@ -1253,6 +1256,10 @@ async fn an_icon_is_only_for_a_site_that_an_app_may_use() {
     let questions = questions();
     assert!(!questions.iter().any(|line| line.contains("ads.com")), "that is blocked: {questions:?}");
     assert_eq!(questions.len(), 4, "with www, too, and then it doesn't ask again soon: {questions:?}");
+    assert!(setup.reaches("down.example").await);
+    assert_eq!((icon("down.example").await, icon("down.example").await), (None, None));
+    let log = setup.mac.log.lock().unwrap();
+    assert_eq!(log.iter().filter(|line| line.contains("asked for https://down.example")).count(), 1, "nor then");
 }
 
 #[tokio::test]

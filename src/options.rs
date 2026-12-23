@@ -300,6 +300,10 @@ impl LogRequest {
             match word {
                 "--search" => filter.search = value()?.to_string(),
                 "--regex" => (filter.search, filter.is_regex) = (value()?.to_string(), true),
+                "--regex-in" => {
+                    let column = read(value()?, COLUMN)?;
+                    filter.columns.push((column, value()?.to_string()));
+                }
                 "--sort" => filter.order = read(value()?, COLUMN)?,
                 "--group-by" => form = LogForm::Groups(read(value()?, GROUP)?),
                 "--country" => filter.country = Some(read(value()?, COUNTRY)?),

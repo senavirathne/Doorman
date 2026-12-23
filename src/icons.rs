@@ -8,8 +8,10 @@ use std::time::{Duration, SystemTime};
 
 use crate::{Hostname, Site, activity};
 
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-const KEPT: Duration = DAY.saturating_mul(30);
+const HOUR: Duration = Duration::from_secs(60 * 60);
+const KEPT: Duration = HOUR.saturating_mul(30 * 24);
+/// Stands for the icon of a site that didn't answer.
+const NO_ANSWER: &[u8] = b"no answer";
 
 /// What images begin with.
 const IMAGES: [(&[u8], &str); 4] = [
@@ -116,12 +118,21 @@ impl Icons {
         Self(folder)
     }
 
-    /// None if it is time to ask the site. It can be empty, because the site had none.
+    /// None if it is time to ask the site. It isn't an image if the site had none, or didn't answer lately.
     pub(crate) fn read(&self, home: &Hostname) -> Option<Vec<u8>> {
         let file = self.0.join(home.as_str());
         let age = age(&file)?;
         let icon = fs::read(file).ok()?;
-        (age < if icon.is_empty() { DAY * 7 } else { KEPT }).then_some(icon)
+        let time = match &icon[..] {
+            NO_ANSWER => HOUR,
+            [] => HOUR * 24 * 7,
+            _ => KEPT,
+        };
+        (age < time).then_some(icon)
+    }
+
+    pub(crate) fn save_failure(&self, home: &Hostname) -> io::Result<()> {
+        self.save(home, NO_ANSWER)
     }
 
     pub(crate) fn save(&self, home: &Hostname, icon: &[u8]) -> io::Result<()> {

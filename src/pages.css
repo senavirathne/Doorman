@@ -94,6 +94,9 @@ td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); overflow-wrap: a
 .connections :is(th, td):nth-child(6) { width: 8%; }
 .connections :is(th, td) { box-sizing: border-box; }
 .connections th a { color: inherit; }
+.searches th { padding: 0 6px 6px 0; }
+.searches th:last-child { padding-right: 0; }
+.searches input[type="search"] { padding: 2px 5px; font-size: 11px; -webkit-appearance: none; appearance: none; }
 .connections th[aria-sort] { color: var(--text); font-weight: 600; }
 .groups { min-width: 520px; }
 .groups details { border-top: 1px solid var(--line); }

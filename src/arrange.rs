@@ -164,14 +164,21 @@ impl FromStr for Order {
     /// A minus stands for the other way round.
     fn from_str(text: &str) -> Result<Self, Invalid> {
         let (name, is_reversed) = text.strip_prefix('-').map_or((text, false), |name| (name, true));
-        let column = Column::ALL.into_iter().find(|column| column.to_string() == name).ok_or(Invalid)?;
-        Ok(Self { column, is_reversed })
+        Ok(Self { column: name.parse()?, is_reversed })
     }
 }
 
 impl fmt::Display for Order {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         write!(formatter, "{}{}", if self.is_reversed { "-" } else { "" }, self.column)
+    }
+}
+
+impl FromStr for Column {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        Self::ALL.into_iter().find(|column| column.to_string() == text).ok_or(Invalid)
     }
 }
 

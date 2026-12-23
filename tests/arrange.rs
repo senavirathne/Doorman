@@ -81,6 +81,30 @@ Without a name,1,20,20,0.00,2026-12-22 09:50:00
     assert_eq!(table, expected);
 }
 
+/// It looks at what the column shows.
+#[test]
+fn a_regular_expression_can_be_about_one_column() {
+    let with = |columns: &[(&str, &str)]| {
+        let columns = columns.iter().map(|(column, pattern)| (column.parse().unwrap(), pattern.to_string())).collect();
+        Filter { columns, ..Filter::default() }
+    };
+    let found = |columns: &[(&str, &str)]| places(with(columns));
+    assert_eq!(found(&[("program", "^curl$")]), ["curl example.com"]);
+    assert_eq!(found(&[("program", "example")]).len(), 0, "that is in another column");
+    assert_eq!(found(&[("site", "example|192")]).len(), 3);
+    assert_eq!(found(&[("program", "Edge"), ("site", "!facebook|fbcdn")]), ["Microsoft Edge example.com"]);
+    assert_eq!(found(&[("site", "^United States$")]).len(), 4);
+    assert_eq!(found(&[("times", "^2$")]), ["curl example.com"]);
+    assert_eq!(found(&[("data", "^9 KB$")]), ["Microsoft Edge static.xx.fbcdn.net"]);
+    assert_eq!(found(&[("speed", "^7[.]2 Mbit/s$")]), ["Microsoft Edge www.facebook.com"]);
+    assert_eq!(found(&[("last", "^09:[45]")]), ["nc 192.168.8.1", "Microsoft Edge example.com"]);
+    assert_eq!(found(&[("last", "^2026-12-22 09:00")]), ["Microsoft Edge www.facebook.com"]);
+    assert_eq!(found(&[("last", "^(22|23|0[0-5]):")]).len(), 0);
+    assert_eq!(found(&[("site", "")]).len(), 5);
+    assert!(found(&[("site", "ads(")]).is_empty());
+    assert!(with(&[("site", "ads(")]).problem().unwrap().starts_with("“ads(” isn’t a regular expression"));
+}
+
 #[test]
 fn a_search_can_be_a_regular_expression() {
     let found = |search: &str| places(Filter { search: search.into(), is_regex: true, ..Filter::default() });

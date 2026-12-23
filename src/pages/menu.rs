@@ -204,7 +204,7 @@ impl Menu<'_> {
         html! {
             details.site data-key={ "site " (site.name) } {
                 summary aria-label={ (site.name) ": " (count) @if count == 1 { " connection" } @else { " connections" } } {
-                    img src={ "icon?" (icon) } alt="" width="18" height="18";
+                    img src={ "icon?" (icon) } alt="" width="18" height="18" loading="lazy";
                     span { (site.name) }
                     @if blocked == count { small { "blocked" } } @else if blocked > 0 { small { (blocked) " of " (count) " blocked" } }
                 }

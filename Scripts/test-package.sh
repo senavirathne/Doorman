@@ -47,6 +47,8 @@ is_refused() {  # whether an app hears at once that it's blocked, instead of wai
     ((result != 0 && result != 28 && result != 60))  # 28: it gave up waiting, 60: the site has a bad certificate
 }
 
+past_doorman() { sudo perl -e '$) = 28462; exec @ARGV' "$@"; }  # with the group that marks Doorman's own connections
+
 redirects() { sudo pfctl -a com.apple/doorman -s rules 2>/dev/null | grep -q route-to; }
 
 logs() { grep -q "$1" doorman.log; }
@@ -83,15 +85,18 @@ page() {  # page <label> [action]: finds something on the page in the window, an
     if [ -z "$2" ]; then ignored="{}"; fi
     if [[ "$2" == *" part"* ]]; then action="$2"; fi
     local is_it="label contains \"$1\""  # one of the texts is exactly this
-    if [[ "$1" == *"*" ]]; then is_it="(label as text) contains \"${1%\*}\""; fi
+    local value=""  # takes longer
+    if [[ "$1" == *"*" ]]; then
+        is_it="(label as text) contains \"${1%\*}\""
+        value=' & {value of part}'
+    fi
     local place="${container:-window \"Doorman\" of process \"Doorman\"}"
-    perl -e 'alarm 60; exec @ARGV' osascript <<EOS  # a long page takes half a minute
+    perl -e 'alarm 120; exec @ARGV' osascript <<EOS  # a long page takes a minute
         set seen to ""
         tell application "System Events"
             repeat with part in (get entire contents of $place)
                 try
-                    set label to {name of part, description of part}
-                    if role of part is "AXStaticText" then set label to label & {value of part}
+                    set label to {name of part, description of part}$value
                     if $is_it then
                         set itsRole to role of part  -- it may be gone after a click
                         set seen to seen & itsRole & " "
@@ -351,14 +356,21 @@ check "nothing is faster than it was" refute grep /usr/bin/curl <(doorman log --
 check "the log says what started a program" \
     grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,,www.iana.org," <(doorman log)
 check "the window has a page for it" page Connections click
-check "it shows the speed, and leads to a limit" within 10 page "Limit curl at *"
+sleep 2
+check "it can be searched" within 10 page "Search programs and destinations" "set focused of part to true"
+osascript -e 'tell application "System Events" to keystroke "curl"' -e 'tell application "System Events" to key code 36'
+sleep 2
+check "it shows the speed, and leads to a limit" within 20 page "Limit curl at www.iana.org"
 check "the time for the average can be chosen" page "30 s" click
 check "a column sorts the lines" within 10 page "Sort by data" click
+sleep 2
 check "they can be in groups" within 10 page "Site" click
-check "a group can be opened" within 10 page "iana.org*"
+sleep 2
+check "there is a group for a site" within 20 page "iana.org*"
 check "the command has groups too" shows "^iana.org,[0-9]+,[0-9]+,[0-9]+," doorman log --group-by site --regex "iana[.]org$"
 check "speeds can be in bytes" doorman set speeds MB/s
-check "the open window follows" within 10 page "MB/s"
+sleep 2
+check "the open window follows" within 20 page " MB/s*"
 check "the menu can show the data of this month" doorman set menu-data month
 sleep 2
 screencapture -x speed.png
@@ -395,8 +407,7 @@ sudo doorman limit Travel none
 sudo doorman profile Default
 check "without the limit it works again" within 10 fetch https://www.iana.org
 gambling=https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts
-sudo doorman allow /usr/bin/curl raw.githubusercontent.com
-fetch $gambling
+past_doorman /usr/bin/curl --silent --output page.html $gambling
 listed=$(awk '$1 == "0.0.0.0" && $2 != "0.0.0.0" {print $2; exit}' page.html)
 site_address() { /usr/bin/curl --silent --output /dev/null --write-out '%{remote_ip}' http://www.iana.org; }
 address=$(site_address)
@@ -405,6 +416,7 @@ check "the window has a page for blocklists" within 10 page Blocklists click
 check "a list can be switched on there" within 10 page Gambling click
 is_downloaded() { doorman blocklists | grep -Eq "gambling-only/hosts: [0-9]{4,} entries, updated"; }
 check "Doorman downloads it" within 30 is_downloaded
+check "its own downloads pass by it" refute logs "curl \(raw.githubusercontent.com\|iana.org\):"
 page Blocklists click
 sleep 1
 screencapture -x blocklists.png
@@ -549,7 +561,7 @@ check "the app has the other site too" within 10 menu "Connections of curl" clic
 check "that one opens as well" within 10 menu "iana.org: *" click
 check "the menu has a field for any speed" within 10 menu "Another speed" click
 osascript -e 'tell application "System Events" to keystroke "3.3"' -e 'tell application "System Events" to key code 36'
-check "it sets the limit" within 10 shows "^slow /usr/bin/curl www.iana.org to 3.3 Mbit/s$" doorman rules
+check "it sets the limit" within 10 shows "^slow /usr/bin/curl www.iana.org to 26.4 Mbit/s$" doorman rules  # 3.3 MB/s
 screencapture -x typed.png
 click_door
 print_menu paused typed
@@ -579,7 +591,6 @@ check "a streaming site then chooses a lower quality" test "${slow:-0}" -gt 0 -a
 # It can block the replies to name lookups too, so curl gets the address.
 sudo doorman block /usr/bin/curl blocked.test
 address=$(site_address)
-past_doorman() { sudo perl -e '$) = 28462; exec @ARGV' "$@"; }  # with the group that marks Doorman's own connections
 decides() {  # whether an allowed page loads and a blocked one doesn't
     local allowed=(--max-time 5 --resolve "www.iana.org:80:$address" http://www.iana.org)
     if ! fetch "${allowed[@]}"; then

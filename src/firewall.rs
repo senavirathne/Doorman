@@ -293,7 +293,7 @@ impl<M: Mac> Firewall<M> {
         let (firewall, wanted) = (self.clone(), home.clone());
         let download = move || match firewall.find_icon(wanted.as_str()) {
             Ok(icon) => firewall.icons.save(&wanted, &icon.unwrap_or_default()),
-            Err(error) => Err(error), // such as without a network, so it asks again
+            Err(error) => firewall.icons.save_failure(&wanted).and(Err(error)),
         };
         let download = async {
             let result = spawn_blocking(download).await.unwrap_or_else(|error| Err(io::Error::other(error)));

@@ -81,6 +81,9 @@ WHAT THE WORDS MEAN
   <filter>       --search <text>    programs and destinations with this text
                  --regex <pattern>  the same with a regular expression, such as '^(ads|track)'. With a !
                                     in front, what doesn't match, such as '!google|apple'
+                 --regex-in <column> <pattern>
+                                    the same for one column of the window: program, site, times, data,
+                                    speed or last. With several, all have to match
                  --country <code>   connections to a country, by its two letters
                  --no-browsers      without web browsers
                  --no-blocked       without what is blocked

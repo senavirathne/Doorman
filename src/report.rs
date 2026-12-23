@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use regex_lite::{Regex, RegexBuilder};
 
 use crate::arrange::sort;
+use crate::blocklists::title;
 use crate::{
-    Action, AppPath, AveragedOver, Connection, Countries, Country, DownloadSpeed, Exported, Host, LoggedConnection,
-    Moment, Order, Range, Rule, Rules, Speed, format_for_ai,
+    Action, AppPath, AveragedOver, Column, Connection, Countries, Country, DownloadSpeed, Exported, Host,
+    LoggedConnection, Moment, Order, Range, Rule, Rules, Signer, Speed, SpeedUnit, format_for_ai, size,
 };
 
 /// All connections of a program to one destination, unless something else started the program, or Doorman
@@ -38,9 +39,12 @@ pub struct Filter {
     pub search: String,
     /// Takes the text as a regular expression. With a `!` in front, it is about what doesn't match.
     pub is_regex: bool,
+    /// Regular expressions for what single columns show. A line has to match all of them.
+    pub columns: Vec<(Column, String)>,
     pub country: Option<Country>,
     /// How many seconds the download speeds are averaged over.
     pub speed_over: AveragedOver,
+    pub speed_unit: SpeedUnit,
     /// Only downloads whose highest speed is above this.
     pub faster_than: Option<Speed>,
     pub without_browsers: bool,
@@ -61,8 +65,18 @@ enum Search {
 }
 
 impl Search {
+    /// With a `!` in front, it is for what doesn't match.
+    fn regex(pattern: &str) -> Result<Self, String> {
+        let (pattern, search) = match pattern.strip_prefix('!') {
+            Some(pattern) => (pattern, Self::Without as fn(Regex) -> Self),
+            None => (pattern, Self::Regex as fn(Regex) -> Self),
+        };
+        let regex = RegexBuilder::new(pattern).case_insensitive(true).build();
+        regex.map(search).map_err(|error| format!("“{pattern}” isn’t a regular expression: {error}."))
+    }
+
     /// A regular expression can also be about several of the texts.
-    fn finds(&self, texts: [&str; 4]) -> bool {
+    fn finds(&self, texts: &[String]) -> bool {
         let matches = |regex: &Regex| texts.iter().any(|text| regex.is_match(text)) || regex.is_match(&texts.join(" "));
         match self {
             Self::Text(wanted) => texts.iter().any(|text| text.to_lowercase().contains(wanted)),
@@ -75,19 +89,42 @@ impl Search {
 impl Filter {
     /// What is wrong with the regular expression. Then the report is empty.
     pub fn problem(&self) -> Option<String> {
-        self.search().err()
+        self.search().err().or_else(|| self.searches().err())
     }
 
     fn search(&self) -> Result<Search, String> {
-        if !self.is_regex {
-            return Ok(Search::Text(self.search.to_lowercase()));
+        if self.is_regex { Search::regex(&self.search) } else { Ok(Search::Text(self.search.to_lowercase())) }
+    }
+
+    /// Those for single columns.
+    fn searches(&self) -> Result<Vec<(Column, Search)>, String> {
+        self.columns.iter().map(|(column, pattern)| Ok((*column, Search::regex(pattern)?))).collect()
+    }
+
+    /// What a column shows about a line.
+    fn texts(&self, column: Column, line: &Summary, countries: &Countries) -> Vec<String> {
+        let latest = &line.latest;
+        match column {
+            Column::Program => {
+                let signer = (latest.signer == Some(Signer::Nobody)).then(|| "not signed".to_string());
+                let names = [latest.program.name().to_string(), latest.program.to_string(), latest.started_by.clone()];
+                names.into_iter().chain(signer).collect()
+            }
+            Column::Site => {
+                let list = latest.list.as_deref().map(|list| format!(" by {}", title(list))).unwrap_or_default();
+                let blocked = (latest.action == Action::Block).then(|| format!("Blocked{list}"));
+                let country = countries.find(latest.address.ip()).map(|country| country.name().to_string());
+                let place = [line.place.to_string(), latest.address.to_string()];
+                place.into_iter().chain(country).chain(latest.url()).chain(blocked).collect()
+            }
+            Column::Times => vec![line.count.to_string()],
+            Column::Data => vec![size(line.sent), size(line.received)],
+            Column::Speed => self.speed_unit.text(line.top_speed.over(self.speed_over)).into_iter().collect(),
+            Column::Last => {
+                let Moment { hour, minute, .. } = line.last;
+                vec![format!("{hour:02}:{minute:02}"), line.last.to_string()]
+            }
         }
-        let (pattern, search) = match self.search.strip_prefix('!') {
-            Some(pattern) => (pattern, Search::Without as fn(Regex) -> Search),
-            None => (self.search.as_str(), Search::Regex as fn(Regex) -> Search),
-        };
-        let regex = RegexBuilder::new(pattern).case_insensitive(true).build();
-        regex.map(search).map_err(|error| format!("“{pattern}” isn’t a regular expression: {error}."))
     }
 
     /// The report's lines in the filter's order. `are_blocked` says for each connection whether Doorman would block it.
@@ -98,7 +135,7 @@ impl Filter {
         exported: &Exported,
         are_blocked: impl FnOnce(&[Connection]) -> Vec<bool>,
     ) -> Vec<Summary> {
-        let Ok(search) = self.search() else { return Vec::new() };
+        let (Ok(search), Ok(searches)) = (self.search(), self.searches()) else { return Vec::new() };
         let mut summaries = summarize(log);
         summaries.retain(|summary| self.includes(&summary.latest, &search, countries));
         if self.without_exported {
@@ -117,6 +154,9 @@ impl Filter {
             let bits = |summary: &Summary| summary.top_speed.over(self.speed_over) * 8;
             summaries.retain(|summary| bits(summary) > speed.bits_per_second());
         }
+        let finds =
+            |line: &Summary, (column, search): &(Column, Search)| search.finds(&self.texts(*column, line, countries));
+        summaries.retain(|line| searches.iter().all(|search| finds(line, search)));
         sort(&mut summaries, self);
         summaries
     }
@@ -124,8 +164,7 @@ impl Filter {
     fn includes(&self, connection: &LoggedConnection, search: &Search, countries: &Countries) -> bool {
         let LoggedConnection { program, started_by, host, address, .. } = connection;
         let host = host.as_ref().map(ToString::to_string).unwrap_or_default();
-        let address_text = address.to_string();
-        search.finds([started_by, program.as_str(), &host, &address_text])
+        search.finds(&[started_by.clone(), program.to_string(), host, address.to_string()])
             && !(self.without_browsers && is_browser(program))
             && (self.country.is_none() || self.country == countries.find(address.ip()))
     }

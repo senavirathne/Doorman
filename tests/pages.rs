@@ -507,6 +507,16 @@ fn the_connections_can_be_sorted_and_grouped() {
         mac.click(&mac.open("doorman://window/?connections&days=1&search=^static"), "Search with a regular expression");
     assert_eq!(order(&page), ["static.xx.fbcdn.net"]);
     assert!(page.contains("placeholder=\"Regular expression, such as ^(ads|track)\""), "{page}");
+    assert!(
+        page.contains("name=\"in-program\"") && page.contains("name=\"in-last\""),
+        "each column has a field: {page}"
+    );
+    let page = mac.open("doorman://window/?connections&days=1&regex=yes&in-program=Web&in-site=!facebook");
+    assert_eq!(order(&page), ["static.xx.fbcdn.net"]);
+    assert!(page.contains("name=\"in-site\" value=\"!facebook\""), "{page}");
+    assert_eq!(order(&mac.click(&page, "Sort by data")), ["static.xx.fbcdn.net"], "a click elsewhere keeps them");
+    let page = mac.click(&page, "Search with a regular expression");
+    assert!(order(&page).len() == 3 && !page.contains("in-site"), "the switch turns them off: {page}");
     let page = mac.open("doorman://window/?connections&days=1&regex=yes&search=ads(");
     assert!(page.contains("“ads(” isn’t a regular expression") && order(&page).is_empty(), "{page}");
 }
