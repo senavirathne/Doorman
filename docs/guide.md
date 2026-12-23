@@ -5,7 +5,7 @@
 > [!NOTE]
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 >
-> This guide is ahead of version 0.3. Data limits that end, the sites of an app with their data, blocklists for more than ads, the page for streaming sites, and the apps that an AI may restrict come with version 0.4. **Off** in the list of profiles, and **Quit** in the menu, come with version 0.5.
+> This guide is ahead of version 0.3. Data limits that end, the sites of an app with their data, blocklists for more than ads, the page for streaming sites, the apps that an AI may restrict, **Off** in the list of profiles, and **Quit** in the menu come with version 0.5.
 
 ## Install
 

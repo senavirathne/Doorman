@@ -150,7 +150,11 @@ if ((failures)); then finish; fi  # the runner may be offline too
 # macOS tells an app that it is connected before Doorman is. So Doorman has to find an address that answers.
 answering=$(/usr/bin/curl --silent --output /dev/null --write-out '%{remote_ip}' http://example.com)
 printf '\n%s two.example.com\n' 192.0.2.1 "$answering" | sudo tee -a /etc/hosts >/dev/null
-has_two_addresses() { [ "$(dscacheutil -q host -a name two.example.com | grep -c "^ip_address:")" = 2 ]; }
+has_two_addresses() {
+    local found
+    found=$(dscacheutil -q host -a name two.example.com)
+    grep -Fqw 192.0.2.1 <<<"$found" && grep -Fqw "$answering" <<<"$found" || { echo "$found"; return 1; }
+}
 check "a host has two addresses" within 10 has_two_addresses
 check "an app reaches it at the one that answers" \
     fetch --max-time 10 --resolve two.example.com:80:192.0.2.1 http://two.example.com
