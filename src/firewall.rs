@@ -536,6 +536,7 @@ impl<M: Mac> Firewall<M> {
             }
             self.use_fitting_profile();
             self.follow_streaming_sites();
+            let _ = self.ai_changes.lock().unwrap().forget_gone(); // it tries again in a second
             // A mistake in the file changes nothing.
             if let Ok(rules) = self.file.load() {
                 let rules = self.without_ended_limit(self.without_ended(rules));

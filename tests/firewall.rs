@@ -196,6 +196,12 @@ impl Setup {
         fs::read_to_string(&self.rules).unwrap()
     }
 
+    /// As when an AI runs `doorman` with these words.
+    async fn restrict(&self, words: &str) -> Result<(), String> {
+        let (socket, words): (_, Vec<_>) = (self.socket.clone(), words.split(' ').map(str::to_string).collect());
+        spawn_blocking(move || doorman::restrict(socket, &words)).await.unwrap()
+    }
+
     async fn activity(&self) -> Activity {
         let socket = self.socket.clone();
         spawn_blocking(move || Activity::read(socket)).await.unwrap().unwrap()
@@ -274,7 +280,9 @@ impl Drop for Setup {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.rules);
         let _ = fs::remove_file(&self.socket);
-        let _ = fs::remove_file(self.rules.with_extension("blocklists"));
+        for file in ["blocklists", "ai-apps", "ai-changes"] {
+            let _ = fs::remove_file(self.rules.with_extension(file));
+        }
         let _ = fs::remove_dir_all(self.rules.with_extension("lists"));
         let _ = fs::remove_dir_all(&self.usage);
     }
@@ -1518,10 +1526,7 @@ async fn only_doormans_app_changes_rules_without_a_password() {
 async fn an_ai_may_restrict_chosen_apps_without_a_password() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
     let mut news = setup.news().await;
-    let restrict = async |words: &str| {
-        let (socket, words) = (setup.socket.clone(), words.split(' ').map(str::to_string).collect::<Vec<_>>());
-        spawn_blocking(move || doorman::restrict(socket, &words)).await.unwrap()
-    };
+    let restrict = async |words: &str| setup.restrict(words).await;
     assert_eq!(
         restrict("block /usr/bin/curl").await.unwrap_err(),
         "/usr/bin/curl isn’t an app that an AI may restrict."
@@ -1545,9 +1550,6 @@ async fn an_ai_may_restrict_chosen_apps_without_a_password() {
     assert_eq!(restrict("undo all").await, Ok(()));
     assert_eq!(setup.rules(), "allow * *\n");
     assert_eq!(restrict("undo").await.unwrap_err(), "There is nothing to take back.");
-    for file in ["ai-apps", "ai-changes"] {
-        let _ = fs::remove_file(setup.rules.with_extension(file));
-    }
 }
 
 /// Also if a rule for every app has allowed the host.
@@ -1569,23 +1571,42 @@ async fn a_pause_for_an_app_leaves_the_others_alone() {
 async fn taking_back_a_pause_ends_what_it_has_blocked() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
     AiApps::new(&setup.rules).add(&"/usr/bin/curl".parse().unwrap()).unwrap();
-    let restrict = async |words: &str| {
-        let (socket, words) = (setup.socket.clone(), shell_words(words));
-        spawn_blocking(move || doorman::restrict(socket, &words)).await.unwrap()
-    };
-    restrict("pause /usr/bin/curl * above 0.1 Mbit/s over 5 s for 1 h").await.unwrap();
+    setup.restrict("pause /usr/bin/curl * above 0.1 Mbit/s over 5 s for 1 h").await.unwrap();
     let app = setup.connect().await;
     assert!(exchange(app, &vec![7; 1_000_000]).await.is_ok());
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     let rules = setup.rules();
     assert!(rules.contains("\nblock /usr/bin/curl "), "it was too fast: {rules}");
-    assert_eq!(restrict("undo").await, Ok(()));
+    assert_eq!(setup.restrict("undo").await, Ok(()));
     assert_eq!(setup.rules(), "allow * *\n");
-    for file in ["ai-apps", "ai-changes"] {
-        let _ = fs::remove_file(setup.rules.with_extension(file));
-    }
 }
 
-fn shell_words(text: &str) -> Vec<String> {
-    text.split(' ').map(str::to_string).collect()
+/// Even if an AI has set the same before.
+#[tokio::test]
+async fn nobody_takes_back_what_a_person_has_set() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    AiApps::new(&setup.rules).add(&"/usr/bin/curl".parse().unwrap()).unwrap();
+    assert_eq!(setup.restrict("block /usr/bin/curl").await, Ok(()));
+    let with_block = setup.rules();
+    fs::write(&setup.rules, "allow * *\n").unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    fs::write(&setup.rules, &with_block).unwrap();
+    assert_eq!(setup.restrict("undo all").await.unwrap_err(), "There is nothing to take back.");
+    assert_eq!(setup.rules(), with_block);
+}
+
+/// It says nothing about what is still there.
+#[tokio::test]
+async fn a_mistake_in_the_rules_loses_no_change_of_an_ai() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    AiApps::new(&setup.rules).add(&"/usr/bin/curl".parse().unwrap()).unwrap();
+    assert_eq!(setup.restrict("block /usr/bin/curl").await, Ok(()));
+    let rules = setup.rules();
+    fs::write(&setup.rules, "alow * *\n").unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let problem = setup.restrict("undo all").await.unwrap_err();
+    assert!(problem.contains("line 1"), "{problem}");
+    fs::write(&setup.rules, rules).unwrap();
+    assert_eq!(setup.restrict("undo all").await, Ok(()));
+    assert_eq!(setup.rules(), "allow * *\n");
 }

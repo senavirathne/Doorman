@@ -312,7 +312,7 @@ Each ready-made list comes from several public lists. Click **5 of 7 addresses**
 - **No change since 20 July,** in orange, means that nothing has changed for more than 30 days.
 - **Checked 14:03** is when Doorman last asked for a new version.
 
-Doorman asks once a week, or when you click **Look for new versions now**. The usual lists for ads take about 10 MB at first, and about 6 MB each week, because some of them change every day. A list that hasn't changed takes nothing.
+Doorman asks once a week, or when you click **Look for new versions now**. The usual lists for ads take about 10 MB at first, and about 7 MB each week, because three of them change every few days. A list that hasn't changed takes nothing.
 
 ```bash
 doorman update-blocklists

@@ -1,7 +1,7 @@
 //! What an AI may change without an administrator's password. Doorman can't tell an AI from other programs. So these
 //! changes only ever restrict apps that someone has chosen for this, and people can take them back.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -95,16 +95,25 @@ impl AiChanges {
         Self { file: rules.with_extension("ai-changes"), apps: AiApps::new(rules), profiles: Profiles::new(rules) }
     }
 
-    /// Those that are still in the rules, because someone can have changed these.
+    /// Those that are still in the rules, because someone can have changed these. An error if the rules have a mistake,
+    /// because that says nothing about them.
     pub fn list(&self) -> io::Result<Vec<AiChange>> {
-        let changes = read(&self.file)?;
-        let changes = changes.lines().filter_map(|line| line.parse::<AiChange>().ok());
-        let mut profiles = HashMap::new();
-        let is_there = |change: &AiChange| {
-            let load = || self.profiles.rules(&change.profile).and_then(|file| file.load()).unwrap_or_default();
-            change.line.is_in(profiles.entry(change.profile.clone()).or_insert_with(load))
-        };
-        Ok(changes.filter(is_there).collect())
+        let mut changes: Vec<AiChange> = read(&self.file)?.lines().filter_map(|line| line.parse().ok()).collect();
+        let profiles: HashSet<ProfileName> = changes.iter().map(|change| change.profile.clone()).collect();
+        for profile in profiles {
+            let rules = match self.profiles.rules(&profile).and_then(|file| file.load()) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Rules::default(), // the profile is gone
+                rules => rules?,
+            };
+            changes.retain(|change| change.profile != profile || change.line.is_in(&rules));
+        }
+        Ok(changes)
+    }
+
+    /// Forgets those that aren't in the rules any more. If a person sets the same later, it's theirs.
+    pub(crate) fn forget_gone(&self) -> io::Result<()> {
+        let changes = self.list()?;
+        if changes.len() == read(&self.file)?.lines().count() { Ok(()) } else { write(&self.file, &changes) }
     }
 
     /// Does all of what a program asks for in the profile in use, or nothing. An error if that needs the password.

@@ -160,6 +160,12 @@ fn only_changes_that_are_still_there_count() {
     folder.run(line, 2).unwrap();
     fs::write(folder.path(), "allow * *\n").unwrap();
     assert!(folder.changes().is_empty() && folder.undo(Undo::All) == 0);
+
+    profiles.switch_to(&travel).unwrap();
+    folder.run(line, 3).unwrap();
+    profiles.switch_to(&"Default".parse().unwrap()).unwrap();
+    profiles.remove(&travel).unwrap();
+    assert!(folder.changes().is_empty(), "someone has removed its profile");
 }
 
 #[test]
