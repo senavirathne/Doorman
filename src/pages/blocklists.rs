@@ -109,7 +109,15 @@ impl<D: Desktop> Pages<D> {
         Ok(if is_saved { Page::Blocklists(None) } else { Page::List })
     }
 
-    pub(super) fn blocklists_page(&self, note: Option<&str>, problem: Option<String>) -> io::Result<Html> {
+    /// Someone who has just switched an address sees the others of the same purpose too.
+    pub(super) fn blocklists_page(
+        &self,
+        query: &Query,
+        note: Option<&str>,
+        problem: Option<String>,
+    ) -> io::Result<Html> {
+        let switched = query.get("add-list").or_else(|| query.get("remove-list"));
+        let switched = switched.filter(|source| matches!(source, ListSource::Address(_)));
         let rules = self.profiles.file_in_use();
         let own = OwnLists::new(rules);
         let lists = Lists {
@@ -128,7 +136,7 @@ impl<D: Desktop> Pages<D> {
                 p { "Doorman blocks what is on these lists for every app and in every profile. Only a rule that names a host or its domain comes first." }
                 h2.section { "Ready-made lists" }
                 p { "Each of them comes from public lists, and you choose from which. Doorman looks for new versions once a week, and says what they have changed." }
-                ul { @for purpose in Purpose::ALL { (lists.purpose(purpose)) } }
+                ul { @for purpose in Purpose::ALL { (lists.purpose(purpose, switched.as_ref().and_then(ListSource::purpose) == Some(purpose))) } }
                 div.buttons { a.button href="?blocklists&update" { "Look for new versions now" } }
                 h2.section { "Your own lists" }
                 p { "Under Connections, copy the log for an AI. It answers with a block list, which you copy and import here. You see what the list blocks before anything changes." }
@@ -167,9 +175,11 @@ impl<D: Desktop> Pages<D> {
     }
 
     /// Shows the draft, and what it would have blocked.
-    pub(super) fn list_page(&self, problem: Option<String>) -> io::Result<Html> {
+    pub(super) fn list_page(&self, query: &Query, problem: Option<String>) -> io::Result<Html> {
         let draft = self.draft.borrow();
-        let Some(Draft { list, saved_as }) = draft.as_ref() else { return self.blocklists_page(None, problem) };
+        let Some(Draft { list, saved_as }) = draft.as_ref() else {
+            return self.blocklists_page(query, None, problem);
+        };
         let own = OwnLists::new(self.profiles.file_in_use());
         let log = self.desktop.connections(DAYS_OF_LOG);
         let is_off = log.is_none();
@@ -230,7 +240,7 @@ impl Lists {
     }
 
     /// The list for a purpose, which opens to show where it comes from.
-    fn purpose(&self, purpose: Purpose) -> Html {
+    fn purpose(&self, purpose: Purpose, is_open: bool) -> Html {
         let lists: Vec<(ListSource, &PublicList)> =
             purpose.lists().iter().filter_map(|list| Some((list.address.parse().ok()?, list))).collect();
         let chosen: Vec<&ListSource> = lists.iter().map(|(source, _)| source).filter(|list| self.uses(list)).collect();
@@ -251,7 +261,7 @@ impl Lists {
                         }
                     }
                 }
-                details {
+                details open[is_open] {
                     summary aria-label={ "Addresses of " (purpose) } {
                         @if !chosen.is_empty() { (chosen.len()) " of " } (count(lists.len(), "address", "addresses"))
                     }

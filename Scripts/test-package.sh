@@ -599,7 +599,9 @@ check "it has one list without duplicates" \
     shows "^[*] Ads, trackers and malware: [0-9]{6,} entries, without [0-9]{6,} duplicates$" doorman blocklists
 check "the command looks for new versions" shows "^  [*] hBlock .* checked $(date +%F)" doorman update-blocklists
 doorman blocklists
-ps -axo rss,command | grep "[d]oorman run"
+past_doorman /usr/bin/curl --silent --compressed --output /dev/null --write-out 'hBlock sends %{size_download} bytes\n' \
+    https://hblock.molinero.dev/hosts
+ps -axo rss,command | grep "[d]oorman run"  # its memory in KB
 for site in www.apple.com www.google.com web.whatsapp.com www.facebook.com www.wikipedia.org github.com; do
     check "$site isn't on it" fetch --location "https://$site"
 done

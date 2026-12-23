@@ -31,7 +31,7 @@ impl<D: Desktop> Pages<D> {
         Ok(())
     }
 
-    pub(super) fn terminal_page(&self, was_copied: bool, problem: Option<String>) -> io::Result<Html> {
+    pub(super) fn terminal_page(&self, query: &Query, problem: Option<String>) -> io::Result<Html> {
         let rules = self.profiles.file_in_use();
         let chosen = AiApps::new(rules).list()?;
         let used = self.desktop.activity().unwrap_or_default().data.into_iter().map(|data| data.app);
@@ -43,7 +43,7 @@ impl<D: Desktop> Pages<D> {
             main {
                 h1 { "Terminal and AI" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
-                @if was_copied { p.note role="status" { "Copied. Paste it into a chat with an AI, and say what you want." } }
+                @if query.has("copy") { p.note role="status" { "Copied. Paste it into a chat with an AI, and say what you want." } }
                 p { "Everything in this window also works in Terminal, with the command " code { "doorman" } ". So an AI can set up Doorman for you:" }
                 ul {
                     li { span.app { strong { "In a chat" } small { "Copy the guide into the chat, and say what you want. The AI answers with commands, which you paste into Terminal." } } }
@@ -55,7 +55,7 @@ impl<D: Desktop> Pages<D> {
                 p { "Doorman can’t tell an AI from other programs. So leave out what protects you, such as a virus scanner." }
                 ul { @for app in &chosen { (entry(app, true)) } }
                 @if !others.is_empty() {
-                    details.section open[chosen.is_empty()] {
+                    details.section open[chosen.is_empty() || query.has("ai-app")] {
                         summary { @if chosen.is_empty() { "Choose from your apps" } @else { "Other apps" } }
                         ul { @for app in &others { (entry(app, false)) } }
                     }

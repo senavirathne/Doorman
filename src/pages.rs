@@ -173,10 +173,10 @@ impl<D: Desktop> Pages<D> {
             Page::Connections => {
                 self.connections_page(&Selection::of(&query, self.settings().speed_unit), query.text("do"))
             }
-            Page::Blocklists(note) => self.blocklists_page(note, problem),
-            Page::List => self.list_page(problem),
-            Page::Streaming => self.streaming_page(problem),
-            Page::Terminal => self.terminal_page(query.has("copy"), problem),
+            Page::Blocklists(note) => self.blocklists_page(&query, note, problem),
+            Page::List => self.list_page(&query, problem),
+            Page::Streaming => self.streaming_page(&query, problem),
+            Page::Terminal => self.terminal_page(&query, problem),
             Page::Settings => self.settings_page(problem),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };

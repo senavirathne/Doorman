@@ -495,6 +495,8 @@ fn the_streaming_sites_have_a_page() {
 
     let page = mac.click(&page, "*.cdninstagram.com");
     assert_eq!((state(&page, "Instagram"), state(&page, "*.cdninstagram.com")), ("true", "false"));
+    let addresses = page.split_once("aria-label=\"Instagram\"").unwrap().1.split_once("*.cdninstagram.com").unwrap().0;
+    assert!(addresses.contains("<details open") && page.matches("<details open").count() == 1, "for the next click");
     assert!(texts(&page).contains(&"1 of 2 addresses".into()), "{page}");
     let page = mac.click(&page, "YouTube");
     assert_eq!((state(&page, "YouTube"), state(&page, "*.googlevideo.com")), ("false", "false"));
@@ -855,8 +857,11 @@ fn a_purpose_and_each_of_its_addresses_is_a_switch() {
         assert!(texts.contains(&text.to_string()), "{text}: {page}");
     }
     assert_eq!(page.matches("class=\"old\"").count(), 1, "only the one from July: {page}");
+    assert!(!page.contains("<details open"), "{page}");
     let page = mac.click(&page, second.name);
     assert_eq!(states(&page), [true, true, false, false]);
+    let addresses = page.split_once("aria-label=\"Gambling\"").unwrap().1.split_once(first.name).unwrap().0;
+    assert!(addresses.contains("<details open") && page.matches("<details open").count() == 1, "for the next click");
     let page = mac.click(&page, "Gambling");
     assert_eq!(states(&page), [false; 4]);
     assert_eq!(states(&mac.click(&page, "Gambling")), [true, true, false, false], "it remembers the choice");
@@ -1217,6 +1222,7 @@ fn people_choose_what_an_ai_may_restrict() {
     assert!(!page.contains("Take all back") && tag(&page, "An AI may restrict Software Update").is_none(), "{page}");
     let page = mac.click(&page, chrome);
     assert_eq!(state(&page, chrome), "true");
+    assert!(page.contains("<details class=\"section\" open"), "one can choose others too: {page}");
     let purpose = "Doorman will let every program, and so an AI, restrict Google Chrome without a password.";
     assert_eq!(mac.purposes.borrow()[0], purpose);
     mac.choice = Some("/Applications/WhatsApp.app".parse().unwrap());

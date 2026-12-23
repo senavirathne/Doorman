@@ -54,7 +54,9 @@ impl<D: Desktop> Pages<D> {
         }
     }
 
-    pub(super) fn streaming_page(&self, problem: Option<String>) -> io::Result<Html> {
+    /// Someone who has just switched an address sees the others of the same site too.
+    pub(super) fn streaming_page(&self, query: &Query, problem: Option<String>) -> io::Result<Html> {
+        let switched = query.text("site").filter(|_| query.has("address"));
         let profile = self.profiles.current()?;
         let speed = self.rules(&profile)?.streaming_speed();
         let list = self.streaming_sites().list()?;
@@ -99,7 +101,7 @@ impl<D: Desktop> Pages<D> {
                     button.button { "Add this address" }
                 }
                 h2.section { "Sites" }
-                ul { @for addresses in &sites { (entry(addresses)) } }
+                ul { @for addresses in &sites { (entry(addresses, switched == Some(addresses[0].site.to_string().as_str()))) } }
                 @if has_changes { div.buttons { a.quiet href="?streaming&reset" { "Back to Doorman’s own list" } } }
                 (mode_switch(Mode::Advanced, false))
             }
@@ -108,14 +110,14 @@ impl<D: Desktop> Pages<D> {
 }
 
 /// A site, which opens to show where its videos come from.
-fn entry(addresses: &[StreamingAddress]) -> Html {
+fn entry(addresses: &[StreamingAddress], is_open: bool) -> Html {
     let site = &addresses[0].site;
     let on = addresses.iter().filter(|address| address.is_on).count();
     html! {
         li {
             (switch(&site.to_string(), site, None, on > 0))
             span.app { strong { (site) } }
-            details {
+            details open[is_open] {
                 summary aria-label={ "Addresses of " (site) } {
                     @if on > 0 && on < addresses.len() { (on) " of " }
                     (addresses.len()) @if addresses.len() == 1 { " address" } @else { " addresses" }
