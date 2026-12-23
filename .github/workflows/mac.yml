@@ -1,6 +1,6 @@
-name: Package
+name: Mac
 
-# Tests what people download, on one Mac.
+# All tests on one Mac, in one go, because GitHub has few of them.
 on:
   workflow_call:
     inputs:
@@ -25,9 +25,10 @@ permissions:
   actions: read
 
 jobs:
+  # The steps run even after one fails, so that a run shows all there is to fix.
   test:
     runs-on: ${{ inputs.mac }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     outputs:
       mac: ${{ steps.mac.outputs.version }}
     steps:
@@ -48,15 +49,30 @@ jobs:
           run-id: ${{ inputs.run || github.run_id }}
           github-token: ${{ github.token }}
 
+      - name: Test
+        if: ${{ !cancelled() }}
+        run: cargo test
+
+      - name: Test the firewall
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          as_root='target."cfg(unix)".runner = "sudo"'
+          firewall_tests() { cargo test --config "$as_root" --test macos -- --ignored --test-threads 1 --nocapture "$@"; }
+          firewall_tests a_change_applies  # if this fails, the runner is about to lose GitHub too
+          firewall_tests
+
       # It crashes there again and again, and everything that needs an icon waits, such as macOS's notifications:
       # https://github.com/actions/runner-images/issues/14751
       - name: Switch off the broken icon service
-        if: ${{ inputs.mac == 'macos-26-intel' }}
+        if: ${{ !cancelled() && inputs.mac == 'macos-26-intel' }}
         run: |
           launchctl bootout "gui/$UID/com.apple.iconservices.iconservicesagent"
           launchctl disable "gui/$UID/com.apple.iconservices.iconservicesagent"
 
-      - name: Test the package
+      - name: Test the package that people download
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
         run: |
           tar -xzf Doorman-*.tar.gz
           Scripts/test-package.sh Doorman

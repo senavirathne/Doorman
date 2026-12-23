@@ -29,35 +29,6 @@ jobs:
           cargo clippy --all-targets --target x86_64-apple-darwin --target aarch64-apple-darwin -- -D warnings
           Scripts/licenses.py >/dev/null  # stops if a library has no license text
 
-  # The steps run even after one fails, so that a run shows all there is to fix.
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        mac: [macos-15-intel, macos-15]  # the second one has Apple silicon
-    runs-on: ${{ matrix.mac }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Show the Mac
-        run: |
-          sw_vers
-          sysctl machdep.cpu.brand_string
-
-      - name: Test
-        if: ${{ !cancelled() }}
-        run: cargo test
-
-      - name: Test the firewall
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: |
-          as_root='target."cfg(unix)".runner = "sudo"'
-          firewall_tests() { cargo test --config "$as_root" --test macos -- --ignored --test-threads 1 --nocapture "$@"; }
-          firewall_tests a_change_applies  # if this fails, the runner is about to lose GitHub too
-          firewall_tests
-
   # One Mac builds both versions, so that they come from the same Xcode.
   build:
     runs-on: macos-15-intel
@@ -93,18 +64,32 @@ jobs:
           path: Doorman-Apple-silicon.tar.gz
           archive: false
 
-  # The files that people download. The Macs with macOS 26 and Apple silicon have a workflow of their own. macOS 26 is
-  # the last one for Intel Macs.
-  package:
+  # macOS 26 is the last one for Intel Macs.
+  test:
     needs: build
     strategy:
       fail-fast: false
       matrix:
         mac: [macos-15-intel, macos-26-intel]
-    uses: ./.github/workflows/package.yml
+    uses: ./.github/workflows/mac.yml
     permissions:
       contents: read
       actions: read
     with:
       chip: Intel
       mac: ${{ matrix.mac }}
+
+  # Those Macs have a workflow of their own.
+  apple-silicon:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the tests for Apple silicon
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/apple-silicon.yml/dispatches" \
+              -f ref="$GITHUB_REF_NAME" -f "inputs[run]=$GITHUB_RUN_ID" -f "inputs[commit]=$GITHUB_SHA"
