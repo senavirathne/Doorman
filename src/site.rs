@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use crate::{Hostname, Pattern};
 
 /// A site that people know, or else a domain.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Site {
     pub name: String,
     /// The host that has its icon.
@@ -48,6 +48,13 @@ impl Site {
             None => (domain, domain),
         };
         Self { name: name.to_string(), home: home.parse().unwrap_or_else(|_| host.clone()) }
+    }
+
+    /// What a rule calls it, such as `facebook.com`.
+    pub(crate) fn address(&self) -> &str {
+        let home = self.home.as_str();
+        let is_this = |host: &&str| host.parse().is_ok_and(|host| Self::of(&host) == *self);
+        home.strip_prefix("www.").filter(is_this).unwrap_or(home)
     }
 }
 

@@ -33,9 +33,29 @@ fn reads_and_writes_one_line() {
         "block * 2001:db8::/32",
         "allow /usr/bin/curl *.example.com until restart",
         "block /Applications/Wait until quit *",
+        "block /Applications/Google Chrome.app site:facebook.com",
+        "allow /usr/bin/curl site:example.co.uk until restart",
     ] {
         assert_eq!(rule(text).to_string(), text);
     }
+}
+
+/// With every host that the log and the menu put together under its name.
+#[test]
+fn a_rule_can_be_about_a_whole_site() {
+    let facebook = rule("block * site:facebook.com");
+    let includes = |host: &str| facebook.matches(&connection("/usr/bin/curl", Some(host), "157.240.1.35:443"));
+    for host in ["www.facebook.com", "facebook.com", "static.xx.fbcdn.net"] {
+        assert!(includes(host), "{host}");
+    }
+    for host in ["instagram.fcmb1-2.fna.fbcdn.net", "notfacebook.com", "www.facebook.com.evil.example"] {
+        assert!(!includes(host), "{host}");
+    }
+    assert!(!facebook.matches(&connection("/usr/bin/curl", None, "157.240.1.35:443")), "that could be anything");
+    assert_eq!(rule("block * site:static.xx.fbcdn.net"), facebook, "any of its hosts can stand for it");
+    let other = rule("block * site:www.example.org");
+    assert_eq!(other.to_string(), "block * site:example.org");
+    assert!(other.matches(&connection("/usr/bin/curl", Some("a.b.example.org"), "203.0.113.7:443")));
 }
 
 #[test]
@@ -64,6 +84,9 @@ fn rejects_lines_it_does_not_understand() {
         "allow /usr/bin/curl * until 2026-12-22",
         "allow /usr/bin/curl * until 2026-12-22 25:00",
         "allow /usr/bin/curl until 2026-12-22 18:00",
+        "allow /usr/bin/curl site:",
+        "allow /usr/bin/curl site:face*.com",
+        "allow /usr/bin/curl site:facebook.com:443",
     ] {
         assert!(text.parse::<Rule>().is_err(), "{text:?}");
     }

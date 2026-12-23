@@ -468,6 +468,7 @@ fn example(app: &App, to: &Destination) -> Option<Connection> {
     let App::At(app) = app else { return None };
     let (host, address) = match &to.host {
         Host::Any => (None, None),
+        Host::Site(site) => (Some(site.home.clone()), None),
         Host::Name(name) | Host::Domain(name) => (Some(name.clone()), None),
         Host::Pattern(pattern) => (pattern.as_str().replace('*', "0").parse().ok(), None),
         Host::Range(range) => (None, Some(range.start())),

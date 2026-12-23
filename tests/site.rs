@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use doorman::{Site, icon_in_header, image_type};
+use doorman::{Destination, Host, Site, icon_in_header, image_type};
 
 fn site(host: &str) -> (String, String) {
     let Site { name, home } = Site::of(&host.parse().unwrap());
@@ -25,6 +25,18 @@ fn a_host_belongs_to_the_site_that_people_know() {
         ("mail.google.com", "Gmail", "mail.google.com"),
     ] {
         assert_eq!(site(host), (name.to_string(), home.to_string()), "{host}");
+    }
+}
+
+#[test]
+fn a_rule_can_name_every_site() {
+    let names: Vec<&str> =
+        include_str!("../src/sites.tsv").lines().map(|line| line.split('\t').next().unwrap()).collect();
+    let homes = include_str!("../src/sites.tsv").lines().map(|line| line.split('\t').nth(1).unwrap());
+    for (name, home) in names.iter().zip(homes).chain([(&"www.com", "www.com"), (&"example.org", "www.example.org")]) {
+        let destination: Destination = format!("site:{home}").parse().unwrap();
+        assert_eq!(destination.to_string().parse(), Ok(destination.clone()), "{destination}");
+        assert!(matches!(destination.host, Host::Site(site) if site.name == *name), "{home}");
     }
 }
 

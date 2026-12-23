@@ -40,6 +40,14 @@ fn a_pattern_is_more_specific_than_its_domain() {
 }
 
 #[test]
+fn a_site_is_less_specific_than_its_hosts() {
+    let rules = rules("allow * *\nblock /usr/bin/curl site:facebook.com\nallow * *.fbcdn.net\n");
+    assert_eq!(rules.decide(&curl_to("www.facebook.com")), Some(Action::Block));
+    assert_eq!(rules.decide(&curl_to("static.xx.fbcdn.net")), Some(Action::Allow));
+    assert_eq!(rules.decide(&curl_to("example.com")), Some(Action::Allow));
+}
+
+#[test]
 fn then_the_most_specific_app_wins() {
     let connection = curl_to("example.com");
     assert_eq!(rules("block * *\nallow /usr/bin/curl *\n").decide(&connection), Some(Action::Allow));

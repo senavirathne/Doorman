@@ -2,7 +2,9 @@ use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 
-use crate::{AppPath, Hostname, Invalid, Moment, Pattern};
+use crate::{AppPath, Hostname, Invalid, Moment, Pattern, Site};
+
+const SITE: &str = "site:";
 
 /// What happens to a connection. Between equally specific rules, the greater action wins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -80,7 +82,7 @@ pub enum App {
 }
 
 /// Where a rule applies: `*`, `example.com`, `*.example.com`, `video*.example.com` or an IP address, with or
-/// without a port.
+/// without a port. Or a whole site, such as `site:facebook.com`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Destination {
     pub host: Host,
@@ -90,6 +92,8 @@ pub struct Destination {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Host {
     Any,
+    /// With all of its hosts, such as those at `fbcdn.net`.
+    Site(Site),
     /// A domain and every name below it.
     Domain(Hostname),
     /// Such as `video*.fbcdn.net`.
@@ -171,6 +175,7 @@ pub(crate) type Specificity = (usize, usize, bool);
 pub(crate) fn specificity(app: &App, destination: &Destination) -> Specificity {
     let host = match &destination.host {
         Host::Any => 0,
+        Host::Site(_) => 1,
         Host::Domain(domain) => domain.as_str().len(),
         Host::Pattern(pattern) => pattern.specificity(),
         Host::Range(range) => range.length.into(),
@@ -220,6 +225,7 @@ impl Destination {
         let host = connection.host.as_ref();
         let host_matches = match &self.host {
             Host::Any => true,
+            Host::Site(site) => host.is_some_and(|host| Site::of(host) == *site),
             Host::Domain(domain) => host.is_some_and(|host| host.is_within(domain)),
             Host::Pattern(pattern) => host.is_some_and(|host| pattern.matches(host.as_str())),
             // The window asks about hosts whose address it doesn't know.
@@ -298,6 +304,9 @@ impl FromStr for Destination {
         }
         if let Ok(address) = text.parse::<SocketAddr>() {
             return Ok(Self { host: Host::Address(address.ip()), port: Some(address.port()) });
+        }
+        if let Some(host) = text.strip_prefix(SITE) {
+            return Ok(Self { host: Host::Site(Site::of(&host.parse()?)), port: None });
         }
         let (host, port) = match text.rsplit_once(':') {
             // In a range such as 2001:db8::/32, the last colon belongs to the address.
@@ -402,6 +411,7 @@ impl fmt::Display for Host {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::Any => formatter.write_str("*"),
+            Self::Site(site) => write!(formatter, "{SITE}{}", site.address()),
             Self::Domain(domain) => write!(formatter, "*.{domain}"),
             Self::Pattern(pattern) => pattern.fmt(formatter),
             Self::Range(range) => range.fmt(formatter),

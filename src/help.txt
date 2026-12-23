@@ -67,7 +67,8 @@ WHAT THE WORDS MEAN
   <app>          The full path of a program, an app or a folder, or "*" for every app.
   <destination>  example.com, or "*.example.com" for every name below it too, an address such as 203.0.113.7,
                  or a range such as "203.0.113.*". A port can follow, such as example.com:443. Without a
-                 destination, the rule is for all of them. In "slow", it can be a site that Doorman knows:
+                 destination, the rule is for all of them. site:facebook.com is all of Facebook, whose
+                 hosts have other domains too. In "slow", it can be a site whose videos Doorman knows:
                  YouTube, Facebook, Instagram, TikTok, X, Netflix or Twitch.
   "*"            Stands for any characters, such as in "/Applications/Adobe*" or "ads*.example.com". Put it in
                  quotes, because the shell would replace it.
@@ -110,7 +111,7 @@ WHO CAN CHANGE THIS
   commands this way, but only a person can approve them.
 
 EXAMPLES
-  doorman block "/Applications/Google Chrome.app" "*.doubleclick.net"
+  doorman block "/Applications/Google Chrome.app" site:facebook.com
   doorman allow /Applications/Dropbox.app until 18:00
   doorman slow "*" YouTube to 1.1 Mbit/s
   doorman pause /Applications/Dropbox.app "*" above 5 Mbit/s over 30 s for 2 h
