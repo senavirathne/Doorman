@@ -4,8 +4,8 @@ use std::io;
 
 use maud::{Html, html};
 
-use super::{Desktop, EVERYTHING, Page, Pages, brief, navigation, problem_note};
-use crate::{App, ProfileName, rule_uses};
+use super::{Desktop, EVERYTHING, Page, Pages, brief, mode_switch, navigation, problem_note};
+use crate::{App, Mode, ProfileName, rule_uses};
 
 const DAYS_OF_LOG: u16 = 30;
 
@@ -40,6 +40,7 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 p { a.quiet href=(shown.link(&[])) { "Back to " (profile) } }
+                (mode_switch(Mode::Advanced, false))
             }
         })
     }

@@ -6,11 +6,11 @@ use std::io;
 use maud::{Html, html};
 
 use super::{
-    DAYS, Desktop, EVERYTHING, KINDS, Listed, Page, Pages, Query, brief, explanation, navigation, opposite, pause,
-    problem_note, speed, state, title,
+    DAYS, Desktop, EVERYTHING, KINDS, Listed, Page, Pages, Query, brief, explanation, mode_switch, navigation,
+    opposite, pause, problem_note, speed, state, title,
 };
 use crate::{
-    Action, Activity, App, DataUse, Destination, Kind, LimitUse, Moment, Network, Period, Profile, ProfileName,
+    Action, Activity, App, DataUse, Destination, Kind, LimitUse, Mode, Moment, Network, Period, Profile, ProfileName,
     RecentConnection, Rules, size,
 };
 
@@ -81,6 +81,7 @@ impl<D: Desktop> Pages<D> {
                 (limit_form(shown))
                 @if let Some(usage) = activity.limit.filter(|_| shown.is_in_use) { (limit_use(&usage)) }
                 @if profiles.len() > 1 { (self.automatic_use(shown, &profiles)) }
+                (mode_switch(Mode::Advanced, false))
             }
         })
     }

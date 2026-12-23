@@ -6,8 +6,8 @@ use std::io;
 
 use maud::{Html, html};
 
-use super::{Desktop, Page, Pages, brief_time, navigation, percent, problem_note};
-use crate::{Activity, AppPath, DataUse, Day, DayUse, size};
+use super::{Desktop, Page, Pages, brief_time, mode_switch, navigation, percent, problem_note};
+use crate::{Activity, AppPath, DataUse, Day, DayUse, Mode, size};
 
 const DAYS_OF_HISTORY: u16 = 366;
 
@@ -49,7 +49,7 @@ impl<D: Desktop> Pages<D> {
         let in_use = profiles.iter().find(|profile| profile.is_in_use);
         Ok(html! {
             (navigation(&profiles, &Page::Data))
-            main data-live[is_live] {
+            main data-live=[is_live.then(|| format!("?data={}", span.key()))] {
                 h1 { (span.title()) }
                 @if is_off { (problem_note("Doorman is off, so it can’t count.")) }
                 div.kinds role="radiogroup" {
@@ -81,6 +81,7 @@ impl<D: Desktop> Pages<D> {
                     p { "A session begins when this Mac connects to a network, such as when you plug in a dongle. It ends when this Mac disconnects." }
                 }
                 p { "This counts what your apps send and receive over the internet. It leaves out your own network, and what doesn’t use TCP, such as most calls." }
+                (mode_switch(Mode::Advanced, false))
             }
         })
     }

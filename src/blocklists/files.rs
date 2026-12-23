@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{ListSource, OwnList, SUGGESTIONS};
+use super::{ListSource, OwnList, is_suggested};
 use crate::ListName;
 
 /// The lists to use, in a file with an address or a name on each line. The address of a list that is off is a comment.
@@ -51,8 +51,7 @@ impl ListsInUse {
     /// Doorman suggests. Says whether the list was in use.
     pub fn remove(&self, source: &ListSource) -> io::Result<bool> {
         let is_in_use = self.list()?.contains(source);
-        let is_suggested = SUGGESTIONS.iter().any(|(_, address)| *address == source.to_string());
-        let stays = matches!(source, ListSource::Address(_)) && !is_suggested;
+        let stays = matches!(source, ListSource::Address(_)) && !is_suggested(&source.to_string());
         self.change(source, stays.then(|| format!("# {source}")))?;
         Ok(is_in_use)
     }

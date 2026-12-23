@@ -1,0 +1,211 @@
+//! A stand-in for the Mac, and what tests do with a page.
+
+#![allow(dead_code, reason = "not every test uses all of it")]
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use doorman::{
+    Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Desktop, LoggedConnection, Moment,
+    Pages, Profiles, Router, Subject,
+};
+
+/// A stand-in for the Mac. It changes files in a folder of its own, and never asks for a password.
+pub struct FakeDesktop {
+    pub folder: PathBuf,
+    pub activity: Option<Activity>,
+    pub choice: Option<AppPath>,
+    pub purposes: RefCell<Vec<String>>,
+    /// Lines of the log, each with the days that it takes to go back to it.
+    pub log: Vec<(u16, LoggedConnection)>,
+    pub copied: RefCell<String>,
+    pub saved: RefCell<Vec<(String, String)>>,
+    pub history: Vec<DayUse>,
+    pub routers: Vec<Router>,
+    pub blocklists: Vec<BlocklistStatus>,
+    /// What is on them.
+    pub listed: Blocklist,
+    pub countries: Countries,
+    pub clipboard: Option<String>,
+    /// The text of the file that the user picks.
+    pub file: Option<String>,
+}
+
+impl Desktop for &FakeDesktop {
+    fn activity(&self) -> Option<Activity> {
+        self.activity.clone()
+    }
+
+    fn run_as_administrator(&self, purpose: &str, arguments: &[&str]) -> Result<(), String> {
+        self.purposes.borrow_mut().push(purpose.to_string());
+        let output = Command::new(env!("CARGO_BIN_EXE_doorman")).args(arguments).output().unwrap();
+        if output.status.success() { Ok(()) } else { Err(String::from_utf8(output.stderr).unwrap()) }
+    }
+
+    fn change(&self, words: &[String]) -> Result<(), String> {
+        let rules = self.folder.join("doorman.rules");
+        let output =
+            Command::new(env!("CARGO_BIN_EXE_doorman")).arg("--rules").arg(rules).args(words).output().unwrap();
+        if output.status.success() { Ok(()) } else { Err(String::from_utf8(output.stderr).unwrap()) }
+    }
+
+    fn choose_app(&self) -> Option<AppPath> {
+        self.choice.clone()
+    }
+
+    fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>> {
+        self.activity.as_ref()?;
+        Some(self.log.iter().filter(|(age, _)| *age <= days).map(|(_, line)| line.clone()).collect())
+    }
+
+    fn data_history(&self, days: u16) -> Option<Vec<DayUse>> {
+        assert_eq!(days, 366, "from the start of the month a year ago");
+        self.activity.as_ref().map(|_| self.history.clone())
+    }
+
+    fn now(&self) -> Moment {
+        "2026-12-22 16:00:00".parse().unwrap()
+    }
+
+    fn log_size(&self) -> Option<u64> {
+        self.activity.as_ref().map(|_| 12_300_000)
+    }
+
+    fn countries(&self) -> &Countries {
+        &self.countries
+    }
+
+    fn blocklists(&self) -> Vec<BlocklistStatus> {
+        self.blocklists.clone()
+    }
+
+    fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>> {
+        connections.iter().map(|connection| self.listed.find(connection, None)).collect()
+    }
+
+    fn routers(&self) -> Vec<Router> {
+        self.routers.clone()
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.folder.clone()
+    }
+
+    fn paste(&self) -> Option<String> {
+        self.clipboard.clone()
+    }
+
+    fn open_file(&self) -> Result<Option<String>, String> {
+        Ok(self.file.clone())
+    }
+
+    fn copy(&self, text: &str) {
+        *self.copied.borrow_mut() = text.to_string();
+    }
+
+    fn save(&self, name: &str, contents: &str) -> Result<bool, String> {
+        self.saved.borrow_mut().push((name.to_string(), contents.to_string()));
+        Ok(true)
+    }
+}
+
+impl FakeDesktop {
+    /// Someone who uses the advanced mode.
+    pub fn new(name: &str, rules: &str, activity: &[&str]) -> Self {
+        let desktop = Self::simple(name, rules, activity);
+        fs::write(desktop.folder.join("settings"), "mode advanced\n").unwrap();
+        desktop
+    }
+
+    /// As Doorman is at first.
+    pub fn simple(name: &str, rules: &str, activity: &[&str]) -> Self {
+        let folder = std::env::temp_dir().join(format!("doorman-pages-{name}-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("doorman.rules"), rules).unwrap();
+        let activity = Some(activity.join("\n").parse().unwrap());
+        let (choice, purposes, log) = (None, RefCell::default(), Vec::new());
+        let (copied, saved, history, routers) = (RefCell::default(), RefCell::default(), Vec::new(), Vec::new());
+        let (blocklists, listed, clipboard, file) = (Vec::new(), Blocklist::default(), None, None);
+        // Everything from 1.1.0.0 to 2.2.255.255 is in Sri Lanka.
+        let countries = Countries::from(&b"\0\0\0\x02\x01\x01\0\0LK\x02\x03\0\0\0\0"[..]);
+        Self {
+            folder,
+            activity,
+            choice,
+            purposes,
+            log,
+            copied,
+            saved,
+            history,
+            routers,
+            blocklists,
+            listed,
+            countries,
+            clipboard,
+            file,
+        }
+    }
+
+    pub fn pages(&self) -> Pages<&Self> {
+        Pages::new(Profiles::new(self.folder.join("doorman.rules")), self)
+    }
+
+    pub fn open(&self, address: &str) -> String {
+        open(&self.pages(), address)
+    }
+
+    /// Follows the link with this label, as shown on the page.
+    pub fn click(&self, page: &str, label: &str) -> String {
+        self.open(&link(page, label).unwrap_or_else(|| panic!("no link {label:?} in {page}")))
+    }
+
+    pub fn rules(&self, profile: &str) -> String {
+        fs::read_to_string(self.folder.join("doorman.profiles").join(format!("{profile}.rules"))).unwrap()
+    }
+
+    pub fn current_rules(&self) -> String {
+        fs::read_to_string(self.folder.join("doorman.rules")).unwrap()
+    }
+}
+
+pub fn open(pages: &Pages<&FakeDesktop>, address: &str) -> String {
+    let answer = pages.open(address);
+    assert_eq!(answer.content_type, "text/html");
+    answer.body
+}
+
+impl Drop for FakeDesktop {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.folder).unwrap();
+    }
+}
+
+/// The start tag of the element with this label or text.
+pub fn tag<'a>(page: &'a str, label: &str) -> Option<&'a str> {
+    let tags = page.split('<').filter_map(|element| element.split_once('>'));
+    let label_attribute = format!("aria-label=\"{label}\"");
+    tags.filter(|(tag, _)| tag.starts_with("a ") || tag.starts_with("button"))
+        .find(|(tag, text)| text.trim() == label || tag.contains(&label_attribute))
+        .map(|(tag, _)| tag)
+}
+
+pub fn link(page: &str, label: &str) -> Option<String> {
+    let (_, rest) = tag(page, label)?.split_once("href=\"")?;
+    Some(rest.split_once('"')?.0.replace("&amp;", "&"))
+}
+
+/// Whether the switch with this label is "true", "false" or "mixed".
+pub fn state<'a>(page: &'a str, label: &str) -> &'a str {
+    let (_, rest) =
+        tag(page, label).unwrap_or_else(|| panic!("no {label:?} in {page}")).split_once("aria-checked=\"").unwrap();
+    rest.split_once('"').unwrap().0
+}
+
+/// What is on the page, without the navigation.
+pub fn texts(page: &str) -> Vec<String> {
+    let main = page.split_once("<main").unwrap().1;
+    let texts = main.split('<').filter_map(|part| Some(part.split_once('>')?.1.trim().to_string()));
+    texts.filter(|text| !text.is_empty()).collect()
+}

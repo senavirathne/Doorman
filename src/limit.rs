@@ -61,10 +61,7 @@ impl LimitUse {
 
     /// The title and the text for the person at the Mac. None below the limit.
     pub(crate) fn notice(&self, profile: &ProfileName) -> Option<(String, String)> {
-        let (now, next) = match self.limit.period {
-            Period::Day => ("today", "tomorrow"),
-            Period::Month => ("this month", "next month"),
-        };
+        let (now, next) = self.limit.period.names();
         let (used, bytes) = (size(self.used), size(self.limit.bytes));
         match self.stage() {
             Stage::Below => None,
@@ -79,6 +76,16 @@ impl LimitUse {
                      profile."
                 ),
             )),
+        }
+    }
+}
+
+impl Period {
+    /// The present one, and the next.
+    pub(crate) fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Day => ("today", "tomorrow"),
+            Self::Month => ("this month", "next month"),
         }
     }
 }

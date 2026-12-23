@@ -1,17 +1,20 @@
-//! The pages of Doorman's window, for profiles and their lists of apps.
+//! The pages of Doorman's window, and of the menu below its icon. Each mode has a design of its own.
 //!
 //! The window works like a web browser. Each click opens an address, which may ask for a change, and the
 //! answer is the page to show next.
 
+mod at_once;
 mod blocklists;
 mod connections;
 mod data;
 mod map;
 mod menu;
+mod overview;
 mod pause;
 mod profile;
 mod rules;
 mod settings;
+mod simple;
 mod speed;
 
 use std::cell::RefCell;
@@ -27,9 +30,10 @@ use maud::{DOCTYPE, Html, html};
 
 use self::blocklists::Draft;
 use self::connections::Selection;
+use self::simple::Simple;
 use crate::{
     Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, End, HELP, Host, Kind,
-    Limit, LoggedConnection, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject,
+    Limit, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject,
 };
 
 /// What the window needs from the Mac.
@@ -40,7 +44,7 @@ pub trait Desktop {
     /// Runs the `doorman` command. The purpose is for whoever enters the password, and an error for the user.
     fn run_as_administrator(&self, purpose: &str, arguments: &[&str]) -> Result<(), String>;
 
-    /// Changes the profile in use, or uses another one, without a password.
+    /// Changes what the simple mode and the menu can change, without a password.
     fn change(&self, words: &[String]) -> Result<(), String>;
 
     /// Has the user pick an app. None if they cancel.
@@ -129,10 +133,20 @@ impl<D: Desktop> Pages<D> {
 
     fn page(&self, address: &str) -> Html {
         let query = Query::of(address);
-        if query.has("menu") {
-            return document(&self.menu_page(&query));
+        let changed = query.text("mode").map_or(Ok(()), |mode| self.change_setting("mode", mode));
+        let (mode, is_menu) = (self.settings().mode, query.has("menu"));
+        if is_menu || mode == Mode::Simple {
+            let problem = changed.and_then(|()| self.change_at_once(&query)).err();
+            let content = match (is_menu, mode) {
+                (true, Mode::Advanced) => self.overview(|overview| overview.menu(problem.as_deref())),
+                (true, Mode::Simple) => {
+                    self.overview(|overview| Simple { overview, is_menu, clicked: None, problem }.menu())
+                }
+                (false, _) => self.simple_window(query.get("app"), problem),
+            };
+            return document(content, mode, is_menu);
         }
-        let (page, problem) = match self.change(&query) {
+        let (page, problem) = match changed.and_then(|()| self.change(&query)) {
             Ok(page) => (page, None),
             Err(problem) if query.has("add") => (Page::New, Some(problem)),
             Err(problem) if query.has("settings") => (Page::Settings, Some(problem)),
@@ -156,8 +170,7 @@ impl<D: Desktop> Pages<D> {
             Page::Settings => self.settings_page(problem),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
-        let content = content.unwrap_or_else(|error| html! { main { (problem_note(&error.to_string())) } });
-        document(&content)
+        document(content, mode, is_menu)
     }
 
     /// Without a change to make, this only says which page the address is for.
@@ -337,6 +350,7 @@ impl<D: Desktop> Pages<D> {
                     }
                     button.button { "Add profile" }
                 }
+                (mode_switch(Mode::Advanced, false))
             }
         })
     }
@@ -359,6 +373,7 @@ impl<D: Desktop> Pages<D> {
                 div.buttons { a.button href="?terminal&copy" { "Copy the guide for an AI" } }
                 h2.section { "All commands" }
                 pre { (HELP) }
+                (mode_switch(Mode::Advanced, false))
             }
         })
     }
@@ -381,7 +396,10 @@ fn guide_for_ai() -> String {
     )
 }
 
-fn document(content: &Html) -> Html {
+fn document(content: io::Result<Html>, mode: Mode, is_menu: bool) -> Html {
+    let content = content.unwrap_or_else(|error| {
+        html! { main { (problem_note(&error.to_string())) (mode_switch(mode, is_menu)) } }
+    });
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -389,11 +407,11 @@ fn document(content: &Html) -> Html {
                 meta charset="utf-8";
                 title { "Doorman" }
                 meta http-equiv="Content-Security-Policy"
-                    content="default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'";
+                    content="default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; form-action 'self'";
                 style { (STYLE) }
                 script defer src=(SCRIPT_NAME) {}
             }
-            body { (content) }
+            body data-mode=[(!is_menu).then_some(mode)] { (content) }
         }
     }
 }
@@ -485,6 +503,17 @@ impl Profile {
             "?{}",
             Serializer::new(String::new()).append_pair("profile", &self.name.to_string()).extend_pairs(change).finish()
         )
+    }
+}
+
+/// The switch between the two modes, which every page has.
+fn mode_switch(mode: Mode, is_menu: bool) -> Html {
+    html! {
+        div.mode.kinds role="radiogroup" aria-label="Mode" {
+            @for (choice, title) in [(Mode::Simple, "Simple"), (Mode::Advanced, "Advanced")] {
+                a role="radio" aria-checked=(choice == mode) href={ "?" @if is_menu { "menu&" } "mode=" (choice) } { (title) }
+            }
+        }
     }
 }
 

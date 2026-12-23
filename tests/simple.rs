@@ -1,0 +1,243 @@
+//! The simple mode, and the switch between it and the advanced one. The tests click links and choose from lists, and the
+//! real command does the work.
+
+mod fake_desktop;
+
+use std::fs;
+
+use doorman::Blocklist;
+
+use fake_desktop::{FakeDesktop, link, state, tag, texts};
+
+const EDGE: &str = "/Applications/Microsoft Edge.app";
+const DATA: [&str; 7] = [
+    "used 0 1000 12000000 90000000 /System/Library/CoreServices/Software Update.app",
+    "used 0 3000000 84000000 84000000 /Applications/Dropbox.app",
+    "used 1100000 5000000 268400000 1254000000 /Applications/Microsoft Edge.app",
+    "allow /Applications/Microsoft Edge.app www.facebook.com:443",
+    "allow /Applications/Microsoft Edge.app static.xx.fbcdn.net:443",
+    "allow /Applications/Microsoft Edge.app web.whatsapp.com:443",
+    "allow /Applications/Microsoft Edge.app 203.0.113.7:443",
+];
+
+fn mac(name: &str, rules: &str) -> FakeDesktop {
+    FakeDesktop::simple(&format!("simple-{name}"), rules, &DATA)
+}
+
+/// The value that a list of choices with this label shows.
+fn choice<'a>(page: &'a str, label: &str) -> &'a str {
+    let list = page.split_once(&format!("aria-label=\"{label}\"")).unwrap_or_else(|| panic!("no {label} in {page}")).1;
+    let (_, option) = list.split_once("</select>").unwrap().0.split_once(" selected").unwrap();
+    option.split_once('>').unwrap().1.split_once('<').unwrap().0
+}
+
+#[test]
+fn doorman_is_simple_at_first() {
+    let mac = mac("first", "allow * *\n");
+    for page in [mac.open("doorman://window/"), mac.open("doorman://window/?menu")] {
+        assert_eq!((state(&page, "Simple"), state(&page, "Advanced")), ("true", "false"));
+        let texts = texts(&page);
+        assert!(texts.contains(&"364.4 MB".into()) && texts.contains(&"268.4 MB".into()), "{page}");
+        assert!(page.find("Microsoft Edge").unwrap() < page.find("Dropbox").unwrap(), "who used the most comes first");
+        assert!(!page.contains("<nav") && !texts.iter().any(|text| text.contains("bit/s")), "{page}");
+        assert!(
+            tag(&page, "Software Update").is_none() && texts.contains(&"12.0 MB".into()),
+            "a part of macOS: {page}"
+        );
+    }
+}
+
+#[test]
+fn every_page_can_change_the_mode() {
+    let mac = mac("mode", "allow * *\n");
+    let settings = || fs::read_to_string(mac.folder.join("settings")).unwrap();
+    let page = mac.click(&mac.open("doorman://window/"), "Advanced");
+    assert!(page.contains("<nav") && settings().ends_with("mode advanced\n"), "{page}");
+    let pages =
+        ["", "?data", "?connections", "?blocklists", "?terminal", "?settings", "?new", "?profile=Default&rules"];
+    for address in pages.into_iter().chain(["?menu", "?profile=Nobody&kind=ask", "?blocklists&import=clipboard"]) {
+        let page = mac.open(&format!("doorman://window/{address}"));
+        assert_eq!((state(&page, "Simple"), state(&page, "Advanced")), ("false", "true"), "{address}");
+    }
+    let menu = mac.click(&mac.open("doorman://window/?menu"), "Simple");
+    assert!(settings().ends_with("mode simple\n") && state(&menu, "Simple") == "true", "{menu}");
+    assert!(!mac.open("doorman://window/?connections").contains("<nav"), "the window follows");
+}
+
+/// Without the administrator's password, as in the menu.
+#[test]
+fn a_switch_blocks_an_app() {
+    let mac = mac("app", "allow * *\n");
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        let page = mac.click(&mac.open(address), "Dropbox");
+        assert_eq!(state(&page, "Dropbox"), "false");
+        assert_eq!(mac.current_rules(), "allow * *\nblock /Applications/Dropbox.app *\n");
+        let page = mac.click(&page, "Dropbox");
+        assert_eq!((state(&page, "Dropbox"), mac.current_rules().as_str()), ("true", "allow * *\n"));
+    }
+    assert!(mac.purposes.borrow().is_empty());
+}
+
+#[test]
+fn an_app_that_is_off_stays_on_the_list() {
+    let mac = mac("off", "allow * *\nblock /Applications/Chess.app *\nblock /Applications/Mail.app example.com\n");
+    let page = mac.open("doorman://window/");
+    assert_eq!(state(&page, "Chess"), "false");
+    assert!(tag(&page, "Mail").is_none(), "that one may connect: {page}");
+    assert_eq!(state(&mac.click(&page, "Chess"), "Dropbox"), "true");
+    assert_eq!(mac.current_rules(), "allow * *\nblock /Applications/Mail.app example.com\n");
+}
+
+#[test]
+fn a_site_of_an_app_has_a_switch() {
+    let mac = mac("site", "allow * *\n");
+    let page = mac.open("doorman://window/");
+    assert!(page.contains("icon?site=www.facebook.com") && !page.contains("fbcdn.net"), "{page}");
+    assert!(texts(&page).contains(&"And 1 address without a name".into()), "{page}");
+    let page = mac.click(&page, "Microsoft Edge to Facebook");
+    let sites =
+        |page: &str| ["Facebook", "WhatsApp"].map(|site| state(page, &format!("Microsoft Edge to {site}")).to_string());
+    assert_eq!((state(&page, "Microsoft Edge"), sites(&page)), ("true", ["false", "true"].map(String::from)));
+    assert_eq!(mac.current_rules(), format!("allow * *\nblock {EDGE} site:facebook.com\n"));
+    let page = mac.click(&page, "Microsoft Edge to Facebook");
+    assert_eq!((sites(&page), mac.current_rules().as_str()), (["true", "true"].map(String::from), "allow * *\n"));
+}
+
+/// The advanced mode, an alert or a blocklist may have decided about single hosts.
+#[test]
+fn a_site_is_on_or_off_whatever_the_rules_say_about_its_hosts() {
+    let rules =
+        format!("allow * *\nblock {EDGE} www.facebook.com\nallow {EDGE} web.whatsapp.com:443\nblock * *.fbcdn.net\n");
+    let mut mac = mac("hosts", &rules);
+    let (facebook, whatsapp) = ("Microsoft Edge to Facebook", "Microsoft Edge to WhatsApp");
+    let page = mac.open("doorman://window/");
+    assert_eq!((state(&page, facebook), state(&page, whatsapp)), ("false", "true"));
+    assert_eq!(state(&mac.click(&page, facebook), facebook), "true");
+    assert_eq!(state(&mac.click(&page, whatsapp), whatsapp), "false");
+    let expected = format!(
+        "allow * *\nblock * *.fbcdn.net\nallow {EDGE} site:facebook.com\nallow {EDGE} static.xx.fbcdn.net\n\
+         block {EDGE} site:web.whatsapp.com\n"
+    );
+    assert_eq!(mac.current_rules(), expected);
+
+    fs::write(mac.folder.join("doorman.rules"), format!("allow * *\nblock {EDGE} www.facebook.com\n")).unwrap();
+    mac.listed = Blocklist::from("whatsapp.com");
+    let page = mac.open("doorman://window/");
+    assert_eq!((state(&page, facebook), state(&page, whatsapp)), ("mixed", "false"), "only a part of it is blocked");
+    assert!(
+        texts(&page).contains(&"on a blocklist".into()) && texts(&page).contains(&"partly blocked".into()),
+        "{page}"
+    );
+    assert_eq!(state(&mac.click(&page, facebook), facebook), "true");
+    assert_eq!(state(&mac.click(&page, whatsapp), whatsapp), "true");
+    assert_eq!(mac.current_rules(), format!("allow * *\nallow {EDGE} site:web.whatsapp.com\n"));
+}
+
+#[test]
+fn videos_can_be_smaller_on_every_site() {
+    let mac = mac("video", "allow * *\n");
+    let page = mac.open("doorman://window/");
+    assert_eq!(choice(&page, "Video quality"), "Full");
+    let page = mac.open("doorman://window/?quality=1.1+Mbit/s");
+    assert_eq!(choice(&page, "Video quality"), "About 480p");
+    let rules = mac.current_rules();
+    assert!(
+        rules.contains("slow * *.googlevideo.com to 1.1 Mbit/s\n") && rules.contains("slow * *.nflxvideo.net to 1.1")
+    );
+    mac.open("doorman://window/?quality=2.5+Mbit/s");
+    assert!(!mac.current_rules().contains("1.1 Mbit/s"));
+    fs::write(mac.folder.join("doorman.rules"), "allow * *\nslow * *.googlevideo.com to 3 Mbit/s\n").unwrap();
+    assert_eq!(choice(&mac.open("doorman://window/"), "Video quality"), "As in the advanced mode");
+    assert_eq!(choice(&mac.open("doorman://window/?quality=never"), "Video quality"), "Full");
+    assert_eq!(mac.current_rules(), "allow * *\n");
+    assert!(mac.purposes.borrow().is_empty());
+}
+
+#[test]
+fn the_data_can_have_a_limit() {
+    let mut mac = mac("limit", "allow * *\n");
+    assert_eq!(choice(&mac.open("doorman://window/"), "Data limit"), "None");
+    let page = mac.open("doorman://window/?limit=1+GB+a+day");
+    assert_eq!(
+        (choice(&page, "Data limit"), mac.current_rules().as_str()),
+        ("1 GB a day", "allow * *\nlimit 1 GB a day\n")
+    );
+    mac.open("doorman://window/?limit=none");
+    assert_eq!(mac.current_rules(), "allow * *\n");
+    fs::write(mac.folder.join("doorman.rules"), "allow * *\nlimit 300 MB a day\n").unwrap();
+    assert_eq!(choice(&mac.open("doorman://window/"), "Data limit"), "300 MB a day", "one from the advanced mode");
+    assert!(mac.purposes.borrow().is_empty());
+
+    let with_limit = |used: u64| [&DATA[..], &[&format!("limit {used} 300 MB a day")]].concat().join("\n").parse().ok();
+    mac.activity = with_limit(120_000_000);
+    assert!(texts(&mac.open("doorman://window/?menu")).contains(&"120.0 MB of 300.0 MB today".into()));
+    mac.activity = with_limit(300_000_000);
+    let reached = "The limit of 300.0 MB is reached, so apps can’t connect until tomorrow.";
+    assert!(texts(&mac.open("doorman://window/")).contains(&reached.into()), "{}", mac.open("doorman://window/"));
+}
+
+#[test]
+fn ads_can_be_off() {
+    let mut mac = mac("ads", "allow * *\n");
+    let ads = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
+    let in_use = || fs::read_to_string(mac.folder.join("doorman.blocklists")).unwrap();
+    let page = mac.open("doorman://window/");
+    assert_eq!(state(&page, "Block ads and trackers"), "false");
+    let page = mac.click(&page, "Block ads and trackers");
+    assert_eq!((state(&page, "Block ads and trackers"), in_use()), ("true", format!("{ads}\n")));
+    mac.click(&page, "Block ads and trackers");
+    assert_eq!(in_use(), "");
+    assert!(mac.purposes.borrow().is_empty());
+
+    mac.click(&mac.open("doorman://window/"), "Block ads and trackers");
+    mac.blocklists = vec![format!("{ads}\t91974\t2026-12-22 14:03:11\t-").parse().unwrap()];
+    assert!(texts(&mac.open("doorman://window/")).contains(&"91,974 hosts".into()));
+    mac.blocklists = vec![format!("{ads}\t0\t-\tno network").parse().unwrap()];
+    assert!(texts(&mac.open("doorman://window/")).contains(&"Couldn’t download the list. no network".into()));
+}
+
+#[test]
+fn the_profile_is_only_there_if_there_is_a_choice() {
+    let mac = mac("profile", "allow * *\n");
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        assert!(!mac.open(address).contains("aria-label=\"Profile\""));
+    }
+    mac.pages().open("doorman://window/?mode=advanced");
+    mac.pages().open("doorman://window/?add=Travel&kind=allow-list");
+    let page = mac.click(&mac.open("doorman://window/"), "Simple");
+    assert_eq!(choice(&page, "Profile"), "Default");
+    for address in ["doorman://window/?use=Travel", "doorman://window/?menu"] {
+        assert_eq!(choice(&mac.open(address), "Profile"), "Travel");
+    }
+}
+
+#[test]
+fn the_time_can_be_the_session_or_the_month() {
+    let mac = mac("time", "allow * *\n");
+    assert_eq!(choice(&mac.open("doorman://window/"), "Time"), "today");
+    let page = mac.open("doorman://window/?menu-data=session");
+    assert_eq!(choice(&page, "Time"), "this session");
+    assert!(texts(&page).contains(&"5.0 MB".into()) && texts(&page).contains(&"8.0 MB".into()), "{page}");
+    assert_eq!(choice(&mac.open("doorman://window/?menu"), "Time"), "this session");
+}
+
+/// It has the app as its address.
+#[test]
+fn a_notification_leads_to_its_app() {
+    let mac = mac("notification", "allow * *\n");
+    let page = mac.open("doorman://window/?app=%2FApplications%2FMicrosoft+Edge.app#clicked");
+    let opened = page.split("<details").find(|part| part.contains("id=\"clicked\"")).unwrap();
+    assert!(opened.contains("Microsoft Edge") && opened.split_once('>').unwrap().0.contains(" open"), "{page}");
+}
+
+#[test]
+fn says_what_went_wrong() {
+    let mut mac = mac("wrong", "allow * *\n");
+    let page = mac.open("doorman://window/?use=Nobody");
+    assert!(page.contains("role=\"alert\"") && page.contains("there is no profile Nobody"), "{page}");
+    assert!(link(&page, "Dropbox").is_some(), "everything else is still there");
+    mac.activity = None;
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        assert!(mac.open(address).contains("Doorman is off, so every app can connect."));
+    }
+}

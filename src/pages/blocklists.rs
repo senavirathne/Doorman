@@ -6,11 +6,11 @@ use std::io;
 use form_urlencoded::byte_serialize;
 use maud::{Html, html};
 
-use super::{Desktop, Page, Pages, Query, brief, navigation, problem_note};
-use crate::blocklists::{SUGGESTIONS, title};
+use super::{Desktop, Page, Pages, Query, brief, mode_switch, navigation, problem_note};
+use crate::blocklists::{SUGGESTIONS, is_suggested, title};
 use crate::{
-    BlocklistStatus, Coverage, End, LIST_FORMAT, LineCoverage, ListName, ListSource, ListsInUse, OwnList, OwnLists,
-    format_for_ai,
+    BlocklistStatus, Coverage, End, LIST_FORMAT, LineCoverage, ListName, ListSource, ListsInUse, Mode, OwnList,
+    OwnLists, format_for_ai,
 };
 
 const DAYS_OF_LOG: u16 = 30;
@@ -102,7 +102,6 @@ impl<D: Desktop> Pages<D> {
         let rules = self.profiles.file_in_use();
         let (known, own) = (ListsInUse::new(rules).known()?, OwnLists::new(rules));
         let is_in_use = |source: &str| known.iter().any(|(other, is_in_use)| *is_in_use && other.to_string() == source);
-        let is_suggested = |address: &str| SUGGESTIONS.iter().any(|(_, suggestion)| *suggestion == address);
         let public = known.iter().filter_map(|(source, _)| match source {
             ListSource::Address(address) => Some(address.to_string()).filter(|address| !is_suggested(address)),
             ListSource::Own(_) => None,
@@ -165,6 +164,7 @@ impl<D: Desktop> Pages<D> {
                     button.button { "Add this list" }
                 }
                 p { "Doorman reads hosts files, lists of domains, and the rules of ad blockers that are about whole domains, such as ||example.com^." }
+                (mode_switch(Mode::Advanced, false))
             }
         })
     }
@@ -216,6 +216,7 @@ impl<D: Desktop> Pages<D> {
                         }
                     }
                 }
+                (mode_switch(Mode::Advanced, false))
             }
         })
     }
@@ -270,7 +271,7 @@ fn count(number: usize, one: &str, many: &str) -> String {
 }
 
 /// Such as 91,974.
-fn grouped(number: usize) -> String {
+pub(super) fn grouped(number: usize) -> String {
     let digits = number.to_string();
     let groups = digits.as_bytes().rchunks(3).rev().map(|group| str::from_utf8(group).expect("digits"));
     groups.collect::<Vec<_>>().join(",")

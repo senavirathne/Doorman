@@ -1274,9 +1274,20 @@ async fn only_doormans_app_changes_rules_without_a_password() {
     for senders in [&[][..], &[app], &[app, other]] {
         assert!(change(senders, "block /usr/bin/curl").await.is_err(), "{senders:?}");
     }
-    assert!(change(&[app, app], "delete-blocklist Mine").await.is_err(), "the menu has no such thing");
+    for command in ["delete-blocklist Mine", "add-blocklist https://example.com/ads.txt", "kind Default ask"] {
+        assert!(change(&[app, app], command).await.is_err(), "it doesn't need this: {command}");
+    }
     assert_eq!(setup.rules(), "allow * *\n");
     assert_eq!(change(&[app, app], "block /usr/bin/curl").await, Ok(()));
     assert_eq!(setup.rules(), "allow * *\nblock /usr/bin/curl *\n");
     assert!(!setup.reaches("example.com").await);
+
+    assert_eq!(change(&[app, app], "limit Default 1 GB a day").await, Ok(()));
+    assert!(setup.rules().ends_with("\nlimit 1 GB a day\n"));
+    let ads = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
+    let lists = || fs::read_to_string(setup.rules.with_extension("blocklists")).unwrap();
+    assert_eq!(change(&[app, app], &format!("add-blocklist {ads}")).await, Ok(()));
+    assert_eq!(lists(), format!("{ads}\n"));
+    assert_eq!(change(&[app, app], &format!("remove-blocklist {ads}")).await, Ok(()));
+    assert_eq!(lists(), "");
 }

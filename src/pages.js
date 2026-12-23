@@ -17,36 +17,48 @@ if (map) addEventListener("pointermove", ({ target, clientX, clientY }) => {
 })
 
 // Shows another page without loading it, so that everything stays where it is.
+let latest = 0
 async function show(address) {
+    const request = ++latest
     const text = await (await fetch(address)).text()
-    update(main, new DOMParser().parseFromString(text, "text/html").querySelector("main"))
+    if (request < latest) return  // this may be older than what a click has changed
+    const page = new DOMParser().parseFromString(text, "text/html")
+    if (page.body.dataset.mode !== document.body.dataset.mode) return location.replace("?")  // it has another design
+    update(main, page.querySelector("main"))
+    // A list shows what applies, also if a choice didn't work.
+    for (const list of main.querySelectorAll("select")) list.value = list.querySelector("[selected]").value
 }
 
 // The numbers go on counting while someone looks at them. A long log takes a while, so it gets more rest.
+let restUntil = 0
 async function count() {
     const start = performance.now()
-    if (!document.hidden) await show(location)
+    if (!document.hidden && start > restUntil) await show(main.dataset.live)
     setTimeout(count, Math.max(1000, 10 * (performance.now() - start)))
 }
-if ("live" in main.dataset) setTimeout(count, 1000)
+if (main.dataset.live) setTimeout(count, 1000)
 
-// In the menu, a click changes one thing, and everything else stays as it is.
-if (main.matches(".menu")) {
+// In the menu and in the simple mode, a click changes one thing, and everything else stays as it is.
+if (main.matches(".menu, .simple")) {
+    const change = async address => {
+        await show(address)
+        if (main.querySelector("[role=alert]")) restUntil = performance.now() + 8000  // time to read what went wrong
+    }
     addEventListener("click", event => {
         if (!event.target.closest(".profile summary")) main.querySelector(".profile")?.removeAttribute("open")
         const address = event.target.closest("a")?.getAttribute("href")
         if (!address?.startsWith("?")) return
         event.preventDefault()
-        show(address)
+        change(address)
     })
     addEventListener("submit", event => {
         event.preventDefault()
-        show("?" + new URLSearchParams(new FormData(event.target)))
+        change("?" + new URLSearchParams(new FormData(event.target)))
     })
 }
 
-// A form without a button applies once someone leaves one of its fields.
-main.addEventListener("change", ({ target }) => { if (target.form?.matches(".at-once")) target.form.submit() })
+// A form without a button applies once someone chooses something, or leaves one of its fields.
+main.addEventListener("change", ({ target }) => { if (target.form?.matches(".at-once")) target.form.requestSubmit() })
 
 // Changes only what differs. A click or what someone types would get lost with an element that is replaced.
 function update(old, wanted) {

@@ -4,8 +4,8 @@ use std::io;
 
 use maud::{Html, html};
 
-use super::{Desktop, Page, Pages, navigation, problem_note};
-use crate::{KeepLog, LogLimit, MenuData, Setting, Settings, SpeedUnit, size};
+use super::{Desktop, Page, Pages, mode_switch, navigation, problem_note};
+use crate::{KeepLog, LogLimit, MenuData, Mode, Setting, Settings, SpeedUnit, size};
 
 impl<D: Desktop> Pages<D> {
     pub(super) fn settings(&self) -> Settings {
@@ -32,7 +32,7 @@ impl<D: Desktop> Pages<D> {
     }
 
     pub(super) fn settings_page(&self, problem: Option<String>) -> io::Result<Html> {
-        let Settings { speed_unit, menu_data } = self.settings();
+        let Settings { speed_unit, menu_data, .. } = self.settings();
         let title = |data| match data {
             MenuData::Session => "Current session",
             MenuData::Today => "Today",
@@ -77,6 +77,7 @@ impl<D: Desktop> Pages<D> {
                     @if let Some(bytes) = self.desktop.log_size() { " It has " (size(bytes)) " now." }
                     " The daily sums of the apps stay for a year, which takes about 1 MB."
                 }
+                (mode_switch(Mode::Advanced, false))
             }
         })
     }

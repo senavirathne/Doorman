@@ -17,7 +17,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::activity::Recent;
-use crate::blocklists::{Blocklists, Listed};
+use crate::blocklists::{Blocklists, Listed, is_suggested};
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::icons::{Icons, host_of};
@@ -355,7 +355,7 @@ impl<M: Mac> Firewall<M> {
         client.write_all(format!("{}\n", answer.replace('\n', " ")).as_bytes()).await
     }
 
-    /// What the menu can change.
+    /// What the menu and the simple mode can change.
     fn change(&self, step: &str) -> Result<(), String> {
         let Step { command, .. } = Step::parse_text(step).map_err(|error| error.to_string())?;
         let result = match command {
@@ -368,6 +368,13 @@ impl<M: Mac> Firewall<M> {
                 places.iter().for_each(|to| drop_result(rules.remove_speed_limit(&app, to)));
             }),
             Command::UseProfile(name) => self.profiles.switch_to(&name),
+            Command::Limit(name, limit) => {
+                self.profiles.rules(&name).and_then(|file| file.change(|rules| rules.set_limit(limit)))
+            }
+            Command::AddBlocklist(list) if is_suggested(&list.to_string()) => self.lists_in_use.add(&list),
+            Command::RemoveBlocklist(list) if is_suggested(&list.to_string()) => {
+                self.lists_in_use.remove(&list).map(drop)
+            }
             _ => return Err("This needs a password.".to_string()),
         };
         result.map_err(|error| error.to_string())

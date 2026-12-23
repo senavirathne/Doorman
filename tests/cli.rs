@@ -105,13 +105,16 @@ fn the_settings_belong_to_whoever_runs_the_command() {
         let output = command.env("HOME", &folder.0).args(arguments).output().unwrap();
         String::from_utf8([output.stdout, output.stderr].concat()).unwrap()
     };
-    assert_eq!(doorman(&["settings"]), "speeds Mbit/s\nmenu-data today\n");
+    assert_eq!(doorman(&["settings"]), "speeds Mbit/s\nmenu-data today\nmode simple\n");
     let answer = doorman(&["set", "speeds", "MB/s"]);
     // SAFETY: this only returns a number.
     if unsafe { libc::geteuid() } == 0 {
         assert!(answer.contains("leave out sudo"), "{answer}");
     } else {
-        assert_eq!((answer.as_str(), doorman(&["settings"]).as_str()), ("", "speeds MB/s\nmenu-data today\n"));
+        assert_eq!(
+            (answer.as_str(), doorman(&["settings"]).as_str()),
+            ("", "speeds MB/s\nmenu-data today\nmode simple\n")
+        );
     }
 }
 

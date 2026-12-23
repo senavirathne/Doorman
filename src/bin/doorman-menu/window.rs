@@ -48,7 +48,7 @@ impl Window {
         };
         window.setTitle(ns_string!("Doorman"));
         window.setContentView(Some(&web_view));
-        window.setContentMinSize(NSSize::new(480.0, 320.0));
+        window.setContentMinSize(NSSize::new(560.0, 320.0));
         window.center();
         Self { window, web_view, main_thread }
     }

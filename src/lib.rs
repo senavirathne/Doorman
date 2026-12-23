@@ -72,7 +72,7 @@ pub use requested_host::{Incomplete, http_path, http_request, requested_host};
 pub use rule::{Action, App, Connection, Destination, End, Host, Range, Rule};
 pub use rules::{InvalidLine, Rules};
 pub use rules_file::RulesFile;
-pub use settings::{MenuData, Setting, Settings, SpeedUnit};
+pub use settings::{MenuData, Mode, Setting, Settings, SpeedUnit};
 pub use signer::Signer;
 pub use site::Site;
 pub use sockets::{Socket, sockets};

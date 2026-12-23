@@ -23,14 +23,21 @@ pub use own::{LIST_FORMAT, Line, OwnList, format_for_ai};
 use crate::{App, Connection, Destination, Host, Hostname, Invalid, ListName, Moment, activity};
 use entry::{entries, split_comment};
 
-/// Public lists to choose from, with what is on them: https://github.com/StevenBlack/hosts
+/// The public list of ads, trackers and malware: https://github.com/StevenBlack/hosts
+pub(crate) const ADS: &str = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
+
+/// Public lists to choose from, with what is on them.
 pub(crate) const SUGGESTIONS: [(&str, &str); 5] = [
-    ("Ads, trackers and malware", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"),
+    ("Ads, trackers and malware", ADS),
     ("Gambling", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling-only/hosts"),
     ("Adult sites", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts"),
     ("Social networks", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/social-only/hosts"),
     ("Fake news", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews-only/hosts"),
 ];
+
+pub(crate) fn is_suggested(source: &str) -> bool {
+    SUGGESTIONS.iter().any(|(_, address)| *address == source)
+}
 
 /// What people call a list, given its address or name.
 pub(crate) fn title(source: &str) -> &str {

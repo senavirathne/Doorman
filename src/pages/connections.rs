@@ -6,11 +6,12 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::map;
-use super::{Desktop, Page, Pages, Query, navigation, pause, problem_note};
+use super::{Desktop, Page, Pages, Query, mode_switch, navigation, pause, problem_note};
 use crate::blocklists::title;
 use crate::{
-    Action, AveragedOver, Column, Connection, Country, Destination, Exported, Filter, Group, GroupBy, Host, Moment,
-    Order, Profile, RulesFile, Signer, Site, SpeedUnit, Summary, csv, group, question_for_ai, short_names, size,
+    Action, AveragedOver, Column, Connection, Country, Destination, Exported, Filter, Group, GroupBy, Host, Mode,
+    Moment, Order, Profile, RulesFile, Signer, Site, SpeedUnit, Summary, csv, group, question_for_ai, short_names,
+    size,
 };
 
 impl<D: Desktop> Pages<D> {
@@ -56,10 +57,11 @@ impl<D: Desktop> Pages<D> {
                 }
             }
         };
+        // The log of many days takes a while, and an export happens once.
+        let is_live = selection.days == 1 && !selection.is_map && export.is_none();
         Ok(html! {
             (navigation(&profiles, &Page::Connections))
-            // The log of many days takes a while, and an export happens once.
-            main data-live[selection.days == 1 && !selection.is_map && export.is_none()] {
+            main data-live=[is_live.then(|| selection.address(None))] {
                 h1 { "Connections" }
                 @if is_off { (problem_note("Doorman is off, so it can’t show them.")) }
                 @match &is_exported {
@@ -194,6 +196,7 @@ impl<D: Desktop> Pages<D> {
                     p { "The page shows " (LIMIT) " of them. Search to find the others." }
                 }
                 }
+                (mode_switch(Mode::Advanced, false))
             }
         })
     }

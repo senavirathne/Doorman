@@ -12,12 +12,14 @@ use crate::{DataUse, Invalid, Speed};
 pub struct Settings {
     pub speed_unit: SpeedUnit,
     pub menu_data: MenuData,
+    pub mode: Mode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     Speeds(SpeedUnit),
     MenuData(MenuData),
+    Mode(Mode),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,6 +29,16 @@ pub enum SpeedUnit {
     Bits,
     /// Megabytes a second.
     Bytes,
+}
+
+/// Each has a design of its own, for the menu and for the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// What people need every day.
+    #[default]
+    Simple,
+    /// Everything there is.
+    Advanced,
 }
 
 /// The time that the menu shows the apps' data of.
@@ -59,6 +71,7 @@ impl Settings {
         match setting {
             Setting::Speeds(unit) => self.speed_unit = unit,
             Setting::MenuData(data) => self.menu_data = data,
+            Setting::Mode(mode) => self.mode = mode,
         }
     }
 }
@@ -69,7 +82,8 @@ impl Setting {
         match name {
             "speeds" => read(value, &SpeedUnit::ALL).map(Self::Speeds),
             "menu-data" => read(value, &MenuData::ALL).map(Self::MenuData),
-            _ => Err(format!("“{name}” isn’t a setting. These are: speeds, menu-data.")),
+            "mode" => read(value, &Mode::ALL).map(Self::Mode),
+            _ => Err(format!("“{name}” isn’t a setting. These are: speeds, menu-data, mode.")),
         }
     }
 }
@@ -121,6 +135,10 @@ impl SpeedUnit {
     }
 }
 
+impl Mode {
+    pub(crate) const ALL: [Self; 2] = [Self::Simple, Self::Advanced];
+}
+
 impl MenuData {
     pub(crate) const ALL: [Self; 3] = [Self::Session, Self::Today, Self::Month];
 
@@ -152,13 +170,19 @@ impl MenuData {
 
 impl Display for Settings {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        writeln!(formatter, "speeds {}\nmenu-data {}", self.speed_unit, self.menu_data)
+        writeln!(formatter, "speeds {}\nmenu-data {}\nmode {}", self.speed_unit, self.menu_data, self.mode)
     }
 }
 
 impl Display for SpeedUnit {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str(if *self == Self::Bits { "Mbit/s" } else { "MB/s" })
+    }
+}
+
+impl Display for Mode {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(if *self == Self::Simple { "simple" } else { "advanced" })
     }
 }
 
