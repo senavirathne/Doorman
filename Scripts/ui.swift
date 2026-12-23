@@ -1,11 +1,11 @@
 // Finds something in Doorman's window or menu by its label, and does something with it. For test-package.sh, because
 // AppleScript takes many seconds for a page, and the page changes meanwhile:
 //
-//   ./ui <process> window|menu <label> [press|focus|show|click]
+//   ./ui <process> window|menu|pinned <label> [press|focus|show|click]
 //   ./ui <process> door [<seconds>]
 //   ./ui <process> notification <part of its text> [<action>]
 //
-// The menu is what opens below the door. A label with a star at its end is the start or the middle of a text. "click"
+// The menu is what opens below the door, also when it is pinned. A label with a star at its end is the start or the middle of a text. "click"
 // uses the mouse, because WebKit lets no program press what opens a row. A click on the door can last some time. The
 // process of a notification is NotificationCenter, and an action is a part of its name, such as AXPress or Allow.
 
@@ -84,7 +84,9 @@ func findNotification(_ wanted: String, _ action: String?) -> Never {
 if arguments[2] == "notification" { findNotification(arguments[3], arguments.count > 4 ? arguments[4] : nil) }
 
 func root(_ name: String) -> AXUIElement? {
-    if name == "window" { return elements(app, "AXWindows").first { text($0, "AXTitle") == "Doorman" } }
+    if let title = ["window": "Doorman", "pinned": "Doorman live"][name] {
+        return elements(app, "AXWindows").first { text($0, "AXTitle") == title }
+    }
     guard let bar = value(app, "AXExtrasMenuBar") else { return nil }
     let items = elements(bar as! AXUIElement, "AXChildren")
     let wanted = name == "door" ? "AXMenuBarItem" : "AXPopover"

@@ -5,7 +5,7 @@
 > [!NOTE]
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 >
-> This guide is ahead of version 0.5. The blinking red dot in the menu comes with version 0.6.
+> This guide is ahead of version 0.5. The blinking red dot and the pin in the menu come with version 0.6.
 
 ## Install
 
@@ -46,10 +46,11 @@ Click the door to see your apps, with the ones that use the most data first. The
 - **The switch** turns an app's connections on or off, at once and without a password. If you have allowed one of its sites on its own, that site stays on. In the simple mode, the app then says "Off, except Facebook", for example.
 - **Click an app** to see the sites that it uses, such as Facebook or WhatsApp in a browser, with the most data first. Doorman knows which hosts belong to well-known sites. Others go by their domain. In the simple mode, each site has a switch.
 - **Orange** marks what downloads at 1 Mbit/s or more. The app names the site that makes up most of it.
-- **A blinking red dot** at an app's icon means that Doorman is stopping one of its connections right now. Open the app, and the dot shows you at which site. It ends a few seconds after the last try. If your Mac has **Reduce motion** switched on, the dot doesn't blink.
-- **Click a site** in the advanced mode to see its hosts, each with its data and its speed right now. A green dot means allowed, a red one blocked. It blinks when an app tries it.
+- **A blinking red dot** at an app's icon means that the app keeps trying to connect, and Doorman keeps blocking it. Open the app, and the dot shows you which site it tries. It ends ten seconds after the last try. If your Mac has **Reduce motion** switched on, the dot doesn't blink.
+- **Click a site** in the advanced mode to see its hosts, each with its data and its speed right now. A green dot means allowed, a red one blocked. The red one blinks while the app keeps trying.
 - **Click a host** to block or allow it: always, for an hour, until the app quits, until the Mac restarts, or for every app. You can also limit its speed.
 - **The profile** in use is at the top. Click it to choose another one, or [**Off**](#turn-off). The door in the menu bar is dim while Doorman is off.
+- **The pin** at the lower right keeps the menu open in a small window of its own, so that you can watch the connections while you work. It stays above other windows, on every desktop. You can move it and change its size. Click the pin again, or the door, to close it.
 - **Quit…** at the bottom [closes Doorman completely](#turn-off).
 - Only administrators can see the apps, because they say which sites you visit.
 
@@ -552,4 +553,4 @@ The tests with real apps, real sites and the real packet filter. They take over 
 cargo test --config 'target."cfg(unix)".runner = "sudo"' --test macos -- --ignored --test-threads 1
 ```
 
-GitHub runs both on each push, on a Mac with Intel and one with Apple silicon. Then it installs the finished packages on macOS 15 and 26, answers their alerts and removes them again.
+GitHub runs both on each push, with macOS 15 and 26, on Macs with Intel and with Apple silicon. There, it also installs the finished packages, answers their alerts and removes them again.

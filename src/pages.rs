@@ -450,7 +450,16 @@ fn document(content: io::Result<Html>, mode: Mode, is_menu: bool) -> Html {
                 style { (STYLE) }
                 script defer src=(SCRIPT_NAME) {}
             }
-            body data-mode=[(!is_menu).then_some(mode)] { (content) }
+            body data-mode=[(!is_menu).then_some(mode)] { (content) @if is_menu { (pin()) } }
+        }
+    }
+}
+
+/// Keeps the menu open, in a window of its own. The app does that.
+fn pin() -> Html {
+    html! {
+        a.pin href="pin" role="button" aria-pressed="false" aria-label="Pin" title="Keep the menu open" {
+            svg viewBox="0 0 16 16" width="16" height="16" { path d="M5.5 2h5M6.5 2v4.5L4.5 9h7l-2-2.5V2M8 9v5" {} }
         }
     }
 }

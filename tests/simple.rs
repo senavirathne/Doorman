@@ -73,18 +73,33 @@ fn a_switch_blocks_an_app() {
     assert!(mac.purposes.borrow().is_empty());
 }
 
+/// The app does what the pin says, and the page only shows it.
+#[test]
+fn the_menu_can_be_pinned() {
+    let mac = mac("pin", "allow * *\n");
+    for mode in ["simple", "advanced"] {
+        fs::write(mac.folder.join("settings"), format!("mode {mode}\n")).unwrap();
+        let menu = mac.open("doorman://window/?menu");
+        assert_eq!(link(&menu, "Pin").as_deref(), Some("pin"), "{menu}");
+        assert!(tag(&menu, "Pin").unwrap().contains("aria-pressed=\"false\""));
+        let (main, pin) = (menu.find("</main>").unwrap(), menu.find("aria-label=\"Pin\"").unwrap());
+        assert!(main < pin, "it stays as it is when the numbers count on");
+        assert_eq!(link(&mac.open("doorman://window/"), "Pin"), None, "the window is one already");
+    }
+}
+
 /// The rows, by the label or the name that they begin with, where a red dot blinks.
 fn blinking<'a>(page: &'a str, rows: &str, names: &[&'a str]) -> Vec<&'a str> {
-    let rows = page.split(rows).skip(1).filter(|row| row.contains("aria-label=\"Just blocked\""));
+    let rows = page.split(rows).skip(1).filter(|row| row.contains("aria-label=\"Trying to connect, but blocked\""));
     rows.filter_map(|row| names.iter().find(|name| row.contains(**name)).copied()).collect()
 }
 
 #[test]
-fn a_red_dot_blinks_while_doorman_stops_a_connection() {
+fn a_red_dot_blinks_while_an_app_keeps_trying() {
     let mut mac = mac("trying", "allow * *\nblock * www.facebook.com\nblock /Applications/Dropbox.app *\n");
     let open = |mac: &FakeDesktop| [mac.open("doorman://window/"), mac.open("doorman://window/?menu")];
     for page in open(&mac) {
-        assert!(!page.contains("Just blocked"), "that was some time ago: {page}");
+        assert!(!page.contains("Trying to connect, but blocked"), "that was some time ago: {page}");
     }
     let new = [
         "new block /Applications/Microsoft Edge.app www.facebook.com:443",

@@ -253,10 +253,15 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .limit .bar { display: block; margin-bottom: 4px; border-radius: 3px; background: var(--button); }
 .limit .bar i { display: block; height: 5px; border-radius: 3px; background: var(--bar); }
 .reached i { background: #d8483b !important; }
-.menu footer { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding: 6px 0; border-top: 1px solid var(--line); background: var(--page); }
+.menu footer { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding: 6px 32px 6px 0; border-top: 1px solid var(--line); background: var(--page); }
 .menu footer > a { display: block; padding: 6px 8px; border-radius: 7px; }
 .menu footer > a:hover { background: var(--side); }
 .menu .mode { position: static; font-size: 11px; }
+.pin { position: absolute; right: 7px; bottom: 9px; display: flex; padding: 5px; border-radius: 6px; color: var(--soft); }
+.pin:hover { background: var(--side); }
+.pin svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; transform: rotate(45deg); transition: transform .15s; }
+.pin[aria-pressed="true"] { color: var(--accent); }
+.pin[aria-pressed="true"] svg { fill: currentColor; transform: none; }
 
 /* The simple mode */
 .simple .total { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 400; }

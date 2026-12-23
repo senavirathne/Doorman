@@ -16,8 +16,8 @@ use crate::{Action, DataUse, Invalid, LimitUse, Moment, PlaceUse, Rule};
 pub const ACTIVITY_SOCKET: &str = "/var/run/doorman.sock";
 
 const LIMIT: usize = 200;
-/// So long a connection is new, in seconds.
-const NEW_FOR: i64 = 3;
+/// So long a connection is new, in seconds. Many apps try again after a few of them, and count as trying all the time.
+const NEW_FOR: i64 = 10;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Activity {
@@ -46,7 +46,7 @@ pub struct RecentConnection {
 }
 
 impl RecentConnection {
-    /// Whether an app wants to connect right now, and Doorman stops it.
+    /// Whether an app keeps trying to connect, and Doorman keeps blocking it.
     pub fn is_trying(&self) -> bool {
         self.is_new && self.rule.action == Action::Block
     }

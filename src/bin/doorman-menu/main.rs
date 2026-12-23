@@ -10,6 +10,8 @@ mod menu;
 #[cfg(target_os = "macos")]
 mod news;
 #[cfg(target_os = "macos")]
+mod pinned;
+#[cfg(target_os = "macos")]
 mod window;
 
 fn main() {

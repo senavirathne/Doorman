@@ -59,10 +59,14 @@ if (main.matches(".menu, .simple")) {
     }
     addEventListener("click", event => {
         if (!event.target.closest(".profile summary")) main.querySelector(".profile")?.removeAttribute("open")
-        const address = event.target.closest("a")?.getAttribute("href")
-        if (!address?.startsWith("?")) return
+        const link = event.target.closest("a")
+        if (!link) return
         event.preventDefault()
-        change(address)
+        const address = link.getAttribute("href")
+        if (address.startsWith("?")) return change(address)
+        // The app does what the others say: it opens its window, or gives the menu one of its own.
+        if (link.ariaPressed) link.ariaPressed = link.ariaPressed === "false"
+        fetch(address)
     })
     addEventListener("submit", event => {
         event.preventDefault()

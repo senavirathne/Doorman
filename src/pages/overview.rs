@@ -49,7 +49,7 @@ pub(super) struct Entry {
     pub(super) sites: Vec<SiteEntry>,
     /// Those without a name.
     pub(super) addresses: Vec<PlaceEntry>,
-    /// Whether Doorman has just stopped one of its connections.
+    /// Whether it keeps trying to connect somewhere, and Doorman keeps blocking it.
     pub(super) is_trying: bool,
 }
 
@@ -65,7 +65,7 @@ pub(super) struct PlaceEntry {
     pub(super) to: Destination,
     pub(super) bytes: u64,
     pub(super) speed: u64,
-    /// Whether Doorman has just stopped a connection there.
+    /// Whether the app keeps trying to connect there, and Doorman keeps blocking it.
     pub(super) is_trying: bool,
 }
 
@@ -271,9 +271,9 @@ pub(super) fn usage(usage: &LimitUse, now: Moment) -> Html {
     }
 }
 
-/// Marks a place where Doorman has just stopped a connection.
+/// Marks what an app keeps trying to reach, while Doorman keeps blocking it.
 pub(super) fn blinking_dot() -> Html {
-    html! { span.dot.blocked-dot.trying role="img" aria-label="Just blocked" title="Just blocked" {} }
+    html! { span.dot.blocked-dot.trying role="img" aria-label="Trying to connect, but blocked" title="Trying to connect, but blocked" {} }
 }
 
 /// An icon, with that dot at its corner if there is something to mark.

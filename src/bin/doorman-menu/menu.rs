@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::env;
 use std::sync::Arc;
 
@@ -22,6 +22,7 @@ use objc2_user_notifications::{
 use objc2_web_kit::WKWebView;
 
 use super::news;
+use super::pinned::Pinned;
 use super::window::{Window, configuration, load};
 
 /// Wide enough for a name, a switch and the options of a connection.
@@ -73,7 +74,9 @@ impl MenuView {
 struct Menu {
     status_item: Retained<NSStatusItem>,
     popover: Retained<NSPopover>,
-    web_view: Retained<WKWebView>,
+    /// What the popover shows.
+    view: RefCell<Retained<WKWebView>>,
+    pinned: RefCell<Option<Pinned>>,
     window: OnceCell<Window>,
 }
 
@@ -167,15 +170,38 @@ define_class!(
         /// Someone has clicked the door.
         #[unsafe(method(toggleMenu:))]
         fn toggle_menu(&self, _: Option<&AnyObject>) {
-            let Menu { status_item, popover, web_view, .. } = self.ivars();
+            let Menu { status_item, popover, view, pinned, .. } = self.ivars();
             if popover.isShown() {
                 return popover.close();
             }
+            if pinned.take().is_some_and(Pinned::close) {
+                return;
+            }
             let Some(button) = status_item.button(self.mtm()) else { return };
-            load(web_view, "?menu");
+            load(&view.borrow(), "?menu");
             #[allow(deprecated)] // its successor needs macOS 14
             NSApplication::sharedApplication(self.mtm()).activateIgnoringOtherApps(true); // so that a click elsewhere closes it
             popover.showRelativeToRect_ofView_preferredEdge(button.bounds(), &button, NSRectEdge::MinY);
+        }
+
+        /// Someone has clicked the pin. The menu moves to a window of its own, or that one closes.
+        #[unsafe(method(pinMenu:))]
+        fn pin_menu(&self, _: Option<&AnyObject>) {
+            let Menu { popover, view, pinned, .. } = self.ivars();
+            if pinned.take().is_some_and(Pinned::close) {
+                return;
+            }
+            let next = MenuView::new(self.mtm()).into_super();
+            let view = view.replace(next.clone());
+            let Some(window) = view.window() else { return };
+            let place = window.convertRectToScreen(view.convertRect_toView(view.bounds(), None));
+            popover.setAnimates(false); // it would fade away without its view
+            popover.close();
+            popover.setAnimates(true);
+            pinned.replace(Some(Pinned::new(&view, place, self.mtm())));
+            if let Some(content) = popover.contentViewController() {
+                content.setView(&next);
+            }
         }
 
         #[unsafe(method(openWindow:))]
@@ -188,14 +214,20 @@ define_class!(
 impl Controller {
     fn new(main_thread: MainThreadMarker) -> Retained<Self> {
         let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-        let web_view = MenuView::new(main_thread).into_super();
+        let view = MenuView::new(main_thread).into_super();
         let content = NSViewController::new(main_thread);
-        content.setView(&web_view);
+        content.setView(&view);
         let popover = NSPopover::new(main_thread);
         popover.setContentViewController(Some(&content));
         popover.setContentSize(SIZE);
         popover.setBehavior(NSPopoverBehavior::Transient); // a click elsewhere closes it
-        let menu = Menu { status_item, popover, web_view, window: OnceCell::new() };
+        let menu = Menu {
+            status_item,
+            popover,
+            view: RefCell::new(view),
+            pinned: RefCell::default(),
+            window: OnceCell::new(),
+        };
         let this = Self::alloc(main_thread).set_ivars(menu);
         // SAFETY: this is how an NSObject is created.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };

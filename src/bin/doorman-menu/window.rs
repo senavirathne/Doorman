@@ -10,7 +10,7 @@ use doorman::{
     LoggedConnection, Moment, PageAnswer, Pages, Profiles, RULES, Router, Site, Subject, image_type,
 };
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::runtime::{NSObject, ProtocolObject};
+use objc2::runtime::{NSObject, ProtocolObject, Sel};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSModalResponseOK, NSOpenPanel,
@@ -91,6 +91,15 @@ fn icon_of(address: &str, wanted: &str) -> Option<String> {
     form_urlencoded::parse(query.as_bytes()).find_map(|(key, value)| (key == wanted).then(|| value.into_owned()))
 }
 
+/// What a link in the menu asks of the app's delegate.
+fn action_of(address: &str) -> Option<Sel> {
+    match address.rsplit_once('/')?.1 {
+        "open" => Some(sel!(openWindow:)),
+        "pin" => Some(sel!(pinMenu:)),
+        _ => None,
+    }
+}
+
 /// An app's icon, as a PNG.
 fn icon(app: &str) -> Option<Vec<u8>> {
     const POINTS: f64 = 64.0; // twice the size on the page, for sharp screens
@@ -165,11 +174,14 @@ define_class!(
             // SAFETY: this is the main thread.
             let url = unsafe { task.request() }.URL().and_then(|url| url.absoluteString());
             let address = url.map(|url| url.to_string()).unwrap_or_default();
-            if address.ends_with("/open") {
-                // The link in the menu. The app's delegate opens the window.
-                let app = NSApplication::sharedApplication(self.mtm());
-                // SAFETY: the delegate has this method.
-                unsafe { app.sendAction_to_from(sel!(openWindow:), None, None) };
+            if let Some(action) = action_of(&address) {
+                self.answer(task, "text/plain", b"");
+                // Afterwards, because the action can end the web view that waits for this answer.
+                return DispatchQueue::main().exec_async(move || {
+                    let main_thread = MainThreadMarker::new().expect("the main queue runs on the main thread");
+                    // SAFETY: the app's delegate has these methods.
+                    unsafe { NSApplication::sharedApplication(main_thread).sendAction_to_from(action, None, None) };
+                });
             }
             if let Some(host) = icon_of(&address, "site").and_then(|site| site.parse().ok()) {
                 return find(Site::of(&host), self.icon_request(task));

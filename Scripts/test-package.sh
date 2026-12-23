@@ -98,6 +98,7 @@ doorman_change() {  # asks for a change as another program would
 
 popover='pop over 1 of last menu bar of process "Doorman"'
 menu() { ui menu "$@"; }  # menu <label> [click]: the same for what opens below the door
+pinned() { ui pinned "$@"; }  # pinned <label> [click]: the same for the menu in a window of its own
 click_door() { ui door "$@"; }  # click_door [seconds]
 open_menu() { is_shown "$popover" || click_door; }
 
@@ -742,10 +743,10 @@ sudo doorman block /usr/bin/curl example.net
 check "a site is blocked at first" is_refused https://example.net
 open_menu
 while true; do fetch https://example.net 2>/dev/null; sleep 1; done & trying=$!
-check "a dot shows that an app tries it" within 10 menu "Just blocked"
+check "a dot shows that an app keeps trying" within 10 menu "Trying to connect, but blocked"
 screencapture -x trying.png
 kill $trying
-check "the dot goes away" within 10 refute menu "Just blocked"
+check "the dot goes away" within 20 refute menu "Trying to connect, but blocked"
 check "the menu has the profile" within 10 menu "Profile: Default" click
 check "Doorman can be off" within 10 menu Off click
 check "then connections pass by it" within 10 refute redirects
@@ -763,7 +764,40 @@ check "a profile can be chosen again" within 10 menu Default click
 check "then Doorman is on" within 10 redirects
 check "the site is blocked again" is_refused https://example.net
 check "the door is as before" within 5 refute door_says "Doorman is off"
-print_menu trying no-profile
+
+# So that someone can watch the connections while they work in another app.
+is_pinned() { is_shown 'window "Doorman live" of process "Doorman"'; }
+is_in_front() { osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' | grep -qx "$1"; }
+open_menu
+check "the menu can be pinned" within 10 menu Pin click
+check "it gets a window of its own" within 10 is_pinned
+check "the menu itself closes" within 5 refute is_shown "$popover"
+osascript -e 'tell application "Finder" to activate'
+check "another app comes to the front" within 10 is_in_front Finder
+check "the pinned menu stays" pinned "Connections of curl"
+check "a click in it counts" pinned "Connections of curl" click
+check "the other app stays in front" is_in_front Finder
+check "it doesn't have a site that is still to come" refute pinned "fresh.test: *"
+sudo doorman allow /usr/bin/curl fresh.test
+fetch --resolve "fresh.test:80:$answering" http://fresh.test
+check "it goes on showing what happens" within 10 pinned "fresh.test: *"
+screencapture -x pinned.png
+check "another click on the pin closes it" pinned Pin click
+check "then it is gone" within 5 refute is_pinned
+open_menu
+check "the menu is as before" within 10 menu "Connections of curl"
+check "it can be pinned again" menu Pin click
+check "that window is there" within 10 is_pinned
+click_door
+check "the door closes it too" within 5 refute is_pinned
+open_menu
+check "it can be pinned once more" within 10 menu Pin click
+check "the window is there again" within 10 is_pinned
+osascript -e 'tell application "System Events" to click button 1 of window "Doorman live" of process "Doorman"' >/dev/null
+check "its own button closes it" within 5 refute is_pinned
+click_door
+check "then the door opens the menu" within 5 is_shown "$popover"
+print_menu trying no-profile pinned
 
 open_menu
 check "Doorman can quit" within 10 menu "Quit Doorman…" click

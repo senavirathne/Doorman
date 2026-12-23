@@ -583,9 +583,9 @@ async fn a_change_ends_the_open_connections_that_it_blocks() {
     assert_eq!(setup.recent().await[0], format!("block /usr/bin/curl x.ads.com:{port}"));
 }
 
-/// So that something can blink meanwhile.
+/// A dot blinks while an app keeps trying, also if it waits a few seconds between two tries.
 #[tokio::test]
-async fn a_connection_is_new_for_some_seconds() {
+async fn a_connection_is_new_for_ten_seconds() {
     let setup = Setup::new("allow * *\nblock * x.ads.com\n", Some(echo_server().await), &[]).await;
     let is_new = async || setup.activity().await.recent.iter().map(|recent| recent.is_new).collect::<Vec<_>>();
     let at = |second| Moment { second, ..on(LAST_OF_JANUARY) };
@@ -594,12 +594,12 @@ async fn a_connection_is_new_for_some_seconds() {
     *setup.mac.now.lock().unwrap() = at(12);
     setup.reaches("x.ads.com").await;
     assert_eq!(is_new().await, [true, true]);
-    *setup.mac.now.lock().unwrap() = at(15);
+    *setup.mac.now.lock().unwrap() = at(22);
     assert_eq!(is_new().await, [true, false]);
     setup.reaches("x.ads.com").await;
-    *setup.mac.now.lock().unwrap() = at(17);
+    *setup.mac.now.lock().unwrap() = at(32);
     assert_eq!(is_new().await, [true, false], "each try counts");
-    *setup.mac.now.lock().unwrap() = Moment { minute: 1, ..at(17) };
+    *setup.mac.now.lock().unwrap() = at(33);
     assert_eq!(is_new().await, [false, false]);
 }
 
