@@ -220,3 +220,10 @@ pub fn texts(page: &str) -> Vec<String> {
     let texts = main.split('<').filter_map(|part| Some(part.split_once('>')?.1.trim().to_string()));
     texts.filter(|text| !text.is_empty()).collect()
 }
+
+/// The value that a list of choices with this label shows.
+pub fn choice<'a>(page: &'a str, label: &str) -> &'a str {
+    let list = page.split_once(&format!("aria-label=\"{label}\"")).unwrap_or_else(|| panic!("no {label} in {page}")).1;
+    let (_, option) = list.split_once("</select>").unwrap().0.split_once(" selected").unwrap();
+    option.split_once('>').unwrap().1.split_once('<').unwrap().0
+}

@@ -5,10 +5,10 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use crate::speed::hosts_of;
+use crate::streaming::hosts_of;
 use crate::{
-    App, Destination, End, Filter, GroupBy, KeepLog, Kind, ListName, ListSource, Moment, NewLimit, Pause, ProfileName,
-    Router, Rule, Schedule, Setting, Speed, SpeedLimit,
+    App, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment, NewLimit, Pause,
+    ProfileName, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit, typed_address,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -60,6 +60,16 @@ pub enum Command {
     /// Mac is on.
     AddNetwork(ProfileName, String, Option<Router>),
     RemoveNetwork(ProfileName, String),
+    /// Lets the videos of all streaming sites have this speed, or any.
+    SlowStreaming(Option<Speed>),
+    StreamingSites,
+    /// Without an address, switch all of the site's on again.
+    AddStreamingSite(SiteName, Option<Host>),
+    /// Without an address, switch all of the site's off.
+    RemoveStreamingSite(SiteName, Option<Host>),
+    /// Delete an address that someone has added.
+    DeleteStreamingSite(SiteName, Host),
+    ResetStreamingSites,
     Blocklists,
     /// Use a public list, or one that was imported before.
     AddBlocklist(ListSource),
@@ -128,6 +138,7 @@ const KIND: &str = "a kind of profile: allow-list, block-list or ask";
 const SCHEDULE: &str = "a schedule such as mon-fri 09:00-17:00";
 const LIMIT: &str = "a limit such as 1 GB for 24 h or 500 MB a day";
 const ROUTER: &str = "the hardware address of a router such as a4:91:b1:00:11:22";
+const SITE: &str = "the name of a streaming site";
 const LIST: &str = "the purpose, the https address or the name of a list";
 const LIST_NAME: &str = "a name for a list";
 const DAYS: &str = "a number of days";
@@ -206,6 +217,8 @@ impl Command {
             ["remove", app] => Self::Remove(read(app, APP)?, EVERYTHING),
             ["remove", app, destination] => Self::Remove(read(app, APP)?, read(destination, DESTINATION)?),
             ["allow" | "block", ..] => Self::Add(parse_rule(&words)?.ok_or_else(|| usage(&words))?),
+            ["slow", "streaming", "never"] => Self::SlowStreaming(None),
+            ["slow", "streaming", "to", ref speed @ ..] => Self::SlowStreaming(Some(read(&speed.join(" "), SPEED)?)),
             ["slow", app, ref places @ .., "never"] if !places.is_empty() => {
                 Self::FullSpeed(read(app, APP)?, read_places(places)?)
             }
@@ -246,6 +259,19 @@ impl Command {
                 Self::AddNetwork(read(name, PROFILE)?, network.to_string(), Some(read(router, ROUTER)?))
             }
             ["remove-network", name, network] => Self::RemoveNetwork(read(name, PROFILE)?, network.to_string()),
+            ["streaming-sites"] => Self::StreamingSites,
+            ["add-streaming-site", site] => Self::AddStreamingSite(read(site, SITE)?, None),
+            ["add-streaming-site", site, address] => {
+                Self::AddStreamingSite(read(site, SITE)?, Some(read_address(address)?))
+            }
+            ["remove-streaming-site", site] => Self::RemoveStreamingSite(read(site, SITE)?, None),
+            ["remove-streaming-site", site, address] => {
+                Self::RemoveStreamingSite(read(site, SITE)?, Some(read_address(address)?))
+            }
+            ["delete-streaming-site", site, address] => {
+                Self::DeleteStreamingSite(read(site, SITE)?, read_address(address)?)
+            }
+            ["reset-streaming-sites"] => Self::ResetStreamingSites,
             ["blocklists"] => Self::Blocklists,
             ["add-blocklist", list] => Self::AddBlocklist(read(list, LIST)?),
             ["remove-blocklist", list] => Self::RemoveBlocklist(read(list, LIST)?),
@@ -279,6 +305,7 @@ impl Command {
             | Self::Rules
             | Self::RuleUses
             | Self::Profiles
+            | Self::StreamingSites
             | Self::Blocklists
             | Self::UpdateBlocklists
             | Self::BlocklistFormat
@@ -352,6 +379,10 @@ fn split_at<'a, 'b>(words: &'a [&'b str], word: &str) -> Option<(&'a [&'b str], 
 
 fn read<T: FromStr>(text: &str, expected: &str) -> Result<T> {
     text.parse().map_err(|_| WrongArguments(format!("“{text}” isn’t {expected}.")))
+}
+
+fn read_address(text: &str) -> Result<Host> {
+    typed_address(text).map_err(|_| WrongArguments(format!("“{text}” isn’t an address such as *.example.com.")))
 }
 
 /// Destinations, or sites whose hosts Doorman knows.

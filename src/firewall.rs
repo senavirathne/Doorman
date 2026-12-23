@@ -30,7 +30,7 @@ use crate::{
     Action, Activity, App, AppPath, Automatic, BlockedApps, Command, Connection, Day, Destination, Download,
     DownloadSpeed, End, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit,
     LoggedConnection, Moment, News, OwnLists, Paused, Profiles, RecentConnection, Router, Rule, Rules, RulesFile,
-    Signer, Site, Step, WayOut, http_path, http_request, icon_in_header, image_type, requested_host,
+    Signer, Site, Step, StreamingSites, WayOut, http_path, http_request, icon_in_header, image_type, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -153,6 +153,9 @@ pub struct Firewall<M> {
     blocklists: Blocklists,
     signers: Mutex<KnownSigners>,
     throttles: Mutex<Throttles>,
+    streaming_sites: StreamingSites,
+    /// Those addresses of them that are on.
+    streaming_hosts: Mutex<Vec<Host>>,
     icons: Icons,
     icon_questions: Questions<Hostname, ()>,
     news: broadcast::Sender<News>,
@@ -204,6 +207,8 @@ impl<M: Mac> Firewall<M> {
         let log = Mutex::new(ConnectionLog::new(records.join("connections")));
         let signers = Mutex::new(KnownSigners::new(records.clone()));
         let lists_in_use = ListsInUse::new(file.path());
+        let streaming_sites = StreamingSites::new(file.path());
+        let streaming_hosts = Mutex::new(streaming_sites.hosts().unwrap_or_default());
         let blocklists = Blocklists::new(records.join("blocklists"), OwnLists::new(file.path()));
         let told = Mutex::new((mac.now().day, HashSet::new()));
         let icons = Icons::new(records.join("icons"));
@@ -227,6 +232,8 @@ impl<M: Mac> Firewall<M> {
             blocklists,
             signers,
             throttles: Mutex::default(),
+            streaming_sites,
+            streaming_hosts,
             icons,
             icon_questions: Questions::default(),
             news: broadcast::Sender::new(MAX_NEWS),
@@ -367,6 +374,7 @@ impl<M: Mac> Firewall<M> {
             Command::FullSpeed(app, places) => self.file.change(|rules| {
                 places.iter().for_each(|to| drop_result(rules.remove_speed_limit(&app, to)));
             }),
+            Command::SlowStreaming(speed) => self.file.change(|rules| rules.set_streaming_speed(speed)),
             Command::UseProfile(name) => self.profiles.switch_to(&name),
             Command::Limit(name, limit) => {
                 let limit = limit.map(|limit| limit.starting(self.mac.now()));
@@ -491,6 +499,7 @@ impl<M: Mac> Firewall<M> {
                 last_log_limit = Some(log_limit);
             }
             self.use_fitting_profile();
+            self.follow_streaming_sites();
             // A mistake in the file changes nothing.
             if let Ok(rules) = self.file.load() {
                 let rules = self.without_ended_limit(self.without_ended(rules));
@@ -525,6 +534,15 @@ impl<M: Mac> Firewall<M> {
             if let Err(error) = self.blocklists.update(&address, answer, self.mac.now()) {
                 self.mac.log(&format!("can't update the blocklist {address}: {error}"));
             }
+            self.rule_changes.send_replace(());
+        }
+    }
+
+    /// A mistake in their file changes nothing.
+    fn follow_streaming_sites(&self) {
+        let Ok(hosts) = self.streaming_sites.hosts() else { return };
+        if *self.streaming_hosts.lock().unwrap() != hosts {
+            *self.streaming_hosts.lock().unwrap() = hosts;
             self.rule_changes.send_replace(());
         }
     }
@@ -787,9 +805,14 @@ impl<M: Mac> Firewall<M> {
 
     /// None if the connection may be as fast as it can. That's always so within the local network.
     fn throttle_for(&self, connection: &Connection) -> Option<Arc<Throttle>> {
-        let rules = self.last_good.lock().unwrap();
-        let limit = rules.speed_limit_for(connection).filter(|_| !connection.is_local())?;
-        Some(self.throttles.lock().unwrap().get(limit))
+        if connection.is_local() {
+            return None;
+        }
+        let limit = {
+            let (rules, streaming) = (self.last_good.lock().unwrap(), self.streaming_hosts.lock().unwrap());
+            rules.speed_limit_for(connection, &streaming)?
+        };
+        Some(self.throttles.lock().unwrap().get(&limit))
     }
 
     /// None if someone has to be asked. Reads the rules each time, so an edit applies at once. A mistake in them

@@ -17,6 +17,7 @@ mod rules;
 mod settings;
 mod simple;
 mod speed;
+mod streaming;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -116,6 +117,7 @@ enum Page {
     Blocklists(Option<&'static str>),
     /// The blocklist in the draft.
     List,
+    Streaming,
     Terminal,
     Settings,
     Rules(ProfileName),
@@ -152,6 +154,7 @@ impl<D: Desktop> Pages<D> {
         }
         let (page, problem) = match changed.and_then(|()| self.change(&query)) {
             Ok(page) => (page, None),
+            Err(problem) if query.has("streaming") => (Page::Streaming, Some(problem)),
             Err(problem) if query.has("add") => (Page::New, Some(problem)),
             Err(problem) if query.has("settings") => (Page::Settings, Some(problem)),
             Err(problem) if query.has("save") => (Page::List, Some(problem)),
@@ -170,6 +173,7 @@ impl<D: Desktop> Pages<D> {
             }
             Page::Blocklists(note) => self.blocklists_page(note, problem),
             Page::List => self.list_page(problem),
+            Page::Streaming => self.streaming_page(problem),
             Page::Terminal => self.terminal_page(query.has("copy")),
             Page::Settings => self.settings_page(problem),
             Page::Rules(profile) => self.rules_page(&profile, problem),
@@ -190,6 +194,9 @@ impl<D: Desktop> Pages<D> {
         }
         if query.has("blocklists") {
             return self.change_blocklists(query);
+        }
+        if query.has("streaming") {
+            return self.change_streaming_sites(query).map(|()| Page::Streaming);
         }
         if query.has("terminal") {
             return Ok(Page::Terminal);
@@ -237,10 +244,10 @@ impl<D: Desktop> Pages<D> {
             let purpose = format!("no longer use the profile {profile} by itself");
             self.change_profiles(&purpose, &[&"schedule", &profile, &"never"])?;
         } else if query.has("slow") {
-            let speed = speed::chosen_speed(query.text("custom"), query.get("speed"), self.settings().speed_unit)?;
-            let domain = query.text("domain").unwrap_or_default().trim();
-            let destinations = speed::chosen(query.text("site"), domain)?;
-            self.change_rules(&profile, speed::command(&destinations, speed))?;
+            let streaming = self.streaming_sites().list().map_err(|error| error.to_string())?;
+            self.change_rules(&profile, speed::command(query, self.settings().speed_unit, &streaming)?)?;
+        } else if query.has("fast") && query.text("to") == Some("streaming") {
+            self.change_rules(&profile, speed::for_streaming(None))?;
         } else if let (true, Some(app), Some(to)) = (query.has("fast"), query.get::<App>("app"), query.text("to")) {
             self.change_rules(&profile, words(&[&"slow", &app, &to, &"never"]))?;
         } else if query.has("pause") {
@@ -520,6 +527,7 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
             a aria-current=[matches!(page, Page::Data).then_some("page")] href="?data" { "Data use" }
             a aria-current=[matches!(page, Page::Connections).then_some("page")] href="?connections" { "Connections" }
             a aria-current=[matches!(page, Page::Blocklists(_) | Page::List).then_some("page")] href="?blocklists" { "Blocklists" }
+            a aria-current=[matches!(page, Page::Streaming).then_some("page")] href="?streaming" { "Streaming sites" }
             a aria-current=[matches!(page, Page::Terminal).then_some("page")] href="?terminal" { "Terminal and AI" }
             a aria-current=[matches!(page, Page::Settings).then_some("page")] href="?settings" { "Settings" }
             h2 { "Profiles" }

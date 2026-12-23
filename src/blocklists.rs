@@ -167,6 +167,14 @@ impl BlocklistStatus {
     }
 }
 
+/// The host or the addresses that an entry without anything else is about.
+pub(crate) fn place(entry: &str) -> Option<Host> {
+    if entry.contains(char::is_whitespace) || entry.starts_with('/') {
+        return None;
+    }
+    entries(entry).ok()?.into_iter().find(|entry| entry.path.is_none()).map(|entry| entry.destination.host)
+}
+
 /// Asks a running firewall what the entries are about that cover each of these connections.
 pub fn listed(socket: impl AsRef<Path>, connections: &[Connection]) -> io::Result<Vec<Option<Subject>>> {
     /// So many fit in a request.

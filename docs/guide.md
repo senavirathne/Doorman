@@ -5,7 +5,7 @@
 > [!NOTE]
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 >
-> This guide is ahead of version 0.3. Data limits that end, the sites of an app with their data, and ready-made blocklists for more than ads come with version 0.4.
+> This guide is ahead of version 0.3. Data limits that end, the sites of an app with their data, blocklists for more than ads, and the page for streaming sites come with version 0.4.
 
 ## Install
 
@@ -162,7 +162,7 @@ Set the same limit again to begin at zero, such as after you have bought more. `
 
 ## Speed limits
 
-Streaming sites choose the video quality by the speed they get. If you slow their videos down on a profile's page, they use less data:
+Streaming sites choose the video quality by the speed they get. If you slow their videos down, they use less data. **Streaming sites** in the window has one speed for all of them, which is also the video quality in the simple mode:
 
 | Speed | Quality | Data in an hour, at most |
 | --- | --- | --- |
@@ -173,16 +173,39 @@ Streaming sites choose the video quality by the speed they get. If you slow thei
 
 The qualities are those that [YouTube recommends](https://support.google.com/youtube/answer/78358) these speeds for. Other sites differ a little.
 
-- Choose a speed, or type any other. The page knows the hosts that the videos on YouTube, Facebook, Instagram, TikTok, X, Netflix and Twitch come from. For another site, play a video and look under **Connections** for the host with the most data.
-- A limit is for a domain, not for a single web address, because HTTPS hides everything but the host.
-- All connections to a site share its limit. It counts data in both directions.
+Choose a speed, or type any other:
+
+```bash
+doorman slow streaming to 1.1 Mbit/s
+```
+
+The page knows where the videos of 18 sites come from, such as YouTube, Facebook, TikTok, Netflix and Prime Video. Sites change these addresses, so you can change the list:
+
+- Click **2 addresses** below a site to see them, and to switch off one that slows down too much. The switch in front of a site is for all of them.
+- **Add an address** shows what has used the most data this month and isn't on the list. One click adds it. For any other, play a video and look under **Connections** for the host with the most data. You can paste a whole web address.
+- **Back to Doorman's own list** undoes all your changes. Otherwise they stay when a new version of Doorman knows more addresses. They are in `/etc/doorman.streaming-sites`.
+
+```bash
+doorman add-streaming-site Facebook "scontent*.fbcdn.net"
+```
+
+```bash
+doorman remove-streaming-site Netflix
+```
+
+Good to know:
+
+- A limit is for a host, not for a single web address, because HTTPS hides everything but the host.
+- Each address on the list has the speed for itself. All connections to it share that. It counts data in both directions.
 - What is already loaded still plays in the old quality.
 - A video that has only one quality stops and loads instead, if the limit is too low for it.
 
-In Terminal, a limit can also be for one app:
+### Limits for one site or app
+
+On a profile's page, a single site or any other domain can have a speed of its own. That comes before the one for all streaming sites. In Terminal, a limit can also be for one app:
 
 ```bash
-doorman slow "*" "*.googlevideo.com" to 1.1 Mbit/s
+doorman slow "*" YouTube to 2.5 Mbit/s
 ```
 
 ```bash
@@ -192,7 +215,7 @@ doorman slow /Applications/Dropbox.app "*" to 2 Mbit/s
 This ends a limit:
 
 ```bash
-doorman slow "*" "*.googlevideo.com" never
+doorman slow "*" YouTube never
 ```
 
 ## Large downloads
@@ -414,7 +437,8 @@ Everything that you can click has a command:
 | Map | `doorman log --by-country` |
 | Blocklists, and your own lists | `doorman blocklists`, `doorman add-blocklist Gambling`, `doorman update-blocklists`, `doorman check-blocklist`, `doorman import-blocklist` |
 | Profiles, their kind, limits, times and networks | `doorman profiles`, `doorman kind`, `doorman limit`, `doorman schedule`, `doorman add-network` |
-| Speed limits | `doorman slow "*" YouTube to 1.1 Mbit/s` |
+| Streaming sites | `doorman slow streaming to 1.1 Mbit/s`, `doorman streaming-sites`, `doorman add-streaming-site` |
+| Speed limits | `doorman slow "*" example.com to 1.1 Mbit/s` |
 | Settings | `doorman set speeds MB/s` |
 | Pauses for large downloads | `doorman pause "*" "*" above 5 Mbit/s over 30 s for 1 h` |
 | All rules, and how often they were used | `doorman rules --uses` |
@@ -457,7 +481,7 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
 bash ~/Downloads/Doorman/uninstall.sh
 ```
 
-Your rules stay in `/etc/doorman.rules` and `/etc/doorman.profiles`, and your blocklists in `/etc/doorman.blocklists` and `/etc/doorman.lists`.
+Your rules stay in `/etc/doorman.rules` and `/etc/doorman.profiles`, your blocklists in `/etc/doorman.blocklists` and `/etc/doorman.lists`, and your streaming sites in `/etc/doorman.streaming-sites`.
 
 ## Credits
 

@@ -38,6 +38,19 @@ PROFILES
   doorman add-network <name> <network>      use it on the network that this Mac is on now, which you name
   doorman remove-network <name> <network>   no longer use it there
 
+STREAMING SITES
+They choose the quality of a video by the speed they get, so a speed limit makes them use less data.
+  doorman slow streaming to <speed>         give the videos of all these sites a speed such as 1.1 Mbit/s
+  doorman slow streaming never              let them be as fast as they can again
+  doorman streaming-sites                   show them, with the addresses that their videos come from
+  doorman add-streaming-site <site> <address>
+                                            add an address to a site such as Facebook, or to another one
+  doorman remove-streaming-site <site>      no longer slow a site down, or only the address behind it.
+                                            add-streaming-site <site> slows all of it down again.
+  doorman delete-streaming-site <site> <address>
+                                            delete an address that you have added
+  doorman reset-streaming-sites             go back to Doorman's own list
+
 BLOCKLISTS
 They are for every app and every profile.
   doorman blocklists                        show them, with a star at those in use

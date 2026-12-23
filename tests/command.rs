@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use doorman::{
-    Column, Command, End, Filter, GroupBy, HELP, KeepLog, Kind, LogForm, LogRequest, Moment, Options, Setting,
-    SpeedUnit, Step,
+    Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment, Options, Setting,
+    SiteName, SpeedUnit, Step,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -25,6 +25,21 @@ fn reads_each_command() {
     assert_eq!((command(&["data"]), command(&["data", "30"])), (Command::Data, Command::DataOfDays(30)));
     assert_eq!(command(&["data", "hosts"]), Command::DataOfHosts);
     assert_eq!(command(&["update-blocklists"]), Command::UpdateBlocklists);
+    let (site, host) = (|name: &str| name.parse::<SiteName>().unwrap(), "*.example.com".parse::<Host>().unwrap());
+    assert_eq!(command(&["streaming-sites"]), Command::StreamingSites);
+    assert_eq!(command(&["add-streaming-site", "Prime Video"]), Command::AddStreamingSite(site("Prime Video"), None));
+    let added = Command::AddStreamingSite(site("My TV"), Some(host.clone()));
+    assert_eq!(command(&["add-streaming-site", "My TV", "https://example.com/watch"]), added);
+    let removed = Command::RemoveStreamingSite(site("My TV"), Some(host.clone()));
+    assert_eq!(command(&["remove-streaming-site", "My TV", "example.com"]), removed);
+    assert_eq!(
+        command(&["delete-streaming-site", "My TV", "example.com"]),
+        Command::DeleteStreamingSite(site("My TV"), host)
+    );
+    assert_eq!(command(&["reset-streaming-sites"]), Command::ResetStreamingSites);
+    let speed = "1.1 Mbit/s".parse().unwrap();
+    assert_eq!(command(&["slow", "streaming", "to", "1.1", "Mbit/s"]), Command::SlowStreaming(Some(speed)));
+    assert_eq!(command(&["slow", "streaming", "never"]), Command::SlowStreaming(None));
     for help in [&[][..], &["help"], &["--help"], &["-h"]] {
         assert_eq!(command(help), Command::Help);
     }
@@ -267,6 +282,8 @@ fn says_what_is_wrong() {
             &["add-blocklist", "http://example.com/ads.txt"],
             "isn’t the purpose, the https address or the name of a list.",
         ),
+        (&["add-streaming-site", "My TV", "*.com"], "“*.com” isn’t an address such as *.example.com."),
+        (&["slow", "streaming", "to", "fast"], "“fast” isn’t a speed such as 1.1 Mbit/s."),
         (&["add-network", "Travel", "Hotel", "192.168.1.1"], "“192.168.1.1” isn’t the hardware address of a router"),
         (&["log", "--country", "Sri Lanka"], "“Sri Lanka” isn’t a country’s two letters such as LK."),
         (&["schedule", "Travel"], "\n  doorman schedule <name> <times>"),

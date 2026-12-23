@@ -1,6 +1,6 @@
 //! Limits on how fast apps exchange data with a site.
 
-use doorman::{Action, Connection, Rules, Speed, SpeedLimit};
+use doorman::{Action, Connection, Host, Rules, Speed, SpeedLimit};
 
 fn connection(app: &str, host: &str) -> Connection {
     Connection { app: app.parse().unwrap(), host: Some(host.parse().unwrap()), address: "1.2.3.4:443".parse().unwrap() }
@@ -43,11 +43,34 @@ fn the_most_specific_limit_counts() {
     let text = "slow * *.fbcdn.net to 1 Mbit/s\nslow * video*.fbcdn.net to 2 Mbit/s\nslow /usr/bin/curl *.fbcdn.net to 3 Mbit/s\n";
     let rules: Rules = text.parse().unwrap();
     let speed =
-        |app: &str, host: &str| rules.speed_limit_for(&connection(app, host)).map(|limit| limit.speed.to_string());
+        |app: &str, host: &str| rules.speed_limit_for(&connection(app, host), &[]).map(|limit| limit.speed.to_string());
     assert_eq!(speed("/usr/bin/nc", "scontent.xx.fbcdn.net").as_deref(), Some("1 Mbit/s"));
     assert_eq!(speed("/usr/bin/nc", "video.xx.fbcdn.net").as_deref(), Some("2 Mbit/s"));
     assert_eq!(speed("/usr/bin/curl", "scontent.xx.fbcdn.net").as_deref(), Some("3 Mbit/s"));
     assert_eq!(speed("/usr/bin/curl", "example.com"), None);
+}
+
+/// One speed for the videos of all streaming sites.
+#[test]
+fn streaming_sites_have_a_speed_of_their_own() {
+    let file = "allow * *\nslow streaming to 1.1 Mbit/s\nslow * video*.fbcdn.net to 2 Mbit/s\nslow * * to 5 Mbit/s\n";
+    let mut rules: Rules = file.parse().unwrap();
+    assert_eq!((rules.to_string().as_str(), rules.speed_limits().count()), (file, 2));
+    assert_eq!(rules.streaming_speed().unwrap().to_string(), "1.1 Mbit/s");
+    let streaming = ["*.googlevideo.com", "video*.fbcdn.net"].map(|host| host.parse::<Host>().unwrap());
+    let speed = |rules: &Rules, host: &str| {
+        rules.speed_limit_for(&connection("/usr/bin/curl", host), &streaming).unwrap().speed.to_string()
+    };
+    assert_eq!(speed(&rules, "r1.googlevideo.com"), "1.1 Mbit/s", "it says more than the limit for everything");
+    assert_eq!(speed(&rules, "video.xx.fbcdn.net"), "2 Mbit/s", "someone has set that one for this host");
+    assert_eq!(speed(&rules, "example.com"), "5 Mbit/s");
+
+    rules.set_streaming_speed(Some("2.5 Mbit/s".parse().unwrap()));
+    assert_eq!(speed(&rules, "r1.googlevideo.com"), "2.5 Mbit/s");
+    rules.set_streaming_speed(None);
+    assert_eq!(speed(&rules, "r1.googlevideo.com"), "5 Mbit/s");
+    assert_eq!(rules.to_string(), "allow * *\nslow * video*.fbcdn.net to 2 Mbit/s\nslow * * to 5 Mbit/s\n");
+    assert!("slow streaming to fast".parse::<Rules>().is_err());
 }
 
 /// Otherwise it would open a door that another rule closes.

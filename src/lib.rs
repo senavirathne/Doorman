@@ -37,6 +37,7 @@ mod signer;
 mod site;
 mod sockets;
 mod speed;
+mod streaming;
 mod terminal;
 mod throttle;
 
@@ -58,7 +59,7 @@ pub use firewall::{Answer, Firewall, Mac, Origin, Scope};
 pub use icons::{icon_in_header, image_type};
 pub use limit::{Limit, LimitUse, NewLimit, Period};
 pub use log_limit::{KeepLog, LogLimit};
-pub use names::{AppPath, Hostname, Invalid, ListName, ProfileName};
+pub use names::{AppPath, Hostname, Invalid, ListName, ProfileName, SiteName};
 pub use networks::{Network, Router, WayOut, routers, way_out};
 pub use news::{BlockedApps, LimitEnded, News, Paused};
 pub use options::{Command, HELP, LogForm, LogRequest, Options, RULES, Step, WrongArguments};
@@ -77,7 +78,8 @@ pub use signer::Signer;
 pub use site::Site;
 pub use sockets::{Socket, sockets};
 pub use speed::{Speed, SpeedLimit};
+pub use streaming::{StreamingAddress, StreamingSites, suggested_addresses, typed_address};
 pub use terminal::{
     Status, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text, data_text,
-    rule_uses_text,
+    rule_uses_text, streaming_sites_text,
 };

@@ -42,7 +42,7 @@ impl Site {
         // The host itself, and then each domain that it is in
         let mut domains = iter::successors(Some(name), |name| Some(name.split_once('.')?.1));
         let known = pattern.or_else(|| domains.find_map(|domain| HOSTS.get(domain).copied()));
-        let domain = psl::domain_str(name).unwrap_or(name);
+        let domain = domain_of(host);
         let (name, home) = match known.or_else(|| is_google_abroad(domain).then(|| HOSTS["google.com"])) {
             Some(site) => site,
             None => (domain, domain),
@@ -56,6 +56,11 @@ impl Site {
         let is_this = |host: &&str| host.parse().is_ok_and(|host| Self::of(&host) == *self);
         home.strip_prefix("www.").filter(is_this).unwrap_or(home)
     }
+}
+
+/// What someone has registered, such as `fbcdn.net` for `static.xx.fbcdn.net`.
+pub(crate) fn domain_of(host: &Hostname) -> &str {
+    psl::domain_str(host.as_str()).unwrap_or(host.as_str())
 }
 
 /// Google has a domain in almost every country, such as `google.lk` and `google.co.uk`.

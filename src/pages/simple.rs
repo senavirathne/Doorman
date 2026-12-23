@@ -9,7 +9,6 @@ use super::blocklists::grouped;
 use super::overview::{Entry, Overview, SiteEntry, icon, is_high, usage};
 use super::speed::QUALITIES;
 use super::{Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, state};
-use crate::speed::SITES;
 use crate::{
     Action, App, BlocklistStatus, Destination, Limit, ListSource, ListsInUse, MenuData, Mode, Period, Profile, Purpose,
     Speed, size,
@@ -220,20 +219,11 @@ impl Simple<'_> {
 
     /// One for the videos of every site.
     fn qualities(&self) -> Html {
-        let limit_for = |host: &&str| {
-            let to: Destination = host.parse().ok()?;
-            let mut limits = self.overview.rules.speed_limits();
-            limits.find(|limit| limit.app == App::Any && limit.destination == to).map(|limit| limit.speed)
-        };
-        let limits: Vec<Option<Speed>> = SITES.iter().flat_map(|(_, hosts)| *hosts).map(limit_for).collect();
-        let is_one = limits.iter().all(|limit| *limit == limits[0]);
-        let mut choices = vec![Choice::new("never", "Full", is_one && limits[0].is_none())];
+        let Overview { rules, has_own_speeds, .. } = self.overview;
+        let is_present = |speed: Option<Speed>| !has_own_speeds && rules.streaming_speed() == speed;
+        let mut choices = vec![Choice::new("never", "Full", is_present(None))];
         choices.extend(QUALITIES.iter().rev().map(|(speed, quality)| {
-            Choice::new(
-                speed,
-                &format!("About {quality}"),
-                is_one && limits[0].is_some() && limits[0] == speed.parse().ok(),
-            )
+            Choice::new(speed, &format!("About {quality}"), speed.parse().is_ok_and(|speed| is_present(Some(speed))))
         }));
         self.list("quality", "Video quality", with_present(choices, "", "As in the advanced mode"))
     }

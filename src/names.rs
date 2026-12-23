@@ -118,6 +118,26 @@ impl fmt::Display for ListName {
     }
 }
 
+/// The name of a streaming site, such as `Prime Video`. Behind an address, it ends the line.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SiteName(String);
+
+impl FromStr for SiteName {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let name = text.trim();
+        let is_name = !name.is_empty() && !name.contains(char::is_control) && name.chars().count() <= 64;
+        if is_name && !name.starts_with('#') { Ok(Self(name.to_string())) } else { Err(Invalid) }
+    }
+}
+
+impl fmt::Display for SiteName {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
 impl fmt::Display for ProfileName {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str(&self.0)

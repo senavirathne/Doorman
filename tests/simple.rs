@@ -7,7 +7,7 @@ use std::fs;
 
 use doorman::{Blocklist, ListsInUse, Period, Purpose};
 
-use fake_desktop::{FakeDesktop, link, state, tag, texts};
+use fake_desktop::{FakeDesktop, choice, link, state, tag, texts};
 
 const EDGE: &str = "/Applications/Microsoft Edge.app";
 const DATA: [&str; 7] = [
@@ -22,13 +22,6 @@ const DATA: [&str; 7] = [
 
 fn mac(name: &str, rules: &str) -> FakeDesktop {
     FakeDesktop::simple(&format!("simple-{name}"), rules, &DATA)
-}
-
-/// The value that a list of choices with this label shows.
-fn choice<'a>(page: &'a str, label: &str) -> &'a str {
-    let list = page.split_once(&format!("aria-label=\"{label}\"")).unwrap_or_else(|| panic!("no {label} in {page}")).1;
-    let (_, option) = list.split_once("</select>").unwrap().0.split_once(" selected").unwrap();
-    option.split_once('>').unwrap().1.split_once('<').unwrap().0
 }
 
 #[test]
@@ -173,14 +166,16 @@ fn videos_can_be_smaller_on_every_site() {
     assert_eq!(choice(&page, "Video quality"), "Full");
     let page = mac.open("doorman://window/?quality=1.1+Mbit/s");
     assert_eq!(choice(&page, "Video quality"), "About 480p");
-    let rules = mac.current_rules();
-    assert!(
-        rules.contains("slow * *.googlevideo.com to 1.1 Mbit/s\n") && rules.contains("slow * *.nflxvideo.net to 1.1")
-    );
+    assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 1.1 Mbit/s\n");
     mac.open("doorman://window/?quality=2.5+Mbit/s");
-    assert!(!mac.current_rules().contains("1.1 Mbit/s"));
-    fs::write(mac.folder.join("doorman.rules"), "allow * *\nslow * *.googlevideo.com to 3 Mbit/s\n").unwrap();
-    assert_eq!(choice(&mac.open("doorman://window/"), "Video quality"), "As in the advanced mode");
+    assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 2.5 Mbit/s\n");
+    for rules in ["slow streaming to 3 Mbit/s", "slow streaming to 1.1 Mbit/s\nslow * *.googlevideo.com to 3 Mbit/s"] {
+        fs::write(mac.folder.join("doorman.rules"), format!("allow * *\n{rules}\n")).unwrap();
+        assert_eq!(choice(&mac.open("doorman://window/"), "Video quality"), "As in the advanced mode", "{rules}");
+    }
+    let page = mac.open("doorman://window/?quality=0.7+Mbit/s");
+    assert_eq!(choice(&page, "Video quality"), "About 360p", "it applies to every site again");
+    assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 0.7 Mbit/s\n");
     assert_eq!(choice(&mac.open("doorman://window/?quality=never"), "Video quality"), "Full");
     assert_eq!(mac.current_rules(), "allow * *\n");
     assert!(mac.purposes.borrow().is_empty());

@@ -14,7 +14,7 @@ use doorman::{
     Action, Activity, Answer, AppPath, AveragedOver, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
     Difference, Download, Firewall, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName, ListSource, ListsInUse,
     LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, Origin, OwnLists, Profiles, Purpose, Router,
-    RulesFile, Scope, Signer, Site, Subject, WayOut,
+    RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -584,6 +584,27 @@ async fn a_change_of_the_speed_applies_to_open_connections() {
     fs::write(&setup.rules, rules).unwrap();
     assert_eq!(sending.await.unwrap().unwrap().len(), 200_000);
     assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+}
+
+/// Each address on the list has the speed for itself, and the list can change at any time.
+#[tokio::test]
+async fn streaming_sites_have_a_speed() {
+    let setup = Setup::new("allow * *\nslow streaming to 0.1 Mbit/s\n", Some(echo_server().await), &[]).await;
+    let page = |host: &str| [format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n").into_bytes(), vec![7; 50_000]].concat();
+    let is_slow = async |host: &str| {
+        let page = page(host);
+        let exchange = exchange(setup.connect().await, &page);
+        tokio::time::timeout(Duration::from_millis(500), exchange).await.is_err()
+    };
+    assert!(is_slow("rr1.googlevideo.com").await && !is_slow("www.youtube.com").await);
+    let sites = StreamingSites::new(&setup.rules);
+    let (name, host) = ("My TV".parse().unwrap(), "*.mytv.example".parse().unwrap());
+    assert!(!is_slow("live.mytv.example").await);
+    sites.add(&name, Some(&host)).unwrap();
+    sites.remove(&"YouTube".parse().unwrap(), None).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(is_slow("live.mytv.example").await && !is_slow("rr1.googlevideo.com").await);
+    let _ = fs::remove_file(setup.rules.with_extension("streaming-sites"));
 }
 
 const LIST: &str = "https://example.com/ads.txt";
@@ -1464,6 +1485,9 @@ async fn only_doormans_app_changes_rules_without_a_password() {
     let now = *setup.mac.now.lock().unwrap();
     let limit = "1 GB a day".parse::<NewLimit>().unwrap().starting(now);
     assert!(setup.rules().ends_with(&format!("\nlimit {limit}\n")), "it counts from now on");
+    assert_eq!(change(&[app, app], "slow streaming to 1.1 Mbit/s").await, Ok(()));
+    assert!(setup.rules().ends_with("\nslow streaming to 1.1 Mbit/s\n"));
+    assert!(change(&[app, app], "remove-streaming-site YouTube").await.is_err(), "the advanced mode has this");
     let ads = Purpose::Ads.lists()[0].address;
     let lists = || ListsInUse::new(&setup.rules).list().unwrap();
     for list in ["Gambling", ads] {

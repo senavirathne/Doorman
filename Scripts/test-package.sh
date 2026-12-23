@@ -602,6 +602,19 @@ check "the open window follows" within 20 page "Save data"
 sudo security authorizationdb write system.privilege.admin allow
 sudo doorman limit Default none
 
+doorman set mode advanced
+streaming_file=/etc/doorman.streaming-sites
+check "the window has a page for streaming sites" within 20 page "Streaming sites" press
+check "it suggests an address that isn't on its list" within 10 page "Add *.static.rust-lang.org" press
+check "a click adds that" within 10 grep -qx "[*].static.rust-lang.org rust-lang.org" $streaming_file
+sleep 2
+screencapture -x streaming.png
+print_pictures 620 800 110 $(((width - 800) / 2)) streaming
+check "a site can be switched off" within 10 page YouTube press
+check "its videos aren't slower then" within 10 grep -qx "# [*].googlevideo.com YouTube" $streaming_file
+sudo doorman reset-streaming-sites
+doorman set mode simple
+
 # Apple's example comes in many qualities. The title of the page says which one Safari plays.
 stream=https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8
 video_height() {  # video_height <name> <seconds>: after a while of playing, with more time to get to a good quality
@@ -621,7 +634,9 @@ EOS
 }
 sudo doorman allow "*" devstreaming-cdn.apple.com
 fast=$(video_height fast 60)
-sudo doorman slow "*" devstreaming-cdn.apple.com to 1.1 Mbit/s
+sudo doorman add-streaming-site "Apple's example" "$stream"  # as copied from the browser
+check "the list has another site" shows "^  on   [*].devstreaming-cdn.apple.com  [(]added[)]$" doorman streaming-sites
+sudo doorman slow streaming to 1.1 Mbit/s
 slow=$(video_height slow 10)
 echo "Safari plays the video with ${fast:-no} lines, and with a speed limit ${slow:-no}"
 if [ "${fast:-0}" -lt 540 ] && [ "$(sw_vers -productVersion | cut -d. -f1) $(uname -m)" = "26 x86_64" ]; then

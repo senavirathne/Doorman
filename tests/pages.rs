@@ -9,7 +9,7 @@ use doorman::{
     summarize,
 };
 
-use fake_desktop::{FakeDesktop, link, open, state, tag, texts};
+use fake_desktop::{FakeDesktop, choice, link, open, state, tag, texts};
 
 #[test]
 fn a_switch_blocks_an_app_in_a_block_list() {
@@ -484,6 +484,55 @@ fn a_data_limit_can_end() {
     assert!(link(&mac.open("doorman://window/"), "Remove this limit").is_none(), "that one has ended");
 }
 
+/// The addresses of a site change over time, so people can add what is missing, and leave out what is too much.
+#[test]
+fn the_streaming_sites_have_a_page() {
+    let mac = FakeDesktop::new("streaming", "allow * *\n", &BROWSER);
+    let page = mac.click(&mac.open("doorman://window/"), "Streaming sites");
+    assert_eq!((state(&page, "YouTube"), state(&page, "*.googlevideo.com")), ("true", "true"));
+    assert!(texts(&page).contains(&"1 address".into()) && texts(&page).contains(&"2 addresses".into()), "{page}");
+    assert!(link(&page, "Back to Doorman’s own list").is_none(), "nothing has changed");
+
+    let page = mac.click(&page, "*.cdninstagram.com");
+    assert_eq!((state(&page, "Instagram"), state(&page, "*.cdninstagram.com")), ("true", "false"));
+    assert!(texts(&page).contains(&"1 of 2 addresses".into()), "{page}");
+    let page = mac.click(&page, "YouTube");
+    assert_eq!((state(&page, "YouTube"), state(&page, "*.googlevideo.com")), ("false", "false"));
+    let purpose = "Doorman will no longer slow down the videos of YouTube.";
+    assert_eq!(mac.purposes.borrow().last().unwrap(), purpose);
+
+    let page = mac.open("doorman://window/?streaming&add=https://live.peotv.example/watch&site=Peo+TV");
+    assert_eq!(state(&page, "*.live.peotv.example"), "true");
+    let page = mac.click(&page, "Delete *.live.peotv.example");
+    assert!(!page.contains("peotv"), "{page}");
+    let mistake = mac.open("doorman://window/?streaming&add=*.com&site=Peo+TV");
+    assert!(mistake.contains("“*.com” isn’t an address such as *.example.com."), "{mistake}");
+
+    let words = texts(&page);
+    let suggested = words.windows(2).any(|part| part == ["*.www.facebook.com", "Facebook, 60.0 MB this month"]);
+    assert!(suggested && !words.contains(&"static*.fbcdn.net".into()), "that one is too small: {page}");
+    let page = mac.click(&page, "Add *.www.facebook.com");
+    assert_eq!(state(&page, "*.www.facebook.com"), "true");
+    assert!(!page.contains("this month"), "there is nothing left to suggest: {page}");
+    let page = mac.click(&page, "Back to Doorman’s own list");
+    assert_eq!(state(&page, "YouTube"), "true");
+    assert!(tag(&page, "*.www.facebook.com").is_none() && tag(&page, "Add *.www.facebook.com").is_some(), "{page}");
+}
+
+#[test]
+fn all_streaming_sites_can_have_a_speed() {
+    let mac = FakeDesktop::new("streaming-speed", "allow * *\n", &[]);
+    let page = mac.open("doorman://window/?streaming&speed=1.1+Mbit/s&custom=");
+    assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 1.1 Mbit/s\n");
+    assert_eq!(mac.purposes.borrow()[0], "Doorman will change the profile Default:\nslow streaming to 1.1 Mbit/s");
+    assert_eq!(choice(&page, "Speed"), "1.1 Mbit/s, for about 480p");
+    let page = mac.open("doorman://window/?streaming&speed=1.1+Mbit/s&custom=3.3");
+    assert!(mac.current_rules().ends_with("\nslow streaming to 3.3 Mbit/s\n"));
+    assert_eq!(choice(&page, "Speed"), "3.3 Mbit/s");
+    let page = mac.open("doorman://window/?streaming&speed=never&custom=");
+    assert_eq!((mac.current_rules().as_str(), choice(&page, "Speed")), ("allow * *\n", "No limit"));
+}
+
 #[test]
 fn a_streaming_site_can_be_slower() {
     let mac = FakeDesktop::new("slow", "allow * *\n", &[]);
@@ -508,6 +557,10 @@ fn a_streaming_site_can_be_slower() {
     assert_eq!(mac.current_rules().lines().collect::<Vec<_>>(), expected, "a domain comes before the choice of a site");
     let page = mac.click(&page, "Remove the limit for YouTube");
     assert!(!mac.current_rules().contains("googlevideo") && !texts(&page).contains(&"*.googlevideo.com".to_string()));
+    let page = mac.open(&format!("{save}&site=&domain=&speed=1.1+Mbit/s"));
+    assert!(mac.current_rules().contains("\nslow streaming to 1.1 Mbit/s\n"), "{}", mac.current_rules());
+    let page = mac.click(&page, "Remove the limit for All streaming sites");
+    assert!(!mac.current_rules().contains("streaming"), "{page}");
     let page = mac.open(&format!("{save}&site=YouTube&domain=https://example.com/&speed=5+Mbit/s"));
     assert!(page.contains("“https://example.com/” isn’t a domain such as example.com or *.example.com."), "{page}");
 }

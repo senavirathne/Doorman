@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use crate::rule::specificity;
 use crate::{
-    Action, App, Connection, Destination, Host, Kind, Limit, Network, Pause, Rule, Schedule, SpeedLimit, Subject,
+    Action, App, Connection, Destination, Host, Kind, Limit, Network, Pause, Rule, Schedule, Speed, SpeedLimit, Subject,
 };
 
 /// The text of a rules file, with its comments. The order of the rules doesn't matter.
@@ -21,6 +21,8 @@ enum Line {
     /// How much data may be used under these rules.
     Limit(Limit),
     Speed(SpeedLimit),
+    /// For the videos of all streaming sites together.
+    Streaming(Speed),
     Pause(Pause),
     /// A comment or a blank line.
     Note(String),
@@ -92,11 +94,26 @@ impl Rules {
         self.0.iter().filter_map(|line| if let Line::Speed(limit) = line { Some(limit) } else { None })
     }
 
-    /// The most specific speed limit that covers the connection. It says nothing about whether that is allowed.
-    pub fn speed_limit_for(&self, connection: &Connection) -> Option<&SpeedLimit> {
-        let covers =
-            |limit: &&SpeedLimit| limit.app.includes(&connection.app) && limit.destination.includes(connection);
-        self.speed_limits().filter(covers).max_by_key(|limit| specificity(&limit.app, &limit.destination))
+    /// The most specific speed limit that covers the connection. It says nothing about whether that is allowed. The
+    /// hosts of streaming sites have the speed for them, unless there is another limit for exactly that host.
+    pub fn speed_limit_for(&self, connection: &Connection, streaming: &[Host]) -> Option<SpeedLimit> {
+        let of_streaming = self.streaming_speed().into_iter().flat_map(|speed| {
+            let everywhere = |host: &Host| Destination { host: host.clone(), port: None };
+            streaming.iter().map(move |host| SpeedLimit { app: App::Any, destination: everywhere(host), speed })
+        });
+        let covers = |limit: &SpeedLimit| limit.app.includes(&connection.app) && limit.destination.includes(connection);
+        let limits = of_streaming.chain(self.speed_limits().cloned()).filter(covers);
+        limits.max_by_key(|limit| specificity(&limit.app, &limit.destination)) // the last one of equals
+    }
+
+    /// How fast the videos of streaming sites may be.
+    pub fn streaming_speed(&self) -> Option<Speed> {
+        self.0.iter().find_map(|line| if let Line::Streaming(speed) = line { Some(*speed) } else { None })
+    }
+
+    pub fn set_streaming_speed(&mut self, speed: Option<Speed>) {
+        self.0.retain(|line| !matches!(line, Line::Streaming(_)));
+        self.0.extend(speed.map(Line::Streaming));
     }
 
     /// Adds a speed limit, in place of any other for the same app and destination.
@@ -218,7 +235,10 @@ impl FromStr for Rules {
                     _ => occasion.parse().map(Line::Times),
                 },
                 Some(("limit", limit)) => limit.parse().map(Line::Limit),
-                Some(("slow", limit)) => limit.parse().map(Line::Speed),
+                Some(("slow", limit)) => match limit.strip_prefix("streaming to ") {
+                    Some(speed) => speed.parse().map(Line::Streaming),
+                    None => limit.parse().map(Line::Speed),
+                },
                 Some(("pause", pause)) => pause.parse().map(Line::Pause),
                 _ => text.parse().map(Line::Rule),
             };
@@ -236,6 +256,7 @@ impl fmt::Display for Rules {
             Line::Network(network) => writeln!(formatter, "use network {network}"),
             Line::Limit(limit) => writeln!(formatter, "limit {limit}"),
             Line::Speed(limit) => writeln!(formatter, "slow {limit}"),
+            Line::Streaming(speed) => writeln!(formatter, "slow streaming to {speed}"),
             Line::Pause(pause) => writeln!(formatter, "pause {pause}"),
             Line::Note(text) => writeln!(formatter, "{text}"),
         })

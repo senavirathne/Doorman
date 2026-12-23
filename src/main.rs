@@ -16,9 +16,10 @@ use std::time::Duration;
 use doorman::{
     ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Connection, Countries, DayUse, Exported, HELP,
     ListName, ListSource, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Moment, Options, OwnList,
-    OwnLists, Pause, Profiles, Router, Rule, RulesFile, Settings, SpeedLimit, Status, Step, blocklists_text,
-    by_country, countries_csv, coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai,
-    group, groups_csv, listed, question_for_ai, rule_uses, rule_uses_text, user_folder,
+    OwnLists, Pause, Profiles, Router, Rule, RulesFile, Settings, SpeedLimit, Status, Step, StreamingSites,
+    blocklists_text, by_country, countries_csv, coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text,
+    format_for_ai, group, groups_csv, listed, question_for_ai, rule_uses, rule_uses_text, streaming_sites_text,
+    user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -75,6 +76,7 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
     let profiles = Profiles::new(rules);
     let file = profile.map_or_else(|| Ok(RulesFile::new(rules)), |name| profiles.rules(&name))?;
     let (lists, own_lists) = (ListsInUse::new(rules), OwnLists::new(rules));
+    let streaming_sites = StreamingSites::new(rules);
     match command {
         Command::Help => show(HELP),
         Command::Run => run_firewall(file),
@@ -133,6 +135,17 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         Command::RemoveNetwork(name, network) => {
             expect(profiles.remove_network(&name, &network)?, || format!("{name} has no network {network}"))
         }
+        Command::SlowStreaming(speed) => file.change(|rules| rules.set_streaming_speed(speed)),
+        Command::StreamingSites => show(&streaming_sites_text(&streaming_sites.list()?)),
+        Command::AddStreamingSite(site, host) => streaming_sites.add(&site, host.as_ref()),
+        Command::RemoveStreamingSite(site, host) => {
+            let from = host.as_ref().map_or(String::new(), |host| format!(" from {host}"));
+            expect(streaming_sites.remove(&site, host.as_ref())?, || format!("{site}{from} isn't slowed down"))
+        }
+        Command::DeleteStreamingSite(site, host) => {
+            expect(streaming_sites.delete(&site, &host)?, || format!("nobody has added {host} to {site}"))
+        }
+        Command::ResetStreamingSites => streaming_sites.reset(),
         Command::Blocklists => {
             let status = BlocklistStatus::read(ACTIVITY_SOCKET).unwrap_or_default();
             show(&blocklists_text(&lists.known()?, &own_lists.names()?, &status))

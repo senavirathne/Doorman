@@ -277,3 +277,37 @@ fn shows_all_lists_with_a_star_at_those_in_use() {
         assert!(list.starts_with("Doorman is off, so it can't say what this would have blocked.\n"), "{list}");
     }
 }
+
+#[test]
+fn the_streaming_sites_can_change() {
+    let folder = Folder::new("streaming");
+    let doorman = |arguments: &[&str]| {
+        let output = folder.doorman(arguments);
+        (output.status.success(), String::from_utf8([output.stdout, output.stderr].concat()).unwrap())
+    };
+    doorman(&["allow", "*"]);
+    assert!(doorman(&["slow", "streaming", "to", "1.1", "Mbit/s"]).0);
+    assert_eq!(doorman(&["rules"]).1, "allow * *\nslow streaming to 1.1 Mbit/s\n");
+    assert!(doorman(&["add-streaming-site", "Facebook", "https://scontent.xx.fbcdn.net/v/t42.mp4"]).0);
+    assert!(doorman(&["remove-streaming-site", "YouTube"]).0);
+    let (_, list) = doorman(&["streaming-sites"]);
+    let expected = "\
+YouTube
+  off  *.googlevideo.com
+Facebook
+  on   video*.fbcdn.net
+  on   *.scontent.xx.fbcdn.net  (added)
+Instagram
+";
+    assert!(list.starts_with(expected), "{list}");
+    let problem = "doorman: YouTube isn't slowed down\n";
+    assert_eq!(doorman(&["remove-streaming-site", "YouTube"]), (false, problem.to_string()));
+    assert!(doorman(&["delete-streaming-site", "Facebook", "scontent.xx.fbcdn.net"]).0);
+    let problem = "doorman: nobody has added *.nflxvideo.net to Netflix\n";
+    assert_eq!(doorman(&["delete-streaming-site", "Netflix", "*.nflxvideo.net"]), (false, problem.to_string()));
+    assert!(doorman(&["reset-streaming-sites"]).0);
+    let (_, list) = doorman(&["streaming-sites"]);
+    assert!(!list.contains("  off ") && !list.contains("(added)"), "{list}");
+    assert!(doorman(&["slow", "streaming", "never"]).0);
+    assert_eq!(doorman(&["rules"]).1, "allow * *\n");
+}

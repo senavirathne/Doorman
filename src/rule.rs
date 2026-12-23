@@ -211,6 +211,20 @@ impl App {
     }
 }
 
+impl Host {
+    /// Whether something with this name belongs to it.
+    pub fn has(&self, name: &Hostname) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Site(site) => Site::of(name) == *site,
+            Self::Domain(domain) => name.is_within(domain),
+            Self::Pattern(pattern) => pattern.matches(name.as_str()),
+            Self::Name(own) => own == name,
+            Self::Address(_) | Self::Range(_) => false,
+        }
+    }
+}
+
 impl Destination {
     /// Where a connection goes: its host if known, or else its address, and its port.
     pub fn of(connection: &Connection) -> Self {
@@ -222,16 +236,12 @@ impl Destination {
     }
 
     pub(crate) fn includes(&self, connection: &Connection) -> bool {
-        let host = connection.host.as_ref();
         let host_matches = match &self.host {
             Host::Any => true,
-            Host::Site(site) => host.is_some_and(|host| Site::of(host) == *site),
-            Host::Domain(domain) => host.is_some_and(|host| host.is_within(domain)),
-            Host::Pattern(pattern) => host.is_some_and(|host| pattern.matches(host.as_str())),
             // The window asks about hosts whose address it doesn't know.
             Host::Range(range) => !connection.address.ip().is_unspecified() && range.contains(connection.address.ip()),
-            Host::Name(name) => host == Some(name),
             Host::Address(address) => *address == connection.address.ip(),
+            host => connection.host.as_ref().is_some_and(|name| host.has(name)),
         };
         host_matches && self.port.is_none_or(|port| port == connection.address.port())
     }

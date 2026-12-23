@@ -3,11 +3,10 @@
 use std::collections::BTreeSet;
 use std::io;
 
-use super::overview::places;
-use super::speed::speed_of;
+use super::overview::{own_speeds, places};
+use super::speed::{for_streaming, speed_of};
 use super::{Desktop, EVERYTHING, Listed, Pages, Query, example, state, words};
-use crate::speed::SITES;
-use crate::{Action, App, Destination, Host, MenuData, ProfileName, Purpose, Rule, Rules, Site};
+use crate::{Action, App, Destination, Host, MenuData, ProfileName, Purpose, Rule, Rules, Site, Speed};
 
 type Command = Vec<String>;
 
@@ -37,9 +36,16 @@ impl<D: Desktop> Pages<D> {
                 None => self.setting(&profile, app, &EVERYTHING, Some(wanted))?.into_iter().collect(),
             }
         } else if let Some(quality) = query.text("quality") {
-            let hosts = SITES.iter().flat_map(|(_, hosts)| *hosts).map(ToString::to_string);
-            let end = if quality == "never" { quality.to_string() } else { format!("to {quality}") };
-            vec![words(&[&"slow", &App::Any]).into_iter().chain(hosts).chain(split(&end)).collect()]
+            let speed = match quality {
+                "never" => None,
+                _ => Some(quality.parse::<Speed>().map_err(|_| "Choose a quality.")?),
+            };
+            let rules = self.profiles.current().and_then(|profile| self.rules(&profile)).map_err(error)?;
+            let streaming = self.streaming_sites().list().map_err(error)?;
+            // Those for single sites would come first.
+            let own = own_speeds(&rules, &streaming);
+            let own = own.map(|limit| words(&[&"slow", &limit.app, &limit.destination, &"never"]));
+            own.chain([for_streaming(speed)]).collect()
         } else if let (Some(amount), Some(time)) = (query.text("amount"), query.text("time")) {
             let profile = self.profiles.current().map_err(error)?;
             let limit = if amount == "none" { amount.to_string() } else { format!("{amount} {time}") };

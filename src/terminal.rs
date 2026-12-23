@@ -6,7 +6,8 @@ use std::fmt;
 use crate::report::cell;
 use crate::{
     Activity, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Difference, LimitUse, LineCoverage, ListName,
-    ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, Router, Rule, SpeedUnit, short_names, size,
+    ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, Router, Rule, SpeedUnit, StreamingAddress, short_names,
+    size,
 };
 
 /// What is in use, and what has just happened.
@@ -113,6 +114,17 @@ pub fn rule_uses_text(uses: &[(&Rule, u64, Option<Moment>)]) -> String {
         line(&count_or_never(*count), &last, &rule.to_string())
     });
     [line("connections", "last", "rule")].into_iter().chain(uses).collect()
+}
+
+/// Each streaming site with the addresses that its videos come from.
+pub fn streaming_sites_text(list: &[StreamingAddress]) -> String {
+    let line = |StreamingAddress { host, is_on, is_added, .. }: &StreamingAddress| {
+        format!("  {:<3}  {host}{}\n", if *is_on { "on" } else { "off" }, if *is_added { "  (added)" } else { "" })
+    };
+    let site = |addresses: &[StreamingAddress]| {
+        format!("{}\n{}", addresses[0].site, addresses.iter().map(line).collect::<String>())
+    };
+    list.chunk_by(|address, next| address.site == next.site).map(site).collect()
 }
 
 /// All lists that someone can use, with a star at those in use. The known ones say whether they are in use.
