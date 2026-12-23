@@ -1,0 +1,73 @@
+name: Package in a queue
+
+# Tests the package on a kind of Mac of which GitHub has few. Another try follows as long as none has found one.
+on:
+  workflow_call:
+    inputs:
+      chip:
+        type: string
+        required: true
+      mac:
+        type: string
+        required: true
+      run:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  try-1:
+    uses: ./.github/workflows/package.yml
+    with: &package
+      chip: ${{ inputs.chip }}
+      mac: ${{ inputs.mac }}
+      run: ${{ inputs.run }}
+      commit: ${{ inputs.commit }}
+
+  try-2:
+    needs: [try-1]
+    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    uses: ./.github/workflows/package.yml
+    with: *package
+
+  try-3:
+    needs: [try-1, try-2]
+    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    uses: ./.github/workflows/package.yml
+    with: *package
+
+  try-4:
+    needs: [try-1, try-2, try-3]
+    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    uses: ./.github/workflows/package.yml
+    with: *package
+
+  try-5:
+    needs: [try-1, try-2, try-3, try-4]
+    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    uses: ./.github/workflows/package.yml
+    with: *package
+
+  try-6:
+    needs: [try-1, try-2, try-3, try-4, try-5]
+    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    uses: ./.github/workflows/package.yml
+    with: *package
+
+  try-7:
+    needs: [try-1, try-2, try-3, try-4, try-5, try-6]
+    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    uses: ./.github/workflows/package.yml
+    with: *package
+
+  try-8:
+    needs: [try-1, try-2, try-3, try-4, try-5, try-6, try-7]
+    if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
+    uses: ./.github/workflows/package.yml
+    with: *package

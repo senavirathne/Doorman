@@ -1,0 +1,50 @@
+name: Apple silicon
+
+# GitHub has few Macs with Apple silicon, and gives up after 15 minutes without one. So the finished package waits for
+# them here, after each Build, and holds up nothing.
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The number of the Build run with the package
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    if: ${{ github.event.workflow_run.conclusion != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+      commit: ${{ steps.find.outputs.commit }}
+    steps:
+      - name: Find the package and its commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run || github.event.workflow_run.id }}
+        run: |
+          build="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          gh api "$build/artifacts" --jq '.artifacts[].name' | grep -Fx Doorman-Apple-silicon.tar.gz
+          echo "run=$RUN" >>"$GITHUB_OUTPUT"
+          gh api "$build" --jq '"commit=" + .head_sha' >>"$GITHUB_OUTPUT"
+
+  package:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15, macos-26]
+    uses: ./.github/workflows/package-in-queue.yml
+    with:
+      chip: Apple-silicon
+      mac: ${{ matrix.mac }}
+      run: ${{ needs.build.outputs.run }}
+      commit: ${{ needs.build.outputs.commit }}
