@@ -21,12 +21,13 @@ use crate::blocklists::{Blocklists, Listed};
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
 use crate::limit::Stage;
+use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
     Action, Activity, App, AppPath, Automatic, BlockedApps, Command, Connection, Day, Destination, Download, End, Host,
     Hostname, Limit, LimitUse, ListAddress, ListsInUse, LoggedConnection, Moment, OwnLists, Profiles, RecentConnection,
-    Router, Rule, Rules, RulesFile, Signer, Step, http_path, http_request, requested_host,
+    Router, Rule, Rules, RulesFile, Signer, Step, WayOut, http_path, http_request, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -69,6 +70,9 @@ pub trait Mac: Send + Sync + 'static {
 
     /// Those that connect this Mac to the internet. The one in use comes first.
     fn routers(&self) -> Vec<Router>;
+
+    /// How this Mac reaches the internet now. None without a network.
+    fn way_out(&self) -> Option<WayOut>;
 
     /// Whether any of the app's programs runs.
     fn is_running(&self, app: &AppPath) -> bool;
@@ -134,6 +138,7 @@ pub struct Firewall<M> {
     questions: Questions<(AppPath, Destination), Action>,
     recent: Mutex<Recent>,
     meter: Mutex<Meter>,
+    session: Mutex<Session>,
     log: Mutex<ConnectionLog>,
     profiles: Profiles,
     automatic: Mutex<Automatic>,
@@ -204,6 +209,7 @@ impl<M: Mac> Firewall<M> {
             questions: Questions::default(),
             recent: Mutex::default(),
             meter,
+            session: Mutex::default(),
             log,
             profiles,
             automatic,
@@ -333,9 +339,10 @@ impl<M: Mac> Firewall<M> {
             _ => {
                 let recent = self.recent.lock().unwrap().list();
                 let data = self.meter.lock().unwrap().list();
+                let session = self.session.lock().unwrap().start;
                 let limit = self.file.load().ok().and_then(|rules| self.use_of(rules.limit()?));
                 let questions = self.open_questions();
-                (Vec::new(), Activity { questions, recent, data, limit }.to_string())
+                (Vec::new(), Activity { questions, recent, data, session, limit }.to_string())
             }
         };
         for (day, file) in files {
@@ -371,6 +378,7 @@ impl<M: Mac> Firewall<M> {
         let mut last = None;
         let mut last_save = Instant::now();
         loop {
+            self.follow_network();
             self.count_data();
             self.save_log(false);
             if last_save.elapsed() >= SAVE_INTERVAL {
@@ -419,6 +427,13 @@ impl<M: Mac> Firewall<M> {
             self.mac.log(&format!("can't save the blocklist {address}: {error}"));
         }
         self.rule_changes.send_replace(());
+    }
+
+    /// Another network begins another session.
+    fn follow_network(&self) {
+        if self.session.lock().unwrap().follow(self.mac.way_out(), self.mac.now()) {
+            self.meter.lock().unwrap().begin_session();
+        }
     }
 
     fn count_data(&self) {

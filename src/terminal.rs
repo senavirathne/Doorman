@@ -6,8 +6,8 @@ use std::fmt;
 use crate::blocklists::SUGGESTIONS;
 use crate::report::cell;
 use crate::{
-    Activity, BlocklistStatus, CountrySummary, Coverage, DayUse, LimitUse, LineCoverage, ListName, ListSource, Moment,
-    OwnList, Period, Profile, Router, Rule, short_names, size,
+    Activity, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, LimitUse, LineCoverage, ListName, ListSource,
+    Moment, OwnList, Period, Profile, Router, Rule, short_names, size,
 };
 
 /// What is in use, and what has just happened.
@@ -24,7 +24,7 @@ impl fmt::Display for Status<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let profile = self.profile.to_string();
         let profile = profile.trim_start_matches(['*', ' ']);
-        let Some(Activity { questions, recent, data, limit }) = self.activity else {
+        let Some(Activity { questions, recent, data, limit, .. }) = self.activity else {
             return writeln!(
                 formatter,
                 "Doorman is off, so every app can connect. It would use the profile {profile}."
@@ -66,8 +66,12 @@ fn list_or(items: &[impl ToString], nothing: &str) -> String {
 pub fn data_text(activity: &Activity) -> String {
     let mut data: Vec<_> = activity.data.iter().collect();
     data.sort_by_key(|data| Reverse((data.today, data.this_month)));
-    let line = |today: &str, month: &str, app: &str| format!("{today:>10} today {month:>10} this month  {app}\n");
-    data.into_iter().map(|data| line(&size(data.today), &size(data.this_month), data.app.as_str())).collect()
+    let line = |DataUse { app, this_session, today, this_month, .. }: &DataUse| {
+        let [session, today, month] = [this_session, today, this_month].map(|bytes| size(*bytes));
+        format!("{session:>10} this session {today:>10} today {month:>10} this month  {app}\n")
+    };
+    let start = activity.session.map(|start| format!("This session began at {start}.\n"));
+    start.into_iter().chain(data.into_iter().map(line)).collect()
 }
 
 /// The data of each day, in bytes.

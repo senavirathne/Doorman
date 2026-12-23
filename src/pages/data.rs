@@ -6,22 +6,30 @@ use std::io;
 
 use maud::{Html, html};
 
-use super::{Desktop, Page, Pages, navigation, percent, problem_note};
-use crate::{AppPath, DataUse, Day, DayUse, size};
+use super::{Desktop, Page, Pages, brief_time, navigation, percent, problem_note};
+use crate::{Activity, AppPath, DataUse, Day, DayUse, size};
 
 const DAYS_OF_HISTORY: u16 = 366;
 
 impl<D: Desktop> Pages<D> {
     pub(super) fn data_page(&self, span: &str) -> io::Result<Html> {
-        let today = self.desktop.now().day;
-        let span = Span::of(span, today);
-        let (is_off, apps, speed, chart) = if span == Span::Today {
+        let now = self.desktop.now();
+        let (today, span) = (now.day, Span::of(span, now.day));
+        let is_live = matches!(span, Span::Session | Span::Today);
+        let (is_off, apps, speed, chart, when) = if is_live {
             let activity = self.desktop.activity();
             let is_off = activity.is_none();
-            let data = activity.unwrap_or_default().data;
+            let Activity { data, session, .. } = activity.unwrap_or_default();
             let speed: u64 = data.iter().map(|data| data.last_second).sum();
-            let apps = data.into_iter().map(|DataUse { app, today, last_second, .. }| (app, today, last_second));
-            (is_off, apps.collect(), Some(speed), None)
+            let use_of = |DataUse { app, last_second, this_session, today, .. }| {
+                (app, if span == Span::Session { this_session } else { today }, last_second)
+            };
+            let when = match (span, session) {
+                (Span::Session, Some(start)) => Some(format!("since {}", brief_time(start, now))),
+                (Span::Session, None) => None,
+                _ => Some("today".to_string()),
+            };
+            (is_off, data.into_iter().map(use_of).collect(), Some(speed), None, when)
         } else {
             let history = self.desktop.data_history(DAYS_OF_HISTORY);
             let is_off = history.is_none();
@@ -31,7 +39,7 @@ impl<D: Desktop> Pages<D> {
                 *sums.entry(app.clone()).or_default() += bytes;
             }
             let apps = sums.into_iter().map(|(app, bytes)| (app, bytes, 0)).collect();
-            (is_off, apps, None, Some(chart(&span.columns(&history, today))))
+            (is_off, apps, None, Some(chart(&span.columns(&history, today))), Some("in total".to_string()))
         };
         let mut apps: Vec<(AppPath, u64, u64)> = apps;
         apps.retain(|(_, bytes, _)| *bytes > 0);
@@ -41,17 +49,20 @@ impl<D: Desktop> Pages<D> {
         let in_use = profiles.iter().find(|profile| profile.is_in_use);
         Ok(html! {
             (navigation(&profiles, &Page::Data))
-            main data-live[span == Span::Today] {
+            main data-live[is_live] {
                 h1 { (span.title()) }
                 @if is_off { (problem_note("Doorman is off, so it can’t count.")) }
                 div.kinds role="radiogroup" {
                     @for (choice, title) in [
-                        (Span::Today, "Today"), (Span::month(today), "This month"), (Span::Year, "12 months"),
+                        (Span::Session, "Current session"), (Span::Today, "Today"),
+                        (Span::month(today), "This month"), (Span::Year, "12 months"),
                     ] {
                         a role="radio" aria-checked=(choice == span) href={ "?data=" (choice.key()) } { (title) }
                     }
                 }
-                p.total { (size(total)) " in total" @if let Some(speed) = speed { ", " (size(speed)) "/s now" } }
+                @if let Some(when) = when {
+                    p.total { (size(total)) " " (when) @if let Some(speed) = speed { ", " (size(speed)) "/s now" } }
+                } @else if !is_off { p.total { "This Mac hasn’t been on a network yet." } }
                 @if let Some(chart) = &chart { (chart) }
                 ul.data {
                     @for (app, bytes, speed) in &apps {
@@ -60,11 +71,14 @@ impl<D: Desktop> Pages<D> {
                             a.app href=[link] { (app.name()) }
                             span.bar { i style={ "width:" (percent(*bytes, most)) "%" } {} }
                             span.amount { (size(*bytes)) }
-                            @if span == Span::Today {
+                            @if is_live {
                                 span.speed { @if *speed > 0 { (size(*speed)) "/s" } }
                             }
                         }
                     }
+                }
+                @if span == Span::Session {
+                    p { "A session begins when this Mac connects to a network, such as when you plug in a dongle. It ends when this Mac disconnects." }
                 }
                 p { "This counts what your apps send and receive over the internet. It leaves out your own network, and what doesn’t use TCP, such as most calls." }
             }
@@ -75,6 +89,8 @@ impl<D: Desktop> Pages<D> {
 /// What the data page adds up.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Span {
+    /// Since this Mac connected to its network.
+    Session,
     Today,
     /// An earlier day.
     Day(Day),
@@ -87,6 +103,7 @@ enum Span {
 impl Span {
     fn of(key: &str, today: Day) -> Self {
         match key {
+            "session" => Self::Session,
             "month" => Self::month(today),
             "year" => Self::Year,
             _ => match (key.parse(), format!("{key}-01").parse()) {
@@ -104,6 +121,7 @@ impl Span {
     /// `of` reads it.
     fn key(self) -> String {
         match self {
+            Self::Session => "session".to_string(),
             Self::Today => String::new(),
             Self::Day(day) => day.to_string(),
             Self::Month(day) => format!("{:04}-{:02}", day.year, day.month),
@@ -113,6 +131,7 @@ impl Span {
 
     fn title(self) -> String {
         match self {
+            Self::Session => "Current session".to_string(),
             Self::Today => "Data use".to_string(),
             Self::Day(day) => format!("{} {} {}", day.day, day.month_name(), day.year),
             Self::Month(day) => format!("{} {}", day.month_name(), day.year),
@@ -122,6 +141,7 @@ impl Span {
 
     fn includes(self, day: Day, today: Day) -> bool {
         match self {
+            Self::Session => false, // it isn't a matter of days
             Self::Today => day == today,
             Self::Day(this) => day == this,
             Self::Month(this) => (day.year, day.month) == (this.year, this.month),
@@ -136,7 +156,7 @@ impl Span {
             Column { address: span.key(), name, tick, bytes: days.map(|data| data.bytes).sum(), is_shown: span == self }
         };
         match self {
-            Self::Today => Vec::new(),
+            Self::Session | Self::Today => Vec::new(),
             Self::Year => {
                 let months = (1..=12).map(|month| {
                     let year = if month > today.month { today.year - 1 } else { today.year };

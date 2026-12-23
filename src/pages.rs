@@ -404,15 +404,19 @@ fn words(parts: &[&dyn Display]) -> Vec<String> {
     parts.iter().map(ToString::to_string).collect()
 }
 
-/// Without the day if that is today.
 fn brief(end: End, now: Moment) -> String {
     let moment = match end {
         End::At(moment) => moment,
         End::Quit => return "it quits".to_string(),
         End::Restart => return "the Mac restarts".to_string(),
     };
-    let time = format!("{:02}:{:02}", moment.hour, moment.minute);
-    if moment.day == now.day { time } else { format!("{} {} {time}", moment.day.day, moment.day.month_name()) }
+    brief_time(moment, now)
+}
+
+/// Without the day if that is today.
+fn brief_time(Moment { day, hour, minute, .. }: Moment, now: Moment) -> String {
+    let time = format!("{hour:02}:{minute:02}");
+    if day == now.day { time } else { format!("{} {} {time}", day.day, day.month_name()) }
 }
 
 /// What blocklists have against connections.

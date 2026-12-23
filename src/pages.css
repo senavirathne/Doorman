@@ -39,8 +39,8 @@ nav a.in-use::after { content: ""; float: right; width: 8px; height: 8px; margin
 nav a.quiet { margin-top: 8px; }
 span.in-use { color: var(--on); font-weight: 600; }
 
-.kinds { display: inline-flex; margin-top: 14px; padding: 2px; border-radius: 8px; background: var(--button); }
-.kinds a { padding: 3px 14px; border-radius: 6px; }
+.kinds { display: inline-flex; flex-wrap: wrap; margin-top: 14px; padding: 2px; border-radius: 8px; background: var(--button); }
+.kinds a { padding: 3px 14px; border-radius: 6px; white-space: nowrap; }
 .kinds a[aria-checked="true"] { background: var(--page); box-shadow: 0 1px 2px #0003; font-weight: 600; }
 
 ul { margin: 8px 0 0; padding: 0; list-style: none; }
@@ -75,6 +75,7 @@ form .button { justify-self: start; margin-top: 6px; }
 .data .bar { flex: 0 0 34%; }
 .data .bar i { display: block; min-width: 3px; height: 8px; border-radius: 4px; background: var(--bar); }
 .data .amount { width: 68px; text-align: right; }
+@media (max-width: 600px) { .data .bar { display: none; } }
 .speed { width: 66px; color: var(--soft); font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; }
 
 table { width: 100%; margin-top: 12px; border-collapse: collapse; table-layout: fixed; }

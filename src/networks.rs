@@ -16,6 +16,7 @@ use crate::{Invalid, activity};
 const HEADER_LENGTH: usize = 92;
 const DESTINATION: u32 = 0x1;
 const GATEWAY: u32 = 0x2;
+const NETMASK: u32 = 0x4;
 const INTERNET: u8 = 2;
 const LINK: u8 = 18;
 
@@ -30,6 +31,14 @@ pub struct Network {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Router([u8; 6]);
 
+/// How this Mac reaches the internet. Another network has another way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WayOut {
+    /// The number of the interface, such as the one that a dongle brings along.
+    pub interface: u16,
+    pub router: Ipv4Addr,
+}
+
 impl Router {
     /// Asks a running firewall for the routers that connect this Mac to the internet. The one in use comes first.
     pub fn read(socket: impl AsRef<Path>) -> io::Result<Vec<Self>> {
@@ -42,14 +51,30 @@ impl Router {
 pub fn routers(table: &[u8]) -> Vec<Router> {
     let mut ways_out = Vec::new();
     let mut neighbors = HashMap::new();
-    for (destination, gateway) in messages(table).filter_map(route) {
+    for Route { destination, is_default, gateway, .. } in messages(table).filter_map(route) {
         match gateway {
-            Gateway::Address(address) if destination.is_unspecified() => ways_out.push(address),
+            Gateway::Address(address) if is_default => ways_out.push(address),
             Gateway::Address(_) => {}
             Gateway::Hardware(router) => drop(neighbors.insert(destination, router)),
         }
     }
     ways_out.iter().filter_map(|address| neighbors.get(address).copied()).collect()
+}
+
+/// The way that is in use. None without a network.
+pub fn way_out(table: &[u8]) -> Option<WayOut> {
+    messages(table).filter_map(route).find_map(|route| match route.gateway {
+        Gateway::Address(router) if route.is_default => Some(WayOut { interface: route.interface, router }),
+        _ => None,
+    })
+}
+
+struct Route {
+    interface: u16,
+    destination: Ipv4Addr,
+    /// Whether it leads to every address without a route of its own.
+    is_default: bool,
+    gateway: Gateway,
 }
 
 enum Gateway {
@@ -68,20 +93,25 @@ fn messages(table: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
-fn route(message: &[u8]) -> Option<(Ipv4Addr, Gateway)> {
+fn route(message: &[u8]) -> Option<Route> {
+    let interface = u16::from_ne_bytes(*message.get(4..)?.first_chunk()?);
     let present = u32::from_ne_bytes(*message.get(12..)?.first_chunk()?);
     if present & (DESTINATION | GATEWAY) != DESTINATION | GATEWAY {
         return None;
     }
     let addresses = &message[HEADER_LENGTH..];
     let destination = first_address(addresses)?;
-    let gateway = first_address(addresses.get(destination.len().next_multiple_of(4)..)?)?;
+    let addresses = addresses.get(destination.len().next_multiple_of(4)..)?;
+    let gateway = first_address(addresses)?;
+    let netmask_length = addresses.get(gateway.len().next_multiple_of(4)..).and_then(<[u8]>::first);
+    let destination = internet_address(destination)?;
+    let is_default = destination.is_unspecified() && (present & NETMASK == 0 || netmask_length == Some(&0));
     let gateway = match *gateway.get(1)? {
         INTERNET => Gateway::Address(internet_address(gateway)?),
         LINK => Gateway::Hardware(hardware_address(gateway)?),
         _ => return None,
     };
-    Some((internet_address(destination)?, gateway))
+    Some(Route { interface, destination, is_default, gateway })
 }
 
 /// The first byte is the length.

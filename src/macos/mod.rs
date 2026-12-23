@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, ListAddress, Mac, Moment, Origin,
-    Profiles, Router, RulesFile, Signer, refuse_quic,
+    Profiles, Router, RulesFile, Signer, WayOut, refuse_quic,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
@@ -64,6 +64,10 @@ impl Mac for ThisMac {
 
     fn routers(&self) -> Vec<Router> {
         networks::routers()
+    }
+
+    fn way_out(&self) -> Option<WayOut> {
+        networks::way_out()
     }
 
     fn own_app(&self, client: BorrowedFd) -> Option<[u32; 8]> {

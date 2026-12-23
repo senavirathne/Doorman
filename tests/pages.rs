@@ -293,10 +293,11 @@ fn an_app_can_be_picked_before_it_connects() {
     }
 }
 
-const DATA: [&str; 3] = [
-    "used 0 5000 5000 /usr/bin/curl",
-    "used 1100000 210300000 1254000000 /Applications/Google Chrome.app",
-    "used 0 0 3000000000 /Applications/Dropbox.app",
+const DATA: [&str; 4] = [
+    "used 0 5000 5000 5000 /usr/bin/curl",
+    "used 1100000 0 210300000 1254000000 /Applications/Google Chrome.app",
+    "used 0 7000000 0 3000000000 /Applications/Dropbox.app",
+    "session 2026-12-22 09:12:30",
 ];
 
 /// What is on the page, without the navigation.
@@ -313,7 +314,25 @@ fn the_data_page_starts_with_the_app_that_used_the_most() {
     let expected = ["Google Chrome", "210.3 MB", "1.1 MB/s", "curl", "5 KB"];
     assert!(texts(&today).windows(5).any(|part| part == expected), "{today}");
     assert!(!today.contains("Dropbox"), "it has used nothing today");
-    assert!(texts(&today).contains(&"210.3 MB in total, 1.1 MB/s now".to_string()), "{today}");
+    assert!(texts(&today).contains(&"210.3 MB today, 1.1 MB/s now".to_string()), "{today}");
+}
+
+/// Such as from connecting a dongle until disconnecting it.
+#[test]
+fn the_data_page_has_the_current_session() {
+    let mac = FakeDesktop::new("session", "allow * *\n", &DATA);
+    let session = mac.click(&mac.open("doorman://window/?data"), "Current session");
+    assert!(session.contains("<h1>Current session</h1>") && session.contains("data-live"), "{session}");
+    assert!(texts(&session).contains(&"7.0 MB since 09:12, 1.1 MB/s now".to_string()), "{session}");
+    assert!(texts(&session).windows(4).any(|part| part == ["Dropbox", "7.0 MB", "curl", "5 KB"]), "{session}");
+    assert!(!session.contains("Chrome"), "it has used nothing since: {session}");
+
+    let yesterday = FakeDesktop::new("old-session", "allow * *\n", &["session 2026-12-21 23:05:00"]);
+    let session = yesterday.open("doorman://window/?data=session");
+    assert!(texts(&session).contains(&"0 B since 21 December 23:05, 0 B/s now".to_string()), "{session}");
+    let offline = FakeDesktop::new("no-session", "allow * *\n", &DATA[..3]);
+    let session = offline.open("doorman://window/?data=session");
+    assert!(session.contains("This Mac hasn’t been on a network yet."), "{session}");
 }
 
 fn with_history(name: &str) -> FakeDesktop {

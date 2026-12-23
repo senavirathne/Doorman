@@ -73,7 +73,11 @@ doorman add-network Travel "Hotel Zur Post"
 
 ## Data use
 
-The menu shows how much data your apps have used today. Click it for each app's share and its speed right now. **This month** and **12 months** show a chart: point at a column for its amount, and click it for the apps of that day or month. Click an app to get to its switches. Today's numbers in Terminal:
+The menu shows how much data your apps have used today. Click it for each app's share and its speed right now. **This month** and **12 months** show a chart: point at a column for its amount, and click it for the apps of that day or month. Click an app to get to its switches.
+
+**Current session** counts from the moment your Mac connects to a network, such as when you plug in a dongle, until it disconnects. Sleep can disconnect it, too. The numbers stay until the next session begins. It also starts again when Doorman does, such as after an update.
+
+The numbers in Terminal:
 
 ```bash
 doorman data

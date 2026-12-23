@@ -318,6 +318,22 @@ check "the month can be clicked" within 10 page "This month" click
 check "it has a chart" within 10 page "Data use over time"
 sleep 1
 screencapture -x month.png
+reconnect() {  # as when someone pulls out a dongle and plugs it in again
+    local router
+    router=$(route -n get default | awk '/gateway/ {print $2}')
+    sudo route -qn delete default >/dev/null
+    sleep 5
+    sudo route -qn add default "$router" >/dev/null
+    route -n get default >/dev/null
+}
+check "a session has the data since this Mac connected" shows "[MK]B this session .* /usr/bin/curl$" doorman data
+check "this Mac disconnects and connects again" reconnect
+check "that begins another session" within 10 shows "^ +0 B this session .*[MK]B today .* /usr/bin/curl$" doorman data
+check "the window has an option for it" page "Current session" click
+fetch https://www.iana.org
+check "it counts there" within 10 page curl
+sleep 2
+screencapture -x session.png
 check "the log says what started a program" \
     grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,,www.iana.org," <(doorman log)
 check "the window has a page for it" page Connections click
@@ -456,8 +472,8 @@ screencapture -x rules.png
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 width=$(sips -g pixelWidth menu.png | awk '/pixelWidth/ {print $2}')
 for image in menu switched permission notification; do sips -c 420 960 --cropOffset 0 $((width - 960)) $image.png --out $image-crop.png >/dev/null; done
-for image in window data month connections map blocklists pasted import settings rules limit signer; do sips -c 620 720 --cropOffset 110 $(((width - 720) / 2)) $image.png --out $image-crop.png >/dev/null; done
-for image in menu switched permission notification window data month connections map blocklists pasted import settings rules limit signer; do
+for image in window data month session connections map blocklists pasted import settings rules limit signer; do sips -c 620 720 --cropOffset 110 $(((width - 720) / 2)) $image.png --out $image-crop.png >/dev/null; done
+for image in menu switched permission notification window data month session connections map blocklists pasted import settings rules limit signer; do
     sips -s format jpeg -s formatOptions 70 $image-crop.png --out $image.jpg >/dev/null
     echo "--- begin $image.jpg"; base64 <$image.jpg | fold -w 200; echo "--- end $image.jpg"
 done

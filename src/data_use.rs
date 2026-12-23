@@ -1,6 +1,6 @@
 //! How much data each app sends and receives over the internet.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 use std::fs;
 use std::io;
@@ -19,6 +19,8 @@ const DAYS_KEPT: u16 = 366;
 pub struct DataUse {
     pub app: AppPath,
     pub last_second: u64,
+    /// Since `Activity::session`.
+    pub this_session: u64,
     pub today: u64,
     pub this_month: u64,
 }
@@ -51,6 +53,7 @@ struct Counter {
     /// What the app's connections have added since the last second.
     new: Arc<AtomicU64>,
     last_second: u64,
+    this_session: u64,
 }
 
 impl Meter {
@@ -70,10 +73,15 @@ impl Meter {
         let saved = self.apps.turn_to(day).and(self.profiles.turn_to(day));
         for (app, counter) in &mut self.counters {
             counter.last_second = counter.new.swap(0, Ordering::Relaxed);
+            counter.this_session += counter.last_second;
             self.apps.add(app, counter.last_second);
             self.profiles.add(profile, counter.last_second);
         }
         saved
+    }
+
+    pub(crate) fn begin_session(&mut self) {
+        self.counters.values_mut().for_each(|counter| counter.this_session = 0);
     }
 
     pub(crate) fn save(&self) -> io::Result<()> {
@@ -90,13 +98,19 @@ impl Meter {
         self.apps.earlier_files(days)
     }
 
-    /// The apps that have used data this month.
+    /// The apps that have used data this month, or in a session that began before it.
     pub(crate) fn list(&self) -> Vec<DataUse> {
-        let data = self.apps.sums.iter().map(|(app, sum)| DataUse {
-            app: app.clone(),
-            last_second: self.counters.get(app).map_or(0, |counter| counter.last_second),
-            today: sum.today,
-            this_month: sum.this_month(),
+        let in_session = self.counters.iter().filter(|(_, counter)| counter.this_session > 0).map(|(app, _)| app);
+        let apps: BTreeSet<&AppPath> = self.apps.sums.keys().chain(in_session).collect();
+        let data = apps.into_iter().map(|app| {
+            let (sum, counter) = (self.apps.sums.get(app).copied().unwrap_or_default(), self.counters.get(app));
+            DataUse {
+                app: app.clone(),
+                last_second: counter.map_or(0, |counter| counter.last_second),
+                this_session: counter.map_or(0, |counter| counter.this_session),
+                today: sum.today,
+                this_month: sum.this_month(),
+            }
         });
         data.collect()
     }
@@ -222,15 +236,16 @@ impl FromStr for DataUse {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
-        let mut parts = text.splitn(4, ' ');
+        let mut parts = text.splitn(5, ' ');
         let mut number = || parts.next().and_then(|number| number.parse().ok()).ok_or(Invalid);
-        let (last_second, today, this_month) = (number()?, number()?, number()?);
-        Ok(Self { app: parts.next().ok_or(Invalid)?.parse()?, last_second, today, this_month })
+        let (last_second, this_session, today, this_month) = (number()?, number()?, number()?, number()?);
+        Ok(Self { app: parts.next().ok_or(Invalid)?.parse()?, last_second, this_session, today, this_month })
     }
 }
 
 impl fmt::Display for DataUse {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{} {} {} {}", self.last_second, self.today, self.this_month, self.app)
+        let Self { app, last_second, this_session, today, this_month } = self;
+        write!(formatter, "{last_second} {this_session} {today} {this_month} {app}")
     }
 }

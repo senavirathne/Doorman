@@ -10,8 +10,9 @@ const ACTIVITY: &str = "\
 asks allow /Applications/Google Chrome.app example.com
 block /Applications/Google Chrome.app ad.doubleclick.net:443
 allow /usr/bin/curl 192.168.8.1:80\t/Users/me/router.sh (/bin/bash) < /usr/sbin/cron
-used 1100000 210300000 1254000000 /Applications/Google Chrome.app
-used 0 5000 5000 /usr/bin/curl
+session 2026-12-22 09:12:30
+used 1100000 12300000 210300000 1254000000 /Applications/Google Chrome.app
+used 0 0 5000 5000 /usr/bin/curl
 limit 210305000 500 MB a day
 ";
 
@@ -45,8 +46,10 @@ The latest connections, the newest first:
 
 #[test]
 fn shows_the_data_of_each_app() {
-    let expected = "  210.3 MB today    1.25 GB this month  /Applications/Google Chrome.app
-      5 KB today       5 KB this month  /usr/bin/curl
+    let expected = "\
+This session began at 2026-12-22 09:12:30.
+   12.3 MB this session   210.3 MB today    1.25 GB this month  /Applications/Google Chrome.app
+       0 B this session       5 KB today       5 KB this month  /usr/bin/curl
 ";
     assert_eq!(data_text(&ACTIVITY.parse().unwrap()), expected);
     let days = ["2026-12-20 44000000 /Applications/A, B.app", "2026-12-21 5000 /usr/bin/curl"];

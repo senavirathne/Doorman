@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use doorman::{
     Action, Activity, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse, Download,
     Firewall, Kind, ListAddress, ListName, ListsInUse, LoggedConnection, Mac, Moment, Network, Origin, OwnLists,
-    Profiles, Router, RulesFile, Scope, Signer, Subject,
+    Profiles, Router, RulesFile, Scope, Signer, Subject, WayOut,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -28,6 +28,7 @@ struct FakeMac {
     log: Arc<Mutex<Vec<String>>>,
     now: Arc<Mutex<Moment>>,
     routers: Arc<Mutex<Vec<Router>>>,
+    way_out: Arc<Mutex<Option<WayOut>>>,
     is_running: Arc<AtomicBool>,
     notices: Arc<Mutex<Vec<String>>>,
     /// The text of the only blocklist, and its version.
@@ -98,6 +99,10 @@ impl Mac for FakeMac {
     fn routers(&self) -> Vec<Router> {
         self.routers.lock().unwrap().clone()
     }
+
+    fn way_out(&self) -> Option<WayOut> {
+        *self.way_out.lock().unwrap()
+    }
 }
 
 const LAST_OF_JANUARY: Day = Day { year: 2027, month: 1, day: 31 };
@@ -131,6 +136,7 @@ impl Setup {
             log,
             now,
             routers,
+            way_out: Arc::default(),
             is_running,
             notices,
             blocklist,
@@ -192,6 +198,22 @@ impl Setup {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         panic!("expected {today} and {this_month}, got {last:?}");
+    }
+
+    /// When the session began and curl's data in it, today and this month, once the firewall has counted this much.
+    async fn wait_for_session(&self, start: Option<Moment>, [session, today, this_month]: [u64; 3]) {
+        let expected = (start, Some([session, today, this_month]));
+        let mut last = None;
+        for _ in 0..40 {
+            let Activity { session, data, .. } = self.activity().await;
+            let curl = data.into_iter().next().map(|data| [data.this_session, data.today, data.this_month]);
+            last = Some((session, curl));
+            if last == Some(expected) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("expected {expected:?}, got {last:?}");
     }
 
     /// Whether a request for a page at this host gets through.
@@ -774,6 +796,54 @@ async fn counts_while_a_connection_is_open() {
     stream.write_all(&[7; 1_000]).await.unwrap();
     app.read_exact(&mut [0; 1_000]).await.unwrap();
     setup.wait_for_usage(1_037, 1_037).await;
+}
+
+/// Such as from connecting a dongle until disconnecting it.
+#[tokio::test]
+async fn a_session_lasts_as_long_as_the_network() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let connect_to = |way_out| *setup.mac.way_out.lock().unwrap() = way_out;
+    let at = |hour| Moment { hour, ..on(LAST_OF_JANUARY) };
+    let set_time = |moment| *setup.mac.now.lock().unwrap() = moment;
+    let dongle = WayOut { interface: 5, router: [192, 168, 8, 1].into() };
+    assert_eq!(setup.activity().await.session, None, "there was no network yet");
+
+    connect_to(Some(dongle));
+    let mut app = setup.connect().await; // stays open all the time
+    app.write_all(&[7; 1_000]).await.unwrap();
+    setup.wait_for_session(Some(at(12)), [1_000, 1_000, 1_000]).await;
+    set_time(at(13));
+    connect_to(None);
+    tokio::time::sleep(Duration::from_millis(4_500)).await;
+    setup.wait_for_session(Some(at(12)), [1_000, 1_000, 1_000]).await; // stays until the next one
+    connect_to(Some(dongle));
+    setup.wait_for_session(Some(at(13)), [0, 1_000, 1_000]).await;
+
+    set_time(at(14));
+    app.write_all(&[7; 500]).await.unwrap();
+    setup.wait_for_session(Some(at(13)), [500, 1_500, 1_500]).await;
+    let wifi_with_the_same_address = WayOut { interface: 4, ..dongle };
+    connect_to(Some(wifi_with_the_same_address));
+    setup.wait_for_session(Some(at(14)), [0, 1_500, 1_500]).await;
+}
+
+/// macOS can take the network away for a moment, such as when it sets it up again.
+#[tokio::test]
+async fn a_session_goes_on_after_a_moment_without_a_network() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let wifi = Some(WayOut { interface: 4, router: [192, 168, 1, 1].into() });
+    let set_way_out = |way_out| *setup.mac.way_out.lock().unwrap() = way_out;
+    set_way_out(wifi);
+    let mut app = setup.connect().await; // stays open all the time
+    app.write_all(&[7; 1_000]).await.unwrap();
+    let start = on(LAST_OF_JANUARY);
+    setup.wait_for_session(Some(start), [1_000, 1_000, 1_000]).await;
+    *setup.mac.now.lock().unwrap() = on(Day { year: 2027, month: 2, day: 1 });
+    set_way_out(None);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    set_way_out(wifi);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    setup.wait_for_session(Some(start), [1_000, 0, 0]).await; // into the next month, too
 }
 
 #[tokio::test]
