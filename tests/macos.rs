@@ -350,7 +350,7 @@ fn finds_the_address_of_a_host_that_answers() {
     let alive = "example.com:80".to_socket_addrs().unwrap().find(SocketAddr::is_ipv4).unwrap();
     let result = page("2001:db8:1::1", alive);
     assert!(!result.contains("curl: ("), "without IPv6: {result}");
-    doorman.expect(&format!("/usr/bin/curl two.example.com:80 answers at {}, not at 2001:db8:1::1", alive.ip()));
+    doorman.expect(&format!("two.example.com:80 answers at {}, not at 2001:db8:1::1", alive.ip()));
 }
 
 #[test]

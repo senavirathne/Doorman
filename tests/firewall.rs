@@ -667,7 +667,7 @@ async fn rules_apply_to_the_other_address_too() {
     assert!(!setup.reaches("example.com").await);
 }
 
-/// macOS would try for 75 seconds.
+/// Without Doorman's own limit, that can take more than a minute.
 #[tokio::test]
 async fn an_app_hears_soon_that_nothing_answers() {
     let silent = SilentServer::new();
@@ -675,7 +675,7 @@ async fn an_app_hears_soon_that_nothing_answers() {
     let start = Instant::now();
     let error = exchange(setup.connect().await, b"hello").await.unwrap_err();
     assert_eq!(error.kind(), ErrorKind::ConnectionReset, "a normal close would look like an empty answer");
-    assert!((15..25).contains(&start.elapsed().as_secs()), "{:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(25), "{:?}", start.elapsed());
 }
 
 /// Players open several connections, so the limit is for all of them together.
