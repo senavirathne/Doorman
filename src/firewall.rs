@@ -5,7 +5,7 @@ use std::io::{self, Read};
 use std::mem;
 use std::net::SocketAddr;
 use std::os::fd::{AsFd, BorrowedFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -27,10 +27,11 @@ use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
-    Action, Activity, App, AppPath, Automatic, BlockedApps, Command, Connection, Day, Destination, Download,
-    DownloadSpeed, End, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit,
-    LoggedConnection, Moment, News, OwnLists, Paused, Profiles, RecentConnection, Router, Rule, Rules, RulesFile,
-    Signer, Site, Step, StreamingSites, WayOut, http_path, http_request, icon_in_header, image_type, requested_host,
+    Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Command, Connection, Day, Destination,
+    Download, DownloadSpeed, End, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit,
+    LoggedConnection, Moment, News, Options, OwnLists, Paused, Profiles, RULES, RecentConnection, Router, Rule, Rules,
+    RulesFile, Signer, Site, Step, StreamingSites, WayOut, http_path, http_request, icon_in_header, image_type,
+    requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -79,6 +80,9 @@ pub trait Mac: Send + Sync + 'static {
 
     /// Whether any of the app's programs runs.
     fn is_running(&self, app: &AppPath) -> bool;
+
+    /// The scripts and programs that led to the program at the other end of the socket, the nearest first.
+    fn started_by(&self, client: BorrowedFd) -> String;
 
     /// Gets a small file from the web, or a page up to the end of its header.
     fn page(&self, address: &str) -> io::Result<Vec<u8>>;
@@ -153,6 +157,8 @@ pub struct Firewall<M> {
     blocklists: Blocklists,
     signers: Mutex<KnownSigners>,
     throttles: Mutex<Throttles>,
+    /// What programs have changed without the password.
+    ai_changes: Mutex<AiChanges>,
     streaming_sites: StreamingSites,
     /// Those addresses of them that are on.
     streaming_hosts: Mutex<Vec<Host>>,
@@ -207,6 +213,7 @@ impl<M: Mac> Firewall<M> {
         let log = Mutex::new(ConnectionLog::new(records.join("connections")));
         let signers = Mutex::new(KnownSigners::new(records.clone()));
         let lists_in_use = ListsInUse::new(file.path());
+        let ai_changes = Mutex::new(AiChanges::new(file.path()));
         let streaming_sites = StreamingSites::new(file.path());
         let streaming_hosts = Mutex::new(streaming_sites.hosts().unwrap_or_default());
         let blocklists = Blocklists::new(records.join("blocklists"), OwnLists::new(file.path()));
@@ -232,6 +239,7 @@ impl<M: Mac> Firewall<M> {
             blocklists,
             signers,
             throttles: Mutex::default(),
+            ai_changes,
             streaming_sites,
             streaming_hosts,
             icons,
@@ -275,6 +283,11 @@ impl<M: Mac> Firewall<M> {
         }
         if let Some(step) = request.strip_prefix("change ") {
             return timeout(ANSWER_TIMEOUT, self.answer_change(step.trim_end(), client)).await?;
+        }
+        if let Some(words) = request.strip_prefix("restrict ") {
+            let by = self.mac.started_by(client.get_ref().as_fd());
+            let answer = self.restrict(words.trim_end(), &by).map_or_else(|problem| problem, |()| "done".to_string());
+            return client.write_all(format!("{}\n", answer.replace('\n', " ")).as_bytes()).await;
         }
         if let Some(home) = request.strip_prefix("icon ") {
             let icon = timeout(ANSWER_TIMEOUT, self.icon(home.trim_end())).await?;
@@ -376,6 +389,7 @@ impl<M: Mac> Firewall<M> {
             }),
             Command::SlowStreaming(speed) => self.file.change(|rules| rules.set_streaming_speed(speed)),
             Command::UseProfile(name) => self.profiles.switch_to(&name),
+            Command::Undo(which) => self.ai_changes.lock().unwrap().undo(&which).map(drop),
             Command::Limit(name, limit) => {
                 let limit = limit.map(|limit| limit.starting(self.mac.now()));
                 self.profiles.rules(&name).and_then(|file| file.change(|rules| rules.set_limit(limit)))
@@ -385,6 +399,28 @@ impl<M: Mac> Firewall<M> {
             _ => return Err("This needs a password.".to_string()),
         };
         result.map_err(|error| error.to_string())
+    }
+
+    /// What every program can change without a password, so that an AI can: restrict the apps that someone has chosen
+    /// for this, and take that back.
+    fn restrict(&self, words: &str, by: &str) -> Result<(), String> {
+        let words = shell_words::split(words).map_err(|error| error.to_string())?;
+        let Options { rules, step } = Options::parse(&words).map_err(|error| error.to_string())?;
+        if rules != Path::new(RULES) {
+            return Err("This needs a password.".to_string()); // someone means other rules than those in force
+        }
+        let changes = self.ai_changes.lock().unwrap();
+        if let Command::Undo(which) = &step.command {
+            let count = changes.undo(which).map_err(|error| error.to_string())?;
+            return if count > 0 { Ok(()) } else { Err("There is nothing to take back.".to_string()) };
+        }
+        let made = changes.make(step, by, self.mac.now())?;
+        self.rule_changes.send_replace(());
+        if let Some(first) = made.first() {
+            self.mac.log(&format!("{} without a password, by {by}", first.line));
+            let _ = self.news.send(News::ByAi(ByAi { count: made.len(), first: first.clone() }));
+        }
+        Ok(())
     }
 
     /// Goes on until the client leaves.
@@ -602,10 +638,13 @@ impl<M: Mac> Firewall<M> {
 
     /// Blocks for a while what downloads too fast, in the file too.
     fn with_pauses(&self, mut rules: Rules, downloads: &[(Connection, DownloadSpeed)]) -> Rules {
-        for rule in too_fast(&rules, downloads, self.mac.now()) {
+        for (rule, pause) in too_fast(&rules, downloads, self.mac.now()) {
             self.mac.log(&format!("{rule}, because it downloads too fast"));
             if let Err(error) = self.file.change(|rules| rules.add(rule.clone())) {
                 self.mac.log(&format!("can't save that: {error}"));
+            }
+            if let Err(error) = self.ai_changes.lock().unwrap().add_result_of(&pause, &rule) {
+                self.mac.log(&format!("can't save what an AI has caused: {error}"));
             }
             self.log.lock().unwrap().forget_speed(&rule);
             let _ = self.news.send(News::Paused(Paused(rule.clone()))); // it's fine if nobody listens

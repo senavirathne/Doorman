@@ -50,6 +50,8 @@ impl<D: Desktop> Pages<D> {
             let profile = self.profiles.current().map_err(error)?;
             let limit = if amount == "none" { amount.to_string() } else { format!("{amount} {time}") };
             vec![[words(&[&"limit", &profile]), split(&limit)].concat()]
+        } else if let Some(change) = query.text("undo") {
+            vec![["undo"].into_iter().chain(change.split(' ')).map(str::to_string).collect()]
         } else if let Some(ads) = query.text("ads") {
             vec![words(&[&if ads == "off" { "remove-blocklist" } else { "add-blocklist" }, &Purpose::Ads])]
         } else {

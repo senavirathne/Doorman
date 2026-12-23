@@ -35,6 +35,17 @@ fn says_that_a_limit_has_ended() {
 }
 
 #[test]
+fn says_what_an_ai_has_changed() {
+    let line =
+        "by-ai 3 2026-12-22 14:05:00\tDefault\tslow /Applications/WhatsApp.app * to 1.1 Mbit/s\t/bin/zsh < /opt/claude";
+    let Ok(News::ByAi(changes)) = line.parse() else { panic!("{line}") };
+    assert_eq!(changes.title(), "claude has restricted WhatsApp");
+    let text = "WhatsApp gets at most 1.1 Mbit/s, and there are 2 other changes. Click to see this or take it back.";
+    assert_eq!(changes.text(), text);
+    assert_eq!(News::ByAi(changes).to_string(), line);
+}
+
+#[test]
 fn it_is_one_line_with_tabs() {
     let line = "/Applications/Dropbox.app\t/System/Applications/Mail.app";
     let apps: BlockedApps = line.parse().unwrap();

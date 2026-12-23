@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use doorman::{
     Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment, Options, Setting,
-    SiteName, SpeedUnit, Step,
+    SiteName, SpeedUnit, Step, Undo,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -26,6 +26,14 @@ fn reads_each_command() {
     assert_eq!(command(&["data", "hosts"]), Command::DataOfHosts);
     assert_eq!(command(&["update-blocklists"]), Command::UpdateBlocklists);
     let (site, host) = (|name: &str| name.parse::<SiteName>().unwrap(), "*.example.com".parse::<Host>().unwrap());
+    let app = || "/Applications/WhatsApp.app".parse().unwrap();
+    assert_eq!((command(&["ai-apps"]), command(&["ai-changes"])), (Command::AiApps, Command::AiChanges));
+    assert_eq!(command(&["add-ai-app", "/Applications/WhatsApp.app"]), Command::AddAiApp(app()));
+    assert_eq!(command(&["remove-ai-app", "/Applications/WhatsApp.app"]), Command::RemoveAiApp(app()));
+    assert_eq!(command(&["undo"]), Command::Undo(Undo::Latest));
+    assert_eq!(command(&["undo", "all"]), Command::Undo(Undo::All));
+    let line = "block /Applications/WhatsApp.app *".parse().unwrap();
+    assert_eq!(command(&["undo", "block", "/Applications/WhatsApp.app", "*"]), Command::Undo(Undo::Line(line)));
     assert_eq!(command(&["streaming-sites"]), Command::StreamingSites);
     assert_eq!(command(&["add-streaming-site", "Prime Video"]), Command::AddStreamingSite(site("Prime Video"), None));
     let added = Command::AddStreamingSite(site("My TV"), Some(host.clone()));

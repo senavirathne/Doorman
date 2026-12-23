@@ -14,12 +14,12 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, App, BlocklistStatus, COUNTRIES, Command, Connection, Countries, DayUse, Exported, HELP,
-    ListName, ListSource, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Moment, Options, OwnList,
-    OwnLists, Pause, Profiles, Router, Rule, RulesFile, Settings, SpeedLimit, Status, Step, StreamingSites,
-    blocklists_text, by_country, countries_csv, coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text,
-    format_for_ai, group, groups_csv, listed, question_for_ai, rule_uses, rule_uses_text, streaming_sites_text,
-    user_folder,
+    ACTIVITY_SOCKET, Activity, AiApps, AiChanges, App, BlocklistStatus, COUNTRIES, Command, Connection, Countries,
+    DayUse, Exported, HELP, ListName, ListSource, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Moment,
+    Options, OwnList, OwnLists, Pause, Profiles, RULES, Router, Rule, RulesFile, Settings, SpeedLimit, Status, Step,
+    StreamingSites, ai_changes_text, blocklists_text, by_country, countries_csv, coverage_text, csv, data_of_days_csv,
+    data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, question_for_ai, restrict, rule_uses,
+    rule_uses_text, streaming_sites_text, user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -40,9 +40,17 @@ fn main() -> ExitCode {
 /// Performs a command. If only root may do it, has macOS ask for an administrator's password.
 fn run(options: Options, arguments: &[String]) -> io::Result<()> {
     let Options { rules, step } = options;
-    let is_change = step.command.is_change();
+    let (is_change, is_undo) = (step.command.is_change(), matches!(step.command, Command::Undo(_)));
     match perform(step, &rules) {
         Err(error) if error.kind() != ErrorKind::PermissionDenied => Err(error),
+        // Some changes need no password, so that an AI can make them.
+        Err(_) if is_change && rules == Path::new(RULES) && restrict(ACTIVITY_SOCKET, arguments).is_ok() => {
+            show(if is_undo {
+                "Taken back\n"
+            } else {
+                "Done without the password. “doorman undo” takes it back.\n"
+            })
+        }
         Err(error) if is_change => {
             let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
             let answer = ask_administrator(&purpose(&words), &words);
@@ -83,9 +91,9 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         Command::Status => show_status(&profiles, &lists),
         Command::Rules => show(&file.load()?.to_string()),
         Command::RuleUses => show(&rule_uses_text(&rule_uses(&file.load()?, &read_log(DAYS_OF_LOG)?))),
-        Command::Add(rule) => file.change(|rules| rules.add(Rule { app: real(rule.app), ..rule })),
+        Command::Add(rule) => file.change(|rules| rules.add(Rule { app: rule.app.real(), ..rule })),
         Command::Remove(app, destination) => {
-            let app = real(app);
+            let app = app.real();
             let is_removed = file.change(|rules| rules.remove(&app, &destination))?;
             expect(is_removed, || format!("there is no rule for {app} {destination}"))
         }
@@ -95,11 +103,11 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         }
         Command::Slow(limits) => file.change(|rules| {
             for limit in limits {
-                rules.add_speed_limit(SpeedLimit { app: real(limit.app), ..limit });
+                rules.add_speed_limit(SpeedLimit { app: limit.app.real(), ..limit });
             }
         }),
         Command::FullSpeed(app, destinations) => {
-            let app = real(app);
+            let app = app.real();
             let is_removed = file.change(|rules| {
                 destinations.iter().filter(|destination| rules.remove_speed_limit(&app, destination)).count() > 0
             })?;
@@ -107,15 +115,32 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         }
         Command::Pause(pauses) => file.change(|rules| {
             for pause in pauses {
-                rules.add_pause(Pause { app: real(pause.app), ..pause });
+                rules.add_pause(Pause { app: pause.app.real(), ..pause });
             }
         }),
         Command::Unpause(app, destinations) => {
-            let app = real(app);
+            let app = app.real();
             let is_removed = file.change(|rules| {
                 destinations.iter().filter(|destination| rules.remove_pause(&app, destination)).count() > 0
             })?;
             expect(is_removed, || format!("there is no such pause for {app}"))
+        }
+        Command::AiApps => {
+            let apps = AiApps::new(rules).list()?;
+            show(&apps.iter().map(|app| format!("{app}\n")).collect::<String>())
+        }
+        Command::AddAiApp(app) => match App::At(app).real() {
+            App::At(app) => AiApps::new(rules).add(&app),
+            _ => Ok(()),
+        },
+        Command::RemoveAiApp(app) => {
+            expect(AiApps::new(rules).remove(&app)?, || format!("{app} isn't one of the apps for an AI"))
+        }
+        Command::AiChanges => show(&ai_changes_text(&AiChanges::new(rules).list()?)),
+        Command::Undo(which) => {
+            let count = AiChanges::new(rules).undo(&which)?;
+            expect(count > 0, || "there is nothing to take back".to_string())?;
+            show(&format!("Taken back: {count} {}\n", if count == 1 { "change" } else { "changes" }))
         }
         Command::Profiles => show(&profiles.list()?.iter().map(|profile| format!("{profile}\n")).collect::<String>()),
         Command::AddProfile(name, kind) => profiles.add(&name, kind),
@@ -311,13 +336,6 @@ fn explain_if_off(error: io::Error) -> io::Error {
         ErrorKind::NotFound | ErrorKind::ConnectionRefused => io::Error::other("the firewall is off"),
         _ => error,
     }
-}
-
-/// Follows symbolic links, such as those in Homebrew's bin folder, because macOS reports the real path.
-fn real(app: App) -> App {
-    let App::At(path) = &app else { return app };
-    let target = fs::canonicalize(path.as_str()).ok().and_then(|target| target.to_str()?.parse().ok());
-    target.map_or(app, App::At)
 }
 
 #[cfg(target_os = "macos")]

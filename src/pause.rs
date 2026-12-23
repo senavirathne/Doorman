@@ -46,7 +46,12 @@ impl Pause {
         let until = Some(End::At(Moment { second: 0, ..end }));
         let block = Rule { action: Action::Block, app, destination, until };
         match allowed_by.filter(|rule| rule.specificity() > block.specificity()) {
-            Some(Rule { app, destination, .. }) => Rule { app: app.clone(), destination: destination.clone(), ..block },
+            Some(Rule { app, destination, .. }) => {
+                let exactness = |app: &App| specificity(app, &Destination::EVERYTHING);
+                // Other apps have nothing to do with it.
+                let app = if exactness(app) > exactness(&block.app) { app.clone() } else { block.app };
+                Rule { app, destination: destination.clone(), ..block }
+            }
             None => block,
         }
     }
@@ -63,8 +68,9 @@ impl Pause {
     }
 }
 
-/// The rules that have to block for a while what is too fast now. The local network may always be fast.
-pub(crate) fn too_fast(rules: &Rules, downloads: &[(Connection, DownloadSpeed)], now: Moment) -> Vec<Rule> {
+/// The rules that have to block for a while what is too fast now, each with the pause that wants it. The local network
+/// may always be fast.
+pub(crate) fn too_fast(rules: &Rules, downloads: &[(Connection, DownloadSpeed)], now: Moment) -> Vec<(Rule, Pause)> {
     let mut blocks = Vec::new();
     for pause in rules.pauses() {
         let mut speeds = Vec::<(Rule, u64)>::new();
@@ -81,7 +87,7 @@ pub(crate) fn too_fast(rules: &Rules, downloads: &[(Connection, DownloadSpeed)],
             }
         }
         let is_too_fast = |(_, bits): &(Rule, u64)| *bits > pause.speed.bits_per_second();
-        blocks.extend(speeds.into_iter().filter(is_too_fast).map(|(rule, _)| rule));
+        blocks.extend(speeds.into_iter().filter(is_too_fast).map(|(rule, _)| (rule, pause.clone())));
     }
     blocks
 }

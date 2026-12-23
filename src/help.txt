@@ -66,6 +66,16 @@ They are for every app and every profile.
                                             remove an entry, written as show-blocklist shows it
   doorman delete-blocklist <list>           delete a list of your own, or a public one that you have added
 
+WHAT AN AI MAY CHANGE WITHOUT THE PASSWORD
+Programs, and so AIs, may block, slow down and pause the apps that the user has chosen for this. That works at
+once, but it can't replace what the user has set, or make anything faster. All else asks for the password.
+  doorman ai-apps                           show these apps
+  doorman add-ai-app <app>                  let programs restrict an app. This needs the password.
+  doorman remove-ai-app <app>               no longer let them
+  doorman ai-changes                        show what programs have changed like this, and who it was
+  doorman undo                              take back what the latest of these commands has changed
+  doorman undo all                          take back all of it, or with a line instead of "all" only that one
+
 HOW IT LOOKS
 For the menu and the window of whoever runs this. It applies at once and needs no password, so leave out sudo.
   doorman settings                          show the settings
@@ -126,7 +136,7 @@ HOW DOORMAN DECIDES
 
 WHO CAN CHANGE THIS
   Only an administrator. Without sudo, macOS shows the change and asks for the password. An AI can run the
-  commands this way, but only a person can approve them.
+  commands this way, but only a person can approve them, except for the apps that "doorman ai-apps" shows.
 
 EXAMPLES
   doorman block "/Applications/Google Chrome.app" site:facebook.com

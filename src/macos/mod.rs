@@ -80,6 +80,10 @@ impl Mac for ThisMac {
         processes::is_running(app)
     }
 
+    fn started_by(&self, client: BorrowedFd) -> String {
+        own_app::process(client).map(processes::started_by).unwrap_or_default()
+    }
+
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download> {
         blocklists::download(address, known)
     }

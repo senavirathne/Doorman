@@ -89,6 +89,16 @@ pub fn change(socket: impl AsRef<Path>, words: &[String]) -> Result<(), String> 
     }
 }
 
+/// Has a running firewall restrict an app without a password. Every program may ask, but only for apps that someone has
+/// chosen for this. It can also take that back. Says why not.
+pub fn restrict(socket: impl AsRef<Path>, words: &[String]) -> Result<(), String> {
+    match ask(socket.as_ref(), &format!("restrict {}", shell_words::join(words))) {
+        Ok(answer) if answer.trim_end() == "done" => Ok(()),
+        Ok(problem) => Err(problem.trim_end().to_string()),
+        Err(_) => Err("Doorman is off.".to_string()),
+    }
+}
+
 impl FromStr for Activity {
     type Err = Invalid;
 

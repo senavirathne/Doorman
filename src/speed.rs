@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use crate::{App, Destination, Invalid};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Speed(u64);
 
 /// Such as `* *.googlevideo.com to 1.1 Mbit/s`. All connections that it covers share the speed.

@@ -7,8 +7,8 @@ use std::str::FromStr;
 
 use crate::streaming::hosts_of;
 use crate::{
-    App, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment, NewLimit, Pause,
-    ProfileName, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit, typed_address,
+    App, AppPath, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment, NewLimit,
+    Pause, ProfileName, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit, Undo, typed_address,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -91,6 +91,13 @@ pub enum Command {
     /// On each of so many days, today included.
     DataOfDays(u16),
     /// Show how much of the log of connections stays.
+    /// Show the apps that an AI may restrict without the password.
+    AiApps,
+    AddAiApp(AppPath),
+    RemoveAiApp(AppPath),
+    /// Show what programs have changed without the password.
+    AiChanges,
+    Undo(Undo),
     LogLimit,
     KeepLog(KeepLog),
     /// How the menu and the window look.
@@ -139,6 +146,8 @@ const SCHEDULE: &str = "a schedule such as mon-fri 09:00-17:00";
 const LIMIT: &str = "a limit such as 1 GB for 24 h or 500 MB a day";
 const ROUTER: &str = "the hardware address of a router such as a4:91:b1:00:11:22";
 const SITE: &str = "the name of a streaming site";
+const APP_PATH: &str = "the path of an app such as /Applications/WhatsApp.app";
+const CHANGE: &str = "a line that doorman ai-changes shows";
 const LIST: &str = "the purpose, the https address or the name of a list";
 const LIST_NAME: &str = "a name for a list";
 const DAYS: &str = "a number of days";
@@ -284,6 +293,13 @@ impl Command {
                 Self::RemoveFromBlocklist(read(name, LIST_NAME)?, entry.to_string())
             }
             ["delete-blocklist", list] => Self::DeleteBlocklist(read(list, LIST)?),
+            ["ai-apps"] => Self::AiApps,
+            ["add-ai-app", app] => Self::AddAiApp(read(app, APP_PATH)?),
+            ["remove-ai-app", app] => Self::RemoveAiApp(read(app, APP_PATH)?),
+            ["ai-changes"] => Self::AiChanges,
+            ["undo"] => Self::Undo(Undo::Latest),
+            ["undo", "all"] => Self::Undo(Undo::All),
+            ["undo", ref line @ ..] => Self::Undo(Undo::Line(read(&line.join(" "), CHANGE)?)),
             ["keep-log"] => Self::LogLimit,
             ["keep-log", ref limit @ ..] => Self::KeepLog(read(&limit.join(" "), KEEP_LOG)?),
             ["settings"] => Self::Settings,
@@ -314,6 +330,8 @@ impl Command {
             | Self::Data
             | Self::DataOfHosts
             | Self::DataOfDays(_)
+            | Self::AiApps
+            | Self::AiChanges
             | Self::LogLimit
             | Self::Settings
             | Self::Set(_)
@@ -323,7 +341,7 @@ impl Command {
     }
 }
 
-const EVERYTHING: Destination = Destination { host: crate::Host::Any, port: None };
+const EVERYTHING: Destination = Destination::EVERYTHING;
 
 impl LogRequest {
     fn parse(words: &[&str]) -> Result<Self> {

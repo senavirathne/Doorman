@@ -6,7 +6,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::str::FromStr;
 
-use crate::{AppPath, End, Invalid, LimitUse, Moment, ProfileName, Rule, size};
+use crate::{AiChange, AppPath, End, Invalid, LimitUse, Moment, ProfileName, Rule, size};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
@@ -14,6 +14,7 @@ pub enum News {
     Blocked(BlockedApps),
     Paused(Paused),
     LimitEnded(LimitEnded),
+    ByAi(ByAi),
 }
 
 /// Apps that can't connect because nobody has put them on the list.
@@ -27,6 +28,13 @@ pub struct Paused(pub Rule);
 /// A limit whose time is over, and what was used of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LimitEnded(pub LimitUse);
+
+/// What a program has just changed without the password.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ByAi {
+    pub count: usize,
+    pub first: AiChange,
+}
 
 impl News {
     /// Has a running firewall tell its news. Returns when the firewall stops.
@@ -67,6 +75,21 @@ impl LimitEnded {
     }
 }
 
+impl ByAi {
+    pub fn title(&self) -> String {
+        format!("{} has restricted {}", self.first.program(), self.first.app_name())
+    }
+
+    pub fn text(&self) -> String {
+        let others = match self.count {
+            ..=1 => String::new(),
+            2 => ", and there is another change".to_string(),
+            count => format!(", and there are {} other changes", count - 1),
+        };
+        format!("{}{others}. Click to see this or take it back.", self.first.text())
+    }
+}
+
 impl BlockedApps {
     pub fn title(&self) -> String {
         let names: Vec<&str> = self.0.iter().map(AppPath::name).collect();
@@ -94,6 +117,9 @@ impl FromStr for News {
             paused.parse().map(Self::Paused)
         } else if let Some(usage) = text.strip_prefix("limit-ended ") {
             Ok(Self::LimitEnded(LimitEnded(usage.parse()?)))
+        } else if let Some(change) = text.strip_prefix("by-ai ") {
+            let (count, first) = change.split_once(' ').ok_or(Invalid)?;
+            Ok(Self::ByAi(ByAi { count: count.parse().map_err(|_| Invalid)?, first: first.parse()? }))
         } else {
             text.parse().map(Self::Blocked)
         }
@@ -106,6 +132,7 @@ impl fmt::Display for News {
             Self::Blocked(apps) => apps.fmt(formatter),
             Self::Paused(paused) => write!(formatter, "paused {paused}"),
             Self::LimitEnded(LimitEnded(usage)) => write!(formatter, "limit-ended {usage}"),
+            Self::ByAi(ByAi { count, first }) => write!(formatter, "by-ai {count} {first}"),
         }
     }
 }

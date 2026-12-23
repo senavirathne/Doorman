@@ -578,6 +578,20 @@ check "the data can have a limit there" within 10 page "Data limit" focus
 osascript -e 'tell application "System Events" to keystroke "1"'  # chooses the first that begins with it
 check "that needs no password" within 10 grep -Eqx "limit 100 MB from .* until .*" "$rules"
 check "it counts from now on" shows "^Limit: .* of 100.0 MB used since [0-9:]+$" doorman status
+sudo doorman add-ai-app /usr/bin/curl
+check "a program may restrict an app that someone has chosen" \
+    shows "^Done without the password" doorman block /usr/bin/curl www.iana.org
+check "that applies at once" is_refused https://www.iana.org
+check "a notification says who it was" within 20 notification "test-package.sh has restricted curl"
+check "the command knows it too" shows "  block /usr/bin/curl www.iana.org  [(]Default, by test-package.sh[)]$" doorman ai-changes
+sleep 2
+screencapture -x ai.png
+check "the window shows it, and a click takes it back" within 10 page "Take back: curl is blocked at www.iana.org" press
+check "the site is back then" within 10 fetch https://www.iana.org
+doorman slow /usr/bin/curl www.iana.org to 1 Mbit/s
+check "the command takes it back as well" shows "^Taken back" doorman undo
+check "nothing is left of it" refute grep "www.iana.org" "$rules"
+sudo doorman remove-ai-app /usr/bin/curl
 check "ads can be switched off" within 10 page "Block ads and trackers" press
 has_every_list() { [[ $(doorman blocklists | grep -Ec "^  [*] .* [0-9]{5,} entries, changed 20.*, checked 20") == 5 ]]; }
 check "Doorman downloads all five lists for that" within 120 has_every_list
@@ -592,7 +606,7 @@ done
 check "an ad is" is_refused https://googleads.g.doubleclick.net
 sleep 2
 screencapture -x simple.png
-print_pictures 620 800 110 $(((width - 800) / 2)) simple
+print_pictures 620 800 110 $(((width - 800) / 2)) simple ai
 check "ads can be switched on again" within 10 page "Block ads and trackers" press
 check "then no list is in use" within 10 refute grep -q "^https" /etc/doorman.blocklists
 check "the window has the advanced mode too" within 10 page Advanced press

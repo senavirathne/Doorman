@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use doorman::{
-    Action, Activity, Answer, AppPath, AveragedOver, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
-    Difference, Download, Firewall, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName, ListSource, ListsInUse,
-    LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, Origin, OwnLists, Profiles, Purpose, Router,
-    RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut,
+    Action, Activity, AiApps, Answer, AppPath, AveragedOver, BlockedApps, BlocklistStatus, Connection, DataUse, Day,
+    DayUse, Difference, Download, Firewall, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName, ListSource,
+    ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, Origin, OwnLists, Profiles, Purpose,
+    Router, RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -107,6 +107,10 @@ impl Mac for FakeMac {
 
     fn own_app(&self, _: BorrowedFd) -> Option<[u32; 8]> {
         self.senders.lock().unwrap().pop_front()
+    }
+
+    fn started_by(&self, _: BorrowedFd) -> String {
+        "/bin/zsh < /opt/claude < /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal".to_string()
     }
 
     fn is_running(&self, app: &AppPath) -> bool {
@@ -1485,6 +1489,7 @@ async fn only_doormans_app_changes_rules_without_a_password() {
     let now = *setup.mac.now.lock().unwrap();
     let limit = "1 GB a day".parse::<NewLimit>().unwrap().starting(now);
     assert!(setup.rules().ends_with(&format!("\nlimit {limit}\n")), "it counts from now on");
+    assert!(change(&[app, app], "add-ai-app /usr/bin/curl").await.is_err(), "nobody may widen the scope like this");
     assert_eq!(change(&[app, app], "slow streaming to 1.1 Mbit/s").await, Ok(()));
     assert!(setup.rules().ends_with("\nslow streaming to 1.1 Mbit/s\n"));
     assert!(change(&[app, app], "remove-streaming-site YouTube").await.is_err(), "the advanced mode has this");
@@ -1496,4 +1501,81 @@ async fn only_doormans_app_changes_rules_without_a_password() {
         assert_eq!(change(&[app, app], &format!("remove-blocklist {list}")).await, Ok(()));
         assert!(lists().is_empty(), "{list}");
     }
+}
+
+/// The program that asks. Its changes only restrict an app that someone has chosen, and everyone hears of them.
+#[tokio::test]
+async fn an_ai_may_restrict_chosen_apps_without_a_password() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let mut news = setup.news().await;
+    let restrict = async |words: &str| {
+        let (socket, words) = (setup.socket.clone(), words.split(' ').map(str::to_string).collect::<Vec<_>>());
+        spawn_blocking(move || doorman::restrict(socket, &words)).await.unwrap()
+    };
+    assert_eq!(
+        restrict("block /usr/bin/curl").await.unwrap_err(),
+        "/usr/bin/curl isn’t an app that an AI may restrict."
+    );
+    AiApps::new(&setup.rules).add(&"/usr/bin/curl".parse().unwrap()).unwrap();
+    assert!(setup.reaches("ads.example.com").await);
+    let mut open = setup.connect().await;
+    open.write_all(b"hello").await.unwrap();
+    assert_eq!(restrict("block /usr/bin/curl ads.example.com").await, Ok(()));
+    assert!(!setup.reaches("ads.example.com").await && setup.reaches("example.com").await);
+    let News::ByAi(told) = news.recv().await.unwrap() else { panic!("another one") };
+    assert_eq!((told.count, told.first.program().as_str()), (1, "claude"));
+    assert_eq!(told.title(), "claude has restricted curl");
+    assert_eq!(told.text(), "curl is blocked at ads.example.com. Click to see this or take it back.");
+
+    assert_eq!(restrict("block /usr/bin/curl").await, Ok(()));
+    assert!(open.read(&mut [0; 8]).await.is_err(), "open connections end too");
+    for words in ["allow /usr/bin/curl", "remove /usr/bin/curl", "add-ai-app /usr/bin/nc", "undo block /usr/bin/nc *"] {
+        assert!(restrict(words).await.is_err(), "{words}");
+    }
+    assert_eq!(restrict("undo all").await, Ok(()));
+    assert_eq!(setup.rules(), "allow * *\n");
+    assert_eq!(restrict("undo").await.unwrap_err(), "There is nothing to take back.");
+    for file in ["ai-apps", "ai-changes"] {
+        let _ = fs::remove_file(setup.rules.with_extension(file));
+    }
+}
+
+/// Also if a rule for every app has allowed the host.
+#[tokio::test]
+async fn a_pause_for_an_app_leaves_the_others_alone() {
+    let rules =
+        "allow * *\nallow * cdn.example.com\npause /usr/bin/curl *.example.com above 0.1 Mbit/s over 5 s for 1 h\n";
+    let setup = Setup::new(rules, Some(echo_server().await), &[]).await;
+    let page = [&b"GET / HTTP/1.1\r\nHost: cdn.example.com\r\n\r\n"[..], &[7; 1_000_000]].concat();
+    exchange(setup.connect().await, &page).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let rules = setup.rules();
+    assert!(rules.contains("\nblock /usr/bin/curl cdn.example.com until "), "{rules}");
+    assert!(!setup.reaches("cdn.example.com").await);
+}
+
+/// Then the app is back at once, rather than when the time is over.
+#[tokio::test]
+async fn taking_back_a_pause_ends_what_it_has_blocked() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    AiApps::new(&setup.rules).add(&"/usr/bin/curl".parse().unwrap()).unwrap();
+    let restrict = async |words: &str| {
+        let (socket, words) = (setup.socket.clone(), shell_words(words));
+        spawn_blocking(move || doorman::restrict(socket, &words)).await.unwrap()
+    };
+    restrict("pause /usr/bin/curl * above 0.1 Mbit/s over 5 s for 1 h").await.unwrap();
+    let app = setup.connect().await;
+    assert!(exchange(app, &vec![7; 1_000_000]).await.is_ok());
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let rules = setup.rules();
+    assert!(rules.contains("\nblock /usr/bin/curl "), "it was too fast: {rules}");
+    assert_eq!(restrict("undo").await, Ok(()));
+    assert_eq!(setup.rules(), "allow * *\n");
+    for file in ["ai-apps", "ai-changes"] {
+        let _ = fs::remove_file(setup.rules.with_extension(file));
+    }
+}
+
+fn shell_words(text: &str) -> Vec<String> {
+    text.split(' ').map(str::to_string).collect()
 }

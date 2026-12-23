@@ -8,6 +8,7 @@ use maud::{Html, html};
 use super::blocklists::grouped;
 use super::overview::{Entry, Overview, SiteEntry, icon, is_high, usage};
 use super::speed::QUALITIES;
+use super::terminal::undo;
 use super::{Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, state};
 use crate::{
     Action, App, BlocklistStatus, Destination, Limit, ListSource, ListsInUse, MenuData, Mode, Period, Profile, Purpose,
@@ -51,7 +52,8 @@ impl<D: Desktop> Pages<D> {
         let source = ListSource::Purpose(Purpose::Ads);
         let list = self.desktop.blocklists().into_iter().find(|list| list.source == source);
         let ads = ads(blocks_ads, list.as_ref());
-        self.overview(|overview| Simple { overview, is_menu: false, clicked, problem }.window(&ads))
+        let changes = self.ai_changes("changes", "Changed by an AI", |change| undo("?", change))?;
+        self.overview(|overview| Simple { overview, is_menu: false, clicked, problem }.window(&ads, &changes))
     }
 }
 
@@ -70,11 +72,12 @@ impl Simple<'_> {
         }
     }
 
-    fn window(&self, ads: &Html) -> Html {
+    fn window(&self, ads: &Html, ai_changes: &Html) -> Html {
         html! {
             main.simple data-live="?" {
                 header { (self.total()) }
                 (self.notes())
+                (ai_changes)
                 div.parts {
                     section { h2 { "Apps" } (self.apps()) }
                     section {
@@ -90,7 +93,7 @@ impl Simple<'_> {
                                 (self.limits())
                             }
                             @if self.overview.profiles.len() > 1 {
-                                li { span.app { strong { "Profile" } small { "Each has switches of its own" } } (self.profiles()) }
+                                li { span.app { strong { "Profile" } small { "With its own switches" } } (self.profiles()) }
                             }
                         }
                     }

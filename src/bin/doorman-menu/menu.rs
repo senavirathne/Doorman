@@ -138,9 +138,14 @@ define_class!(
     }
 
     impl Controller {
+        /// Shows an app, or the page with this address.
         #[unsafe(method(showApp:))]
         fn show_app(&self, app: &NSString) {
-            let app = form_urlencoded::Serializer::new(String::new()).append_pair("app", &app.to_string()).finish();
+            let app = app.to_string();
+            if app.starts_with('?') {
+                return self.show_window(&app);
+            }
+            let app = form_urlencoded::Serializer::new(String::new()).append_pair("app", &app).finish();
             self.show_window(&format!("?{app}#clicked"));
         }
 

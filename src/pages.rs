@@ -18,6 +18,7 @@ mod settings;
 mod simple;
 mod speed;
 mod streaming;
+mod terminal;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -34,7 +35,7 @@ use self::blocklists::Draft;
 use self::connections::Selection;
 use self::simple::Simple;
 use crate::{
-    Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, End, HELP, Host, Kind,
+    Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, End, Host, Kind,
     LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject,
 };
 
@@ -155,6 +156,7 @@ impl<D: Desktop> Pages<D> {
         let (page, problem) = match changed.and_then(|()| self.change(&query)) {
             Ok(page) => (page, None),
             Err(problem) if query.has("streaming") => (Page::Streaming, Some(problem)),
+            Err(problem) if query.has("terminal") => (Page::Terminal, Some(problem)),
             Err(problem) if query.has("add") => (Page::New, Some(problem)),
             Err(problem) if query.has("settings") => (Page::Settings, Some(problem)),
             Err(problem) if query.has("save") => (Page::List, Some(problem)),
@@ -174,7 +176,7 @@ impl<D: Desktop> Pages<D> {
             Page::Blocklists(note) => self.blocklists_page(note, problem),
             Page::List => self.list_page(problem),
             Page::Streaming => self.streaming_page(problem),
-            Page::Terminal => self.terminal_page(query.has("copy")),
+            Page::Terminal => self.terminal_page(query.has("copy"), problem),
             Page::Settings => self.settings_page(problem),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
@@ -199,7 +201,7 @@ impl<D: Desktop> Pages<D> {
             return self.change_streaming_sites(query).map(|()| Page::Streaming);
         }
         if query.has("terminal") {
-            return Ok(Page::Terminal);
+            return self.change_scope(query).map(|()| Page::Terminal);
         }
         if query.has("settings") {
             for name in ["speeds", "menu-data"] {
@@ -365,28 +367,6 @@ impl<D: Desktop> Pages<D> {
     }
 
     /// Says how an AI can do what this window does.
-    fn terminal_page(&self, wants_copy: bool) -> io::Result<Html> {
-        if wants_copy {
-            self.desktop.copy(&guide_for_ai());
-        }
-        Ok(html! {
-            (navigation(&self.profiles.list()?, &Page::Terminal))
-            main {
-                h1 { "Terminal and AI" }
-                @if wants_copy { p.note role="status" { "Copied. Paste it into a chat with an AI, and say what you want." } }
-                p { "Everything in this window also works in Terminal, with the command " code { "doorman" } ". So an AI can set up Doorman for you:" }
-                ul {
-                    li { span.app { strong { "In a chat" } small { "Copy the guide into the chat, and say what you want. The AI answers with commands, which you paste into Terminal." } } }
-                    li { span.app { strong { "In Terminal" } small { "Tell an AI that runs commands, such as Claude Code, to read “doorman help” first. When it changes something, macOS shows you the change and asks for your password." } } }
-                }
-                div.buttons { a.button href="?terminal&copy" { "Copy the guide for an AI" } }
-                h2.section { "All commands" }
-                pre { (HELP) }
-                (mode_switch(Mode::Advanced, false))
-            }
-        })
-    }
-
     /// What blocklists have against connections of these apps to these destinations.
     fn listed<'a>(&self, places: impl IntoIterator<Item = (&'a App, &'a Destination)>) -> Listed {
         let connections: HashSet<Connection> = places.into_iter().filter_map(|(app, to)| example(app, to)).collect();
@@ -394,15 +374,6 @@ impl<D: Desktop> Pages<D> {
         let listed = if connections.is_empty() { Vec::new() } else { self.desktop.listed(&connections) };
         connections.into_iter().zip(listed).filter_map(|(connection, subject)| Some((connection, subject?))).collect()
     }
-}
-
-/// For an AI in a chat, which can't run commands itself.
-fn guide_for_ai() -> String {
-    format!(
-        "On my Mac, the firewall Doorman decides which apps may connect to the internet. This is the help of its \
-        command for Terminal. When I say what I want, answer with the commands for it, so that I can paste them into \
-        Terminal. Explain in a sentence what they do.\n\n{HELP}"
-    )
 }
 
 fn document(content: io::Result<Html>, mode: Mode, is_menu: bool) -> Html {
@@ -431,7 +402,7 @@ const STYLE: Html = Html::from_already_escaped_const(include_str!("pages.css"));
 /// As in a schedule, and as on the page.
 const DAYS: [(&str, &str); 7] =
     [("mon", "Mon"), ("tue", "Tue"), ("wed", "Wed"), ("thu", "Thu"), ("fri", "Fri"), ("sat", "Sat"), ("sun", "Sun")];
-const EVERYTHING: Destination = Destination { host: Host::Any, port: None };
+const EVERYTHING: Destination = Destination::EVERYTHING;
 const KINDS: [Kind; 3] = [Kind::BlockList, Kind::AllowList, Kind::Ask];
 
 /// What the rule for everything says in a profile of this kind.

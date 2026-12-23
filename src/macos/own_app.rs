@@ -1,4 +1,4 @@
-//! Tells whether a request comes from Doorman's own app, which may change rules without a password.
+//! Tells who sends a request. Doorman's own app may change rules without a password.
 
 use std::fs;
 use std::mem;
@@ -12,6 +12,7 @@ const PROGRAM: &str = "/Applications/Doorman.app/Contents/MacOS/Doorman";
 
 // From <sys/un.h> and <sys/proc_info.h>
 const SOL_LOCAL: libc::c_int = 0;
+const LOCAL_PEERPID: libc::c_int = 2;
 const LOCAL_PEERTOKEN: libc::c_int = 6;
 const MAXPATHLEN: usize = 4 * 1024;
 
@@ -35,6 +36,17 @@ pub fn token(client: BorrowedFd) -> Option<[u32; 8]> {
     };
     path.truncate(usize::try_from(written).ok()?);
     (path == Path::new(PROGRAM).as_os_str().as_bytes() && belongs_to_root()).then_some(token)
+}
+
+/// The number of the process that has last used the other end of the socket.
+pub fn process(client: BorrowedFd) -> Option<i32> {
+    let mut process: libc::pid_t = 0;
+    let mut length = size_of::<libc::pid_t>() as libc::socklen_t;
+    // SAFETY: the buffer has the stated length, and outlives the call.
+    let result = unsafe {
+        libc::getsockopt(client.as_raw_fd(), SOL_LOCAL, LOCAL_PEERPID, (&raw mut process).cast(), &mut length)
+    };
+    (result == 0).then_some(process)
 }
 
 /// Whether only root can have put the program there: it and the folders of the app belong to root.

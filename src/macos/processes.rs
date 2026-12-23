@@ -43,7 +43,7 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
 
 /// The scripts and programs that led to a process, the nearest first. Ends at launchd, with which macOS starts
 /// everything else.
-fn started_by(process: i32) -> String {
+pub fn started_by(process: i32) -> String {
     const LIMIT: usize = 8;
     let mut names = Vec::from_iter(script(process));
     let mut next = parent(process);

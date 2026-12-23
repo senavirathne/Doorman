@@ -77,7 +77,7 @@ impl fmt::Display for AppPath {
 }
 
 /// The name of a profile. It is also the name of a file.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProfileName(String);
 
 impl FromStr for ProfileName {

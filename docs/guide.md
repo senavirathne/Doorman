@@ -5,7 +5,7 @@
 > [!NOTE]
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 >
-> This guide is ahead of version 0.3. Data limits that end, the sites of an app with their data, blocklists for more than ads, and the page for streaming sites come with version 0.4.
+> This guide is ahead of version 0.3. Data limits that end, the sites of an app with their data, blocklists for more than ads, the page for streaming sites, and the apps that an AI may restrict come with version 0.4.
 
 ## Install
 
@@ -417,13 +417,39 @@ mkdir -p ~/.claude/skills/doorman && mv ~/Downloads/SKILL.md ~/.claude/skills/do
 - **Another AI that runs commands:** tell it to read `doorman help`, and then what you want.
 - **An AI in a chat:** open **Terminal and AI** in the window and copy the guide into the chat. The AI answers with commands, which you paste into Terminal.
 
-When a command changes something, macOS shows the change and asks for an administrator's password. So an AI can prepare a change, but only you can approve it. For several changes with one question:
+When a command changes something, macOS shows the change and asks for an administrator's password. So an AI can prepare a change, but only you can approve it, except for the apps that you have [chosen for this](#what-an-ai-may-change-without-your-password). For several changes with one question:
 
 ```bash
 doorman do "add-profile Travel ask" "limit Travel 500 MB a day" "profile Travel"
 ```
 
 With `sudo` in front, Terminal asks for the password instead. That also works over SSH.
+
+### What an AI may change without your password
+
+Some requests should just work, such as "stop WhatsApp when it downloads something large". So under **Terminal and AI** you can switch on the apps that an AI may restrict without your password. At first there are none.
+
+- For these apps, an AI may block connections, slow them down, or pause a site that gets too fast.
+- It can never allow anything, make anything faster, or replace a rule or a limit that you have set. All of that still asks for your password, and so does every change to other apps.
+- Doorman tells you about each change. **What an AI has changed** lists them all, with the program that did it. You can take back a single one, or all at once. The simple mode shows this list too.
+
+The firewall checks this, not the AI. But Doorman can't tell an AI from any other program that runs under your name. So choose apps that may lose their connection without harm, and leave out what protects you, such as a virus scanner.
+
+```bash
+doorman add-ai-app /Applications/WhatsApp.app
+```
+
+An AI, or you, can then use this without a password:
+
+```bash
+doorman pause /Applications/WhatsApp.app "*" above 5 Mbit/s over 10 s for 30 min
+```
+
+This takes back what the latest command has changed:
+
+```bash
+doorman undo
+```
 
 Everything that you can click has a command:
 
@@ -439,6 +465,7 @@ Everything that you can click has a command:
 | Profiles, their kind, limits, times and networks | `doorman profiles`, `doorman kind`, `doorman limit`, `doorman schedule`, `doorman add-network` |
 | Streaming sites | `doorman slow streaming to 1.1 Mbit/s`, `doorman streaming-sites`, `doorman add-streaming-site` |
 | Speed limits | `doorman slow "*" example.com to 1.1 Mbit/s` |
+| Apps for an AI, and what it has changed | `doorman ai-apps`, `doorman add-ai-app`, `doorman ai-changes`, `doorman undo` |
 | Settings | `doorman set speeds MB/s` |
 | Pauses for large downloads | `doorman pause "*" "*" above 5 Mbit/s over 30 s for 1 h` |
 | All rules, and how often they were used | `doorman rules --uses` |

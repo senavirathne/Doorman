@@ -5,7 +5,7 @@ mod fake_desktop;
 
 use std::fs;
 
-use doorman::{Blocklist, ListsInUse, Period, Purpose};
+use doorman::{AiApps, AiChanges, Blocklist, ListsInUse, Options, Period, Purpose};
 
 use fake_desktop::{FakeDesktop, choice, link, state, tag, texts};
 
@@ -303,4 +303,31 @@ fn says_what_went_wrong() {
     for address in ["doorman://window/", "doorman://window/?menu"] {
         assert!(mac.open(address).contains("Doorman is off, so every app can connect."));
     }
+}
+
+/// Nobody should have to look for it.
+#[test]
+fn what_an_ai_has_changed_is_on_the_first_page() {
+    let mac = mac("ai", "allow * *\n");
+    let rules = mac.folder.join("doorman.rules");
+    let changes = AiChanges::new(&rules);
+    AiApps::new(&rules).add(&EDGE.parse().unwrap()).unwrap();
+    let make = |words: &str| {
+        let options = Options::parse(shell_words::split(words).unwrap()).unwrap();
+        changes.make(options.step, "/opt/claude", "2026-12-22 14:01:00".parse().unwrap()).unwrap()
+    };
+    assert!(!mac.open("doorman://window/").contains("Changed by an AI"));
+    make(&format!("block '{EDGE}' ads.example.com"));
+    make(&format!("block '{EDGE}' example.net"));
+    make(&format!("block '{EDGE}' example.org"));
+    let page = mac.open("doorman://window/");
+    assert!(
+        texts(&page).contains(&"Changed by an AI".into()) && page.contains("Microsoft Edge is blocked at example.org")
+    );
+    let page = mac.click(&page, "Take back: Microsoft Edge is blocked at example.org");
+    let others = format!("block {EDGE} ads.example.com\nblock {EDGE} example.net\n");
+    assert_eq!(mac.current_rules(), format!("allow * *\n{others}"));
+    let page = mac.click(&page, "Take all back");
+    assert!(mac.current_rules() == "allow * *\n" && !page.contains("Changed by an AI"), "{page}");
+    assert!(mac.purposes.borrow().is_empty());
 }

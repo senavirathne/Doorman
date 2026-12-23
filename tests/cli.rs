@@ -5,7 +5,7 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use doorman::{Moment, Purpose};
+use doorman::{AiChanges, Moment, Options, Purpose};
 
 /// A folder of its own for each test, removed afterwards.
 struct Folder(PathBuf);
@@ -310,4 +310,30 @@ Instagram
     assert!(!list.contains("  off ") && !list.contains("(added)"), "{list}");
     assert!(doorman(&["slow", "streaming", "never"]).0);
     assert_eq!(doorman(&["rules"]).1, "allow * *\n");
+}
+
+#[test]
+fn shows_and_takes_back_what_an_ai_has_changed() {
+    let folder = Folder::new("ai");
+    let doorman = |arguments: &[&str]| {
+        let output = folder.doorman(arguments);
+        (output.status.success(), String::from_utf8([output.stdout, output.stderr].concat()).unwrap())
+    };
+    doorman(&["allow", "*"]);
+    assert!(doorman(&["ai-apps"]).1.is_empty() && doorman(&["ai-changes"]).1.is_empty());
+    let whatsapp = "/Applications/WhatsApp.app";
+    assert!(doorman(&["add-ai-app", whatsapp]).0);
+    assert_eq!(doorman(&["ai-apps"]).1, format!("{whatsapp}\n"));
+    let problem = "doorman: there is nothing to take back\n";
+    assert_eq!(doorman(&["undo"]), (false, problem.to_string()));
+    let changes = AiChanges::new(folder.0.join("rules"));
+    let words = ["slow", "/Applications/WhatsApp.app", "*.whatsapp.net", "to", "1.1", "Mbit/s"].map(str::to_string);
+    let step = Options::parse(&words).unwrap().step;
+    changes.make(step, "/opt/claude", "2026-12-22 14:05:00".parse().unwrap()).unwrap();
+    let line =
+        "2026-12-22 14:05:00  slow /Applications/WhatsApp.app *.whatsapp.net to 1.1 Mbit/s  (Default, by claude)\n";
+    assert_eq!(doorman(&["ai-changes"]).1, line);
+    assert_eq!(doorman(&["undo", "all"]), (true, "Taken back: 1 change\n".to_string()));
+    assert_eq!(doorman(&["rules"]).1, "allow * *\n");
+    assert!(doorman(&["remove-ai-app", whatsapp]).0 && !doorman(&["remove-ai-app", whatsapp]).0);
 }

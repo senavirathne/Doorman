@@ -5,9 +5,9 @@ use std::fmt;
 
 use crate::report::cell;
 use crate::{
-    Activity, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Difference, LimitUse, LineCoverage, ListName,
-    ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, Router, Rule, SpeedUnit, StreamingAddress, short_names,
-    size,
+    Activity, AiChange, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Difference, LimitUse, LineCoverage,
+    ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, Router, Rule, SpeedUnit, StreamingAddress,
+    short_names, size,
 };
 
 /// What is in use, and what has just happened.
@@ -114,6 +114,15 @@ pub fn rule_uses_text(uses: &[(&Rule, u64, Option<Moment>)]) -> String {
         line(&count_or_never(*count), &last, &rule.to_string())
     });
     [line("connections", "last", "rule")].into_iter().chain(uses).collect()
+}
+
+/// What programs have changed without the password, the latest last.
+pub fn ai_changes_text(changes: &[AiChange]) -> String {
+    let line = |change: &AiChange| {
+        let AiChange { when, profile, line, .. } = change;
+        format!("{when}  {line}  ({profile}, by {})\n", change.program())
+    };
+    changes.iter().map(line).collect()
 }
 
 /// Each streaming site with the addresses that its videos come from.

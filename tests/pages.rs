@@ -5,8 +5,8 @@ mod fake_desktop;
 use std::fs;
 
 use doorman::{
-    AveragedOver, BlocklistStatus, HELP, LIST_FORMAT, LoggedConnection, OwnList, Period, Purpose, csv, question_for_ai,
-    summarize,
+    AiChanges, AveragedOver, BlocklistStatus, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList, Period, Purpose,
+    csv, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, link, open, state, tag, texts};
@@ -1204,4 +1204,42 @@ fn the_menu_switches_apps_and_connections_at_once() {
     let rules = "allow * *\nslow /usr/bin/curl example.com to 1.1 Mbit/s\nblock /usr/bin/curl example.com until 2026-12-22 17:00\n";
     assert_eq!(mac.current_rules(), rules);
     assert!(texts(&menu).contains(&"blocked until 17:00".to_string()) && mac.purposes.borrow().is_empty(), "{menu}");
+}
+
+/// Someone chooses the apps. Whatever a program has changed is there to be taken back.
+#[test]
+fn people_choose_what_an_ai_may_restrict() {
+    let mut mac = FakeDesktop::new("ai-scope", "allow * *\n", &DATA);
+    let rules = mac.folder.join("doorman.rules");
+    let page = mac.click(&mac.open("doorman://window/"), "Terminal and AI");
+    let chrome = "An AI may restrict Google Chrome";
+    assert_eq!(state(&page, chrome), "false");
+    assert!(!page.contains("Take all back") && tag(&page, "An AI may restrict Software Update").is_none(), "{page}");
+    let page = mac.click(&page, chrome);
+    assert_eq!(state(&page, chrome), "true");
+    let purpose = "Doorman will let every program, and so an AI, restrict Google Chrome without a password.";
+    assert_eq!(mac.purposes.borrow()[0], purpose);
+    mac.choice = Some("/Applications/WhatsApp.app".parse().unwrap());
+    let page = mac.click(&page, "Another app…");
+    assert_eq!(state(&page, "An AI may restrict WhatsApp"), "true");
+    let page = mac.click(&page, "An AI may restrict WhatsApp");
+    assert!(tag(&page, "An AI may restrict WhatsApp").is_none(), "it hasn't used any data: {page}");
+
+    let make = |words: &str| {
+        let options = Options::parse(shell_words::split(words).unwrap()).unwrap();
+        AiChanges::new(&rules).make(options.step, "/opt/claude", "2026-12-22 14:01:00".parse().unwrap()).unwrap()
+    };
+    make("block '/Applications/Google Chrome.app' ads.example.com");
+    make("slow '/Applications/Google Chrome.app' example.com to 1.1 Mbit/s");
+    make("block '/Applications/Google Chrome.app' example.org");
+    let page = mac.open("doorman://window/?terminal");
+    for text in ["Google Chrome is blocked at ads.example.com", "By claude, 14:01, in the profile Default"] {
+        assert!(texts(&page).contains(&text.to_string()), "{text}: {page}");
+    }
+    let asked = mac.purposes.borrow().len();
+    let page = mac.click(&page, "Take back: Google Chrome is blocked at ads.example.com");
+    assert!(!mac.current_rules().contains("ads.example.com") && mac.current_rules().lines().count() == 3);
+    let page = mac.click(&page, "Take all back");
+    assert_eq!((mac.current_rules().as_str(), page.contains("Take all back")), ("allow * *\n", false));
+    assert_eq!(mac.purposes.borrow().len(), asked, "that needs no password");
 }

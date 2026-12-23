@@ -3,6 +3,7 @@
 
 mod activity;
 mod administrator;
+mod ai;
 mod arrange;
 mod automatic;
 mod blocklists;
@@ -41,8 +42,9 @@ mod streaming;
 mod terminal;
 mod throttle;
 
-pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection, change};
+pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection, change, restrict};
 pub use administrator::{administrator_answer, administrator_script};
+pub use ai::{AiApps, AiChange, AiChanges, Restriction, Undo};
 pub use arrange::{Column, Group, GroupBy, Order, group, groups_csv};
 pub use automatic::{Automatic, Schedule};
 pub use blocklists::{
@@ -61,7 +63,7 @@ pub use limit::{Limit, LimitUse, NewLimit, Period};
 pub use log_limit::{KeepLog, LogLimit};
 pub use names::{AppPath, Hostname, Invalid, ListName, ProfileName, SiteName};
 pub use networks::{Network, Router, WayOut, routers, way_out};
-pub use news::{BlockedApps, LimitEnded, News, Paused};
+pub use news::{BlockedApps, ByAi, LimitEnded, News, Paused};
 pub use options::{Command, HELP, LogForm, LogRequest, Options, RULES, Step, WrongArguments};
 pub use pages::{Desktop, PageAnswer, Pages};
 pub use pattern::Pattern;
@@ -80,6 +82,6 @@ pub use sockets::{Socket, sockets};
 pub use speed::{Speed, SpeedLimit};
 pub use streaming::{StreamingAddress, StreamingSites, suggested_addresses, typed_address};
 pub use terminal::{
-    Status, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text, data_text,
-    rule_uses_text, streaming_sites_text,
+    Status, ai_changes_text, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,
+    data_text, rule_uses_text, streaming_sites_text,
 };

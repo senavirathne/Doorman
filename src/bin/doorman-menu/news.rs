@@ -11,6 +11,8 @@ use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNUserNotificationCenter,
 };
 
+/// The part of the window with what an AI has changed.
+const AI_CHANGES: &str = "?terminal#changes";
 /// While the firewall is off.
 const RETRY_INTERVAL: Duration = Duration::from_secs(10);
 
@@ -40,7 +42,7 @@ fn show(news: News) {
     center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &show);
 }
 
-/// A click on the notification leads to its identifier, which is an app.
+/// A click on the notification leads to its identifier, which is an app or the address of a page.
 fn post(news: &News) {
     let (app, title, text) = match news {
         News::Blocked(apps @ BlockedApps(list)) => {
@@ -52,6 +54,7 @@ fn post(news: &News) {
         }
         News::Paused(paused) => (String::new(), paused.title(), paused.text()),
         News::LimitEnded(ended) => (String::new(), ended.title(), ended.text()),
+        News::ByAi(changes) => (AI_CHANGES.to_string(), changes.title(), changes.text()),
     };
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(&title));
