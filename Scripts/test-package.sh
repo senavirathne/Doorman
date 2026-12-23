@@ -76,41 +76,11 @@ alert() {  # runs AppleScript on the alert, once it is on screen
 EOS
 }
 
-icon='menu bar item 1 of last menu bar of process "Doorman"'
-
 is_shown() { osascript -e "tell application \"System Events\" to exists ($1)" | grep -q true; }
 
-page() {  # page <label> [action]: finds something on the page in the window, and does something with it. "abc*" is a part.
-    local action="${2:-get} part" ignored='{"AXStaticText", "AXGroup"}'  # they can have the same name as a control
-    if [ -z "$2" ]; then ignored="{}"; fi
-    if [[ "$2" == *" part"* ]]; then action="$2"; fi
-    local is_it="label contains \"$1\""  # one of the texts is exactly this
-    local value=""  # takes longer
-    if [[ "$1" == *"*" ]]; then
-        is_it="(label as text) contains \"${1%\*}\""
-        value=' & {value of part}'
-    fi
-    local place="${container:-window \"Doorman\" of process \"Doorman\"}"
-    perl -e 'alarm 120; exec @ARGV' osascript <<EOS  # a long page takes a minute
-        set seen to ""
-        tell application "System Events"
-            repeat with part in (get entire contents of $place)
-                try
-                    set label to {name of part, description of part}$value
-                    if $is_it then
-                        set itsRole to role of part  -- it may be gone after a click
-                        set seen to seen & itsRole & " "
-                        if itsRole is not in $ignored then
-                            $action
-                            return "$1: " & itsRole
-                        end if
-                    end if
-                end try
-            end repeat
-        end tell
-        error "there is no $1, only: " & seen
-EOS
-}
+ui() { ./ui "$(pgrep -x Doorman)" "$@"; }
+
+page() { ui window "$@"; }  # page <label> [press|focus|show]: finds something on the page, and does something with it
 
 notification() {  # notification <label> [action]: finds a notification, and does something with it
     if [ -n "$2" ]; then screencapture -x notification.png; fi  # not later, because they move while macOS shows others
@@ -143,16 +113,8 @@ doorman_change() {  # asks for a change as another program would
 }
 
 popover='pop over 1 of last menu bar of process "Doorman"'
-middle='set {{x, y}, {w, h}} to {position of part, size of part}
-    return "" & ((x + w / 2) as integer) & " " & ((y + h / 2) as integer)'
-menu() {  # the same for what opens below the door, but with the mouse, because WebKit lets no script open a row
-    if [ "$2" != click ]; then container="$popover" page "$1"; return; fi
-    local place
-    place=$(container="$popover" page "$1" "$middle") && ./mouse $place
-}
-click_door() {
-    ./mouse $(osascript -e 'tell application "System Events"' -e "set part to $icon" -e "$middle" -e "end tell")
-}
+menu() { ui menu "$@"; }  # menu <label> [click]: the same for what opens below the door
+click_door() { ui door; }
 open_menu() { is_shown "$popover" || click_door; }
 
 finish() {
@@ -173,7 +135,7 @@ finish() {
     exit $((failures > 0))
 }
 
-swiftc -o mouse Scripts/mouse.swift
+swiftc -o ui Scripts/ui.swift
 other="$HOME/Doorman for another Mac"
 other_chip=x86_64
 if [ "$(uname -m)" = x86_64 ]; then other_chip=arm64e; fi
@@ -262,6 +224,7 @@ check "it can be blocked for an hour, without a password" within 10 menu "For an
 check "that adds a rule" within 10 grep -q "^block /usr/bin/curl example.org until " "$rules"
 check "a switch needs no password either" menu curl click
 check "it allows the app" within 10 grep -qx "allow /usr/bin/curl \*" "$rules"
+sleep 1  # the page follows
 check "it can be switched off" menu curl click
 check "it blocks the app" within 10 grep -qx "block /usr/bin/curl \*" "$rules"
 screencapture -x switched.png
@@ -320,16 +283,16 @@ check "a notification comes while the menu is open" within 20 notification "nc c
 check "the menu leads to the window" within 10 menu "Open Doorman…" click
 check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
 sleep 2
-check "a switch can be clicked there" page curl click
+check "a switch can be clicked there" page curl press
 check "it puts the app on the list" within 10 grep -qx "allow /usr/bin/curl \*" "$travel"
 check "the app can connect now" fetch https://www.iana.org
 screencapture -x window.png
-check "the window shows the data use" within 10 page "Data use" click
+check "the window shows the data use" within 10 page "Data use" press
 check "by month too" within 10 page "This month"
 sleep 2
 screencapture -x data.png
 check "so does the command" grep -Eq "[MK]B today .* /usr/bin/curl$" <(doorman data)
-check "the month can be clicked" within 10 page "This month" click
+check "the month can be clicked" within 10 page "This month" press
 check "it has a chart" within 10 page "Data use over time"
 sleep 1
 screencapture -x month.png
@@ -344,7 +307,7 @@ reconnect() {  # as when someone pulls out a dongle and plugs it in again
 check "a session has the data since this Mac connected" shows "[MK]B this session .* /usr/bin/curl$" doorman data
 check "this Mac disconnects and connects again" reconnect
 check "that begins another session" within 10 shows "^ +0 B this session .*[MK]B today .* /usr/bin/curl$" doorman data
-check "the window has an option for it" page "Current session" click
+check "the window has an option for it" page "Current session" press
 fetch https://www.iana.org
 check "it counts there" within 10 page curl
 sleep 2
@@ -361,16 +324,17 @@ check "the log can leave out what is slower" shows "^/usr/bin/curl,.*github" doo
 check "nothing is faster than it was" refute grep /usr/bin/curl <(doorman log --faster-than 8 Mbit/s)
 check "the log says what started a program" \
     grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,,www.iana.org," <(doorman log)
-check "the window has a page for it" page Connections click
+check "the window has a page for it" page Connections press
 sleep 2
-check "it can be searched" within 10 page "Search programs and destinations" "set focused of part to true"
+check "it can be searched" within 10 page "Search programs and destinations" focus
 osascript -e 'tell application "System Events" to keystroke "curl"' -e 'tell application "System Events" to key code 36'
 sleep 2
 check "it shows the speed, and leads to a limit" within 20 page "Limit curl at www.iana.org"
-check "the time for the average can be chosen" page "30 s" click
-check "a column sorts the lines" within 10 page "Sort by data" click
+check "the time for the average can be chosen" page "30 s" press
+sleep 1
+check "a column sorts the lines" within 10 page "Sort by data" press
 sleep 2
-check "they can be in groups" within 10 page "Site" click
+check "they can be in groups" within 10 page "Site" press
 sleep 2
 check "there is a group for a site" within 20 page "iana.org*"
 check "the command has groups too" shows "^iana.org,[0-9]+,[0-9]+,[0-9]+," doorman log --group-by site --regex "iana[.]org$"
@@ -380,16 +344,16 @@ check "the open window follows" within 20 page " MB/s*"
 check "the menu can show the data of this month" doorman set menu-data month
 sleep 2
 screencapture -x speed.png
-check "it has a map" within 10 page Map click
+check "it has a map" within 10 page Map press
 sleep 1
 screencapture -x map.png
-check "it leads back to the list" within 10 page List click
+check "it leads back to the list" within 10 page List press
 check "the log names countries" grep -Eq "^/usr/bin/curl,.*,allow,,www.iana.org,[0-9a-f.:]+,[A-Z][A-Za-z ]+,443," <(doorman log)
-check "it can be copied for an AI" within 10 page "Copy for an AI" click
+check "it can be copied for an AI" within 10 page "Copy for an AI" press
 is_copied() { pbpaste | grep -q "Which connections are unusual" && pbpaste | grep -q "^/usr/bin/curl,"; }
 check "the clipboard has it, with a question" within 10 is_copied
 screencapture -x connections.png
-check "it can be saved as a file" page "Save as a file…" click
+check "it can be saved as a file" page "Save as a file…" press
 check "macOS asks for the place" within 15 is_shown 'window "Save" of process "Doorman"'
 osascript -e 'tell application "System Events" to get name of windows of process "Doorman"'
 sleep 1
@@ -418,12 +382,12 @@ listed=$(awk '$1 == "0.0.0.0" && $2 != "0.0.0.0" {print $2; exit}' page.html)
 site_address() { /usr/bin/curl --silent --output /dev/null --write-out '%{remote_ip}' http://www.iana.org; }
 address=$(site_address)
 visit_listed() { fetch --max-time 5 --resolve "$listed:80:$address" "http://$listed"; }  # at another server
-check "the window has a page for blocklists" within 10 page Blocklists click
-check "a list can be switched on there" within 10 page Gambling click
+check "the window has a page for blocklists" within 10 page Blocklists press
+check "a list can be switched on there" within 10 page Gambling press
 is_downloaded() { doorman blocklists | grep -Eq "gambling-only/hosts: [0-9]{4,} entries, updated"; }
 check "Doorman downloads it" within 30 is_downloaded
 check "its own downloads pass by it" refute logs "curl \(raw.githubusercontent.com\|iana.org\):"
-page Blocklists click
+page Blocklists press
 sleep 1
 screencapture -x blocklists.png
 check "nothing reaches the hosts on it" refute visit_listed
@@ -433,11 +397,11 @@ check "a list can be removed" sudo doorman remove-blocklist $gambling
 
 printf https://example.com/pasted.txt | pbcopy
 osascript -e 'tell application "System Events" to set frontmost of process "Doorman" to true'
-check "a field can have the focus" within 10 page "Another list, by its address" "set focused of part to true"
+check "a field can have the focus" within 10 page "Another list, by its address" focus
 osascript -e 'tell application "System Events" to keystroke "v" using command down'
 sleep 1
 screencapture -x pasted.png
-check "an address can be pasted" page "Add this list" click
+check "an address can be pasted" page "Add this list" press
 check "that adds the list" within 10 grep -qx https://example.com/pasted.txt /etc/doorman.blocklists
 sudo doorman remove-blocklist https://example.com/pasted.txt
 
@@ -452,12 +416,12 @@ https://example.net/ads/*  # HTTPS hides this
 /usr/bin/openssl *         # a program
 ```
 EOS
-check "a list can be imported from the clipboard" within 10 page "Import from the clipboard" click
+check "a list can be imported from the clipboard" within 10 page "Import from the clipboard" press
 check "its lines are shown first" within 10 page "ex*ple.edu"
 check "nothing has changed yet" refute test -e "/etc/doorman.lists/From an AI.txt"
 sleep 1
 screencapture -x import.png
-check "it can be added" page "Add this list" click
+check "it can be added" page "Add this list" press
 is_imported() { doorman blocklists | grep -qx "\* From an AI: 3 entries"; }
 check "Doorman uses it" within 10 is_imported
 sudo doorman allow /usr/bin/curl
@@ -504,11 +468,11 @@ check "a profile can have this network" sudo doorman add-network Travel "GitHub'
 check "it is used there" within 10 in_use Travel
 sudo doorman remove-network Travel "GitHub's network"
 check "and only there" within 10 in_use Default
-check "the window has the profile" within 10 page Default click
-check "with its settings" within 10 page "Save these times" 'perform action "AXScrollToVisible" of'
+check "the window has the profile" within 10 page Default press
+check "with its settings" within 10 page "Save these times" show
 sleep 1
 screencapture -x settings.png
-check "it leads to its rules" within 10 page "All rules" click
+check "it leads to its rules" within 10 page "All rules" press
 check "they can be removed there" within 10 page "Remove block /usr/bin/curl example.org"
 screencapture -x rules.png
 
@@ -573,10 +537,10 @@ sudo doorman slow /usr/bin/curl www.iana.org never
 
 sudo security authorizationdb write system.privilege.admin <admin.plist  # macOS would ask for the password again
 check "the menu has a simple mode" within 10 menu Simple click
-check "an app has sites there" within 10 menu "Sites of curl" click
-check "a site has one switch" within 10 menu "curl to iana.org" click
+check "the app stays open, and each site has one switch" within 10 menu "curl to iana.org" click
 check "that is one rule" within 10 grep -qx "block /usr/bin/curl site:iana.org" "$rules"
 check "it applies at once" is_refused https://www.iana.org
+sleep 1
 check "another click allows the site again" menu "curl to iana.org" click
 check "that is a rule too" within 10 grep -qx "allow /usr/bin/curl site:iana.org" "$rules"
 check "the site is back" fetch https://www.iana.org
@@ -585,20 +549,20 @@ screencapture -x simple-menu.png
 print_menu paused typed simple-menu
 check "it leads to the window" within 10 menu "Open Doorman…" click
 sleep 2
-check "the data can have a limit there" within 10 page "Data limit" "set focused of part to true"
+check "the data can have a limit there" within 10 page "Data limit" focus
 osascript -e 'tell application "System Events" to keystroke "1"'  # chooses the first that begins with it
 check "that needs no password" within 10 grep -qx "limit 1 GB a day" "$rules"
 ads=https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
-check "ads can be switched off" within 10 page "Block ads and trackers" click
+check "ads can be switched off" within 10 page "Block ads and trackers" press
 has_list_of_ads() { doorman blocklists | grep -Eq "^\* $ads: [0-9]{5,} entries, updated"; }
 check "Doorman downloads the list" within 60 has_list_of_ads
 sleep 2
 screencapture -x simple.png
 print_pictures 620 800 110 $(((width - 800) / 2)) simple
-check "ads can be switched on again" within 10 page "Block ads and trackers" click
+check "ads can be switched on again" within 10 page "Block ads and trackers" press
 check "then the list isn't in use" within 10 refute grep -q "$ads" /etc/doorman.blocklists
-check "the window has the advanced mode too" within 10 page Advanced click
-check "with its pages" within 10 page Connections click
+check "the window has the advanced mode too" within 10 page Advanced press
+check "with its pages" within 10 page Connections press
 check "a command can change the mode" doorman set mode simple
 check "the open window follows" within 20 page "Save data"
 sudo security authorizationdb write system.privilege.admin allow
@@ -611,9 +575,13 @@ video_height() {  # video_height <name>: after a while of playing
         <video autoplay muted src="$stream"></video>
         <script>setInterval(() => document.title = "height " + document.querySelector("video").videoHeight, 500)</script>
 EOS
+    height() { osascript -e 'tell application "System Events" to get name of window 1 of process "Safari"' | tr -dc '0-9'; }
+    is_playing() { [ "0$(height)" -gt 0 ]; }
     open -a Safari "$1.html"
-    sleep 20
-    osascript -e 'tell application "System Events" to get name of window 1 of process "Safari"' | tr -dc '0-9'
+    sleep 5
+    within 60 is_playing >&2
+    sleep 15
+    height
     screencapture -x "$1.png"
     osascript -e 'tell application "System Events" to tell process "Safari" to keystroke "w" using command down' >&2
 }
