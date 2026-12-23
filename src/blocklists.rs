@@ -100,16 +100,17 @@ impl From<&str> for Blocklist {
 
 impl FromIterator<Entry> for Blocklist {
     fn from_iter<Entries: IntoIterator<Item = Entry>>(entries: Entries) -> Self {
-        let (mut names, mut domains, mut others) = (Vec::new(), Vec::new(), Vec::new());
+        // At once one text for all of them, because hundreds of thousands of small ones take a lot of memory.
+        let (mut names, mut domains, mut others) = (String::new(), String::new(), Vec::new());
         for entry in entries {
             let is_about_a_host = entry.app == App::Any && entry.destination.port.is_none() && entry.path.is_none();
-            match entry.destination.host {
-                Host::Name(name) if is_about_a_host => names.push(name),
-                Host::Domain(domain) if is_about_a_host => domains.push(domain),
+            match &entry.destination.host {
+                Host::Name(name) if is_about_a_host => names += &format!("{name}\n"),
+                Host::Domain(domain) if is_about_a_host => domains += &format!("{domain}\n"),
                 _ => others.push(entry),
             }
         }
-        Self { names: names.into_iter().collect(), domains: domains.into_iter().collect(), others }
+        Self { names: names.into(), domains: domains.into(), others }
     }
 }
 

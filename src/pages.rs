@@ -129,11 +129,14 @@ impl<D: Desktop> Pages<D> {
         Self { profiles, desktop, draft: RefCell::default() }
     }
 
-    /// Makes the change that the address asks for, and returns the page to show next. `SCRIPT_NAME` is the
-    /// one address that is no page.
+    /// Makes the change that the address asks for, and returns the page to show next. `SCRIPT_NAME` and `MODE` are the
+    /// addresses that are no pages.
     pub fn open(&self, address: &str) -> PageAnswer {
         if address.ends_with(SCRIPT_NAME) {
             return PageAnswer { content_type: "text/javascript", body: SCRIPT.to_string() };
+        }
+        if address.ends_with(MODE) {
+            return PageAnswer { content_type: "text/plain", body: self.settings().mode.to_string() };
         }
         PageAnswer { content_type: "text/html", body: self.page(address).into_string() }
     }
@@ -397,6 +400,8 @@ fn document(content: io::Result<Html>, mode: Mode, is_menu: bool) -> Html {
 }
 
 const SCRIPT_NAME: &str = "pages.js";
+/// Says only which mode is in use, so that an open window can ask for it all the time.
+const MODE: &str = "/mode";
 const SCRIPT: &str = include_str!("pages.js");
 const STYLE: Html = Html::from_already_escaped_const(include_str!("pages.css"));
 /// As in a schedule, and as on the page.

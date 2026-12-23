@@ -52,6 +52,8 @@ fn every_page_can_change_the_mode() {
         let page = mac.open(&format!("doorman://window/{address}"));
         assert_eq!((state(&page, "Simple"), state(&page, "Advanced")), ("false", "true"), "{address}");
     }
+    let answer = mac.pages().open("doorman://window/mode");
+    assert_eq!((answer.content_type, answer.body.as_str()), ("text/plain", "advanced"), "an open window asks for it");
     let menu = mac.click(&mac.open("doorman://window/?menu"), "Simple");
     assert!(settings().ends_with("mode simple\n") && state(&menu, "Simple") == "true", "{menu}");
     assert!(!mac.open("doorman://window/?connections").contains("<nav"), "the window follows");

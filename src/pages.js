@@ -38,6 +38,13 @@ async function count() {
 }
 if (main.dataset.live) setTimeout(count, 1000)
 
+// The other mode has another design. It can change in the menu, or by a command.
+if (document.body.dataset.mode) setInterval(async () => {
+    if (document.hidden) return
+    const mode = await (await fetch("mode")).text()
+    if (mode !== document.body.dataset.mode) location.replace("?")
+}, 1000)
+
 // In the menu and in the simple mode, a click changes one thing, and everything else stays as it is.
 if (main.matches(".menu, .simple")) {
     const change = async address => {

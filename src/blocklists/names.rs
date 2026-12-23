@@ -2,8 +2,6 @@
 
 use std::cmp::Ordering;
 
-use crate::Hostname;
-
 /// One text with a name on each line, in order.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Names {
@@ -36,13 +34,14 @@ impl Names {
     }
 }
 
-impl FromIterator<Hostname> for Names {
-    fn from_iter<Iter: IntoIterator<Item = Hostname>>(names: Iter) -> Self {
-        let mut names: Vec<Hostname> = names.into_iter().collect();
+impl From<String> for Names {
+    /// Takes a text with a name on each line, in any order.
+    fn from(text: String) -> Self {
+        let mut names: Vec<&str> = text.lines().collect();
         names.sort_unstable();
         names.dedup();
-        let mut text = String::with_capacity(names.iter().map(|name| name.as_str().len() + 1).sum());
-        names.iter().flat_map(|name| [name.as_str(), "\n"]).for_each(|part| text.push_str(part));
-        Self { text, count: names.len() }
+        let mut sorted = String::with_capacity(text.len());
+        names.iter().flat_map(|name| [name, "\n"]).for_each(|part| sorted.push_str(part));
+        Self { count: names.len(), text: sorted }
     }
 }

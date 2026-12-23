@@ -290,7 +290,7 @@ check "the app can connect now" fetch https://www.iana.org
 screencapture -x window.png
 check "the window shows the data use" within 10 page "Data use" press
 check "by month too" within 10 page "This month"
-check "an app opens to show its sites" page "Sites of curl" press
+check "an app opens to show its sites" page "Sites of curl" click
 check "with the hosts" within 10 page www.iana.org
 sleep 2
 screencapture -x data.png
@@ -313,7 +313,7 @@ check "this Mac disconnects and connects again" reconnect
 check "that begins another session" within 10 shows "^ +0 B this session .*[MK]B today .* /usr/bin/curl$" doorman data
 check "the window has an option for it" page "Current session" press
 fetch https://www.iana.org
-check "it counts there" within 10 page curl
+check "it counts there" within 10 page "Sites of curl"
 sleep 2
 screencapture -x session.png
 download="https://github.com/senavirathne/Doorman/releases/download/v0.2.0/Doorman.tar.gz"
@@ -399,7 +399,7 @@ check "Doorman makes it from two lists" \
 check "each says how old it is" \
     shows "^  [*] Block List Project: Gambling  $hosts: [0-9]{6} entries, changed 20[-0-9]+, checked 20" doorman blocklists
 check "its own downloads pass by it" refute logs "curl \(raw.githubusercontent.com\|iana.org\):"
-check "the page shows the addresses" within 10 page "Addresses of Gambling" press
+check "the page shows the addresses" within 10 page "Addresses of Gambling" click
 sleep 2
 screencapture -x blocklists.png
 check "nothing reaches the hosts on it" refute visit_listed
@@ -601,16 +601,20 @@ check "the command looks for new versions" shows "^  [*] hBlock .* checked $(dat
 doorman blocklists
 past_doorman /usr/bin/curl --silent --compressed --output /dev/null --write-out 'hBlock sends %{size_download} bytes\n' \
     https://hblock.molinero.dev/hosts
-ps -axo rss,command | grep "[d]oorman run"  # its memory in KB
+memory() { echo "Doorman uses $(($(ps -axo rss=,command= | awk '/[d]oorman run/ {print $1}') / 1000)) MB of memory"; }
+memory
+sudo doorman allow /usr/bin/curl  # a list still comes before that
 for site in www.apple.com www.google.com web.whatsapp.com www.facebook.com www.wikipedia.org github.com; do
     check "$site isn't on it" fetch --location "https://$site"
 done
 check "an ad is" is_refused https://googleads.g.doubleclick.net
+sudo doorman remove /usr/bin/curl
 sleep 2
 screencapture -x simple.png
 print_pictures 620 800 110 $(((width - 800) / 2)) simple ai
 check "ads can be switched on again" within 10 page "Block ads and trackers" press
 check "then no list is in use" within 10 refute grep -q "^https" /etc/doorman.blocklists
+memory
 check "the window has the advanced mode too" within 10 page Advanced press
 check "with its pages" within 10 page Connections press
 check "a command can change the mode" doorman set mode simple
