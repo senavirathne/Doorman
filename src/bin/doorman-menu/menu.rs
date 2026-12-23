@@ -21,7 +21,7 @@ use super::news;
 use super::window::{Window, configuration, load};
 
 /// Wide enough for a name, a switch and the options of a connection.
-const SIZE: NSSize = NSSize::new(360.0, 500.0);
+const SIZE: NSSize = NSSize::new(380.0, 500.0);
 
 /// Shows the icon. Never returns.
 pub fn run() {

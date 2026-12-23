@@ -234,9 +234,9 @@ fn sets_up_another_profile_in_one_go() {
 block * *
 allow /Applications/Google Chrome.app *
 slow * *.googlevideo.com to 1.1 Mbit/s
-limit 500 MB a day from ";
-    let (rules, start) = travel.rsplit_once("20").unwrap();
-    assert!(rules.ends_with(expected) && format!("20{}", start.trim()).parse::<Moment>().is_ok(), "{travel}");
+limit 500 MB a day";
+    let (rules, start) = travel.rsplit_once(" from ").unwrap();
+    assert!(rules.ends_with(expected) && start.trim().parse::<Moment>().is_ok(), "{travel}");
     assert_eq!(doorman(&["rules"]), (true, "allow * *\n".to_string()), "the profile in use stays as it is");
     doorman(&["slow", "*", "youtube", "never", "--profile", "Travel"]);
     assert!(!doorman(&["rules", "--profile", "Travel"]).1.contains("slow"));
