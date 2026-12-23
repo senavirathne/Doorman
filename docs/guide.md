@@ -7,7 +7,7 @@
 
 ## Install
 
-1. Download [`Doorman.tar.gz`](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman.tar.gz).
+1. Download [`Doorman.tar.gz`](https://github.com/senavirathne/Doorman/releases/download/v0.2.0/Doorman.tar.gz).
 2. Double-click the file to unpack it.
 3. Paste this into Terminal. It asks for your password, because only an administrator may change the Mac's packet filter.
 
