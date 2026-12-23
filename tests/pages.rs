@@ -570,6 +570,45 @@ fn a_streaming_site_can_be_slower() {
     assert!(page.contains("“https://example.com/” isn’t a domain such as example.com or *.example.com."), "{page}");
 }
 
+/// A browser has many connections, and most sites have several hosts.
+#[test]
+fn the_menu_groups_the_connections_of_an_app_by_site() {
+    let hosts = [
+        "allow static.xx.fbcdn.net:443",
+        "allow web.whatsapp.com:443",
+        "block ads.example.com:443",
+        "allow www.facebook.com:443",
+        "allow 192.168.8.1:80",
+        "allow 203.0.113.7:443",
+        "allow cdn.example.com:443",
+    ];
+    let recent = hosts.map(|line| line.replacen(' ', " /Applications/Web Browser.app ", 1));
+    let rules = "allow * *\nblock * ads.example.com\n";
+    let mac = FakeDesktop::new("sites", rules, &recent.each_ref().map(String::as_str));
+    let menu = mac.open("doorman://window/?menu");
+    let groups: Vec<Vec<String>> = menu
+        .split("<details class=\"site\"")
+        .skip(1)
+        .map(|group| {
+            texts(&format!("<main{}", group.split("<div class=\"choices\"").collect::<Vec<_>>().join("<main")))
+        })
+        .collect();
+    assert_eq!(groups.len(), 3, "{menu}");
+    let has = |group: usize, words: &[&str]| words.iter().all(|word| groups[group].contains(&word.to_string()));
+    assert!(has(0, &["Facebook", "static.xx.fbcdn.net", "www.facebook.com"]), "the latest comes first: {groups:?}");
+    assert!(has(1, &["WhatsApp", "web.whatsapp.com"]) && has(2, &["example.com", "1 of 2 blocked", "cdn.example.com"]));
+    assert!(menu.contains("icon?site=www.facebook.com") && menu.contains("aria-label=\"Facebook: 2 connections\""));
+    assert!(menu.contains("aria-label=\"WhatsApp: 1 connection\""), "{menu}");
+
+    let is_open = |host: &str| {
+        let row = menu.split("<details").find(|row| row.contains(&format!("aria-label=\"{host}\""))).unwrap();
+        row.split('>').next().unwrap().contains(" open")
+    };
+    assert!(is_open("web.whatsapp.com") && !is_open("www.facebook.com"), "the only one needs no click of its own");
+    let addresses = menu.rsplit_once("<details class=\"site\"").unwrap().1;
+    assert!(addresses.contains("192.168.8.1") && addresses.contains("203.0.113.7"), "they have no name: {menu}");
+}
+
 #[test]
 fn any_speed_can_be_a_limit() {
     let mac = FakeDesktop::new("custom-speed", "allow * *\n", &["allow /usr/bin/curl example.com:443"]);
@@ -977,7 +1016,7 @@ fn the_menu_switches_apps_and_connections_at_once() {
         menu.contains("210.3 MB · 1.1 MB/s") && menu.contains("icon?app=%2FApplications%2FGoogle+Chrome.app"),
         "{menu}"
     );
-    assert_eq!(words.iter().filter(|text| *text == "example.com").count(), 1, "whatever the port");
+    assert_eq!(words.iter().filter(|text| *text == "example.com").count(), 2, "the site and its host, whatever the port");
     let menu = mac.click(&menu, "curl");
     assert_eq!((state(&menu, "curl"), mac.current_rules().as_str()), ("false", "allow * *\nblock /usr/bin/curl *\n"));
     let menu = mac.click(&menu, "curl");

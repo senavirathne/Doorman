@@ -49,13 +49,18 @@ impl Activity {
 
 /// Sends a request to a running firewall, and returns its answer.
 pub(crate) fn ask(socket: &Path, request: &str) -> io::Result<String> {
+    String::from_utf8(ask_for_bytes(socket, request)?)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+pub(crate) fn ask_for_bytes(socket: &Path, request: &str) -> io::Result<Vec<u8>> {
     let mut firewall = UnixStream::connect(socket)?;
     firewall.set_read_timeout(Some(Duration::from_secs(5)))?;
     writeln!(firewall, "{request}")?;
     // The firewall can have answered and closed its end already. macOS calls that an error, but the answer is there.
     let _ = firewall.shutdown(Shutdown::Write);
-    let mut answer = String::new();
-    firewall.read_to_string(&mut answer)?;
+    let mut answer = Vec::new();
+    firewall.read_to_end(&mut answer)?;
     Ok(answer)
 }
 

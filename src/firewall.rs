@@ -20,6 +20,7 @@ use crate::activity::Recent;
 use crate::blocklists::{Blocklists, Listed};
 use crate::connection_log::ConnectionLog;
 use crate::data_use::Meter;
+use crate::icons::Icons;
 use crate::limit::Stage;
 use crate::pause::too_fast;
 use crate::session::Session;
@@ -28,8 +29,8 @@ use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
     Action, Activity, App, AppPath, Automatic, BlockedApps, Command, Connection, Day, Destination, Download,
     DownloadSpeed, End, Host, Hostname, Limit, LimitUse, ListAddress, ListsInUse, LoggedConnection, Moment, News,
-    OwnLists, Paused, Profiles, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Step, WayOut, http_path,
-    http_request, requested_host,
+    OwnLists, Paused, Profiles, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step, WayOut,
+    http_path, http_request, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -78,6 +79,9 @@ pub trait Mac: Send + Sync + 'static {
 
     /// Whether any of the app's programs runs.
     fn is_running(&self, app: &AppPath) -> bool;
+
+    /// Asks a site for its icon. None if it has none.
+    fn icon(&self, home: &Hostname) -> io::Result<Option<Vec<u8>>>;
 
     /// Asks a server for a blocklist, unless it still has the version that Doorman knows.
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download>;
@@ -149,6 +153,8 @@ pub struct Firewall<M> {
     blocklists: Mutex<Blocklists>,
     signers: Mutex<KnownSigners>,
     throttles: Mutex<Throttles>,
+    icons: Icons,
+    icon_questions: Questions<Hostname, ()>,
     news: broadcast::Sender<News>,
     /// The apps that the news of this day were about.
     told: Mutex<(Day, HashSet<AppPath>)>,
@@ -200,6 +206,7 @@ impl<M: Mac> Firewall<M> {
         let lists_in_use = ListsInUse::new(file.path());
         let blocklists = Mutex::new(Blocklists::new(records.join("blocklists"), OwnLists::new(file.path())));
         let told = Mutex::new((mac.now().day, HashSet::new()));
+        let icons = Icons::new(records.join("icons"));
         let meter = Mutex::new(Meter::new(records, mac.now().day));
         let profiles = Profiles::new(file.path());
         let automatic = Mutex::new(Automatic::new(Profiles::new(file.path())));
@@ -220,6 +227,8 @@ impl<M: Mac> Firewall<M> {
             blocklists,
             signers,
             throttles: Mutex::default(),
+            icons,
+            icon_questions: Questions::default(),
             news: broadcast::Sender::new(MAX_NEWS),
             told,
             signer_questions: Questions::default(),
@@ -260,7 +269,40 @@ impl<M: Mac> Firewall<M> {
         if let Some(step) = request.strip_prefix("change ") {
             return timeout(ANSWER_TIMEOUT, self.answer_change(step.trim_end(), client)).await?;
         }
+        if let Some(home) = request.strip_prefix("icon ") {
+            let icon = timeout(ANSWER_TIMEOUT, self.icon(home.trim_end())).await?;
+            return client.write_all(&icon).await;
+        }
         timeout(ANSWER_TIMEOUT, self.answer_request(&request, client)).await?
+    }
+
+    /// The icon of a site, empty without one. Only for a site that an app was just allowed to contact, so that Doorman
+    /// goes nowhere that someone has blocked, and nobody can send it anywhere.
+    async fn icon(self: &Arc<Self>, home: &str) -> Vec<u8> {
+        let Ok(home) = home.parse::<Hostname>() else { return Vec::new() };
+        let is_there = |recent: &RecentConnection| match &recent.rule.destination.host {
+            Host::Name(host) => recent.rule.action == Action::Allow && Site::of(host).home == home,
+            _ => false,
+        };
+        if !self.recent.lock().unwrap().list().iter().any(is_there) {
+            return Vec::new();
+        }
+        if let Some(icon) = self.icons.read(&home) {
+            return icon;
+        }
+        let (firewall, wanted) = (self.clone(), home.clone());
+        let download = move || match firewall.mac.icon(&wanted) {
+            Ok(icon) => firewall.icons.save(&wanted, &icon.unwrap_or_default()),
+            Err(error) => Err(error), // such as without a network, so it asks again
+        };
+        let download = async {
+            let result = spawn_blocking(download).await.unwrap_or_else(|error| Err(io::Error::other(error)));
+            if let Err(error) = result {
+                self.mac.log(&format!("can't get the icon of {home}: {error}"));
+            }
+        };
+        self.icon_questions.ask(home.clone(), download).await;
+        self.icons.read(&home).unwrap_or_default()
     }
 
     /// Makes a change without a password, but only for Doorman's own app.

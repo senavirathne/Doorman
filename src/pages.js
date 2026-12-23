@@ -53,11 +53,9 @@ function update(old, wanted) {
     if (old.isEqualNode(wanted)) return
     if (old.nodeName !== wanted.nodeName || !old.attributes) return old.replaceWith(wanted)  // texts have none
     if (old.getAttribute("value") !== wanted.getAttribute("value")) old.value = wanted.value  // instead of what someone typed
-    for (const { name } of [...old.attributes]) {
-        const isOpened = name === "open"  // by whoever looks at it
-        if (!isOpened && !wanted.hasAttribute(name)) old.removeAttribute(name)
-    }
-    for (const { name, value } of wanted.attributes) old.setAttribute(name, value)
+    const isMine = ({ name }) => name !== "open"  // whoever looks at it opens and closes it
+    for (const { name } of [...old.attributes].filter(isMine)) if (!wanted.hasAttribute(name)) old.removeAttribute(name)
+    for (const { name, value } of [...wanted.attributes].filter(isMine)) old.setAttribute(name, value)
     if ("list" in wanted.dataset) return updateList(old, wanted)
     const parts = [...wanted.childNodes]
     while (old.childNodes.length > parts.length) old.lastChild.remove()

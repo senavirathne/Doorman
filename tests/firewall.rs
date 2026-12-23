@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use doorman::{
     Action, Activity, Answer, AppPath, AveragedOver, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
-    Download, Firewall, Kind, ListAddress, ListName, ListsInUse, LoggedConnection, Mac, Moment, Network, News, Origin,
-    OwnLists, Profiles, Router, RulesFile, Scope, Signer, Subject, WayOut,
+    Download, Firewall, Hostname, Kind, ListAddress, ListName, ListsInUse, LoggedConnection, Mac, Moment, Network,
+    News, Origin, OwnLists, Profiles, Router, RulesFile, Scope, Signer, Site, Subject, WayOut,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -73,6 +73,12 @@ impl Mac for FakeMac {
         };
         let version = Some(version.to_string());
         if known == version.as_deref() { Ok(Download::Unchanged) } else { Ok(Download::New { text, version }) }
+    }
+
+    fn icon(&self, home: &Hostname) -> io::Result<Option<Vec<u8>>> {
+        self.log(&format!("asked {home} for its icon"));
+        let has_icon = home.as_str() != "no-image.example";
+        Ok(has_icon.then(|| [&[0x89][..], format!("PNG icon of {home}").as_bytes()].concat()))
     }
 
     fn tell(&self, title: &str, _: &str) {
@@ -1170,6 +1176,31 @@ async fn an_app_that_cannot_be_identified_is_refused_and_the_log_says_why() {
     assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap_err().kind(), ErrorKind::ConnectionReset);
     let log = setup.mac.log.lock().unwrap();
     assert!(log[0].contains("no such process"), "{log:?}");
+}
+
+/// It comes from the site itself. Doorman contacts none that someone has blocked, or that no app uses.
+#[tokio::test]
+async fn an_icon_is_only_for_a_site_that_an_app_may_use() {
+    let setup = Setup::new("allow * *\nblock * *.ads.com\n", Some(echo_server().await), &[]).await;
+    let icon = async |host: &str| {
+        let (site, socket) = (Site::of(&host.parse().unwrap()), setup.socket.clone());
+        spawn_blocking(move || site.icon(socket)).await.unwrap()
+    };
+    let questions = || {
+        let log = setup.mac.log.lock().unwrap();
+        log.iter().filter(|line| line.contains("icon")).cloned().collect::<Vec<_>>()
+    };
+    assert!(!setup.reaches("x.ads.com").await && setup.reaches("static.xx.fbcdn.net").await);
+    assert_eq!((icon("example.com").await, icon("x.ads.com").await), (None, None));
+    assert!(questions().is_empty(), "{:?}", questions());
+
+    let facebook = Some(b"\x89PNG icon of www.facebook.com".to_vec());
+    assert_eq!(icon("www.facebook.com").await, facebook);
+    assert_eq!(icon("static.xx.fbcdn.net").await, facebook, "it is the same site");
+    assert_eq!(questions(), ["asked www.facebook.com for its icon"], "Doorman keeps it");
+    assert!(setup.reaches("no-image.example").await);
+    assert_eq!((icon("no-image.example").await, icon("no-image.example").await), (None, None));
+    assert_eq!(questions().len(), 2, "it doesn't ask again soon");
 }
 
 #[tokio::test]

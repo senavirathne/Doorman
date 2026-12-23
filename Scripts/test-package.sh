@@ -238,9 +238,9 @@ check "this answer isn't remembered" refute grep example.org "$rules"
 open_menu
 check "the menu lists the apps" within 10 menu "Connections of curl"
 check "an app opens" menu "Connections of curl" click
-check "it shows its connections" within 10 menu example.org
+check "it shows its sites" within 10 menu "example.org: "
 sudo security authorizationdb read system.privilege.admin >admin.plist 2>/dev/null
-check "a connection opens" menu example.org click
+check "a site opens, with what can be done with its only connection" menu "example.org: " click
 sleep 1
 screencapture -x menu.png
 check "it can be blocked for an hour, without a password" within 10 menu "For an hour" click
@@ -520,6 +520,7 @@ check "other sites aren't" fetch https://www.iana.org
 check "a notification says so" within 20 notification "curl is blocked at static.rust-lang.org until"
 open_menu
 check "the menu has the app" within 10 menu "Connections of curl" click
+check "a site opens" within 10 menu "rust-lang.org: " click
 check "it says until when the site is blocked" within 10 menu "blocked until"
 screencapture -x paused.png
 click_door
@@ -528,7 +529,8 @@ sudo doorman remove /usr/bin/curl static.rust-lang.org
 check "without the limit, it downloads again" fetch --max-time 60 $large_file
 
 open_menu
-check "a site of an app can be opened" within 10 menu "www.iana.org" click
+check "the app has the other site too" within 10 menu "Connections of curl" click
+check "that one opens as well" within 10 menu "iana.org: " click
 check "the menu has a field for any speed" within 10 menu "Another speed" click
 osascript -e 'tell application "System Events" to keystroke "3.3"' -e 'tell application "System Events" to key code 36'
 check "it sets the limit" within 10 shows "^slow /usr/bin/curl www.iana.org to 3.3 Mbit/s$" doorman rules

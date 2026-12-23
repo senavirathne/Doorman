@@ -1,0 +1,15 @@
+name: Trial
+
+# Which sites deliver an icon to the request that Doorman makes? It goes away again.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  icons:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - run: bash Scripts/trial.sh

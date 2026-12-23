@@ -186,11 +186,13 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .menu .app strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu .app small { font-variant-numeric: tabular-nums; }
 .menu .apps p { padding: 0 8px 10px 54px; margin: 0; }
-.menu .place { padding: 0 8px 0 44px; }
-.menu .place:last-child { padding-bottom: 8px; }
-.menu .place > summary { gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
-.menu .place > summary:hover, .menu .place[open] > summary { background: var(--button); }
-.menu .place > summary small { margin-left: auto; white-space: nowrap; }
+.menu .apps > details > div { padding: 0 8px 8px 44px; }
+.menu .site > div { padding: 0 0 4px 16px; }
+.menu .site img { border-radius: 4px; }
+.menu .site > summary, .menu .place > summary { gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
+.menu .site > summary { font-size: 13px; }
+.menu .site > summary:hover, .menu .place > summary:hover, .menu .place[open] > summary { background: var(--button); }
+.menu .site > summary small, .menu .place > summary small { margin-left: auto; white-space: nowrap; }
 .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--on); }
 .blocked-dot { background: #d8483b; }
 .choices { padding: 6px 6px 10px 34px; }

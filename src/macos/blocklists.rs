@@ -8,7 +8,7 @@ use doorman::{Download, ListAddress};
 
 use super::packet_filter::EXEMPT_GROUP;
 
-const NOBODY: libc::uid_t = -2i32 as libc::uid_t;
+pub(super) const NOBODY: libc::uid_t = -2i32 as libc::uid_t;
 const MAX_SECONDS: &str = "120";
 const MAX_BYTES: &str = "100000000";
 

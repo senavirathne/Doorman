@@ -1,0 +1,83 @@
+//! The sites that hosts belong to.
+
+use std::collections::HashSet;
+
+use doorman::{Site, image_type};
+
+fn site(host: &str) -> (String, String) {
+    let Site { name, home } = Site::of(&host.parse().unwrap());
+    (name, home.to_string())
+}
+
+#[test]
+fn a_host_belongs_to_the_site_that_people_know() {
+    for (host, name, home) in [
+        ("www.facebook.com", "Facebook", "www.facebook.com"),
+        ("static.xx.fbcdn.net", "Facebook", "www.facebook.com"),
+        ("instagram.fcmb1-2.fna.fbcdn.net", "Instagram", "www.instagram.com"),
+        ("media-sin6-1.cdn.whatsapp.net", "WhatsApp", "web.whatsapp.com"),
+        ("cdn.oaistatic.com", "ChatGPT", "chatgpt.com"),
+        ("rr3---sn-npoe7ns6.googlevideo.com", "YouTube", "www.youtube.com"),
+        ("youtubei.googleapis.com", "YouTube", "www.youtube.com"),
+        ("fonts.googleapis.com", "Google", "www.google.com"),
+        ("www.google.lk", "Google", "www.google.com"),
+        ("google.co.uk", "Google", "www.google.com"),
+        ("mail.google.com", "Gmail", "mail.google.com"),
+    ] {
+        assert_eq!(site(host), (name.to_string(), home.to_string()), "{host}");
+    }
+}
+
+#[test]
+fn another_host_belongs_to_its_domain() {
+    for (host, domain) in [
+        ("a.b.example.co.uk", "example.co.uk"),
+        ("example.com", "example.com"),
+        ("d111111abcdef8.cloudfront.net", "d111111abcdef8.cloudfront.net"),
+        ("nas.local", "nas.local"),
+        ("localhost", "localhost"),
+        // Nobody can pretend to be another site.
+        ("www.facebook.com.evil.example", "evil.example"),
+        ("notfacebook.com", "notfacebook.com"),
+        ("google.evil.com", "evil.com"),
+        ("google.xyz", "google.xyz"),
+        ("instagram.evil.com", "evil.com"),
+    ] {
+        assert_eq!(site(host), (domain.to_string(), domain.to_string()), "{host}");
+    }
+}
+
+/// Many sites answer with a page if they have no icon.
+#[test]
+fn an_icon_has_to_be_an_image() {
+    for (start, kind) in [
+        (&b"\0\0\x01\0\x02\0\x10\x10"[..], "image/x-icon"),
+        (b"\x89PNG\r\n\x1a\n....", "image/png"),
+        (b"GIF89a....", "image/gif"),
+        (b"\xff\xd8\xff\xe0....", "image/jpeg"),
+        (b"RIFF\x10\0\0\0WEBPVP8 ", "image/webp"),
+    ] {
+        assert_eq!(image_type(start), Some(kind));
+    }
+    for other in [&b""[..], b"<!DOCTYPE html>", b"RIFF\x10\0\0\0WAVE", b"<svg onload='x'/>", b"\0\0"] {
+        assert_eq!(image_type(other), None, "{other:?}");
+    }
+}
+
+#[test]
+fn a_site_without_an_icon_gets_its_letter() {
+    let letter = |host: &str| Site::of(&host.parse().unwrap()).letter();
+    assert!(letter("www.facebook.com").contains(">F</text>") && letter("www.example.com").contains(">E</text>"));
+    assert_ne!(letter("a.example"), letter("b.example"), "each has its color");
+}
+
+#[test]
+fn the_table_makes_sense() {
+    let (mut names, mut hosts) = (HashSet::new(), HashSet::new());
+    for line in include_str!("../src/sites.tsv").lines() {
+        let [name, home, others] = line.split('\t').collect::<Vec<_>>()[..] else { panic!("{line}") };
+        assert!(names.insert(name) && others.split(' ').all(|host| hosts.insert(host)), "twice: {line}");
+        assert_eq!(site(home), (name.to_string(), home.to_string()), "its icon comes from the site itself");
+    }
+    assert!(names.len() > 30);
+}

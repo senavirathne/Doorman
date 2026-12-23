@@ -7,7 +7,7 @@ use std::{fs, ptr, thread};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use doorman::{
     ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Connection, Countries, DayUse, Desktop,
-    LoggedConnection, Moment, PageAnswer, Pages, Profiles, RULES, Router, Subject,
+    LoggedConnection, Moment, PageAnswer, Pages, Profiles, RULES, Router, Site, Subject, image_type,
 };
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, ProtocolObject};
@@ -103,10 +103,10 @@ fn answer(task: &Task, content_type: &str, body: &NSData) {
     }
 }
 
-/// The app in an address such as `doorman://window/icon?app=/Applications/Mail.app`.
-fn app_of_icon(address: &str) -> Option<String> {
+/// What an address such as `doorman://window/icon?app=/Applications/Mail.app` is about.
+fn icon_of(address: &str, wanted: &str) -> Option<String> {
     let (_, query) = address.split_once("/icon?")?;
-    form_urlencoded::parse(query.as_bytes()).find_map(|(key, app)| (key == "app").then(|| app.into_owned()))
+    form_urlencoded::parse(query.as_bytes()).find_map(|(key, value)| (key == wanted).then(|| value.into_owned()))
 }
 
 /// An app's icon, as a PNG.
@@ -124,29 +124,43 @@ fn icon(app: &str) -> Option<Vec<u8>> {
 }
 
 /// macOS can take long to draw an icon, or never answer, so another thread waits for it. The page appears meanwhile.
-static ICONS: LazyLock<Sender<IconRequest>> = LazyLock::new(|| {
+static ICONS: LazyLock<Sender<(String, IconRequest)>> = LazyLock::new(|| {
     let (sender, requests) = mpsc::channel();
     thread::spawn(|| draw(requests));
     sender
 });
 
 struct IconRequest {
-    app: String,
     task: MainThreadBound<Retained<Task>>,
     server: MainThreadBound<Retained<PageServer>>,
 }
 
-fn draw(requests: Receiver<IconRequest>) {
-    for request in requests {
-        let icon = autoreleasepool(|_| icon(&request.app)).unwrap_or_default();
+impl IconRequest {
+    /// From any thread.
+    fn answer(self, content_type: &'static str, icon: Vec<u8>) {
         DispatchQueue::main().exec_async(move || {
             let main_thread = MainThreadMarker::new().expect("the main queue runs on the main thread");
-            let task = request.task.get(main_thread);
-            if request.server.get(main_thread).forget(task) {
-                answer(task, "image/png", &NSData::with_bytes(&icon));
+            let task = self.task.get(main_thread);
+            if self.server.get(main_thread).forget(task) {
+                answer(task, content_type, &NSData::with_bytes(&icon));
             }
         });
     }
+}
+
+fn draw(requests: Receiver<(String, IconRequest)>) {
+    for (app, request) in requests {
+        let icon = autoreleasepool(|_| icon(&app)).unwrap_or_default();
+        request.answer("image/png", icon);
+    }
+}
+
+/// The site may take a while, so every icon has a thread of its own.
+fn find(site: Site, request: IconRequest) {
+    thread::spawn(move || match site.icon(ACTIVITY_SOCKET) {
+        Some(icon) => request.answer(image_type(&icon).unwrap_or_default(), icon),
+        None => request.answer("image/svg+xml", site.letter().into_bytes()),
+    });
 }
 
 struct Server {
@@ -177,11 +191,11 @@ define_class!(
                 // SAFETY: the delegate has this method.
                 unsafe { app.sendAction_to_from(sel!(openWindow:), None, None) };
             }
-            if let Some(app) = app_of_icon(&address) {
-                self.ivars().waiting.borrow_mut().push(task.retain());
-                let task = MainThreadBound::new(task.retain(), self.mtm());
-                let server = MainThreadBound::new(self.retain(), self.mtm());
-                let _ = ICONS.send(IconRequest { app, task, server }); // that thread never ends
+            if let Some(host) = icon_of(&address, "site").and_then(|site| site.parse().ok()) {
+                return find(Site::of(&host), self.icon_request(task));
+            }
+            if let Some(app) = icon_of(&address, "app") {
+                let _ = ICONS.send((app, self.icon_request(task))); // that thread never ends
                 return;
             }
             let PageAnswer { content_type, body } = self.ivars().pages.open(&address);
@@ -202,6 +216,12 @@ impl PageServer {
         let this = Self::alloc(main_thread).set_ivars(Server { pages, waiting: RefCell::default() });
         // SAFETY: this is how an NSObject is created.
         unsafe { msg_send![super(this), init] }
+    }
+
+    fn icon_request(&self, task: &Task) -> IconRequest {
+        self.ivars().waiting.borrow_mut().push(task.retain());
+        let task = MainThreadBound::new(task.retain(), self.mtm());
+        IconRequest { task, server: MainThreadBound::new(self.retain(), self.mtm()) }
     }
 
     /// Says whether the web view still waited for this icon.

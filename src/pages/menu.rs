@@ -1,5 +1,5 @@
-//! What opens below the door in the menu bar: the apps, with a switch for each. An app opens to show its
-//! connections, and a connection to show what can be done with it.
+//! What opens below the door in the menu bar: the apps, with a switch for each. An app opens to show its sites, a
+//! site to show its connections, and a connection to show what can be done with it.
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -11,12 +11,12 @@ use maud::{Html, html};
 use super::speed::{QUALITIES, speed_of};
 use super::{Desktop, EVERYTHING, Listed, Pages, Query, brief, example, opposite, percent, problem_note, state, words};
 use crate::{
-    Action, Activity, App, AppPath, DataUse, Destination, End, LimitUse, Moment, Period, ProfileName, Rule, Rules,
-    Speed, size,
+    Action, Activity, App, AppPath, DataUse, Destination, End, Host, LimitUse, Moment, Period, ProfileName, Rule,
+    Rules, Site, Speed, size,
 };
 
-/// The latest of an app's connections. The window has the others.
-const PLACES_SHOWN: usize = 12;
+/// The latest of an app's sites, and as many addresses without a name. The window has the others.
+const SITES_SHOWN: usize = 12;
 
 struct Entry<'a> {
     app: AppPath,
@@ -126,13 +126,31 @@ fn entries<'a>(activity: &Activity, places: &'a [Destination]) -> Vec<Entry<'a>>
     for (recent, place) in activity.recent.iter().zip(places) {
         let App::At(app) = &recent.rule.app else { continue };
         let entry = entries.entry(app.clone()).or_insert_with(|| new(app));
-        if entry.places.len() < PLACES_SHOWN && !entry.places.contains(&place) {
+        if !entry.places.contains(&place) {
             entry.places.push(place);
         }
     }
     let mut entries: Vec<Entry> = entries.into_values().collect();
     entries.sort_by_key(|entry| Reverse(entry.today));
     entries
+}
+
+/// Puts the hosts of a site together, the latest first. Addresses without a name come on their own.
+fn by_site<'a>(places: &[&'a Destination]) -> (Vec<(Site, Vec<&'a Destination>)>, Vec<&'a Destination>) {
+    let (mut sites, mut addresses) = (Vec::<(Site, Vec<_>)>::new(), Vec::new());
+    for &place in places {
+        let Host::Name(host) = &place.host else {
+            addresses.push(place);
+            continue;
+        };
+        let site = Site::of(host);
+        match sites.iter().position(|(other, _)| *other == site) {
+            Some(index) => sites[index].1.push(place),
+            None if sites.len() < SITES_SHOWN => sites.push((site, vec![place])),
+            None => {}
+        }
+    }
+    (sites, addresses)
 }
 
 impl Menu<'_> {
@@ -149,6 +167,8 @@ impl Menu<'_> {
             .append_pair("set", &opposite(state).to_string())
             .finish();
         let icon = Serializer::new(String::new()).append_pair("app", path.as_str()).finish();
+        let (sites, mut addresses) = by_site(places);
+        addresses.truncate(SITES_SHOWN);
         html! {
             details data-key=(path) {
                 summary title=(path) aria-label={ "Connections of " (path.name()) } {
@@ -157,12 +177,31 @@ impl Menu<'_> {
                     a.switch role="checkbox" aria-checked=(checked) aria-label=(path.name()) href={ "?menu&" (change) } {}
                 }
                 @if places.is_empty() { p { "No connections lately." } }
-                div data-list { @for to in places { (self.connection(&app, to)) } }
+                div data-list {
+                    @for (site, places) in &sites { (self.site(&app, site, places)) }
+                    @for to in &addresses { (self.connection(&app, to, false)) }
+                }
             }
         }
     }
 
-    fn connection(&self, app: &App, to: &Destination) -> Html {
+    fn site(&self, app: &App, site: &Site, places: &[&Destination]) -> Html {
+        let is_blocked = |to: &&&Destination| state(self.rules, self.listed, app, to) == Some(Action::Block);
+        let (count, blocked) = (places.len(), places.iter().filter(is_blocked).count());
+        let icon = Serializer::new(String::new()).append_pair("site", site.home.as_str()).finish();
+        html! {
+            details.site data-key={ "site " (site.name) } {
+                summary aria-label={ (site.name) ": " (count) @if count == 1 { " connection" } @else { " connections" } } {
+                    img src={ "icon?" (icon) } alt="" width="18" height="18";
+                    span { (site.name) }
+                    @if blocked == count { small { "blocked" } } @else if blocked > 0 { small { (blocked) " of " (count) " blocked" } }
+                }
+                div data-list { @for to in places { (self.connection(app, to, count == 1)) } }
+            }
+        }
+    }
+
+    fn connection(&self, app: &App, to: &Destination, is_open: bool) -> Html {
         let is_blocked = state(self.rules, self.listed, app, to) == Some(Action::Block);
         let (action, verb) = if is_blocked { (Action::Allow, "Allow") } else { (Action::Block, "Block") };
         let rule = |app: &App, until| Rule { action, app: app.clone(), destination: to.clone(), until }.to_string();
@@ -174,7 +213,7 @@ impl Menu<'_> {
         let end = deciding.and_then(|rule| rule.until).map(|end| format!(" until {}", brief(end, self.now)));
         let slow = |speed: &str| shell_words::join(["slow", &app.to_string(), &to.to_string()]) + " " + speed;
         html! {
-            details.place data-key=(to) {
+            details.place open[is_open] data-key=(to) {
                 summary aria-label=(to) { span.dot.blocked-dot[is_blocked] {} (to) @if is_blocked { small { "blocked" (end.unwrap_or_default()) } } @else if let Some(speed) = speed { small { (speed) } } }
                 div.choices {
                     small { (verb) " it" }
