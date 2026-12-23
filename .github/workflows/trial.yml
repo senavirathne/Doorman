@@ -1,0 +1,64 @@
+name: Trial
+on: workflow_dispatch
+permissions:
+  contents: read
+  actions: read
+jobs:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: Doorman-Apple-silicon.tar.gz
+          run-id: 51322126433
+          github-token: ${{ github.token }}
+          path: before
+      - uses: actions/download-artifact@v8
+        with:
+          name: Doorman-Apple-silicon.tar.gz
+          run-id: 51352235229
+          github-token: ${{ github.token }}
+          path: after
+      - run: |
+          set +e
+          swiftc -o ui Scripts/ui.swift
+          for version in before after; do tar -xzf $version/Doorman-Apple-silicon.tar.gz -C $version; done
+          reports() { ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -c "^Doorman"; }
+          for version in before after; do
+              bash $version/Doorman/install.sh >/dev/null; sleep 4
+              doorman set mode advanced
+              for site in https://www.iana.org https://example.com; do /usr/bin/curl -so /dev/null $site; done
+              sudo security authorizationdb write system.privilege.admin allow 2>/dev/null
+              ended=0 pressed=0
+              for n in {1..30}; do  # the first change of a program that has just started
+                  launchctl kickstart -k "gui/$UID/com.local.doorman.menu"; sleep 1
+                  until pgrep -qx Doorman; do sleep 0.2; done
+                  process=$(pgrep -x Doorman)
+                  for _ in {1..20}; do open /Applications/Doorman.app; sleep 0.5; ./ui "$process" window curl >/dev/null && break; done
+                  sleep 0.7
+                  open /Applications/Doorman.app; sleep 0.0$((n % 10))
+                  ./ui "$process" window curl press >said.txt && pressed=$((pressed + 1))
+                  sleep 2
+                  if [ "$(pgrep -x Doorman)" != "$process" ]; then
+                      ended=$((ended + 1)); echo "$version: ended in try $n, 0.0$((n % 10)) s later ($(cut -c1-60 said.txt))"
+                  fi
+              done
+              echo "RESULT $version: the app ended $ended times in 30 first changes with $pressed presses, reports: $(reports)"
+          done
+          report=$(ls ~/Library/Logs/DiagnosticReports/Doorman* 2>/dev/null | head -1)
+          if [ -n "$report" ]; then
+              echo "RESULT $(tr -d '\n' <"$report" | grep -o '"asi" : {[^}]*}' | head -c 600)"
+              echo "RESULT $(tr -d '\n' <"$report" | grep -o '"termination" : {[^}]*}' | head -c 300)"
+              tail -n +2 "$report" | python3 -c '
+          import json, sys
+          report = json.load(sys.stdin); images = report["usedImages"]
+          for frame in (report.get("lastExceptionBacktrace") or report["threads"][report["faultingThread"]]["frames"])[:40]:
+              print("  ", images[frame["imageIndex"]].get("name"), frame.get("symbol", hex(frame["imageOffset"])))'
+          fi
+          true
