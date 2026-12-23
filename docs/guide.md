@@ -3,14 +3,11 @@
 [Install](#install) · [Simple and advanced](#simple-and-advanced) · [Menu bar](#menu-bar) · [Settings](#settings) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
 
 > [!NOTE]
-> This guide is about the coming version 0.3. The published version 0.2 doesn't have everything yet.
-
-> [!NOTE]
-> Doorman is built for macOS 13 and later, but so far it has only been tested on macOS 15, because GitHub no longer has Macs with Ventura.
+> Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 
 ## Install
 
-1. Download [`Doorman.tar.gz`](https://github.com/senavirathne/Doorman/releases/download/v0.2.0/Doorman.tar.gz).
+1. Download the file for your Mac: [Apple silicon](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Apple-silicon.tar.gz) or [Intel](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Intel.tar.gz). **Apple menu → About This Mac** names the chip or processor.
 2. Double-click the file to unpack it.
 3. Paste this into Terminal. It asks for your password, because only an administrator may change the Mac's packet filter.
 
@@ -18,7 +15,9 @@
 bash ~/Downloads/Doorman/install.sh
 ```
 
-Doorman now runs in the background and starts with your Mac. To install a newer version, first move the old `Doorman` folder and `Doorman.tar.gz` from Downloads to the Trash, then do the same again. Your profiles and rules stay.
+If you open `Doorman.app` in the folder instead, macOS says that it could not verify it. Click **Done**. Doorman isn't registered with Apple, which costs money each year. The command puts the app into the Applications folder, and there it opens.
+
+Doorman now runs in the background and starts with your Mac. To install a newer version, first move the old `Doorman` folder and its `.tar.gz` file from Downloads to the Trash, then do the same again. Your profiles and rules stay.
 
 ## Simple and advanced
 

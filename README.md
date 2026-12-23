@@ -6,11 +6,12 @@
 
 ### See who your Mac talks to. Decide who gets through.
 
-Free, for Intel Macs. Built for macOS 13 and later, tested on macOS 15.
+Free, for Macs with Apple silicon and Intel. Built for macOS 13 and later, tested on macOS 15 and 26.
 
-<a href="https://github.com/senavirathne/Doorman/releases/download/v0.2.0/Doorman.tar.gz"><img src="docs/images/download.svg" height="48" alt="Download Doorman"></a>
+<a href="https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Apple-silicon.tar.gz"><img src="docs/images/download-apple-silicon.svg" height="56" alt="Download for Apple silicon, M1 and later"></a>
+<a href="https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Intel.tar.gz"><img src="docs/images/download-intel.svg" height="56" alt="Download for Intel"></a>
 
-<sub>One file, 4 MB. Then [two more steps](#get-it-in-a-minute).</sub>
+<sub>4 MB. Which one? **Apple menu → About This Mac** names the chip or processor. Then [two more steps](#get-it-in-a-minute).</sub>
 
 [Your first day](#your-first-day) · [Fair questions](#fair-questions) · [Guide](docs/guide.md)
 
@@ -29,18 +30,31 @@ Right now, apps on your Mac are probably talking to servers you've never heard o
 
 ### Every app gets a switch
 
-Click the door in your menu bar, and there are your apps, with the data they used today and their speed right now. Switch one off, and its connections end at once. Or open it and block a single site: for an hour, until the app quits, or for good.
+Click the door in your menu bar, and there are your apps, with the data they used. Switch one off, and its connections end at once. Or open it and see its sites, each with its icon and a switch of its own.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
-    <img src="docs/images/menu-light.png" width="600" alt="The menu below a door in the Mac's menu bar. Each app has an icon, the data it used today and a switch. A web browser is open and shows three sites, one of them blocked. A weather app is switched off.">
+    <img src="docs/images/menu-light.png" width="600" alt="The menu below a door in the Mac's menu bar. It says that 424 MB of 1 GB are used today. Each app has an icon, its data and a switch. A web browser is open and shows four sites, each with a switch. One of them is off, because it is on a blocklist. A weather app is off, too.">
   </picture>
 </p>
 
+### One page is enough
+
+Doorman starts with what you need every day: your apps, and three ways to save data. Ads off, smaller videos, a limit for the day. It never asks for your password there.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/simple-dark.png">
+    <img src="docs/images/simple-light.png" width="700" alt="Doorman's window in the simple mode. On the left are the apps with their data and switches. On the right are three rows: block ads and trackers, which is on, video quality, which is about 480p, and a data limit of 1 GB a day. A switch at the top leads to the advanced mode.">
+  </picture>
+</p>
+
+**Want to know more?** One switch, and the same window has everything: each connection, a map, rules, times and networks. It takes you back, too.
+
 ### You see who talks to whom
 
-Which app, to which site, in which country, how often, and how much it sent. For the odd ones, you also see who signed the app and what started it.
+Which app, to which site, in which country, how often, how much and how fast. Sort them, or group them by app, site or country. For the odd ones, you also see who signed the app and what started it.
 
 <p align="center">
   <picture>
@@ -60,7 +74,11 @@ An ad blocker in your browser ends at its window. Doorman works for the whole Ma
 | At 5 Mbit/s, for about 1080p | 2.3 GB |
 | **With Doorman's limit of 1.1 Mbit/s, for about 480p** | **0.5 GB** |
 
-You set the limit once, and streaming sites pick the smaller video by themselves. For a journey, make a profile: only the apps you need, and 500 MB a day.
+You set the limit once, and streaming sites pick the smaller video by themselves.
+
+**Large files stop, small ones arrive.** Say which speed is still fine. Once an app downloads faster for a while, Doorman blocks that site for half an hour, or as long as you like.
+
+**Plug in your dongle, and the count begins at zero.** For a journey, make a profile: only the apps you need, and 500 MB a day.
 
 <p align="center">
   <picture>
@@ -84,7 +102,7 @@ Or say it to an AI that [works in your Terminal](docs/guide.md#terminal-and-ai):
 
 > Block ads in my apps, but leave my music player alone.
 
-macOS shows you every change and asks for your password. An AI can prepare a change. Only you can approve it.
+Before anything about your connections changes this way, macOS shows you the change and asks for your password. An AI can prepare it. Only you can approve it.
 
 ## Trying it is safe
 
@@ -96,8 +114,8 @@ macOS shows you every change and asks for your password. An AI can prepare a cha
 
 ## Get it in a minute
 
-1. [Download **Doorman.tar.gz**](https://github.com/senavirathne/Doorman/releases/download/v0.2.0/Doorman.tar.gz).
-2. Double-click the file to unpack it.
+1. Download Doorman for [Apple silicon](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Apple-silicon.tar.gz) or [Intel](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Intel.tar.gz).
+2. Double-click the file to unpack it. Don't open the app in the folder: macOS would stop it, because Doorman isn't registered with Apple.
 3. Paste this into Terminal, and enter your password:
 
 ```bash
@@ -108,8 +126,8 @@ A door appears in your menu bar. That's all.
 
 ## Your first day
 
-1. **Now, switch on one list.** Open Doorman from the Applications folder, and choose **Blocklists → Ads, trackers and malware**. Then use your Mac as always.
-2. **Tonight, look at the map.** Choose **Connections → Map**. Is there a country that surprises you?
+1. **Now, turn off the ads.** Open Doorman from the Applications folder, and switch on **Block ads and trackers**. Then use your Mac as always.
+2. **Tonight, look at the map.** Choose **Advanced**, then **Connections → Map**. Is there a country that surprises you?
 3. **Tomorrow, see what was blocked.** It's under **Connections**. Until today, all of that got through.
 4. **Then ask about the rest.** Choose **Copy for an AI**, and paste it into a chat.
 
@@ -119,15 +137,16 @@ A door appears in your menu bar. That's all.
 It filters TCP, which carries websites, mail and downloads. Most calls, games and DNS pass by it. iCloud Private Relay doesn't work while it runs. All of its limits are [in the guide](docs/guide.md#limits).
 
 **Can I trust it?**<br>
-You don't have to: the code is all here. Before you can download a version, it is installed on a real Intel Mac and has to pass more than 150 checks, from blocking a site to removing itself. That Mac has macOS 15. On macOS 13 and 14, Doorman is still untested.
+You don't have to: the code is all here. Before you can download a version, it is installed on real Macs with Apple silicon and Intel, on macOS 15 and 26. It has to pass more than 220 checks on each, from blocking a site to removing itself. On macOS 13, 14 and 27, Doorman is still untested.
 
 <div align="center">
 
 ### Somebody should be at the door.
 
-<a href="https://github.com/senavirathne/Doorman/releases/download/v0.2.0/Doorman.tar.gz"><img src="docs/images/download.svg" height="48" alt="Download Doorman"></a>
+<a href="https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Apple-silicon.tar.gz"><img src="docs/images/download-apple-silicon.svg" height="56" alt="Download for Apple silicon, M1 and later"></a>
+<a href="https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Intel.tar.gz"><img src="docs/images/download-intel.svg" height="56" alt="Download for Intel"></a>
 
-<sub>One file, 4 MB. Then [two more steps](#get-it-in-a-minute).</sub>
+<sub>4 MB. Which one? **Apple menu → About This Mac** names the chip or processor. Then [two more steps](#get-it-in-a-minute).</sub>
 
 [Guide](docs/guide.md) · [How it works](docs/guide.md#how-it-works) · [Build it yourself](docs/guide.md#development)
 
