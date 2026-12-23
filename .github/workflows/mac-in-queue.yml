@@ -29,6 +29,7 @@ jobs:
       mac: ${{ inputs.mac }}
       run: ${{ inputs.run }}
       commit: ${{ inputs.commit }}
+      is-try: true
 
   try-2:
     needs: [try-1]
@@ -71,3 +72,25 @@ jobs:
     if: ${{ always() && join(needs.*.outputs.mac, '') == '' }}
     uses: ./.github/workflows/mac.yml
     with: *mac
+
+  # This decides about the run. The tries without a Mac don't count.
+  result:
+    needs: [try-1, try-2, try-3, try-4, try-5, try-6, try-7, try-8]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Say whether the tests passed
+        env:
+          PASSED: ${{ join(needs.*.outputs.passed, '') }}
+          VERSION: ${{ join(needs.*.outputs.mac, '') }}
+        run: |
+          if [ "$PASSED" = yes ]; then
+              echo "Every test passed on macOS $VERSION, Apple silicon." | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$VERSION" ]; then
+              echo "::error::Not every test passed on macOS $VERSION."
+              exit 1
+          else
+              echo "::error::GitHub had no Mac for ${{ inputs.mac }}."
+              exit 1
+          fi

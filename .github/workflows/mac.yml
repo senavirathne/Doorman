@@ -15,10 +15,16 @@ on:
         type: string
       commit:
         type: string
+      is-try:
+        description: Whether another try can follow, so that this one doesn't decide about the run
+        type: boolean
     outputs:
       mac:
         description: The version of macOS. Empty if GitHub had no Mac.
         value: ${{ jobs.test.outputs.mac }}
+      passed:
+        description: Whether every test passed. It is "yes" or empty.
+        value: ${{ jobs.test.outputs.passed }}
 
 permissions:
   contents: read
@@ -29,8 +35,10 @@ jobs:
   test:
     runs-on: ${{ inputs.mac }}
     timeout-minutes: 45
+    continue-on-error: ${{ inputs.is-try }}
     outputs:
       mac: ${{ steps.mac.outputs.version }}
+      passed: ${{ steps.end.outputs.passed }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -84,3 +92,7 @@ jobs:
           path: |
             *.png
             !*-crop.png
+
+      - name: Say that every test passed
+        id: end
+        run: echo "passed=yes" >>"$GITHUB_OUTPUT"
