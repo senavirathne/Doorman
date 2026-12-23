@@ -111,6 +111,7 @@ fn a_red_dot_blinks_while_an_app_keeps_trying() {
         assert_eq!(blinking(&page, "<details", &apps), ["Sites of Microsoft Edge"], "{page}");
         let sites = ["title=\"Facebook\"", "title=\"WhatsApp\""];
         assert_eq!(blinking(&page, "<li", &sites), ["title=\"Facebook\""], "{page}");
+        assert!(!page.contains(">Trying") && !page.contains("title=\"Trying"), "the dot has no text: {page}");
     }
 }
 

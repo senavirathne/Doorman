@@ -271,9 +271,9 @@ pub(super) fn usage(usage: &LimitUse, now: Moment) -> Html {
     }
 }
 
-/// Marks what an app keeps trying to reach, while Doorman keeps blocking it.
+/// Marks what an app keeps trying to reach, while Doorman keeps blocking it. Only VoiceOver says so in words.
 pub(super) fn blinking_dot() -> Html {
-    html! { span.dot.blocked-dot.trying role="img" aria-label="Trying to connect, but blocked" title="Trying to connect, but blocked" {} }
+    html! { span.dot.blocked-dot.trying role="img" aria-label="Trying to connect, but blocked" {} }
 }
 
 /// An icon, with that dot at its corner if there is something to mark.
