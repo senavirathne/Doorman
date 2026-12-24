@@ -105,7 +105,7 @@ enter_password() {  # of this Mac's user, who logs in without typing it. macOS k
     local password
     password=$(sudo perl -e 'open $file, "<:raw", "/etc/kcpassword"; read $file, $text, 100;
         @key = (0x7D, 0x89, 0x52, 0x23, 0xD2, 0xBC, 0xDD, 0xEA, 0xA3, 0xB9, 0x1F);
-        for (split //, $text) { $letter = ord ^ $key[$i++ % @key]; last unless $letter; print chr $letter }')
+        for (split //, $text) { $letter = ord($_) ^ $key[$i++ % @key]; last unless $letter; print chr $letter }')
     osascript -e "tell application \"System Events\" to keystroke \"$password\"" -e 'tell application "System Events" to key code 36'
 }
 # Nobody sits here to answer the many questions of the other tests. Only root can change this.
@@ -413,10 +413,10 @@ sleep 2
 check "it shows the speed, and leads to a limit" within 20 page "Limit curl at www.iana.org"
 check "a column sorts the lines" within 10 page "Sort by data" press
 sleep 2
-choose() {  # choose <pop-up menu> <the beginning of a choice>
+choose() {  # choose <pop-up menu> <the first letter of a choice>, which applies at once
     within 10 page "$1" focus && osascript -e "tell application \"System Events\" to keystroke \"$2\""
 }
-check "they can be in groups" choose "Group by" Site
+check "they can be in groups" choose "Group by" S
 check "there is a group for a site" within 20 page "iana.org*"
 check "they can be icons, as in Finder" within 10 page Icons press
 check "a site is a folder there" within 20 page iana.org
@@ -439,9 +439,11 @@ check "it has a map" within 10 page Map press
 sleep 1
 screencapture -x map.png
 check "it leads back to the list" within 10 page List press
-check "it can show only what was blocked" choose Show "Only blocked"
-check "then other connections are gone" within 10 refute page "Limit curl at www.iana.org"
-check "and everything again" choose Show Everything
+check "it can show less" choose Show O
+check "that is what was allowed" within 10 page "Only allowed*"
+check "and everything again" choose Show E
+check "the command shows what was blocked" shows "^/usr/bin/curl,.*,block," doorman log --only-blocked
+check "and nothing else" refute grep -q ",allow," <(doorman log --only-blocked)
 check "the log names countries" grep -Eq "^/usr/bin/curl,.*,allow,,www.iana.org,[0-9a-f.:]+,[A-Z][A-Za-z ]+,443," <(doorman log)
 check "it can be copied for an AI" within 10 page "Copy for an AI" press
 is_copied() { pbpaste | grep -q "Which connections are unusual" && pbpaste | grep -q "^/usr/bin/curl,"; }
@@ -668,7 +670,7 @@ screencapture -x typed.png
 sudo doorman slow /usr/bin/curl www.iana.org never
 
 check "the app has a speed for all its connections" within 10 menu "All connections of curl" click
-check "it can be chosen" within 10 menu "2.5" click
+check "it can be chosen" within 10 menu "0.31" click  # MB/s
 check "that is one limit" within 10 grep -qx "slow /usr/bin/curl \* to 2.5 Mbit/s" "$rules"
 sudo doorman slow /usr/bin/curl never
 check "the menu has a simple mode" within 10 menu Simple click
