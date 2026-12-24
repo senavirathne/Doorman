@@ -186,25 +186,6 @@ impl Drop for TwoAddresses {
     }
 }
 
-/// A VPN until the end of a test. `tests/vpn.py` says how it works.
-struct Vpn(Child);
-
-impl Vpn {
-    fn start(other_end: &str) -> Self {
-        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vpn.py");
-        let vpn = Self(Command::new("/usr/bin/python3").args([script, other_end]).spawn().unwrap());
-        wait_until(|| run("/sbin/route", &["-n", "get", "203.0.113.8"]).contains("interface: utun42"));
-        vpn
-    }
-}
-
-impl Drop for Vpn {
-    fn drop(&mut self) {
-        self.0.kill().unwrap();
-        self.0.wait().unwrap();
-    }
-}
-
 /// Answers every request with a page, and returns its port.
 fn serve_page(address: &str) -> u16 {
     let server = TcpListener::bind(address).unwrap();
@@ -547,6 +528,14 @@ fn leaves_connections_within_this_mac_alone() {
     doorman.expect(&format!("block /usr/bin/curl 198.51.100.7:{port}"));
 }
 
+/// `tests/vpn.py` says how it works.
+fn vpn(other_end: &str) -> Helper {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vpn.py");
+    let vpn = Helper::start("/usr/bin/python3", &[script, other_end]);
+    wait_until(|| run("/sbin/route", &["-n", "get", "203.0.113.8"]).contains("interface: utun42"));
+    vpn
+}
+
 /// The VPN comes and goes while Doorman runs. macOS itself would send Doorman's answers to an app into the tunnel.
 #[test]
 #[ignore = "takes over the network"]
@@ -554,7 +543,7 @@ fn apps_connect_through_a_vpn() {
     let doorman = Doorman::start("");
     let before = network_settings();
     for other_end in ["10.99.0.1", "10.99.0.2"] {
-        let vpn = Vpn::start(other_end);
+        let vpn = vpn(other_end);
         thread::sleep(Duration::from_secs(1)); // so that Doorman knows the new addresses
         let sites = [
             format!("203.0.113.8:{}", serve_page("10.99.0.2:0")),
