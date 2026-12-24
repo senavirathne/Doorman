@@ -344,8 +344,8 @@ notification_log() {
     log show --last 1m --style compact --predicate 'eventMessage CONTAINS "com.local.doorman.menu"
         AND (subsystem == "com.apple.UserNotifications" OR subsystem == "com.apple.unc")' | cut -c1-300
 }
-tells_about_curl() {
-    within 20 notification "can’t connect" AXPress && return
+can_be_clicked() {  # can_be_clicked <program>
+    within 20 notification "$1 can’t connect" AXPress && return
     notification_log | tail -40
     return 1
 }
@@ -355,13 +355,17 @@ tells_about() {  # tells_about <program>: macOS takes a banner away after 5 seco
     notification_log | tail -40
     return 1
 }
-check "a notification tells about curl, and can be clicked" tells_about_curl
-check "that leads to the app" within 30 page curl
+# This one comes while macOS still takes its question away. Once, it was only in the list of notifications then.
+check "a notification tells about curl" tells_about /usr/bin/curl
+within 10 refute notification "curl can’t connect" >/dev/null  # so that the next one doesn't cover it
 /usr/bin/openssl s_client -connect www.iana.org:443 </dev/null >/dev/null 2>&1
-check "a notification comes while the window is in front" tells_about /usr/bin/openssl
-open_menu
+check "a notification can be clicked" can_be_clicked openssl
+check "that leads to the app" within 30 page openssl
 echo | /usr/bin/nc -w 5 www.iana.org 80
-check "a notification comes while the menu is open" tells_about /usr/bin/nc
+check "a notification comes while the window is in front" tells_about /usr/bin/nc
+open_menu
+/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=5 www.iana.org 2>/dev/null
+check "a notification comes while the menu is open" tells_about /usr/bin/ssh
 check "the menu leads to the window" within 10 menu "Open Doorman…" click
 check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
 check "a switch can be clicked there" within 20 page curl press
@@ -399,7 +403,7 @@ call = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 call.connect((sys.argv[1], 3478))
 for _ in range(1000):
     call.send(bytes(1000))
-    time.sleep(0.003)
+    time.sleep(0.006)  # 6 seconds in all, because Doorman needs up to 2 to stop it
 time.sleep(2)  # so that Doorman sees whose it is
 EOF
 call() { /usr/bin/python3 call.py "$@" 2>call.txt; }
