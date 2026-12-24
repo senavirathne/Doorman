@@ -115,7 +115,7 @@ fn the_settings_belong_to_whoever_runs_the_command() {
     } else {
         assert_eq!(
             (answer.as_str(), doorman(&["settings"]).as_str()),
-            ("", "speeds MB/s\nmenu-data today\nmode simple\n")
+            ("", "speeds MB/s\nmenu-data today\nmode simple\npin off\n")
         );
     }
 }

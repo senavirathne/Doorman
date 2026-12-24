@@ -30,6 +30,13 @@ async function show(address) {
     if (request === latest && !isPressed) display(text)
 }
 
+// Shows what someone has clicked, however long that takes. The numbers go on counting meanwhile.
+async function follow(address) {
+    const text = await (await fetch(address)).text()
+    latest++  // what the page has asked for before can be older
+    display(text)
+}
+
 function display(text) {
     const page = new DOMParser().parseFromString(text, "text/html")
     if (page.body.dataset.mode !== document.body.dataset.mode) return location.replace("?")  // it has another design
@@ -57,10 +64,7 @@ if (document.body.dataset.mode) setInterval(async () => {
 // In the menu and in the simple mode, a click changes one thing, and everything else stays as it is.
 if (main.matches(".menu, .simple")) {
     const change = async address => {
-        // This can take a while, because someone has to approve it. The numbers go on counting meanwhile.
-        const text = await (await fetch(address)).text()
-        latest++  // what the page has asked for before can be older
-        display(text)
+        await follow(address)  // this can take a while, because someone has to approve it
         if (main.querySelector("[role=alert]")) restUntil = performance.now() + 8000  // time to read what went wrong
     }
     addEventListener("click", event => {
@@ -80,13 +84,14 @@ if (main.matches(".menu, .simple")) {
     })
 }
 
-// As in Finder, opening an entry leaves the others where they are.
+// As in Finder, opening an entry leaves the others where they are. People double-click there, but one click is enough here.
 main.addEventListener("click", async event => {
     const link = event.target.closest(":is(.columns-view li, .icons-view, .path) a")
     if (!link) return
     event.preventDefault()
+    if (event.detail > 1) return
     link.focus()
-    await show(link.getAttribute("href"))
+    await follow(link.getAttribute("href"))
     const columns = main.querySelector(".columns-view")
     if (columns) columns.scrollLeft = columns.scrollWidth
 })
