@@ -208,9 +208,7 @@ impl Step {
         let mut words = shell_words::split(text).map_err(|_| wrong("A quote has no end."))?;
         let start = words.iter().take_while(|word| ["sudo", "doorman"].contains(&word.as_str())).count();
         match Self::parse(words.split_off(start)) {
-            Ok(Self { command: Command::Help | Command::Run | Command::Do(_) | Command::Set(_), .. }) => {
-                Err(wrong("This only works on its own."))
-            }
+            Ok(Self { command, .. }) if command.is_for_itself() => Err(wrong("This only works on its own.")),
             Ok(step) => Ok(step),
             Err(WrongArguments(mistake)) => Err(wrong(&mistake)),
         }
@@ -329,6 +327,11 @@ impl Command {
             }
             _ => return Err(usage(&words)),
         })
+    }
+
+    /// Whether it can't be one of several.
+    fn is_for_itself(&self) -> bool {
+        matches!(self, Self::Help | Self::Run | Self::Do(_) | Self::Set(_) | Self::Quit | Self::Start)
     }
 
     /// Whether it needs an administrator.

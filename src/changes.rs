@@ -1,0 +1,184 @@
+//! Carries out what someone wants to change. The command does so as root, and the firewall once someone has approved it.
+
+use std::io::{self, ErrorKind};
+use std::path::Path;
+
+use crate::{
+    AiApps, AiChanges, Command, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Pause, Profiles,
+    Router, Rule, RulesFile, SpeedLimit, Step, StreamingSites,
+};
+
+/// Everything is in files next to the rules, which the firewall reads again whenever they change.
+pub struct Changes<'a> {
+    /// Such as `/etc/doorman.rules`.
+    pub rules: &'a Path,
+    pub now: Moment,
+    /// Of the network that this Mac is on.
+    pub router: &'a dyn Fn() -> io::Result<Router>,
+    /// Reads the file of a blocklist that someone wants to import.
+    pub list: &'a dyn Fn(&Path) -> io::Result<OwnList>,
+}
+
+impl Changes<'_> {
+    /// Returns what there is to say about it, which is nothing for most changes. Links to programs stay as they are, so
+    /// `Step::real` comes first.
+    pub fn make(&self, Step { profile, command }: Step) -> io::Result<String> {
+        let rules = self.rules;
+        let profiles = Profiles::new(rules);
+        let file = profile.map_or_else(|| Ok(RulesFile::new(rules)), |name| profiles.rules(&name))?;
+        let (lists, own_lists) = (ListsInUse::new(rules), OwnLists::new(rules));
+        let streaming_sites = StreamingSites::new(rules);
+        match command {
+            Command::Add(rule) => file.change(|rules| rules.add(rule)),
+            Command::Remove(app, destination) => {
+                let is_removed = file.change(|rules| rules.remove(&app, &destination))?;
+                expect(is_removed, || format!("there is no rule for {app} {destination}"))
+            }
+            Command::RemoveRule(rule) => {
+                let is_removed = file.change(|rules| rules.remove_rule(&rule))?;
+                expect(is_removed, || format!("there is no rule {rule}"))
+            }
+            Command::Slow(limits) => {
+                file.change(|rules| limits.into_iter().for_each(|limit| rules.add_speed_limit(limit)))
+            }
+            Command::FullSpeed(app, destinations) => {
+                let is_removed = file.change(|rules| {
+                    destinations.iter().filter(|destination| rules.remove_speed_limit(&app, destination)).count() > 0
+                })?;
+                expect(is_removed, || format!("there is no such speed limit for {app}"))
+            }
+            Command::Pause(pauses) => file.change(|rules| pauses.into_iter().for_each(|pause| rules.add_pause(pause))),
+            Command::Unpause(app, destinations) => {
+                let is_removed = file.change(|rules| {
+                    destinations.iter().filter(|destination| rules.remove_pause(&app, destination)).count() > 0
+                })?;
+                expect(is_removed, || format!("there is no such pause for {app}"))
+            }
+            Command::AddAiApp(app) => AiApps::new(rules).add(&app),
+            Command::RemoveAiApp(app) => {
+                expect(AiApps::new(rules).remove(&app)?, || format!("{app} isn't one of the apps for an AI"))
+            }
+            Command::Undo(which) => {
+                let count = AiChanges::new(rules).undo(&which)?;
+                expect(count > 0, || "there is nothing to take back".to_string())?;
+                return Ok(format!("Taken back: {count} {}\n", if count == 1 { "change" } else { "changes" }));
+            }
+            Command::AddProfile(name, kind) => profiles.add(&name, kind),
+            Command::UseProfile(name) => profiles.switch_to(&name),
+            Command::Off => profiles.switch_off(),
+            Command::On => profiles.switch_on(),
+            Command::RemoveProfile(name) => profiles.remove(&name),
+            Command::ChangeKind(name, kind) => profiles.rules(&name)?.change(|rules| rules.set_kind(kind)),
+            Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
+            Command::Limit(name, site, limit) => {
+                let limit = limit.map(|limit| limit.starting(self.now));
+                profiles.rules(&name)?.change(|rules| rules.set_limit(&site, limit))
+            }
+            Command::AddNetwork(name, network, router) => {
+                let router = router.map_or_else(self.router, Ok)?;
+                let network = format!("{router} {network}").parse().map_err(io::Error::other)?;
+                profiles.add_network(&name, network)
+            }
+            Command::RemoveNetwork(name, network) => {
+                expect(profiles.remove_network(&name, &network)?, || format!("{name} has no network {network}"))
+            }
+            Command::SlowStreaming(speed) => file.change(|rules| rules.set_streaming_speed(speed)),
+            Command::AddStreamingSite(site, host) => streaming_sites.add(&site, host.as_ref()),
+            Command::RemoveStreamingSite(site, host) => {
+                let from = host.as_ref().map_or(String::new(), |host| format!(" from {host}"));
+                expect(streaming_sites.remove(&site, host.as_ref())?, || format!("{site}{from} isn't slowed down"))
+            }
+            Command::DeleteStreamingSite(site, host) => {
+                expect(streaming_sites.delete(&site, &host)?, || format!("nobody has added {host} to {site}"))
+            }
+            Command::ResetStreamingSites => streaming_sites.reset(),
+            Command::AddBlocklist(source) => {
+                if let ListSource::Own(name) = &source {
+                    own_lists.read(name)?;
+                }
+                lists.add(&source)
+            }
+            Command::RemoveBlocklist(source) => {
+                expect(lists.remove(&source)?, || format!("the blocklist {source} isn't in use"))
+            }
+            Command::ImportBlocklist(name, list) => {
+                let list = (self.list)(&list)?;
+                let text = import_text(&name, &list);
+                own_lists.save(&name, list)?;
+                lists.add(&ListSource::Own(name))?;
+                return Ok(text);
+            }
+            Command::RemoveFromBlocklist(name, entry) => {
+                let mut list = own_lists.read(&name)?;
+                let is_entry = |line: &&crate::blocklists::Line| line.text == entry;
+                let numbers: Vec<usize> = list.lines().filter(is_entry).map(|line| line.number).collect();
+                expect(!numbers.is_empty(), || format!("{entry} isn't on the list {name}"))?;
+                numbers.into_iter().for_each(|number| list.remove_line(number));
+                expect(list.lines().next().is_some(), || format!("it is the last entry, so delete the list {name}"))?;
+                own_lists.save(&name, list)
+            }
+            Command::DeleteBlocklist(source) => {
+                let has_file = if let ListSource::Own(name) = &source { own_lists.delete(name)? } else { false };
+                expect(lists.forget(&source)? || has_file, || format!("there is no list {source}"))
+            }
+            Command::KeepLog(change) => LogLimit::change(rules, change),
+            Command::Do(steps) => {
+                let make = |(index, step)| self.make(step).map_err(|error| in_step(index + 1, &error));
+                return steps.into_iter().enumerate().map(make).collect();
+            }
+            _ => Err(io::Error::other("this changes nothing")),
+        }?;
+        Ok(String::new())
+    }
+}
+
+impl Step {
+    /// Names programs instead of links to them. Whoever approves it sees the program then, and nobody can put another one
+    /// behind the link afterwards.
+    pub fn real(self) -> Self {
+        let command = match self.command {
+            Command::Add(rule) => Command::Add(Rule { app: rule.app.real(), ..rule }),
+            Command::Remove(app, destination) => Command::Remove(app.real(), destination),
+            Command::Slow(limits) => {
+                let real = |limit: SpeedLimit| SpeedLimit { app: limit.app.real(), ..limit };
+                Command::Slow(limits.into_iter().map(real).collect())
+            }
+            Command::FullSpeed(app, places) => Command::FullSpeed(app.real(), places),
+            Command::Pause(pauses) => {
+                let real = |pause: Pause| Pause { app: pause.app.real(), ..pause };
+                Command::Pause(pauses.into_iter().map(real).collect())
+            }
+            Command::Unpause(app, places) => Command::Unpause(app.real(), places),
+            Command::AddAiApp(app) => Command::AddAiApp(app.real()),
+            Command::Do(steps) => Command::Do(steps.into_iter().map(Self::real).collect()),
+            command => command,
+        };
+        Self { command, ..self }
+    }
+}
+
+/// Reads the text of a blocklist. An error if there is nothing in it to block.
+pub fn read_list(text: &str, name: &Path) -> io::Result<OwnList> {
+    let list = OwnList::from(text);
+    let has_lines = list.lines().next().is_some();
+    if has_lines { Ok(list) } else { Err(io::Error::other(format!("{}: there is nothing to block", name.display()))) }
+}
+
+/// Says which lines are left out.
+fn import_text(name: &ListName, list: &OwnList) -> String {
+    let count = list.lines().count();
+    let mistakes = list.mistakes.iter();
+    let mistakes =
+        mistakes.map(|(number, line, mistake)| format!("Line {number} can't be used: {line}\n  {mistake}\n"));
+    format!("{name}: {count} {}\n{}", if count == 1 { "entry" } else { "entries" }, mistakes.collect::<String>())
+}
+
+/// An error if what someone wants to remove isn't there.
+fn expect(is_there: bool, mistake: impl FnOnce() -> String) -> io::Result<()> {
+    if is_there { Ok(()) } else { Err(io::Error::new(ErrorKind::NotFound, mistake())) }
+}
+
+fn in_step(number: usize, error: &io::Error) -> io::Error {
+    let others = if number == 1 { "Nothing has changed." } else { "The steps before it are done." };
+    io::Error::new(error.kind(), format!("step {number}: {error}\n{others}"))
+}

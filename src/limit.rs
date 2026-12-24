@@ -293,6 +293,24 @@ impl fmt::Display for Limit {
     }
 }
 
+/// As someone would type it.
+impl fmt::Display for NewLimit {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "{}{}", amount(self.bytes), self.period)?;
+        match self.end {
+            None => Ok(()),
+            Some(NewEnd::AfterMinutes(minutes)) => match (minutes / (24 * 60), minutes % (24 * 60), minutes % 60) {
+                (days @ 2.., 0, _) => write!(formatter, " for {days} days"),
+                (_, _, 0) => write!(formatter, " for {} h", minutes / 60),
+                _ => write!(formatter, " for {minutes} min"),
+            },
+            Some(NewEnd::Clock { hour: 0, minute: 0 }) => formatter.write_str(" until midnight"),
+            Some(NewEnd::Clock { hour, minute }) => write!(formatter, " until {hour:02}:{minute:02}"),
+            Some(NewEnd::At(moment)) => write!(formatter, " until {}", End::At(moment)),
+        }
+    }
+}
+
 impl fmt::Display for Period {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str(match self {

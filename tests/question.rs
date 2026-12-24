@@ -1,0 +1,138 @@
+//! What macOS shows to whoever has to approve a change. It continues “Doorman is trying to”.
+
+use doorman::{Moment, Options, OwnList, Question};
+
+fn now() -> Moment {
+    "2026-12-24 14:00:00".parse().unwrap()
+}
+
+fn asked_by(words: &[&str], by: &str) -> Result<Question, String> {
+    let list = "ads.example.com\ntrack.example.com # a tracker\n*.metrics.example\nb.example\n";
+    Question::new(&Options::parse(words).unwrap().step, &|_| Ok(OwnList::from(list)), by, now())
+}
+
+/// As someone types it in Terminal.
+fn text(command: &str) -> String {
+    let words = shell_words::split(command).unwrap();
+    let question = asked_by(&words.iter().map(String::as_str).collect::<Vec<_>>(), "").unwrap();
+    assert_eq!(question.list, None, "it fits");
+    question.text
+}
+
+#[test]
+fn it_says_each_change_in_plain_words() {
+    for (command, expected) in [
+        ("block /usr/bin/curl example.com", "block curl (/usr/bin/curl) at example.com"),
+        ("allow '/Applications/Web Browser.app'", "allow Web Browser everywhere"),
+        ("allow /Applications/Mail.app site:facebook.com", "allow Mail at Facebook"),
+        ("block '*' ads.example.com until 18:00", "block every app at ads.example.com until 18:00"),
+        ("--profile Travel block '*'", "block every app everywhere, in the profile “Travel”"),
+        ("remove /Applications/Mail.app a.com", "remove the rule for Mail at a.com"),
+        (
+            "slow '*' Instagram to 1.1 Mbit/s",
+            "slow down every app at *.cdninstagram.com and instagram*.fbcdn.net to 1.1 Mbit/s",
+        ),
+        ("slow '*' a.com never", "give every app at a.com its full speed again"),
+        ("slow streaming to 1.1 Mbit/s", "slow down the videos of all streaming sites to 1.1 Mbit/s"),
+        ("slow streaming never", "give the videos of all streaming sites their full speed again"),
+        (
+            "pause '*' '*' above 1.34 Mbit/s over 120 s for 30 min",
+            "block a site for 30 min whenever any app downloads more than 20.1 MB in 120 s from there",
+        ),
+        ("pause /Applications/Chat.app a.com never", "no longer stop large downloads of Chat at a.com"),
+        (
+            "add-profile Travel allow-list",
+            "add the profile “Travel”, in which only the apps that you allow can connect",
+        ),
+        ("remove-profile Travel", "remove the profile “Travel” with its rules"),
+        ("profile Travel", "use the profile “Travel”"),
+        ("kind Travel ask", "ask about each app without a rule in the profile “Travel”"),
+        ("off", "turn itself off, so that every app can connect"),
+        ("on", "turn itself on again"),
+        ("quit", "quit, so that every app can connect"),
+        ("limit Travel 1 GB for 24 h", "limit the profile “Travel” to 1 GB for 24 h"),
+        ("limit Travel YouTube 500 MB a day", "limit YouTube in the profile “Travel” to 500 MB a day"),
+        ("limit Travel none", "remove the limit of the profile “Travel”"),
+        ("schedule Work mon-fri 09:00-17:00", "use the profile “Work” by itself, at mon tue wed thu fri 09:00-17:00"),
+        ("schedule Work never", "no longer use the profile “Work” at set times"),
+        ("add-network Work Office", "use the profile “Work” by itself on this network, “Office”"),
+        ("remove-network Work Office", "no longer use the profile “Work” by itself on the network “Office”"),
+        ("add-streaming-site TV '*.tv.example'", "slow down the videos of “TV” from *.tv.example too"),
+        ("remove-streaming-site YouTube", "no longer slow down the videos of “YouTube”"),
+        ("reset-streaming-sites", "go back to its own list of streaming sites"),
+        ("add-blocklist Gambling", "block what is on the list “Gambling”"),
+        ("remove-blocklist https://a.com/ads.txt", "no longer block what is on the list “https://a.com/ads.txt”"),
+        (
+            "import-blocklist 'My ads' list.txt",
+            "block the 4 entries of the list “My ads”, such as ads.example.com, track.example.com and *.metrics.example",
+        ),
+        ("remove-from-blocklist 'My ads' a.com", "no longer block “a.com” because of the list “My ads”"),
+        ("delete-blocklist 'My ads'", "delete the list “My ads”, so that it blocks nothing any more"),
+        (
+            "add-ai-app /Applications/Chat.app",
+            "let every program, and so an AI, block or slow down Chat without asking you",
+        ),
+        ("remove-ai-app /Applications/Chat.app", "no longer let programs block or slow down Chat without asking you"),
+        ("keep-log 7 days", "delete connections from its log after 7 days"),
+        ("keep-log 20 MB", "delete the oldest connections once its log is larger than 20 MB"),
+    ] {
+        assert_eq!(text(command), expected, "{command}");
+    }
+}
+
+/// So one password is enough for an AI that sets up a lot.
+#[test]
+fn several_changes_are_one_question() {
+    let changes =
+        ["do", "block '*' ads.example.com", "block '*' track.example.com", "block /usr/bin/curl", "profile Travel"];
+    let expected = "\
+make these 3 changes:
+1. block every app at ads.example.com and track.example.com
+2. block curl (/usr/bin/curl) everywhere
+3. use the profile “Travel”
+
+Asked by claude, Terminal";
+    let by = "/opt/bin/claude < /bin/zsh < /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+    assert_eq!(asked_by(&changes, by).unwrap(), Question { text: expected.to_string(), list: None });
+    assert_eq!(asked_by(&["do", "profile Travel"], "").unwrap().text, "use the profile “Travel”");
+}
+
+/// macOS shows 512 characters and drops the others without a word. A program could hide a change there.
+#[test]
+fn a_long_question_comes_with_a_list_to_read_first() {
+    let ask = |steps: Vec<String>| {
+        asked_by(&["do"].into_iter().chain(steps.iter().map(String::as_str)).collect::<Vec<_>>(), "/opt/claude")
+    };
+    let apps = |count: usize| (1..=count).map(|number| format!("block /Applications/App{number}.app a.com")).collect();
+    let short = ask(apps(12)).unwrap();
+    assert!(short.list.is_none() && short.text.encode_utf16().count() <= 512, "{short:?}");
+    let Question { text, list } = ask(apps(40)).unwrap();
+    assert_eq!(text, "make the 40 changes that you have just read\n\nAsked by claude");
+    let list = list.unwrap();
+    assert!(list.starts_with("1. block App1 at a.com\n2. ") && list.ends_with("\n40. block App40 at a.com"), "{list}");
+    assert!(ask(apps(300)).unwrap_err().starts_with("That is too much for one question."));
+
+    // Many hosts are one change, and all of them are there.
+    let hosts = (1..=200).map(|number| format!("block '*' a{number}.example.com")).collect();
+    let Question { text, list } = ask(hosts).unwrap();
+    assert_eq!(text, "make the change that you have just read\n\nAsked by claude");
+    let list = list.unwrap();
+    assert!(
+        list.starts_with("block every app at a1.example.com, ") && list.ends_with(" and a200.example.com"),
+        "{list}"
+    );
+    let long_name = format!("/Applications/{}.app", "a".repeat(600));
+    assert!(asked_by(&["block", &long_name], "").unwrap().list.is_some());
+}
+
+/// Invisible letters, and those that turn the text around, could make it say something else.
+#[test]
+fn it_shows_odd_letters_as_what_they_are() {
+    let odd = asked_by(&["block", "/tmp/Safe\u{202e}ppa.live\u{200b}.app"], "/tmp/\u{2066}good\u{2069}").unwrap();
+    let expected = "\
+block Safe\\u{202e}ppa.live\\u{200b} (/tmp/Safe\\u{202e}ppa.live\\u{200b}.app) everywhere
+
+Asked by \\u{2066}good\\u{2069}";
+    assert_eq!(odd.text, expected);
+    assert_eq!(text("profile 'Zürich – Café 🚆'"), "use the profile “Zürich – Café 🚆”");
+}

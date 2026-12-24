@@ -4,10 +4,12 @@
 mod activity;
 mod administrator;
 mod ai;
+mod approval;
 mod arrange;
 mod automatic;
 mod blocklists;
 mod calendar;
+mod changes;
 mod connect;
 mod connection_log;
 mod countries;
@@ -27,6 +29,7 @@ mod pages;
 mod pattern;
 mod pause;
 mod profiles;
+mod question;
 mod quic;
 mod records;
 mod report;
@@ -44,9 +47,10 @@ mod streaming;
 mod terminal;
 mod throttle;
 
-pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection, change, restrict};
+pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
 pub use administrator::{administrator_answer, administrator_script};
 pub use ai::{AiApps, AiChange, AiChanges, Restriction, Undo};
+pub use approval::{NotChanged, change};
 pub use arrange::{Column, Group, GroupBy, Order, group, groups_csv};
 pub use automatic::{Automatic, Schedule};
 pub use blocklists::{
@@ -54,6 +58,7 @@ pub use blocklists::{
     ListSource, ListsInUse, Mistake, OwnList, OwnLists, PublicList, Purpose, Subject, format_for_ai, listed,
 };
 pub use calendar::{Day, Moment};
+pub use changes::{Changes, read_list};
 pub use connection_log::{LoggedConnection, script_of, short_names};
 pub use countries::{COUNTRIES, Countries, Country};
 pub use data_use::{DataUse, DayUse, PlaceUse, size};
@@ -72,6 +77,7 @@ pub use pages::{Desktop, PageAnswer, Pages};
 pub use pattern::Pattern;
 pub use pause::{Pause, PauseTime};
 pub use profiles::{Kind, Profile, Profiles, UnknownKind};
+pub use question::Question;
 pub use quic::refuse_quic;
 pub use report::{CountrySummary, Filter, Summary, by_country, csv, is_browser, question_for_ai, rule_uses, summarize};
 pub use requested_host::{Incomplete, http_path, http_request, requested_host};

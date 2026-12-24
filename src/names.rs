@@ -3,6 +3,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::fs;
 use std::net::Ipv4Addr;
 use std::str::FromStr;
 
@@ -27,6 +28,12 @@ pub struct AppPath(String);
 impl AppPath {
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Follows symbolic links.
+    pub(crate) fn real(self) -> Self {
+        let target = fs::canonicalize(&self.0).ok().and_then(|target| target.to_str()?.parse().ok());
+        target.unwrap_or(self)
     }
 
     /// The outermost app bundle around a program, or the program itself. An app's helpers count as the app.

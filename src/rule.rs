@@ -1,5 +1,4 @@
 use std::fmt;
-use std::fs;
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 
@@ -193,9 +192,7 @@ pub(crate) fn specificity(app: &App, destination: &Destination) -> Specificity {
 impl App {
     /// Follows symbolic links, such as those in Homebrew's bin folder, because macOS reports the real path.
     pub fn real(self) -> Self {
-        let Self::At(path) = &self else { return self };
-        let target = fs::canonicalize(path.as_str()).ok().and_then(|target| target.to_str()?.parse().ok());
-        target.map_or(self, Self::At)
+        if let Self::At(path) = self { Self::At(path.real()) } else { self }
     }
 
     /// What people call the app.

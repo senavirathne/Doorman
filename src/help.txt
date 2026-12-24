@@ -37,8 +37,9 @@ PROFILES
   doorman add-profile <name> <kind>         add a profile
   doorman remove-profile <name>             remove a profile
   doorman kind <name> <kind>                change what happens to apps without a rule
-  doorman limit <name> [<site>] <amount>    limit its data from now on, or that of one site, such as 1 GB for 24 h,
-                                            1 GB until 18:00, 500 MB a day, 5 GB a month for 60 days or none
+  doorman limit <name> [<site>] <amount>    limit its data from now on, or only that of a site, such as
+                                            1 GB for 24 h, 1 GB until 18:00, 500 MB a day,
+                                            5 GB a month for 60 days or none
   doorman schedule <name> <times>           use it at times such as mon-fri 09:00-17:00, or never
   doorman add-network <name> <network>      use it on the network that this Mac is on now, which you name
   doorman remove-network <name> <network>   no longer use it there

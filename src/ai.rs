@@ -19,7 +19,7 @@ const NEEDS_PASSWORD: &str = "This needs a password.";
 /// In force at the same time.
 const MOST_CHANGES: usize = 100;
 /// They say little about who runs a command.
-const SHELLS: [&str; 9] = ["sh", "bash", "zsh", "fish", "dash", "login", "env", "xargs", "timeout"];
+pub(crate) const SHELLS: [&str; 9] = ["sh", "bash", "zsh", "fish", "dash", "login", "env", "xargs", "timeout"];
 
 /// The apps that programs may restrict, in a file with a path on each line. Only an administrator can change it.
 pub struct AiApps {

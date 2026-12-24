@@ -5,7 +5,7 @@ use std::io::{self, Read};
 use std::mem;
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -17,6 +17,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::activity::Recent;
+use crate::approval::Request;
 use crate::blocklists::{Blocklists, Listed};
 use crate::connect::{Route, connect, usual_source};
 use crate::connection_log::{ConnectionLog, Traffic};
@@ -27,10 +28,11 @@ use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
-    Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Command, Connection, Day, Destination,
-    Download, End, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit, LoggedConnection,
-    Moment, News, Options, OwnLists, Paused, Profiles, RULES, RecentConnection, Router, Rule, Rules, RulesFile, Signer,
-    Site, Step, StreamingSites, WayOut, http_path, http_request, icon_in_header, image_type, requested_host,
+    Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Command, Connection, Day,
+    Destination, Download, End, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit,
+    LoggedConnection, Moment, News, NotChanged, OwnLists, Paused, Profiles, Question, RecentConnection, Router, Rule,
+    Rules, RulesFile, Signer, Site, Step, StreamingSites, Undo, WayOut, http_path, http_request, icon_in_header,
+    image_type, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -38,6 +40,10 @@ const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(1);
 const FIRST_BYTES_LIMIT: usize = 64 * 1024;
 /// Enough to ask about every connection on a page of the window.
 const MAX_REQUEST: u64 = 1024 * 1024;
+/// Enough for the largest blocklists that someone imports.
+const MAX_CHANGE: u64 = 64 * 1024 * 1024;
+/// After someone has said no, other programs have to wait, so that they can't wear anyone out.
+const REST_AFTER_NO: Duration = Duration::from_secs(20);
 /// Apps rarely come alone, such as after a change of the profile. One message can be about all of them.
 const GATHERING_TIME: Duration = Duration::from_secs(2);
 /// The log of a whole month takes a while.
@@ -59,6 +65,13 @@ pub trait Mac: Send + Sync + 'static {
 
     /// Shows an alert and waits for the answer. None if nobody answers, or once a rule has settled the question.
     fn ask(&self, connection: &Connection, origin: &Origin, is_settled: &dyn Fn() -> bool) -> Option<Answer>;
+
+    /// Asks an administrator at this Mac to approve a change, with a fingerprint or the password. Without a user, that is
+    /// whoever is at the screen.
+    fn approve(&self, user: Option<u32>, question: &Question) -> Result<(), NotChanged>;
+
+    /// Stops this program, and closes the door in the menu bar.
+    fn quit(&self) -> io::Result<()>;
 
     /// Asks whether an app may go on using its rules although somebody else has signed it now. None if nobody
     /// answers.
@@ -149,6 +162,9 @@ pub struct Firewall<M> {
     mac: M,
     file: RulesFile,
     last_good: Mutex<Rules>,
+    one_approval_at_a_time: tokio::sync::Mutex<()>,
+    /// When someone has last refused to approve something.
+    last_no: Mutex<Option<Instant>>,
     one_alert_at_a_time: tokio::sync::Mutex<()>,
     questions: Questions<(AppPath, Destination), Action>,
     recent: Mutex<Recent>,
@@ -238,6 +254,8 @@ impl<M: Mac> Firewall<M> {
             mac,
             file,
             last_good: Mutex::default(),
+            one_approval_at_a_time: tokio::sync::Mutex::default(),
+            last_no: Mutex::default(),
             one_alert_at_a_time: tokio::sync::Mutex::default(),
             questions: Questions::default(),
             recent: Mutex::default(),
@@ -299,17 +317,12 @@ impl<M: Mac> Firewall<M> {
     async fn answer(self: Arc<Self>, client: UnixStream) -> io::Result<()> {
         let mut client = BufReader::new(client);
         let mut request = String::new();
-        timeout(ANSWER_TIMEOUT, (&mut client).take(MAX_REQUEST).read_line(&mut request)).await??;
+        timeout(ANSWER_TIMEOUT, (&mut client).take(MAX_CHANGE).read_line(&mut request)).await??;
         if request.trim_end() == "news" {
             return self.tell_news(client).await;
         }
-        if let Some(step) = request.strip_prefix("change ") {
-            return timeout(ANSWER_TIMEOUT, self.answer_change(step.trim_end(), client)).await?;
-        }
-        if let Some(words) = request.strip_prefix("restrict ") {
-            let by = self.mac.started_by(client.get_ref().as_fd());
-            let answer = self.restrict(words.trim_end(), &by).map_or_else(|problem| problem, |()| "done".to_string());
-            return client.write_all(format!("{}\n", answer.replace('\n', " ")).as_bytes()).await;
+        if let Some(change) = request.strip_prefix("change ") {
+            return self.answer_change(&Request::decode(change.trim_end()), client).await;
         }
         if let Some(home) = request.strip_prefix("icon ") {
             let icon = timeout(ANSWER_TIMEOUT, self.icon(home.trim_end())).await?;
@@ -380,49 +393,85 @@ impl<M: Mac> Firewall<M> {
         is_listed || rules.iter().any(blocks)
     }
 
-    /// Makes a change without a password, but only for Doorman's own app.
-    async fn answer_change(&self, step: &str, mut client: BufReader<UnixStream>) -> io::Result<()> {
+    /// Makes a change once someone has approved it.
+    async fn answer_change(self: &Arc<Self>, request: &Request, mut client: BufReader<UnixStream>) -> io::Result<()> {
         // A program could send its request and then turn into Doorman's app. It couldn't repeat a code as that app.
         let sender = self.mac.own_app(client.get_ref().as_fd());
         let code = random_code()?;
         client.write_all(format!("repeat {code}\n").as_bytes()).await?;
         let mut repeated = String::new();
-        (&mut client).take(code.len() as u64 + 1).read_line(&mut repeated).await?;
+        let mut answer = (&mut client).take(code.len() as u64 + 1);
+        timeout(ANSWER_TIMEOUT, answer.read_line(&mut repeated)).await??;
         let is_same = sender.is_some() && sender == self.mac.own_app(client.get_ref().as_fd());
-        let answer = if is_same && repeated.trim_end() == code {
-            self.change(step).map_or_else(|problem| problem, |()| "done".to_string())
-        } else {
-            "Only Doorman’s app can do this without a password.".to_string()
+        let is_own_app = is_same && repeated.trim_end() == code;
+        let by = if is_own_app { String::new() } else { self.mac.started_by(client.get_ref().as_fd()) };
+        let user = client.get_ref().peer_cred()?.uid();
+        let result = self.change(request, user, &by).await;
+        let answer = match &result {
+            Ok((text, _)) => format!("done\n{text}"),
+            Err(NotChanged::Cancelled) => "cancelled\n".to_string(),
+            Err(problem) => format!("problem\n{problem}\n"),
         };
-        client.write_all(format!("{}\n", answer.replace('\n', " ")).as_bytes()).await
+        client.write_all(answer.as_bytes()).await?;
+        client.shutdown().await?;
+        if let Ok((_, true)) = result
+            && let Err(error) = self.mac.quit()
+        {
+            self.mac.log(&format!("can't quit: {error}"));
+        }
+        Ok(())
     }
 
-    /// What the menu and the simple mode can change.
-    fn change(&self, step: &str) -> Result<(), String> {
-        let Step { command, .. } = Step::parse_text(step).map_err(|error| error.to_string())?;
-        let result = match command {
-            Command::Add(rule) => self.file.change(|rules| rules.add(rule)),
-            Command::Remove(app, to) => self.file.change(|rules| drop_result(rules.remove(&app, &to))),
-            Command::Slow(limits) => {
-                self.file.change(|rules| limits.into_iter().for_each(|limit| rules.add_speed_limit(limit)))
-            }
-            Command::FullSpeed(app, places) => self.file.change(|rules| {
-                places.iter().for_each(|to| drop_result(rules.remove_speed_limit(&app, to)));
-            }),
-            Command::SlowStreaming(speed) => self.file.change(|rules| rules.set_streaming_speed(speed)),
-            Command::UseProfile(name) => self.profiles.switch_to(&name),
-            Command::Off => self.profiles.switch_off(),
-            Command::Undo(which) => self.ai_changes.lock().unwrap().undo(&which).map(drop),
-            Command::Limit(name, site, limit) => {
-                let limit = limit.map(|limit| limit.starting(self.mac.now()));
-                self.profiles.rules(&name).and_then(|file| file.change(|rules| rules.set_limit(&site, limit)))
-            }
-            Command::AddBlocklist(list) if list.purpose().is_some() => self.lists_in_use.add(&list),
-            Command::RemoveBlocklist(list) if list.purpose().is_some() => self.lists_in_use.remove(&list).map(drop),
-            _ => return Err("This needs a password.".to_string()),
-        };
+    /// Returns what there is to say, and whether Doorman has to quit now. Without other programs behind it, it's a person who
+    /// asks for this in Doorman's own app.
+    async fn change(self: &Arc<Self>, request: &Request, user: u32, by: &str) -> Result<(String, bool), NotChanged> {
+        let step = request.step().map_err(NotChanged::Problem)?;
+        if let Command::Undo(which) = &step.command {
+            // It only goes back to what someone has approved.
+            return self.undo(which).map(|text| (text, false)).map_err(NotChanged::Problem);
+        }
+        if !by.is_empty() && self.restrict(step.clone(), by).is_ok() {
+            let text = "Done without the password. “doorman undo” takes it back.\n";
+            return Ok((text.to_string(), false));
+        }
+        let question = Question::new(&step, &|file| request.list(file), by, self.mac.now());
+        let question = question.map_err(NotChanged::Problem)?;
+        let wait = self.one_approval_at_a_time.try_lock();
+        let _turn =
+            wait.map_err(|_| NotChanged::Problem("Doorman waits for another approval. Answer that first.".into()))?;
+        if !by.is_empty() && self.last_no.lock().unwrap().is_some_and(|last| last.elapsed() < REST_AFTER_NO) {
+            return Err(NotChanged::Problem("Someone has just said no. Ask them what they want instead.".into()));
+        }
+        self.approve(Some(user), &question).await?;
+        if step.command == Command::Quit {
+            return Ok((String::new(), true));
+        }
+        let text = self.make(step, request).map_err(|error| NotChanged::Problem(error.to_string()));
         self.follow_switch();
-        result.map_err(|error| error.to_string())
+        self.rule_changes.send_replace(());
+        Ok((text?, false))
+    }
+
+    async fn approve(self: &Arc<Self>, user: Option<u32>, question: &Question) -> Result<(), NotChanged> {
+        let (firewall, asked) = (self.clone(), question.clone());
+        let answer = spawn_blocking(move || firewall.mac.approve(user, &asked)).await;
+        let answer = answer.unwrap_or_else(|error| Err(NotChanged::Problem(error.to_string())));
+        match &answer {
+            Ok(()) => self.mac.log(&format!("someone has approved to {}", question.text)),
+            Err(NotChanged::Cancelled) => *self.last_no.lock().unwrap() = Some(Instant::now()),
+            Err(problem) => self.mac.log(&format!("nobody has approved to {}: {problem}", question.text)),
+        }
+        answer
+    }
+
+    fn make(&self, step: Step, request: &Request) -> io::Result<String> {
+        let router = || {
+            let routers = self.mac.routers();
+            routers.first().copied().ok_or_else(|| io::Error::other("this Mac isn't on a network"))
+        };
+        let changes =
+            Changes { rules: self.file.path(), now: self.mac.now(), router: &router, list: &|file| request.list(file) };
+        changes.make(step)
     }
 
     /// Takes note of whether a profile is in use.
@@ -435,26 +484,22 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
-    /// What every program can change without a password, so that an AI can: restrict the apps that someone has chosen
-    /// for this, and take that back.
-    fn restrict(&self, words: &str, by: &str) -> Result<(), String> {
-        let words = shell_words::split(words).map_err(|error| error.to_string())?;
-        let Options { rules, step } = Options::parse(&words).map_err(|error| error.to_string())?;
-        if rules != Path::new(RULES) {
-            return Err("This needs a password.".to_string()); // someone means other rules than those in force
-        }
-        let changes = self.ai_changes.lock().unwrap();
-        if let Command::Undo(which) = &step.command {
-            let count = changes.undo(which).map_err(|error| error.to_string())?;
-            return if count > 0 { Ok(()) } else { Err("There is nothing to take back.".to_string()) };
-        }
-        let made = changes.make(step, by, self.mac.now())?;
+    /// What every program can change without the password, so that an AI can: restrict the apps that someone has chosen for
+    /// this.
+    fn restrict(&self, step: Step, by: &str) -> Result<(), String> {
+        let made = self.ai_changes.lock().unwrap().make(step, by, self.mac.now())?;
         self.rule_changes.send_replace(());
         if let Some(first) = made.first() {
-            self.mac.log(&format!("{} without a password, by {by}", first.line));
+            self.mac.log(&format!("{} without the password, by {by}", first.line));
             let _ = self.news.send(News::ByAi(ByAi { count: made.len(), first: first.clone() }));
         }
         Ok(())
+    }
+
+    fn undo(&self, which: &Undo) -> Result<String, String> {
+        let count = self.ai_changes.lock().unwrap().undo(which).map_err(|error| error.to_string())?;
+        self.rule_changes.send_replace(());
+        if count > 0 { Ok("Taken back\n".to_string()) } else { Err("There is nothing to take back.".to_string()) }
     }
 
     /// Goes on until the client leaves.
@@ -1014,7 +1059,13 @@ impl<M: Mac> Firewall<M> {
         self.mac.log(&format!("{app} was signed by {expected}, and now by {found}"));
         let (firewall, about, signer) = (self.clone(), app.clone(), found.clone());
         let ask = move || firewall.mac.ask_about_signer(&about, &expected, &signer);
-        let answer = spawn_blocking(ask).await.ok().flatten();
+        let mut answer = spawn_blocking(ask).await.ok().flatten();
+        if answer == Some(Action::Allow) {
+            let _turn = self.one_approval_at_a_time.lock().await;
+            if self.approve(None, &Question::about_signer(app, found)).await.is_err() {
+                answer = None;
+            }
+        }
         if answer == Some(Action::Block) {
             self.signers.lock().unwrap().refuse(app, found);
         }
@@ -1037,9 +1088,16 @@ impl<M: Mac> Firewall<M> {
         let Some(answer) = spawn_blocking(ask).await.ok().flatten() else {
             return self.decide(connection, None).map_or(Action::Block, |decision| decision.action);
         };
-        if let Some(rule) = answer.rule(&connection.app, &Destination::of(connection).host, self.mac.now())
-            && let Err(error) = self.file.change(|rules| rules.add(rule))
-        {
+        let now = self.mac.now();
+        let Some(rule) = answer.rule(&connection.app, &Destination::of(connection).host, now) else {
+            return answer.action; // only for this time
+        };
+        let _turn = self.one_approval_at_a_time.lock().await;
+        let question = Question::about_rule(&rule, now);
+        if self.approve(None, &question).await.is_err() {
+            return Action::Block;
+        }
+        if let Err(error) = self.file.change(|rules| rules.add(rule)) {
             self.mac.log(&format!("can't save the answer: {error}"));
         }
         answer.action
@@ -1051,9 +1109,6 @@ fn random_code() -> io::Result<String> {
     fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
-
-/// It's fine if there was nothing to remove.
-fn drop_result(_: bool) {}
 
 /// Reads until the app has named its host, or has had its chance to.
 async fn first_bytes(app: &mut TcpStream) -> io::Result<(Vec<u8>, Option<Hostname>)> {

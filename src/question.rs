@@ -1,0 +1,322 @@
+//! What macOS shows to whoever has to approve a change. The firewall writes it from what it has understood, so it can't
+//! say something else than what happens then.
+
+use std::io;
+use std::path::Path;
+
+use crate::ai::SHELLS;
+use crate::{
+    Action, App, AppPath, Command, Destination, End, Host, KeepLog, Kind, Moment, OwnList, Pause, ProfileName, Rule,
+    Signer, SpeedLimit, Step, short_names, size,
+};
+
+/// So much of the text macOS shows. It drops the rest without a word.
+const LENGTH: usize = 512;
+/// Nobody reads a longer list.
+const CHANGES: usize = 200;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    /// Continues “Doorman is trying to”, such as with `use the profile “Travel”`.
+    pub text: String,
+    /// The changes, if they are too long for the text. Then people get to read them before.
+    pub list: Option<String>,
+}
+
+impl Question {
+    /// The list is that of a file that someone wants to import. The programs that ask have a name in the question, unless
+    /// that is Doorman's own app.
+    pub fn new(
+        step: &Step,
+        list: &dyn Fn(&Path) -> io::Result<OwnList>,
+        by: &str,
+        now: Moment,
+    ) -> Result<Self, String> {
+        let steps = match &step.command {
+            Command::Do(steps) => steps,
+            _ => std::slice::from_ref(step),
+        };
+        let mut changes = Vec::<Change>::new();
+        for step in steps {
+            let new = Change::of(step, list, now).map_err(|error| error.to_string())?;
+            match changes.last_mut().filter(|last| !new.places.is_empty() && last.is_alike(&new)) {
+                Some(last) => last.places.extend(new.places),
+                None => changes.push(new),
+            }
+        }
+        if changes.len() > CHANGES {
+            let advice = "Make fewer changes at once, or put sudo in front of the command.";
+            return Err(format!("That is too much for one question. {advice}"));
+        }
+        let by = match by {
+            "" => String::new(),
+            by => format!("\n\nAsked by {}", printable(&programs(by))),
+        };
+        let (all, count) = match &changes[..] {
+            [change] => (printable(&change.text()), "change".to_string()),
+            changes => {
+                let line = |(index, change): (usize, &Change)| format!("{}. {}", index + 1, printable(&change.text()));
+                let lines: Vec<String> = changes.iter().enumerate().map(line).collect();
+                (lines.join("\n"), format!("{} changes", changes.len()))
+            }
+        };
+        let text = if changes.len() == 1 { format!("{all}{by}") } else { format!("make these {count}:\n{all}{by}") };
+        if text.encode_utf16().count() <= LENGTH {
+            return Ok(Self { text, list: None });
+        }
+        Ok(Self { text: format!("make the {count} that you have just read{by}"), list: Some(all) })
+    }
+}
+
+impl Question {
+    /// Where macOS asks for the password of an administrator instead, and shows no list.
+    pub fn for_password(&self) -> Result<String, String> {
+        match self {
+            Self { text, list: None } => Ok(format!("Doorman is trying to {text}.")),
+            _ => Err("That is too much for one question. Make fewer changes at once.".to_string()),
+        }
+    }
+
+    /// For the answer to an alert that lasts.
+    pub(crate) fn about_rule(rule: &Rule, now: Moment) -> Self {
+        let Rule { action, app, destination, until } = rule;
+        let change = Change::of_rule(*action, app, destination, *until, now);
+        Self { text: printable(&change.text()), list: None }
+    }
+
+    /// For an app that somebody else has signed now.
+    pub(crate) fn about_signer(app: &AppPath, signer: &Signer) -> Self {
+        let app = name(&App::At(app.clone()));
+        Self {
+            text: printable(&format!("let {app} go on with its rules, although it is signed by {signer} now")),
+            list: None,
+        }
+    }
+}
+
+/// The names of those that led to the command, such as `claude, Terminal`. Shells are between others, and say little.
+fn programs(by: &str) -> String {
+    let names = short_names(by);
+    let others: Vec<&str> = names.split(", ").filter(|name| !SHELLS.contains(name)).collect();
+    if others.is_empty() { names } else { others.join(", ") }
+}
+
+/// Invisible letters, and those that change the direction of a text, could make it look like another one.
+fn printable(text: &str) -> String {
+    let show = |letter: char| match letter {
+        '"' | '\'' | '\\' => letter.to_string(),
+        letter => letter.escape_debug().to_string(),
+    };
+    text.chars().map(show).collect()
+}
+
+/// Such as `block every app at a.com and b.com until 18:00`.
+#[derive(Default)]
+struct Change {
+    before: String,
+    /// Where it applies. Several changes that differ only in this are one.
+    places: Vec<String>,
+    after: String,
+}
+
+impl Change {
+    fn is_alike(&self, other: &Self) -> bool {
+        self.before == other.before && self.after == other.after
+    }
+
+    fn text(&self) -> String {
+        let Self { before, places, after } = self;
+        if places.is_empty() { format!("{before}{after}") } else { format!("{before}{}{after}", list_of(places)) }
+    }
+
+    fn plain(text: impl Into<String>) -> Self {
+        Self { before: text.into(), ..Self::default() }
+    }
+
+    /// What an app may do at some places.
+    fn at(start: &str, app: &App, places: &[&Destination], end: &str) -> Self {
+        let is_everywhere = places.iter().any(|place| **place == Destination::EVERYTHING);
+        if is_everywhere {
+            return Self::plain(format!("{start} {} everywhere{end}", name(app)));
+        }
+        let places = places.iter().map(|place| place.label()).collect();
+        Self { before: format!("{start} {} at ", name(app)), places, after: end.to_string() }
+    }
+
+    fn of_rule(action: Action, app: &App, destination: &Destination, until: Option<End>, now: Moment) -> Self {
+        let end = until.map(|until| format!(" until {}", end(until, now))).unwrap_or_default();
+        Self::at(&action.to_string(), app, &[destination], &end)
+    }
+
+    fn of(step: &Step, list: &dyn Fn(&Path) -> io::Result<OwnList>, now: Moment) -> io::Result<Self> {
+        let in_profile = step.profile.as_ref().map(|name| format!(", in the profile “{name}”")).unwrap_or_default();
+        let mut change = Self::of_command(&step.command, list, now)?;
+        change.after += &in_profile;
+        Ok(change)
+    }
+
+    fn of_command(command: &Command, list: &dyn Fn(&Path) -> io::Result<OwnList>, now: Moment) -> io::Result<Self> {
+        let limited = |profile: &ProfileName, site: &Host| match site {
+            Host::Any => format!("the profile “{profile}”"),
+            site => format!("{} in the profile “{profile}”", site.label()),
+        };
+        Ok(match command {
+            Command::Add(Rule { action, app, destination, until }) => {
+                Self::of_rule(*action, app, destination, *until, now)
+            }
+            Command::Remove(app, destination) => Self::at("remove the rule for", app, &[destination], ""),
+            Command::RemoveRule(rule) => Self::plain(format!("remove the rule “{rule}”")),
+            Command::Slow(limits) => {
+                let Some(SpeedLimit { app, speed, .. }) = limits.first() else {
+                    return Ok(Self::plain("change nothing"));
+                };
+                let places: Vec<&Destination> = limits.iter().map(|limit| &limit.destination).collect();
+                Self::at("slow down", app, &places, &format!(" to {speed}"))
+            }
+            Command::FullSpeed(app, places) => {
+                Self::at("give", app, &places.iter().collect::<Vec<_>>(), " its full speed again")
+            }
+            Command::SlowStreaming(Some(speed)) => {
+                Self::plain(format!("slow down the videos of all streaming sites to {speed}"))
+            }
+            Command::SlowStreaming(None) => {
+                Self::plain("give the videos of all streaming sites their full speed again")
+            }
+            Command::Pause(pauses) => {
+                let Some(Pause { app, speed, over, time, .. }) = pauses.first() else {
+                    return Ok(Self::plain("change nothing"));
+                };
+                let app = if *app == App::Any { "any app".to_string() } else { name(app) };
+                let amount = size(speed.bits_per_second() / 8 * over.seconds());
+                let places: Vec<String> = pauses.iter().map(|pause| pause.destination.label()).collect();
+                let (site, from) = if pauses.iter().any(|pause| pause.destination == Destination::EVERYTHING) {
+                    ("a site".to_string(), "there".to_string())
+                } else {
+                    (list_of(&places), "there".to_string())
+                };
+                Self::plain(format!(
+                    "block {site} for {time} whenever {app} downloads more than {amount} in {over} s from {from}"
+                ))
+            }
+            Command::Unpause(app, places) => {
+                Self::at("no longer stop large downloads of", app, &places.iter().collect::<Vec<_>>(), "")
+            }
+            Command::AddProfile(name, kind) => Self::plain(format!(
+                "add the profile “{name}”, {}",
+                match kind {
+                    Kind::BlockList => "in which every app can connect, except for those that you block",
+                    Kind::AllowList => "in which only the apps that you allow can connect",
+                    Kind::Ask => "which asks about each app",
+                }
+            )),
+            Command::RemoveProfile(name) => Self::plain(format!("remove the profile “{name}” with its rules")),
+            Command::UseProfile(name) => Self::plain(format!("use the profile “{name}”")),
+            Command::ChangeKind(name, kind) => Self::plain(match kind {
+                Kind::BlockList => format!("let every app without a rule connect in the profile “{name}”"),
+                Kind::AllowList => format!("block every app without a rule in the profile “{name}”"),
+                Kind::Ask => format!("ask about each app without a rule in the profile “{name}”"),
+            }),
+            Command::Off => Self::plain("turn itself off, so that every app can connect"),
+            Command::On => Self::plain("turn itself on again"),
+            Command::Quit => Self::plain("quit, so that every app can connect"),
+            Command::Start => Self::plain("start its firewall"),
+            Command::Limit(profile, site, Some(limit)) => {
+                Self::plain(format!("limit {} to {limit}", limited(profile, site)))
+            }
+            Command::Limit(profile, site, None) => {
+                Self::plain(format!("remove the limit of {}", limited(profile, site)))
+            }
+            Command::Schedule(name, Some(times)) => {
+                Self::plain(format!("use the profile “{name}” by itself, at {times}"))
+            }
+            Command::Schedule(name, None) => Self::plain(format!("no longer use the profile “{name}” at set times")),
+            Command::AddNetwork(name, network, router) => {
+                let network = match router {
+                    Some(router) => format!("the network “{network}” with the router {router}"),
+                    None => format!("this network, “{network}”"),
+                };
+                Self::plain(format!("use the profile “{name}” by itself on {network}"))
+            }
+            Command::RemoveNetwork(name, network) => {
+                Self::plain(format!("no longer use the profile “{name}” by itself on the network “{network}”"))
+            }
+            Command::AddStreamingSite(site, Some(host)) => {
+                Self::plain(format!("slow down the videos of “{site}” from {host} too"))
+            }
+            Command::AddStreamingSite(site, None) => Self::plain(format!("slow down the videos of “{site}” too")),
+            Command::RemoveStreamingSite(site, Some(host)) => {
+                Self::plain(format!("no longer slow down the videos of “{site}” from {host}"))
+            }
+            Command::RemoveStreamingSite(site, None) => {
+                Self::plain(format!("no longer slow down the videos of “{site}”"))
+            }
+            Command::DeleteStreamingSite(site, host) => Self::plain(format!("delete the address {host} of “{site}”")),
+            Command::ResetStreamingSites => Self::plain("go back to its own list of streaming sites"),
+            Command::AddBlocklist(source) => Self::plain(format!("block what is on the list “{source}”")),
+            Command::RemoveBlocklist(source) => Self::plain(format!("no longer block what is on the list “{source}”")),
+            Command::ImportBlocklist(name, file) => {
+                let list = list(file)?;
+                let first: Vec<String> = list.lines().take(3).map(|line| line.text.clone()).collect();
+                let count = list.lines().count();
+                let entries = if count == 1 { "entry".to_string() } else { format!("{count} entries") };
+                let examples = if count > first.len() { ", such as " } else { ": " };
+                Self::plain(format!("block the {entries} of the list “{name}”{examples}{}", list_of(&first)))
+            }
+            Command::RemoveFromBlocklist(name, entry) => {
+                Self::plain(format!("no longer block “{entry}” because of the list “{name}”"))
+            }
+            Command::DeleteBlocklist(source) => {
+                Self::plain(format!("delete the list “{source}”, so that it blocks nothing any more"))
+            }
+            Command::AddAiApp(app) => Self::plain(format!(
+                "let every program, and so an AI, block or slow down {} without asking you",
+                name(&App::At(app.clone()))
+            )),
+            Command::RemoveAiApp(app) => Self::plain(format!(
+                "no longer let programs block or slow down {} without asking you",
+                name(&App::At(app.clone()))
+            )),
+            Command::KeepLog(limit @ KeepLog::Days(_)) => {
+                Self::plain(format!("delete connections from its log after {limit}"))
+            }
+            Command::KeepLog(limit @ KeepLog::Bytes(_)) => {
+                Self::plain(format!("delete the oldest connections once its log is larger than {limit}"))
+            }
+            _ => return Err(io::Error::other("This changes nothing.")),
+        })
+    }
+}
+
+/// With its path, unless that is the usual one.
+fn name(app: &App) -> String {
+    match app {
+        App::Any => "every app".to_string(),
+        App::Pattern(pattern) => format!("the apps at {}", pattern.as_str()),
+        App::At(path) => {
+            let name = path.name();
+            let is_usual = |folder: &str| path.as_str() == format!("{folder}/{name}.app");
+            if ["/Applications", "/System/Applications"].into_iter().any(is_usual) {
+                name.to_string()
+            } else {
+                format!("{name} ({path})")
+            }
+        }
+    }
+}
+
+fn end(until: End, now: Moment) -> String {
+    match until {
+        End::At(moment) => moment.brief(now),
+        End::Quit => "it quits".to_string(),
+        End::Restart => "the Mac restarts".to_string(),
+    }
+}
+
+/// Such as `a.com, b.com and c.com`.
+fn list_of(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [item] => item.clone(),
+        [items @ .., last] => format!("{} and {last}", items.join(", ")),
+    }
+}

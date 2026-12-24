@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
     Difference, Download, Firewall, Host, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
-    ListSource, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, Origin, OwnLists,
-    Profiles, Purpose, Router, RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut, summarize,
+    ListSource, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, NotChanged, Origin,
+    OwnLists, Profiles, Purpose, Question, Router, RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut,
+    summarize,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener};
@@ -39,6 +40,12 @@ struct FakeMac {
     signer: Arc<Mutex<Signer>>,
     /// Who sends each message to the firewall's socket, if it is Doorman's app.
     senders: Arc<Mutex<VecDeque<[u32; 8]>>>,
+    /// What someone had to approve, and which user was asked.
+    questions: Arc<Mutex<Vec<(Option<u32>, Question)>>>,
+    says_no: Arc<AtomicBool>,
+    /// Whether nobody has answered yet.
+    thinks: Arc<AtomicBool>,
+    has_quit: Arc<AtomicBool>,
     /// Of every host.
     addresses: Arc<Mutex<Vec<IpAddr>>>,
     /// Those of own addresses that aren't at "en0".
@@ -46,6 +53,19 @@ struct FakeMac {
 }
 
 impl Mac for FakeMac {
+    fn approve(&self, user: Option<u32>, question: &Question) -> Result<(), NotChanged> {
+        self.questions.lock().unwrap().push((user, question.clone()));
+        while self.thinks.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if self.says_no.load(Ordering::Relaxed) { Err(NotChanged::Cancelled) } else { Ok(()) }
+    }
+
+    fn quit(&self) -> io::Result<()> {
+        self.has_quit.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
     fn origin(&self, _client: SocketAddr) -> io::Result<Origin> {
         let address = self.server.ok_or_else(|| io::Error::other("no such process"))?;
         let (app, signer) = ("/usr/bin/curl".parse().unwrap(), self.signer.lock().unwrap().clone());
@@ -177,6 +197,10 @@ impl Setup {
             blocklists,
             signer,
             senders: Arc::default(),
+            questions: Arc::default(),
+            says_no: Arc::default(),
+            thinks: Arc::default(),
+            has_quit: Arc::default(),
             addresses: Arc::default(),
             interfaces: Arc::default(),
         };
@@ -210,10 +234,24 @@ impl Setup {
         fs::read_to_string(&self.rules).unwrap()
     }
 
-    /// As when an AI runs `doorman` with these words.
+    /// As when someone runs `doorman` with these words.
+    async fn change(&self, words: &str) -> Result<String, String> {
+        let (socket, words) = (self.socket.clone(), shell_words::split(words).unwrap());
+        let result = spawn_blocking(move || doorman::change(socket, &words)).await.unwrap();
+        result.map_err(|problem| problem.to_string())
+    }
+
+    /// The same, when nobody approves it.
     async fn restrict(&self, words: &str) -> Result<(), String> {
-        let (socket, words): (_, Vec<_>) = (self.socket.clone(), words.split(' ').map(str::to_string).collect());
-        spawn_blocking(move || doorman::restrict(socket, &words)).await.unwrap()
+        self.mac.says_no.store(true, Ordering::Relaxed);
+        let result = self.change(words).await.map(drop);
+        self.mac.says_no.store(false, Ordering::Relaxed);
+        result
+    }
+
+    /// The texts of what someone had to approve since the last time.
+    fn questions(&self) -> Vec<String> {
+        self.mac.questions.lock().unwrap().drain(..).map(|(_, question)| question.text).collect()
     }
 
     async fn activity(&self) -> Activity {
@@ -1860,46 +1898,142 @@ async fn an_icon_is_only_for_a_site_that_an_app_may_use() {
     assert_eq!(log.iter().filter(|line| line.contains("asked for https://down.example")).count(), 1, "nor then");
 }
 
+/// Whoever asks for it, and however.
 #[tokio::test]
-async fn only_doormans_app_changes_rules_without_a_password() {
+async fn every_change_needs_an_approval() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
-    let change = async |senders: &[[u32; 8]], words: &str| {
+    assert_eq!(setup.restrict("block /usr/bin/curl").await.unwrap_err(), "cancelled, so nothing has changed");
+    assert_eq!(setup.rules(), "allow * *\n");
+    let (user, question) = setup.mac.questions.lock().unwrap().remove(0);
+    // SAFETY: this only returns a number.
+    assert_eq!(user, Some(unsafe { libc::geteuid() }), "whoever has asked for it");
+    let expected = "block curl (/usr/bin/curl) everywhere\n\nAsked by claude, Terminal";
+    assert_eq!(question, Question { text: expected.to_string(), list: None });
+
+    let problem = setup.change("block /usr/bin/curl").await.unwrap_err();
+    assert_eq!(problem, "Someone has just said no. Ask them what they want instead.");
+    assert!(setup.questions().is_empty(), "a program can't wear anyone out");
+    let from_app = async |senders: &[[u32; 8]], words: &str| {
         *setup.mac.senders.lock().unwrap() = senders.iter().copied().collect();
-        let (socket, words) = (setup.socket.clone(), words.split(' ').map(str::to_string).collect::<Vec<_>>());
-        spawn_blocking(move || doorman::change(socket, &words)).await.unwrap()
+        setup.change(words).await
     };
     let (app, other) = ([1; 8], [2; 8]);
-    for senders in [&[][..], &[app], &[app, other]] {
-        assert!(change(senders, "block /usr/bin/curl").await.is_err(), "{senders:?}");
-    }
-    for command in ["delete-blocklist Mine", "add-blocklist https://example.com/ads.txt", "kind Default ask"] {
-        assert!(change(&[app, app], command).await.is_err(), "it doesn't need this: {command}");
-    }
-    assert_eq!(setup.rules(), "allow * *\n");
-    assert_eq!(change(&[app, app], "block /usr/bin/curl").await, Ok(()));
+    assert_eq!(from_app(&[app, app], "block /usr/bin/curl").await.unwrap(), "");
+    assert_eq!(setup.questions(), ["block curl (/usr/bin/curl) everywhere"], "a person has clicked in Doorman's app");
     assert_eq!(setup.rules(), "allow * *\nblock /usr/bin/curl *\n");
     assert!(!setup.reaches("example.com").await);
+    assert!(from_app(&[app, other], "off").await.is_err(), "that is another program now");
 
-    assert_eq!(change(&[app, app], "limit Default 1 GB a day").await, Ok(()));
-    let now = *setup.mac.now.lock().unwrap();
-    let limit = "1 GB a day".parse::<NewLimit>().unwrap().starting(now);
-    assert!(setup.rules().ends_with(&format!("\nlimit {limit}\n")), "it counts from now on");
-    assert!(change(&[app, app], "add-ai-app /usr/bin/curl").await.is_err(), "nobody may widen the scope like this");
-    assert_eq!(change(&[app, app], "off").await, Ok(()));
-    assert!(setup.reaches("example.com").await, "at once");
-    assert_eq!(change(&[app, app], "profile Default").await, Ok(()));
-    assert!(!setup.reaches("example.com").await);
-    assert_eq!(change(&[app, app], "slow streaming to 1.1 Mbit/s").await, Ok(()));
-    assert!(setup.rules().ends_with("\nslow streaming to 1.1 Mbit/s\n"));
-    assert!(change(&[app, app], "remove-streaming-site YouTube").await.is_err(), "the advanced mode has this");
-    let ads = Purpose::Ads.lists()[0].address;
-    let lists = || ListsInUse::new(&setup.rules).list().unwrap();
-    for list in ["Gambling", ads] {
-        assert_eq!(change(&[app, app], &format!("add-blocklist {list}")).await, Ok(()));
-        assert!(!lists().is_empty(), "{list}");
-        assert_eq!(change(&[app, app], &format!("remove-blocklist {list}")).await, Ok(()));
-        assert!(lists().is_empty(), "{list}");
+    for (words, question) in [
+        ("limit Default 1 GB a day", "limit the profile “Default” to 1 GB a day"),
+        (
+            "add-profile Travel allow-list",
+            "add the profile “Travel”, in which only the apps that you allow can connect",
+        ),
+        ("profile Travel", "use the profile “Travel”"),
+        ("profile Default", "use the profile “Default”"),
+        ("remove-profile Travel", "remove the profile “Travel” with its rules"),
+        ("add-blocklist Gambling", "block what is on the list “Gambling”"),
+        ("slow streaming to 1.1 Mbit/s", "slow down the videos of all streaming sites to 1.1 Mbit/s"),
+        (
+            "add-ai-app /Applications/Chat.app",
+            "let every program, and so an AI, block or slow down Chat without asking you",
+        ),
+        ("off", "turn itself off, so that every app can connect"),
+    ] {
+        assert_eq!(from_app(&[app, app], words).await.unwrap(), "", "{words}");
+        assert_eq!(setup.questions(), [question]);
     }
+    assert!(setup.reaches("example.com").await, "at once");
+    let limit = "1 GB a day".parse::<NewLimit>().unwrap().starting(*setup.mac.now.lock().unwrap());
+    let rules = format!("allow * *\nblock /usr/bin/curl *\nlimit {limit}\nslow streaming to 1.1 Mbit/s\n");
+    assert_eq!(setup.rules(), rules);
+
+    for (words, problem) in [
+        ("status", "This changes nothing."),
+        ("--rules /etc/sudoers block /usr/bin/nc", "Only root may change other rules than those in force."),
+        ("remove /usr/bin/none", "there is no rule for /usr/bin/none *"),
+    ] {
+        assert_eq!(from_app(&[app, app], words).await.unwrap_err(), problem);
+    }
+}
+
+/// So an AI needs one approval for all that it sets up.
+#[tokio::test]
+async fn several_changes_need_one_approval() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    let steps = "do 'block /usr/bin/curl' 'add-profile Travel block-list' 'profile Travel'";
+    assert_eq!(setup.change(steps).await.unwrap(), "");
+    let [question] = &setup.questions()[..] else { panic!("there were several") };
+    assert!(question.starts_with("make these 3 changes:\n1. block curl (/usr/bin/curl) everywhere\n2. "), "{question}");
+    assert!(Profiles::new(&setup.rules).current().unwrap().to_string() == "Travel");
+}
+
+/// Two questions at once would be confusing, and a program could hide its own behind another one.
+#[tokio::test]
+async fn doorman_asks_one_question_at_a_time() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    setup.mac.thinks.store(true, Ordering::Relaxed);
+    let first = setup.change("block /usr/bin/curl");
+    let second = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let result = setup.change("block /usr/bin/nc").await;
+        setup.mac.thinks.store(false, Ordering::Relaxed);
+        result
+    };
+    let (first, second) = tokio::join!(first, second);
+    assert_eq!(second.unwrap_err(), "Doorman waits for another approval. Answer that first.");
+    assert_eq!((first, setup.rules().as_str()), (Ok(String::new()), "allow * *\nblock /usr/bin/curl *\n"));
+}
+
+/// The file could change between the question and the import, and Doorman reads as root.
+#[tokio::test]
+async fn an_imported_list_is_the_one_that_was_approved() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let file = setup.usage.with_extension("list");
+    fs::write(&file, "ads.example.com\ntrack.example.com\n").unwrap();
+    setup.mac.thinks.store(true, Ordering::Relaxed);
+    let import = format!("import-blocklist 'My ads' {}", file.display());
+    let other = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        fs::write(&file, "*.com\n").unwrap();
+        setup.mac.thinks.store(false, Ordering::Relaxed);
+    };
+    let (result, ()) = tokio::join!(setup.change(&import), other);
+    assert_eq!(result.unwrap(), "My ads: 2 entries\n");
+    let question = setup.questions().remove(0);
+    assert!(question.starts_with("block the 2 entries of the list “My ads”: ads.example.com and track.example.com"));
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(!setup.reaches("ads.example.com").await && setup.reaches("example.com").await);
+    fs::remove_file(file).unwrap();
+}
+
+#[tokio::test]
+async fn doorman_quits_once_someone_has_approved_it() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    assert!(setup.restrict("quit").await.is_err() && !setup.mac.has_quit.load(Ordering::Relaxed));
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    assert_eq!(setup.change("quit").await, Ok(String::new()));
+    assert!(setup.mac.has_quit.load(Ordering::Relaxed));
+}
+
+/// Someone who sits down at the Mac, or a program that can click, could answer an alert. That alone makes no rule.
+#[tokio::test]
+async fn an_answer_that_lasts_needs_an_approval() {
+    let answer = |action, scope| Some(Answer { action, scope });
+    let answers =
+        [answer(Action::Allow, Scope::Host), answer(Action::Allow, Scope::Now), answer(Action::Allow, Scope::Host)];
+    let setup = Setup::new("", Some(echo_server().await), &answers).await;
+    setup.mac.says_no.store(true, Ordering::Relaxed);
+    assert!(!setup.reaches("example.com").await, "it stays blocked this time");
+    assert_eq!(
+        (setup.rules().as_str(), setup.questions()),
+        ("", vec!["allow curl (/usr/bin/curl) at example.com".to_string()])
+    );
+    assert!(setup.reaches("example.com").await && setup.questions().is_empty(), "only this time makes no rule");
+    setup.mac.says_no.store(false, Ordering::Relaxed);
+    assert!(setup.reaches("example.com").await);
+    assert_eq!(setup.rules(), "allow /usr/bin/curl example.com\n");
 }
 
 /// The program that asks. Its changes only restrict an app that someone has chosen, and everyone hears of them.
@@ -1908,15 +2042,14 @@ async fn an_ai_may_restrict_chosen_apps_without_a_password() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
     let mut news = setup.news().await;
     let restrict = async |words: &str| setup.restrict(words).await;
-    assert_eq!(
-        restrict("block /usr/bin/curl").await.unwrap_err(),
-        "/usr/bin/curl isn’t an app that an AI may restrict."
-    );
+    assert_eq!(restrict("block /usr/bin/curl").await.unwrap_err(), "cancelled, so nothing has changed");
+    assert_eq!(setup.questions().len(), 1);
     AiApps::new(&setup.rules).add(&"/usr/bin/curl".parse().unwrap()).unwrap();
     assert!(setup.reaches("ads.example.com").await);
     let mut open = setup.connect().await;
     open.write_all(b"hello").await.unwrap();
     assert_eq!(restrict("block /usr/bin/curl ads.example.com").await, Ok(()));
+    assert!(setup.questions().is_empty(), "someone has approved that when they chose the app");
     assert!(!setup.reaches("ads.example.com").await && setup.reaches("example.com").await);
     let News::ByAi(told) = news.recv().await.unwrap() else { panic!("another one") };
     assert_eq!((told.count, told.first.program().as_str()), (1, "claude"));
