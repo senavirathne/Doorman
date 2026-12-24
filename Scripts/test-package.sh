@@ -425,7 +425,10 @@ screencapture -x icons.png
 check "it opens" page iana.org press
 check "then there is a way back" within 10 page All
 check "they can be in columns" within 10 page Columns press
-check "with the details of a connection" within 10 page curl press
+check "a site shows its apps there" within 10 page GitHub press
+check "an app shows its hosts" within 10 page curl press
+check "and a host its details" within 10 page "githubusercontent.com*" press
+check "such as the speed" within 10 page " Mbit/s*"
 sleep 1
 screencapture -x columns.png
 check "the command has groups too" shows "^iana.org,[0-9]+,[0-9]+,[0-9]+," doorman log --group-by site --regex "iana[.]org$"
@@ -856,8 +859,11 @@ check "so does the command" within 10 shows "^  doorman allow /usr/bin/curl exam
 screencapture -x trying.png
 kill $trying
 check "the dot goes away" within 20 refute menu "Trying to connect, but blocked"
-check "the menu has the profile" within 10 menu "Profile: Default" click
-check "Doorman can be off" within 10 menu Off click
+use_profile() {  # use_profile <present one> <wanted one>. A click gets lost if macOS takes the focus just then, such as for an update.
+    menu "$2" click || { menu "Profile: $1" click && sleep 0.5 && menu "$2" click; }
+}
+check "the menu has the profile" within 10 menu "Profile: Default"
+check "Doorman can be off" within 10 use_profile Default Off
 check "then connections pass by it" within 10 refute redirects
 check "the site can be reached" fetch https://example.net
 check "the menu says that it is off" within 10 menu "Doorman is off, so every app can connect*"
@@ -868,8 +874,8 @@ sudo launchctl kickstart -k system/com.local.doorman
 sleep 4
 check "it stays off after a restart" refute redirects
 open_menu
-check "the list of profiles is still there" within 10 menu "Profile: Off" click
-check "a profile can be chosen again" within 10 menu Default click
+check "the list of profiles is still there" within 10 menu "Profile: Off"
+check "a profile can be chosen again" within 10 use_profile Off Default
 check "then Doorman is on" within 10 redirects
 check "the site is blocked again" is_refused https://example.net
 check "the door is as before" within 5 refute door_says "Doorman is off"
