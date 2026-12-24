@@ -24,6 +24,7 @@ fn it_says_each_change_in_plain_words() {
     for (command, expected) in [
         ("block /usr/bin/curl example.com", "block curl (/usr/bin/curl) at example.com"),
         ("allow '/Applications/Web Browser.app'", "allow Web Browser everywhere"),
+        ("allow '/Applications/Mail .app'", "allow Mail  (/Applications/Mail .app) everywhere"),
         ("allow /Applications/Mail.app site:facebook.com", "allow Mail at Facebook"),
         ("block '*' ads.example.com until 18:00", "block every app at ads.example.com until 18:00"),
         ("--profile Travel block '*'", "block every app everywhere, in the profile “Travel”"),
@@ -50,6 +51,7 @@ fn it_says_each_change_in_plain_words() {
         ("off", "turn itself off, so that every app can connect"),
         ("on", "turn itself on again"),
         ("quit", "quit, so that every app can connect"),
+        ("do 'undo all'", "take back what an AI has changed"),
         ("limit Travel 1 GB for 24 h", "limit the profile “Travel” to 1 GB for 24 h"),
         ("limit Travel YouTube 500 MB a day", "limit YouTube in the profile “Travel” to 500 MB a day"),
         ("limit Travel none", "remove the limit of the profile “Travel”"),

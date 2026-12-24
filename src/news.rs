@@ -31,7 +31,7 @@ pub struct Paused(pub Rule);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LimitEnded(pub LimitUse);
 
-/// What a program has just changed without the password.
+/// What a program has just changed without an approval.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ByAi {
     pub count: usize,

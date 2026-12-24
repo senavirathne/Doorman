@@ -290,6 +290,7 @@ impl Change {
             Command::Off => Self::plain("turn itself off, so that every app can connect"),
             Command::On => Self::plain("turn itself on again"),
             Command::Quit => Self::plain("quit, so that every app can connect"),
+            Command::Undo(_) => Self::plain("take back what an AI has changed"),
             Command::Start => Self::plain("start its firewall"),
             Command::Limit(profile, site, Some(limit)) => {
                 Self::plain(format!("limit {} to {limit}", limited(profile, site)))
@@ -386,7 +387,8 @@ fn name(app: &App) -> String {
         App::Pattern(pattern) => format!("the apps at {}", pattern.as_str()),
         App::At(path) => {
             let name = path.name();
-            let is_usual = |folder: &str| path.as_str() == format!("{folder}/{name}.app");
+            let has_odd_spaces = name.trim() != name || name.contains("  "); // it would look like another app
+            let is_usual = |folder: &str| !has_odd_spaces && path.as_str() == format!("{folder}/{name}.app");
             if ["/Applications", "/System/Applications"].into_iter().any(is_usual) {
                 name.to_string()
             } else {

@@ -93,7 +93,7 @@ impl Mac for ThisMac {
     }
 
     fn started_by(&self, client: BorrowedFd) -> String {
-        own_app::process(client).map(processes::started_by).unwrap_or_default()
+        own_app::process(client).map(processes::with_origin).unwrap_or_default()
     }
 
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download> {

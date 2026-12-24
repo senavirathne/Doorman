@@ -105,11 +105,11 @@ pub enum Command {
     /// On each of so many days, today included.
     DataOfDays(u16),
     /// Show how much of the log of connections stays.
-    /// Show the apps that an AI may restrict without the password.
+    /// Show the apps that an AI may restrict without an approval.
     AiApps,
     AddAiApp(AppPath),
     RemoveAiApp(AppPath),
-    /// Show what programs have changed without the password.
+    /// Show what programs have changed without an approval.
     AiChanges,
     Undo(Undo),
     LogLimit,

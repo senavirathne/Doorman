@@ -80,7 +80,7 @@ impl<D: Desktop> Pages<D> {
         })
     }
 
-    /// What programs have changed without the password, to take it back. Nothing if there is nothing.
+    /// What programs have changed without an approval, to take it back. Nothing if there is nothing.
     pub(super) fn ai_changes(&self, id: &str, title: &str, undo: impl Fn(&str) -> String) -> io::Result<Html> {
         let changes = AiChanges::new(self.profiles.file_in_use()).list()?;
         let now = self.desktop.now();

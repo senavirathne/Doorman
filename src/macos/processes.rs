@@ -55,6 +55,16 @@ pub fn started_by(process: i32) -> String {
     names.join(" < ")
 }
 
+/// The program itself, unless it is the `doorman` command, and what led to it.
+pub fn with_origin(process: i32) -> String {
+    const COMMAND: &str = "/Library/PrivilegedHelperTools/doorman";
+    let started_by = started_by(process);
+    // A script says more than the shell that runs it, and is there already.
+    let program = program(process).ok().filter(|program| program.as_str() != COMMAND && script(process).is_none());
+    let program = program.map(|program| program.to_string());
+    [program, Some(started_by)].into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" < ")
+}
+
 /// Whether any process runs one of the app's programs.
 pub fn is_running(app: &AppPath) -> bool {
     all_processes().into_iter().any(|process| program(process).is_ok_and(|program| app.contains(&program)))

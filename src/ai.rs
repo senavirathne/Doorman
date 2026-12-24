@@ -34,7 +34,7 @@ pub enum Restriction {
     Pause(Pause),
 }
 
-/// What a program has changed without the password.
+/// What a program has changed without an approval.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AiChange {
     pub when: Moment,
@@ -140,7 +140,7 @@ impl AiChanges {
             new.map(|line| AiChange { when: now, profile: profile.clone(), line, by: by.to_string() }).collect();
         changes.extend(made.iter().cloned());
         if changes.len() > MOST_CHANGES {
-            return Err("There are too many changes without the password. Take some back first.".to_string());
+            return Err("An AI has changed too much already. Take some of it back first.".to_string());
         }
         write(&self.file, &changes).map_err(error)?;
         file.change(add).map_err(error)??;

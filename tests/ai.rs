@@ -1,4 +1,4 @@
-//! What an AI may change without the password. Doorman can't tell it from other programs, so that has to be harmless.
+//! What an AI may change without an approval. Doorman can't tell it from other programs, so that has to be harmless.
 
 use std::fs;
 use std::path::PathBuf;

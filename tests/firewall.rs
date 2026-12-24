@@ -49,6 +49,8 @@ struct FakeMac {
     /// Whether nobody has answered yet.
     thinks: Arc<AtomicBool>,
     has_quit: Arc<AtomicBool>,
+    /// The programs that lead to each request, if they are others than usual.
+    started_by: Arc<Mutex<Option<String>>>,
     /// Of every host.
     addresses: Arc<Mutex<Vec<IpAddr>>>,
     /// Those of own addresses that aren't at "en0".
@@ -148,7 +150,8 @@ impl Mac for FakeMac {
     }
 
     fn started_by(&self, _: BorrowedFd) -> String {
-        "/bin/zsh < /opt/claude < /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal".to_string()
+        let usual = "/bin/zsh < /opt/claude < /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+        self.started_by.lock().unwrap().clone().unwrap_or(usual.to_string())
     }
 
     fn is_running(&self, app: &AppPath) -> bool {
@@ -207,6 +210,7 @@ impl Setup {
             says_no: Arc::default(),
             thinks: Arc::default(),
             has_quit: Arc::default(),
+            started_by: Arc::default(),
             addresses: Arc::default(),
             interfaces: Arc::default(),
         };
@@ -1977,6 +1981,18 @@ async fn every_change_needs_an_approval() {
     ] {
         assert_eq!(from_app(&[app, app], words).await.unwrap_err(), problem);
     }
+}
+
+/// Such as one that macOS has started, or that has just ended. It must not look like Doorman itself.
+#[tokio::test]
+async fn a_program_that_nobody_knows_is_not_doorman() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    *setup.mac.started_by.lock().unwrap() = Some(String::new());
+    assert!(setup.restrict("off").await.is_err());
+    let expected = "turn itself off, so that every app can connect\n\nAsked by a program without a name";
+    assert_eq!(setup.questions(), [expected]);
+    let problem = setup.change("off").await.unwrap_err();
+    assert_eq!(problem, "Someone has just said no. Ask them what they want instead.");
 }
 
 /// It is only about programs that ask, and not about someone who changes their mind.

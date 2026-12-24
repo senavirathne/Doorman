@@ -264,6 +264,13 @@ doorman block /usr/bin/true >answer.txt 2>&1 & asking=$!
 check "another program has its name in the question" within 10 asks "Asked by test-package.sh"
 kill $asking
 check "the question goes away with the command" within 5 refute asks Doorman
+# As a program would do it that doesn't use the command, and wants to look like Doorman itself.
+perl -MIO::Socket::UNIX -e '$firewall = IO::Socket::UNIX->new("/var/run/doorman.sock"); $firewall->autoflush;
+    print $firewall "change word=block&word=/usr/bin/true\n"; <$firewall> =~ /repeat (.*)/; print $firewall "$1\n"; print <$firewall>' &
+asking=$!
+check "a program has its name there too if it asks the firewall directly" within 10 asks "Asked by perl"
+kill $asking
+check "that question goes away as well" within 5 refute asks Doorman
 steps=()
 for number in $(seq 40); do steps+=("block /usr/bin/true host$number.example.com until 18:0$((number % 10))"); done
 doorman do "${steps[@]}" >answer.txt 2>&1 & asking=$!
@@ -683,7 +690,7 @@ check "that is a limit" within 10 grep -Eqx "limit 100 MB from .* until .*" "$ru
 check "it counts from now on" shows "^Limit: .* of 100.0 MB used since [0-9:]+$" doorman status
 sudo doorman add-ai-app /usr/bin/curl
 check "a program may restrict an app that someone has chosen" \
-    shows "^Done without the password" doorman block /usr/bin/curl www.iana.org
+    shows "^Done without asking" doorman block /usr/bin/curl www.iana.org
 check "that applies at once" is_refused https://www.iana.org
 check "a notification says who it was" within 20 notification "test-package.sh has restricted curl"
 check "the command knows it too" shows "  block /usr/bin/curl www.iana.org  [(]Default, by test-package.sh[)]$" doorman ai-changes

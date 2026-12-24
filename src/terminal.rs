@@ -137,7 +137,7 @@ pub fn rule_uses_text(uses: &[(&Rule, u64, Option<Moment>)]) -> String {
     [line("connections", "last", "rule")].into_iter().chain(uses).collect()
 }
 
-/// What programs have changed without the password, the latest last.
+/// What programs have changed without an approval, the latest last.
 pub fn ai_changes_text(changes: &[AiChange]) -> String {
     let line = |change: &AiChange| {
         let AiChange { when, profile, line, .. } = change;

@@ -94,7 +94,8 @@ pub trait Mac: Send + Sync + 'static {
     /// Whether any of the app's programs runs.
     fn is_running(&self, app: &AppPath) -> bool;
 
-    /// The scripts and programs that led to the program at the other end of the socket, the nearest first.
+    /// Who asks at the other end of the socket: the program, unless it is the `doorman` command, and the scripts and
+    /// programs that led to it, the nearest first. Empty if nobody knows.
     fn started_by(&self, client: BorrowedFd) -> String;
 
     /// All addresses of a host, as apps get them.
@@ -180,7 +181,7 @@ pub struct Firewall<M> {
     blocklists: Blocklists,
     signers: Mutex<KnownSigners>,
     throttles: Mutex<Throttles>,
-    /// What programs have changed without the password.
+    /// What programs have changed without an approval.
     ai_changes: Mutex<AiChanges>,
     streaming_sites: StreamingSites,
     /// Those addresses of them that are on.
@@ -405,10 +406,14 @@ impl<M: Mac> Firewall<M> {
         timeout(ANSWER_TIMEOUT, answer.read_line(&mut repeated)).await??;
         let is_same = sender.is_some() && sender == self.mac.own_app(client.get_ref().as_fd());
         let is_own_app = is_same && repeated.trim_end() == code;
-        let by = if is_own_app { String::new() } else { self.mac.started_by(client.get_ref().as_fd()) };
+        let program = || match self.mac.started_by(client.get_ref().as_fd()) {
+            program if program.is_empty() => "a program without a name".to_string(),
+            program => program,
+        };
+        let by = (!is_own_app).then(program);
         let user = client.get_ref().peer_cred()?.uid();
         let has_left = Arc::new(AtomicBool::new(false));
-        let mut change = pin!(self.change(request, user, &by, &has_left));
+        let mut change = pin!(self.change(request, user, by.as_deref(), &has_left));
         let result = tokio::select! {
             result = &mut change => result,
             _ = client.read_u8() => {
@@ -431,13 +436,13 @@ impl<M: Mac> Firewall<M> {
         Ok(())
     }
 
-    /// Returns what there is to say, and whether Doorman has to quit now. Without other programs behind it, it's a person who
-    /// asks for this in Doorman's own app.
+    /// Returns what there is to say, and whether Doorman has to quit now. If no program asks for it, that is a person in
+    /// Doorman's own app.
     async fn change(
         self: &Arc<Self>,
         request: &Request,
         user: u32,
-        by: &str,
+        by: Option<&str>,
         has_left: &Arc<AtomicBool>,
     ) -> Result<(String, bool), NotChanged> {
         let step = request.step().map_err(NotChanged::Problem)?;
@@ -447,21 +452,23 @@ impl<M: Mac> Firewall<M> {
             Command::Undo(which) => return self.undo(which).map(|text| (text, false)).map_err(NotChanged::Problem),
             _ => {}
         }
-        if !by.is_empty() && self.restrict(step.clone(), by).is_ok() {
-            let text = "Done without the password. “doorman undo” takes it back.\n";
+        if let Some(by) = by
+            && self.restrict(step.clone(), by).is_ok()
+        {
+            let text = "Done without asking. “doorman undo” takes it back.\n";
             return Ok((text.to_string(), false));
         }
-        let question = Question::new(&step, &|file| request.list(file), by, self.mac.now());
+        let question = Question::new(&step, &|file| request.list(file), by.unwrap_or_default(), self.mac.now());
         let question = question.map_err(NotChanged::Problem)?;
         let wait = self.one_approval_at_a_time.try_lock();
         let _turn =
             wait.map_err(|_| NotChanged::Problem("Doorman waits for another approval. Answer that first.".into()))?;
-        if !by.is_empty() && self.last_no.lock().unwrap().is_some_and(|last| last.elapsed() < REST_AFTER_NO) {
+        if by.is_some() && self.last_no.lock().unwrap().is_some_and(|last| last.elapsed() < REST_AFTER_NO) {
             return Err(NotChanged::Problem("Someone has just said no. Ask them what they want instead.".into()));
         }
         let has_left = has_left.clone();
         let answer = self.approve(Some(user), &question, move || has_left.load(Ordering::Relaxed)).await;
-        if !by.is_empty() && matches!(answer, Err(NotChanged::Cancelled)) {
+        if by.is_some() && matches!(answer, Err(NotChanged::Cancelled)) {
             *self.last_no.lock().unwrap() = Some(Instant::now());
         }
         answer?;
@@ -510,13 +517,13 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
-    /// What every program can change without the password, so that an AI can: restrict the apps that someone has chosen for
+    /// What every program can change without an approval, so that an AI can: restrict the apps that someone has chosen for
     /// this.
     fn restrict(&self, step: Step, by: &str) -> Result<(), String> {
         let made = self.ai_changes.lock().unwrap().make(step, by, self.mac.now())?;
         self.rule_changes.send_replace(());
         if let Some(first) = made.first() {
-            self.mac.log(&format!("{} without the password, by {by}", first.line));
+            self.mac.log(&format!("{} without an approval, by {by}", first.line));
             let _ = self.news.send(News::ByAi(ByAi { count: made.len(), first: first.clone() }));
         }
         Ok(())
