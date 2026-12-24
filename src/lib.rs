@@ -30,6 +30,7 @@ mod pages;
 mod pattern;
 mod pause;
 mod profiles;
+mod proxy;
 mod question;
 mod quic;
 mod records;
@@ -47,6 +48,7 @@ mod speed;
 mod streaming;
 mod terminal;
 mod throttle;
+mod tunnel;
 
 pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
 pub use administrator::{administrator_answer, administrator_script};
@@ -80,6 +82,7 @@ pub use pages::{Desktop, PageAnswer, Pages};
 pub use pattern::Pattern;
 pub use pause::{Pause, PauseTime};
 pub use profiles::{Kind, Profile, Profiles, UnknownKind};
+pub use proxy::Proxy;
 pub use question::{Ask, Question};
 pub use quic::refuse_quic;
 pub use report::{CountrySummary, Filter, Summary, by_country, csv, is_browser, question_for_ai, rule_uses, summarize};
@@ -97,3 +100,4 @@ pub use terminal::{
     Status, ai_changes_text, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,
     data_text, rule_uses_text, streaming_sites_text, uninstalled_text,
 };
+pub use tunnel::{ProxyStream, Target};
