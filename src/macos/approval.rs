@@ -3,7 +3,7 @@
 
 use std::ffi::{CStr, c_char};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
 use std::process::{Command, Stdio};
 use std::ptr;
@@ -15,7 +15,7 @@ use core_foundation::base::{CFType, TCFType};
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::CFString;
 use core_foundation_sys::dictionary::CFDictionaryRef;
-use doorman::{NotChanged, Question};
+use doorman::{Ask, NotChanged, Question};
 
 use super::launchd;
 
@@ -40,49 +40,37 @@ pub fn approve(user: Option<u32>, question: &Question, is_over: &dyn Fn() -> boo
         return problem("Nobody can approve this at the screen now. In Terminal, put sudo in front of the command.");
     };
     let time = TIME_TO_ANSWER + question.list.as_ref().map_or(Duration::ZERO, |_| TIME_TO_READ);
-    match ask(user, question, time, is_over) {
-        Ok(Some((0, _))) => Ok(()),
-        Ok(Some((1, _))) => Err(NotChanged::Cancelled),
-        Ok(Some((_, text))) => problem(&format!("macOS can’t ask for the approval: {}", text.trim_end())),
+    let ask = Ask::new(question.clone()).map_err(|error| NotChanged::Problem(error.to_string()))?;
+    match reply(user, &ask, time, is_over) {
+        Ok(Some(reply)) => ask.outcome(reply.trim_end()),
         Ok(None) => problem("Nobody has approved it in time, so nothing has changed."),
         Err(error) => problem(&format!("Doorman can’t ask for the approval: {error}")),
     }
 }
 
-/// Returns the program's exit code and what it wrote, or None once the time is over.
-fn ask(
-    user: u32,
-    question: &Question,
-    time: Duration,
-    is_over: &dyn Fn() -> bool,
-) -> io::Result<Option<(i32, String)>> {
+/// What the program has written when it ends, or None once the time is over.
+fn reply(user: u32, ask: &Ask, time: Duration, is_over: &dyn Fn() -> bool) -> io::Result<Option<String>> {
     let user = user.to_string();
     let mut program = Command::new("/bin/launchctl")
         .args(["asuser", &user, PROGRAM, &user])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stdout(Stdio::piped())
         .spawn()?;
     let mut input = program.stdin.take().expect("it has a pipe");
-    writeln!(input, "{}", question.encode())?;
+    writeln!(input, "{}", ask.encode())?;
     let start = Instant::now();
-    let status = loop {
-        if let Some(status) = program.try_wait()? {
-            break Some(status);
+    let has_ended = loop {
+        if program.try_wait()?.is_some() {
+            break true;
         }
         if is_over() || start.elapsed() > time {
-            break None;
+            break false;
         }
         sleep(TIME_BETWEEN_LOOKS);
     };
     drop(input); // the program ends with its input, and the question with the program
-    let Some(status) = status else {
-        program.wait()?;
-        return Ok(None);
-    };
-    let mut text = String::new();
-    program.stderr.take().expect("it has a pipe").read_to_string(&mut text)?;
-    Ok(Some((status.code().unwrap_or(1), text)))
+    let output = program.wait_with_output()?;
+    Ok(has_ended.then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
 }
 
 fn at_the_screen() -> Option<u32> {

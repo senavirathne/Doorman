@@ -1128,7 +1128,8 @@ impl<M: Mac> Firewall<M> {
     }
 }
 
-fn random_code() -> io::Result<String> {
+/// Nobody can guess it.
+pub(crate) fn random_code() -> io::Result<String> {
     let mut bytes = [0; 16];
     fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())

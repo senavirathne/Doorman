@@ -1,6 +1,6 @@
 //! What macOS shows to whoever has to approve a change. It continues “Doorman is trying to”.
 
-use doorman::{Moment, Options, OwnList, Question};
+use doorman::{Ask, Moment, NotChanged, Options, OwnList, Question};
 
 fn now() -> Moment {
     "2026-12-24 14:00:00".parse().unwrap()
@@ -109,7 +109,11 @@ fn a_long_question_comes_with_a_list_to_read_first() {
     let Question { text, list } = ask(apps(40)).unwrap();
     assert_eq!(text, "make the 40 changes that you have just read\n\nAsked by claude");
     let list = list.unwrap();
-    assert!(list.starts_with("1. block App1 at a.com\n2. ") && list.ends_with("\n40. block App40 at a.com"), "{list}");
+    assert!(
+        list.starts_with("Asked by claude\n\n1. block App1 at a.com\n2. ")
+            && list.ends_with("\n40. block App40 at a.com"),
+        "{list}"
+    );
     assert!(ask(apps(300)).unwrap_err().starts_with("That is too much for one question."));
 
     // Many hosts are one change, and all of them are there.
@@ -118,7 +122,8 @@ fn a_long_question_comes_with_a_list_to_read_first() {
     assert_eq!(text, "make the change that you have just read\n\nAsked by claude");
     let list = list.unwrap();
     assert!(
-        list.starts_with("block every app at a1.example.com, ") && list.ends_with(" and a200.example.com"),
+        list.starts_with("Asked by claude\n\nblock every app at a1.example.com, ")
+            && list.ends_with(" and a200.example.com"),
         "{list}"
     );
     let long_name = format!("/Applications/{}.app", "a".repeat(600));
@@ -137,7 +142,7 @@ Asked by \\u{2066}good\\u{2069}";
     assert_eq!(text("profile 'Zürich – Café 🚆'"), "use the profile “Zürich – Café 🚆”");
 }
 
-/// The program that shows it reads one line.
+/// To the program that shows it, which reads one line.
 #[test]
 fn it_travels_on_one_line() {
     let changes = |count: usize| {
@@ -147,8 +152,31 @@ fn it_travels_on_one_line() {
         let words: Vec<String> = ["do".to_string()].into_iter().chain(changes(count)).collect();
         let question = asked_by(&words.iter().map(String::as_str).collect::<Vec<_>>(), "/opt/claude & Söhne").unwrap();
         assert_eq!(question.list.is_some(), count == 60);
-        let line = question.encode();
-        assert!(!line.contains('\n') && question.text.contains('\n'), "{line}");
-        assert_eq!(Question::decode(&line), question);
+        let ask = Ask::new(question).unwrap();
+        let line = ask.encode();
+        assert!(!line.contains('\n') && ask.question.text.contains('\n'), "{line}");
+        assert_eq!(Ask::decode(&line), ask);
     }
+}
+
+/// Any program can end without a problem, such as when another one tells it to quit.
+#[test]
+fn only_the_program_that_got_the_question_can_say_yes() {
+    let question = asked_by(&["off"], "").unwrap();
+    let (ask, other) = (Ask::new(question.clone()).unwrap(), Ask::new(question).unwrap());
+    let shown = Ask::decode(&ask.encode());
+    assert!(ask.outcome(&shown.reply(Ok(true))).is_ok());
+    assert!(matches!(ask.outcome(&shown.reply(Ok(false))), Err(NotChanged::Cancelled)));
+    for reply in ["", "yes", "yes ", &other.reply(Ok(true)), &(shown.reply(Ok(true)) + "0")] {
+        assert!(matches!(ask.outcome(reply), Err(NotChanged::Problem(_))), "{reply}");
+    }
+    let problem = ask.outcome(&shown.reply(Err("Nobody is logged in.".to_string()))).unwrap_err();
+    assert_eq!(problem.to_string(), "macOS can’t ask for the approval: Nobody is logged in.");
+}
+
+#[test]
+fn it_names_only_the_programs_next_to_the_command() {
+    let by = "/bin/zsh < /opt/claude < /bin/bash < /opt/agent < /Applications/Terminal.app/Contents/MacOS/Terminal < /opt/more";
+    let text = asked_by(&["off"], by).unwrap().text;
+    assert!(text.ends_with("\n\nAsked by claude, agent, Terminal"), "{text}");
 }

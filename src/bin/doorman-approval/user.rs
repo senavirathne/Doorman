@@ -1,21 +1,29 @@
 //! The user whose session this is.
 
-use std::ffi::c_int;
+use std::ffi::{CStr, c_int};
+use std::os::unix::process::CommandExt;
+use std::process::Command;
 use std::{env, io};
 
-/// Gives up root for good.
+/// Starts this program again as the user, if it is root, and gives up root for good. macOS shows no windows for a program
+/// that was another user before, so that has to be a new one.
 pub fn become_user(user: u32) -> io::Result<()> {
     // SAFETY: nothing else runs yet. The entry stays as it is until the next call of getpwuid.
-    unsafe {
+    let home = unsafe {
+        if libc::geteuid() == user {
+            return Ok(());
+        }
         let entry = libc::getpwuid(user).as_ref().ok_or(io::ErrorKind::NotFound)?;
-        let home = std::ffi::CStr::from_ptr(entry.pw_dir).to_string_lossy().into_owned();
+        let home = CStr::from_ptr(entry.pw_dir).to_string_lossy().into_owned();
         check(libc::initgroups(entry.pw_name, entry.pw_gid.cast_signed()))?;
         check(libc::setgid(entry.pw_gid))?;
         check(libc::setuid(user))?;
-        env::set_var("HOME", home);
-        // It has to be impossible to go back.
-        if user != 0 && libc::setuid(0) == 0 { Err(io::ErrorKind::PermissionDenied.into()) } else { Ok(()) }
-    }
+        if libc::setuid(0) == 0 {
+            return Err(io::ErrorKind::PermissionDenied.into()); // it has to be impossible to go back
+        }
+        home
+    };
+    Err(Command::new(env::current_exe()?).args(env::args_os().skip(1)).env("HOME", home).exec())
 }
 
 /// Also through another group that is part of the administrators.

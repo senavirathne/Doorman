@@ -7,9 +7,10 @@ use std::path::Path;
 use form_urlencoded::Serializer;
 
 use crate::ai::SHELLS;
+use crate::firewall::random_code;
 use crate::{
-    Action, App, AppPath, Command, Destination, End, Host, KeepLog, Kind, Moment, OwnList, Pause, ProfileName, Rule,
-    Signer, SpeedLimit, Step, short_names, size,
+    Action, App, AppPath, Command, Destination, End, Host, KeepLog, Kind, Moment, NotChanged, OwnList, Pause,
+    ProfileName, Rule, Signer, SpeedLimit, Step, short_names, size,
 };
 
 /// So much of the text macOS shows. It drops the rest without a word.
@@ -66,33 +67,12 @@ impl Question {
         if text.encode_utf16().count() <= LENGTH {
             return Ok(Self { text, list: None });
         }
-        Ok(Self { text: format!("make the {count} that you have just read{by}"), list: Some(all) })
+        let list = format!("{}\n\n{all}", by.trim_start()).trim_start().to_string();
+        Ok(Self { text: format!("make the {count} that you have just read{by}"), list: Some(list) })
     }
 }
 
 impl Question {
-    /// On one line, for the program that shows it.
-    pub fn encode(&self) -> String {
-        let mut pairs = Serializer::new(String::new());
-        pairs.append_pair("text", &self.text);
-        if let Some(list) = &self.list {
-            pairs.append_pair("list", list);
-        }
-        pairs.finish()
-    }
-
-    pub fn decode(line: &str) -> Self {
-        let mut question = Self { text: String::new(), list: None };
-        for (key, value) in form_urlencoded::parse(line.as_bytes()).into_owned() {
-            match key.as_str() {
-                "text" => question.text = value,
-                "list" => question.list = Some(value),
-                _ => {}
-            }
-        }
-        question
-    }
-
     /// Where macOS asks for the password of an administrator instead, and shows no list.
     pub fn for_password(&self) -> Result<String, String> {
         match self {
@@ -118,10 +98,68 @@ impl Question {
     }
 }
 
+/// A question on its way to the program that shows it, and the answer on its way back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+    pub question: Question,
+    /// Only a yes brings it back. Without it, a program that just ends could pass for one.
+    code: String,
+}
+
+impl Ask {
+    pub fn new(question: Question) -> io::Result<Self> {
+        Ok(Self { question, code: random_code()? })
+    }
+
+    /// On one line.
+    pub fn encode(&self) -> String {
+        let Self { question: Question { text, list }, code } = self;
+        let mut pairs = Serializer::new(String::new());
+        pairs.append_pair("code", code).append_pair("text", text);
+        if let Some(list) = list {
+            pairs.append_pair("list", list);
+        }
+        pairs.finish()
+    }
+
+    pub fn decode(line: &str) -> Self {
+        let mut ask = Self { question: Question { text: String::new(), list: None }, code: String::new() };
+        for (key, value) in form_urlencoded::parse(line.as_bytes()).into_owned() {
+            match key.as_str() {
+                "code" => ask.code = value,
+                "text" => ask.question.text = value,
+                "list" => ask.question.list = Some(value),
+                _ => {}
+            }
+        }
+        ask
+    }
+
+    /// What the program writes: whether someone has approved it, or why macOS couldn't ask.
+    pub fn reply(&self, answer: Result<bool, String>) -> String {
+        match answer {
+            Ok(true) => format!("yes {}", self.code),
+            Ok(false) => "no".to_string(),
+            Err(problem) => format!("problem {problem}"),
+        }
+    }
+
+    /// What the firewall makes of that.
+    pub fn outcome(&self, reply: &str) -> Result<(), NotChanged> {
+        match reply.split_once(' ').unwrap_or((reply, "")) {
+            ("yes", code) if code == self.code => Ok(()),
+            ("no", "") => Err(NotChanged::Cancelled),
+            ("problem", problem) => Err(NotChanged::Problem(format!("macOS can’t ask for the approval: {problem}"))),
+            _ => Err(NotChanged::Problem("Doorman couldn’t ask for the approval, so nothing has changed.".to_string())),
+        }
+    }
+}
+
 /// The names of those that led to the command, such as `claude, Terminal`. Shells are between others, and say little.
 fn programs(by: &str) -> String {
+    const SHOWN: usize = 3;
     let names = short_names(by);
-    let others: Vec<&str> = names.split(", ").filter(|name| !SHELLS.contains(name)).collect();
+    let others: Vec<&str> = names.split(", ").filter(|name| !SHELLS.contains(name)).take(SHOWN).collect();
     if others.is_empty() { names } else { others.join(", ") }
 }
 
