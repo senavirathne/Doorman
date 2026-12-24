@@ -1,12 +1,30 @@
 name: Trial
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        type: choice
+        options: [pages, all]
 
 permissions:
   contents: read
 
 jobs:
-  trial:
+  pages:
+    if: ${{ inputs.what == 'pages' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - run: perl -e 'alarm 400; exec @ARGV' Scripts/trial/pages.sh
+
+  all:
+    if: ${{ inputs.what == 'all' }}
     strategy:
       fail-fast: false
       matrix:
