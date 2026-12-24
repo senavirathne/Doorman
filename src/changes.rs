@@ -5,7 +5,8 @@ use std::path::Path;
 
 use crate::{
     AiApps, AiChanges, App, Command, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Part,
-    Pause, Profiles, Proxies, ProxyName, ProxyRule, Router, Rule, RulesFile, SpeedLimit, Step, StreamingSites,
+    Pause, Profiles, Proxies, ProxyName, ProxyPlace, ProxyRule, Router, Rule, RulesFile, SpeedLimit, Step,
+    StreamingSites,
 };
 
 /// Everything is in files next to the rules, which the firewall reads again whenever they change.
@@ -61,20 +62,18 @@ impl Changes<'_> {
             Command::RemoveProxy(name) => {
                 for profile in profiles.list()? {
                     let rules = profiles.rules(&profile.name)?.load()?;
-                    let used = rules.proxy_rules().find(|rule| rule.proxy.as_ref() == Some(&name));
-                    if let Some(rule) = used {
-                        let (app, words) = (
-                            rule.app.name(),
-                            ["forget", &rule.app.to_string(), &rule.place.to_string()].map(str::to_string),
-                        );
-                        let [forget, path, place] = words;
-                        let command = shell_words::join(
-                            ["proxy", &forget, &path].into_iter().chain((place != "*").then_some(place.as_str())),
-                        );
-                        let text =
-                            format!("{app} still uses it in the profile {}. First: doorman {command}", profile.name);
-                        return Err(io::Error::other(text));
-                    }
+                    let Some(rule) = rules.proxy_rules().find(|rule| rule.proxy.as_ref() == Some(&name)) else {
+                        continue;
+                    };
+                    let place = (rule.place != ProxyPlace::EVERYWHERE).then(|| rule.place.to_string());
+                    let words =
+                        ["doorman".to_string(), "proxy".to_string(), "forget".to_string(), rule.app.to_string()];
+                    let command = shell_words::join(words.into_iter().chain(place));
+                    return Err(io::Error::other(format!(
+                        "{} still uses it in the profile {}. First: {command}",
+                        rule.app.name(),
+                        profile.name
+                    )));
                 }
                 expect(proxies.remove(&name)?, || format!("there is no proxy {name}"))
             }
