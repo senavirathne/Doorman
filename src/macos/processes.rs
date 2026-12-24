@@ -1,11 +1,12 @@
 use std::ffi::{CStr, c_int, c_void};
 use std::io;
+use std::iter;
 use std::mem;
 use std::net::SocketAddr;
 use std::ptr;
 use std::str;
 
-use doorman::{AppPath, Flow, Origin, Signer, Socket, script_of, sender, sockets};
+use doorman::{AppPath, Flow, Origin, Server, Signer, Socket, script_of, sender, sockets};
 
 use super::{check, read_table, signature};
 
@@ -36,18 +37,19 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
     if signer == Signer::Nobody && program(process).ok().as_ref() != Some(&app) {
         return Err(io::Error::other(format!("{app} has quit")));
     }
-    Ok(Origin { app, started_by: started_by(process), signer, address: remote })
+    let processes = lineage(process).collect();
+    Ok(Origin { app, started_by: started_by(process), processes, signer, address: remote })
 }
 
 /// The program that accepts connections at one of this Mac's own addresses.
-pub fn server_at(address: SocketAddr) -> Option<AppPath> {
+pub fn server_at(address: SocketAddr) -> Option<Server> {
     let sockets = sockets(&socket_table(TCP_SOCKETS).ok()?);
     let is_there = |socket: &&Socket| {
         let is_open = socket.remote.ip().is_unspecified() && socket.remote.port() == 0;
         let is_reachable = socket.local.ip().is_unspecified() || socket.local.ip() == address.ip();
         is_open && is_reachable && socket.local.port() == address.port()
     };
-    owner(sockets.iter().find(is_there)?).map(|(_, app)| app).ok()
+    owner(sockets.iter().find(is_there)?).map(|(process, app)| Server { process, app }).ok()
 }
 
 /// The app that sends a flow. None if its socket is closed already.
@@ -62,18 +64,19 @@ fn owner(socket: &Socket) -> io::Result<(i32, AppPath)> {
     app.map_or_else(|| Ok((socket.process, program(socket.process)?)), Ok)
 }
 
-/// The scripts and programs that led to a process, the nearest first. Ends at launchd, with which macOS starts
-/// everything else.
+/// The scripts and programs that led to a process, the nearest first.
 pub fn started_by(process: i32) -> String {
+    let name = |process| {
+        let program = program(process).ok()?;
+        Some(script(process).map_or(program.to_string(), |script| format!("{script} ({program})")))
+    };
+    script(process).into_iter().chain(lineage(process).skip(1).map_while(name)).collect::<Vec<_>>().join(" < ")
+}
+
+/// A process and those that led to it, the nearest first. Ends at launchd, with which macOS starts everything else.
+fn lineage(process: i32) -> impl Iterator<Item = i32> {
     const LIMIT: usize = 8;
-    let mut names = Vec::from_iter(script(process));
-    let mut next = parent(process);
-    while let Some(process) = next.filter(|&process| process > 1 && names.len() < LIMIT) {
-        let Ok(program) = program(process) else { break };
-        names.push(script(process).map_or(program.to_string(), |script| format!("{script} ({program})")));
-        next = parent(process);
-    }
-    names.join(" < ")
+    iter::successors(Some(process), |&process| parent(process).filter(|&parent| parent > 1)).take(LIMIT)
 }
 
 /// The program itself, unless it is the `doorman` command, and what led to it.

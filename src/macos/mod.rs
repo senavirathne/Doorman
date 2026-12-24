@@ -33,8 +33,8 @@ use std::sync::{Arc, OnceLock};
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, COUNTRIES, Connection, Countries, Country, Download, Firewall, Flow,
-    Hostname, ListAddress, Mac, Moment, NotChanged, Origin, Profiles, Question, Router, RulesFile, Signer, WayOut,
-    refuse_quic,
+    Hostname, ListAddress, Mac, Moment, NotChanged, Origin, Profiles, Question, Router, RulesFile, Server, Signer,
+    WayOut, refuse_quic,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::io::DuplexStream;
@@ -133,7 +133,7 @@ impl Mac for ThisMac {
         processes::app_of(flow)
     }
 
-    fn server_at(&self, address: SocketAddr) -> Option<AppPath> {
+    fn server_at(&self, address: SocketAddr) -> Option<Server> {
         processes::server_at(address)
     }
 

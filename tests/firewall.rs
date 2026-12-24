@@ -15,7 +15,7 @@ use doorman::{
     Difference, Download, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
     ListSource, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, NotChanged, Origin,
     OwnLists, Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, Router, RulesFile, Scope,
-    Signer, Site, StreamingSites, Subject, WayOut, summarize, uninstalled_text,
+    Server, Signer, Site, StreamingSites, Subject, WayOut, summarize, uninstalled_text,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
@@ -63,8 +63,10 @@ struct FakeMac {
     flows: Arc<Mutex<Option<Vec<Flow>>>>,
     /// The apps that use a port for UDP.
     sockets: Arc<Mutex<BTreeMap<u16, &'static str>>>,
+    /// The app's process, and those that led to it.
+    processes: Arc<Mutex<Vec<i32>>>,
     /// The programs that accept connections at a port.
-    servers: Arc<Mutex<BTreeMap<u16, &'static str>>>,
+    servers: Arc<Mutex<BTreeMap<u16, Server>>>,
     /// Of every server.
     country: Arc<Mutex<Option<Country>>>,
 }
@@ -98,7 +100,8 @@ impl Mac for FakeMac {
     fn origin(&self, _client: SocketAddr) -> io::Result<Origin> {
         let address = self.server.ok_or_else(|| io::Error::other("no such process"))?;
         let (app, signer) = (self.app.lock().unwrap().parse().unwrap(), self.signer.lock().unwrap().clone());
-        Ok(Origin { app, started_by: "/bin/zsh".into(), signer, address })
+        let processes = self.processes.lock().unwrap().clone();
+        Ok(Origin { app, started_by: "/bin/zsh".into(), processes, signer, address })
     }
 
     fn ask(&self, connection: &Connection, origin: &Origin, is_settled: &dyn Fn() -> bool) -> Option<Answer> {
@@ -192,8 +195,8 @@ impl Mac for FakeMac {
         self.flows.lock().unwrap().clone().ok_or_else(|| io::Error::other("no such device"))
     }
 
-    fn server_at(&self, address: SocketAddr) -> Option<AppPath> {
-        self.servers.lock().unwrap().get(&address.port()).map(|app| app.parse().unwrap())
+    fn server_at(&self, address: SocketAddr) -> Option<Server> {
+        self.servers.lock().unwrap().get(&address.port()).cloned()
     }
 
     fn country(&self, _: IpAddr) -> Option<Country> {
@@ -267,6 +270,7 @@ impl Setup {
             interfaces: Arc::default(),
             flows: Arc::new(Mutex::new(Some(Vec::new()))),
             sockets: Arc::default(),
+            processes: Arc::default(),
             servers: Arc::default(),
             country: Arc::default(),
         };
@@ -1640,28 +1644,36 @@ async fn a_proxy_on_this_mac_connects_directly() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
     setup.change(&format!("proxy add work socks5://127.0.0.1:{port}")).await.unwrap();
     setup.change("proxy use work *").await.unwrap();
-    setup.mac.servers.lock().unwrap().insert(port, "/usr/bin/ssh");
-    *setup.mac.app.lock().unwrap() = "/usr/bin/ssh";
-    assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap(), b"hello");
-    assert_eq!(*asked.lock().unwrap(), [""; 0]);
-    *setup.mac.app.lock().unwrap() = "/usr/bin/curl";
-    exchange(setup.connect().await, b"hello").await.unwrap();
-    assert_eq!(asked.lock().unwrap().len(), 1);
-    setup.wait_for_usage(10, 10).await; // only curl's
-    let apps: Vec<String> = setup.activity().await.data.iter().map(|data| data.app.to_string()).collect();
-    assert_eq!(apps, ["/usr/bin/curl"]);
+    let tor = Server { process: 7, app: "/opt/tor".parse().unwrap() };
+    setup.mac.servers.lock().unwrap().insert(port, tor);
+    let connect = async |app: &'static str, processes: &[i32]| {
+        (*setup.mac.app.lock().unwrap(), *setup.mac.processes.lock().unwrap()) = (app, processes.to_vec());
+        assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap(), b"hello");
+        asked.lock().unwrap().drain(..).count()
+    };
+    assert_eq!(connect("/opt/tor", &[7, 2]).await, 0);
+    assert_eq!(connect("/opt/tor-helper", &[8, 7, 2]).await, 0, "a program that it has started");
+    assert_eq!(connect("/opt/tor", &[9, 2]).await, 0, "it can have several processes");
+    assert_eq!(connect("/opt/torrent", &[10, 2]).await, 1);
+    let used = || async {
+        let data = setup.activity().await.data;
+        data.iter().map(|data| (data.app.to_string(), data.today)).collect::<Vec<_>>()
+    };
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while used().await.len() < 2 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // The one that isn't the proxy has loaded something for itself, as another `ssh` does.
+    assert_eq!(used().await, [("/opt/tor".to_string(), 10), ("/opt/torrent".to_string(), 10)]);
 
     // Its name only says where it is once it has answered.
+    setup.mac.servers.lock().unwrap().insert(port, Server { process: 7, app: "/usr/bin/ssh".parse().unwrap() });
     let hosts = fs::read_to_string("/etc/hosts").unwrap();
     let names = hosts.lines().filter(|line| line.starts_with("127.")).flat_map(|line| line.split_whitespace().skip(1));
     let Some(name) = names.into_iter().find(|name| *name != "localhost") else { return };
-    asked.lock().unwrap().clear();
     setup.change(&format!("proxy add work socks5://{name}:{port}")).await.unwrap();
-    for app in ["/usr/bin/curl", "/usr/bin/ssh", "/usr/bin/ssh"] {
-        *setup.mac.app.lock().unwrap() = app;
-        exchange(setup.connect().await, b"hello").await.unwrap();
-    }
-    assert_eq!(asked.lock().unwrap().len(), 1, "only curl's: {name}");
+    assert_eq!(connect("/usr/bin/curl", &[10]).await, 1, "{name}");
+    assert_eq!(connect("/usr/bin/ssh", &[7]).await, 0, "{name}");
 }
 
 /// Its open connections, its calls, and Doorman's look for the icons of the sites.
@@ -1693,6 +1705,24 @@ async fn nothing_goes_around_a_proxy() {
     assert!(!setup.mac.log.lock().unwrap().iter().any(|line| line.starts_with("asked for")));
     setup.change("proxy forget /usr/bin/curl").await.unwrap();
     assert!(setup.icon("www.facebook.com").await.starts_with(&[0x89]), "now it may look");
+}
+
+/// `ssh -D` connects first, and only then it accepts connections.
+#[tokio::test]
+async fn the_connection_of_a_proxy_goes_on_when_it_begins_to_serve() {
+    let (port, _) = socks_proxy().await;
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    setup.change(&format!("proxy add work socks5://127.0.0.1:{port}")).await.unwrap();
+    setup.change("proxy use work /usr/bin/curl").await.unwrap();
+    (*setup.mac.app.lock().unwrap(), *setup.mac.processes.lock().unwrap()) = ("/usr/bin/ssh", vec![7]);
+    let mut tunnel = setup.connect().await;
+    tunnel.write_all(b"hello").await.unwrap();
+    setup.wait_for_usage(5, 5).await;
+    setup.mac.servers.lock().unwrap().insert(port, Server { process: 7, app: "/usr/bin/ssh".parse().unwrap() });
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(exchange(tunnel, b" and what curl sends").await.unwrap(), b"hello and what curl sends");
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    setup.wait_for_usage(5, 5).await; // the rest has counted for curl
 }
 
 #[tokio::test]

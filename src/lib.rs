@@ -68,7 +68,7 @@ pub use countries::{COUNTRIES, Countries, Country};
 pub use data_use::{DataUse, DayUse, PlaceUse, size};
 pub use download_speed::{AveragedOver, Downloaded};
 pub use exported::{Exported, user_folder};
-pub use firewall::{Answer, Firewall, Mac, Origin, Scope};
+pub use firewall::{Answer, Firewall, Mac, Origin, Scope, Server};
 pub use flows::{Flow, flows};
 pub use icons::{icon_in_header, image_type};
 pub use limit::{Limit, LimitUse, NewLimit, Part, Period};

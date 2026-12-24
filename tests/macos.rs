@@ -451,6 +451,8 @@ fn chosen_apps_connect_through_a_proxy() {
             let large = curl(&["--output", "/dev/null", "--write-out", "%{size_download}", LARGE_FILE]);
             assert!(large.trim().parse::<u64>().unwrap() > 900_000, "{large}");
         }
+        let data = change(&["data"]);
+        assert!(data.contains("/usr/bin/curl") && !data.contains(&xray), "it counts once, for the app: {data}");
     }
     run("/usr/bin/security", &["delete-certificate", "-c", "Doorman Test CA", keychain]);
     fs::remove_file("/var/run/doorman-test.proxies").unwrap();
