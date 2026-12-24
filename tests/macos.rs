@@ -158,6 +158,38 @@ impl Drop for TwoAddresses {
     }
 }
 
+/// A VPN until the end of a test. `tests/vpn.py` says how it works.
+struct Vpn(Child);
+
+impl Vpn {
+    fn start(other_end: &str) -> Self {
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vpn.py");
+        let vpn = Self(Command::new("/usr/bin/python3").args([script, other_end]).spawn().unwrap());
+        wait_until(|| run("/sbin/route", &["-n", "get", "203.0.113.8"]).contains("interface: utun42"));
+        vpn
+    }
+}
+
+impl Drop for Vpn {
+    fn drop(&mut self) {
+        self.0.kill().unwrap();
+        self.0.wait().unwrap();
+    }
+}
+
+/// Answers every request with a page, and returns its port.
+fn serve_page(address: &str) -> u16 {
+    let server = TcpListener::bind(address).unwrap();
+    let port = server.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for mut stream in server.incoming().map_while(Result::ok) {
+            let _ = stream.read(&mut [0; 1024]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html>");
+        }
+    });
+    port
+}
+
 /// This Mac's address on the local network.
 fn own_address() -> IpAddr {
     let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
@@ -336,14 +368,7 @@ fn a_call_of_a_blocked_app_stops() {
 #[ignore = "takes over the network"]
 fn leaves_connections_within_this_mac_alone() {
     let doorman = Doorman::start("block /usr/bin/curl *");
-    let server = TcpListener::bind("0.0.0.0:0").unwrap();
-    let port = server.local_addr().unwrap().port();
-    thread::spawn(move || {
-        for mut stream in server.incoming().map_while(Result::ok) {
-            let _ = stream.read(&mut [0; 1024]);
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html>");
-        }
-    });
+    let port = serve_page("0.0.0.0:0");
     assert!(loads_with_curl(&format!("http://127.0.0.1:{port}")));
     assert!(loads_with_curl(&format!("http://{}:{port}", own_address())));
 
@@ -357,6 +382,22 @@ fn leaves_connections_within_this_mac_alone() {
     assert!(loads);
     assert!(!loads_with_curl(&url));
     doorman.expect(&format!("block /usr/bin/curl 198.51.100.7:{port}"));
+}
+
+/// macOS itself would send what Doorman answers to an app into the tunnel, because that is where the app's address is.
+#[test]
+#[ignore = "takes over the network"]
+fn apps_connect_through_a_vpn() {
+    for other_end in ["10.99.0.1", "10.99.0.2"] {
+        let _vpn = Vpn::start(other_end);
+        let port = serve_page("10.99.0.2:0");
+        let url = format!("http://203.0.113.8:{port}");
+        assert!(loads_with_curl(&url), "without Doorman");
+        let doorman = Doorman::start("");
+        assert!(loads_with_curl(&url), "with Doorman, and {other_end} at the other end");
+        doorman.expect(&format!("allow /usr/bin/curl 203.0.113.8:{port}"));
+        assert!(refuses_quic("192.0.2.1:443"), "this is how Doorman checks its rules");
+    }
 }
 
 /// The runner has no IPv6 internet, so this gives it an address and a route. The connection never leaves the Mac.
