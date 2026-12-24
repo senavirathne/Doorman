@@ -3,14 +3,14 @@
 
 #![allow(non_upper_case_globals)] // Apple's constants
 
-use std::ptr;
+use std::{ptr, thread};
 
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::CFString;
-use core_foundation_sys::base::CFRelease;
+use core_foundation_sys::base::{CFOptionFlags, CFRelease};
 use core_foundation_sys::string::CFStringRef;
 use core_foundation_sys::user_notification::*;
 use doorman::{Action, Answer, AppPath, Connection, Destination, Origin, Scope, Signer, short_names};
@@ -54,9 +54,6 @@ pub fn ask_about_signer(app: &AppPath, expected: &Signer, found: &Signer) -> Opt
 /// Shows a question and waits. Returns the answer and the position of the choice, or None if nobody answers.
 fn ask_person(title: &str, text: &str, choices: &[&str], is_settled: &dyn Fn() -> bool) -> Option<(Action, usize)> {
     let choices: Vec<CFString> = choices.iter().map(|title| CFString::new(title)).collect();
-    let string = |text: &str| CFString::new(text).as_CFType();
-    // SAFETY: these are constants of the CoreFoundation framework.
-    let key = |key: CFStringRef| unsafe { CFString::wrap_under_get_rule(key) };
     let mut contents = vec![
         (key(unsafe { kCFUserNotificationAlertHeaderKey }), string(title)),
         (key(unsafe { kCFUserNotificationAlertMessageKey }), string(text)),
@@ -69,7 +66,7 @@ fn ask_person(title: &str, text: &str, choices: &[&str], is_settled: &dyn Fn() -
         let titles = CFArray::from_CFTypes(&choices).as_CFType();
         contents.push((key(unsafe { kCFUserNotificationPopUpTitlesKey }), titles));
     }
-    let response = show(&CFDictionary::from_CFType_pairs(&contents), is_settled)?;
+    let response = show(&contents, kCFUserNotificationPlainAlertLevel, SECONDS_TO_ANSWER, is_settled)?;
     let action = match response & 0b11 {
         kCFUserNotificationDefaultResponse => Action::Block,
         kCFUserNotificationAlternateResponse => Action::Allow,
@@ -78,46 +75,51 @@ fn ask_person(title: &str, text: &str, choices: &[&str], is_settled: &dyn Fn() -
     Some((action, response >> 24))
 }
 
-/// Shows a notice that stays until someone closes it. Doesn't wait for that.
-pub fn tell(title: &str, text: &str) {
-    let (title, text, button) = (CFString::new(title), CFString::new(text), CFString::new("OK"));
-    // SAFETY: the strings outlive the call, and it accepts null for what is left out.
-    let error = unsafe {
-        CFUserNotificationDisplayNotice(
-            0.0,
-            kCFUserNotificationCautionAlertLevel,
-            ptr::null(),
-            ptr::null(),
-            ptr::null(),
-            title.as_concrete_TypeRef(),
-            text.as_concrete_TypeRef(),
-            button.as_concrete_TypeRef(),
-        )
-    };
-    if error != 0 {
-        super::log(&format!("can't show a notice: error {error}"));
-    }
+/// Shows a notice that stays until someone closes it, or until it is over. Doesn't wait for that.
+pub fn tell(title: &str, text: &str, is_over: Box<dyn Fn() -> bool + Send>) {
+    const NO_END: f64 = 0.0;
+    let (title, text) = (title.to_string(), text.to_string());
+    thread::spawn(move || {
+        let contents = [
+            (key(unsafe { kCFUserNotificationAlertHeaderKey }), string(&title)),
+            (key(unsafe { kCFUserNotificationAlertMessageKey }), string(&text)),
+            (key(unsafe { kCFUserNotificationDefaultButtonTitleKey }), string("OK")),
+        ];
+        show(&contents, kCFUserNotificationCautionAlertLevel, NO_END, &*is_over);
+    });
 }
 
-fn show(contents: &CFDictionary<CFString, CFType>, is_settled: &dyn Fn() -> bool) -> Option<usize> {
+fn string(text: &str) -> CFType {
+    CFString::new(text).as_CFType()
+}
+
+/// One of the constants of CoreFoundation.
+fn key(key: CFStringRef) -> CFString {
+    // SAFETY: they live as long as the program.
+    unsafe { CFString::wrap_under_get_rule(key) }
+}
+
+/// Returns the answer, once there is one.
+fn show(
+    contents: &[(CFString, CFType)],
+    level: CFOptionFlags,
+    seconds: f64,
+    is_over: &dyn Fn() -> bool,
+) -> Option<usize> {
+    let contents = CFDictionary::from_CFType_pairs(contents);
     let mut error = 0;
     let mut response = 0;
     // SAFETY: the dictionary outlives the notification, which is released once.
     unsafe {
-        let notification = CFUserNotificationCreate(
-            ptr::null(),
-            SECONDS_TO_ANSWER,
-            kCFUserNotificationPlainAlertLevel,
-            &mut error,
-            contents.as_concrete_TypeRef(),
-        );
+        let notification =
+            CFUserNotificationCreate(ptr::null(), seconds, level, &mut error, contents.as_concrete_TypeRef());
         if notification.is_null() {
             super::log(&format!("can't show an alert: error {error}"));
             return None;
         }
         // It isn't 0 while nobody has answered. When the time is up, that counts as an answer too.
         while CFUserNotificationReceiveResponse(notification, SECONDS_BETWEEN_LOOKS, &mut response) != 0 {
-            if is_settled() {
+            if is_over() {
                 CFUserNotificationCancel(notification);
                 response = kCFUserNotificationCancelResponse;
                 break;

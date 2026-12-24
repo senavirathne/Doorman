@@ -415,12 +415,11 @@ sudo doorman block "$caller"
 check "an app that is off can't call" refute call 203.0.113.7
 check "it hears that at once" shows "Connection refused" cat call.txt
 sudo doorman remove "$caller"
-sudo doorman limit Travel "$caller" 10 KB a day  # so little that Doorman can't warn before
+sudo doorman limit Travel "$caller" 10 KB a day
 check "a call ends at the app's limit" refute call 203.0.113.7
 check "a notice says why" alert 'get name of first static text of window 1 whose name contains "reached its limit of 10 KB a day"'
-check "OK closes it" alert 'click button "OK" of window 1'
-check "no other one is there" within 5 has_no_alert  # it would take what this types
 sudo doorman limit Travel "$caller" none
+check "the notice closes when there is no limit any more" within 5 has_no_alert
 check "without the limit, it can call again" within 20 call 203.0.113.7
 check "the month can be clicked" within 10 page "This month" press
 check "it has a chart" within 10 page "Data use over time"

@@ -87,8 +87,8 @@ pub trait Mac: Send + Sync + 'static {
     /// answers.
     fn ask_about_signer(&self, app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action>;
 
-    /// Tells the person at the Mac something, without waiting.
-    fn tell(&self, title: &str, text: &str);
+    /// Tells the person at the Mac something, without waiting. It stays until someone closes it, or until that is over.
+    fn tell(&self, title: &str, text: &str, is_over: Box<dyn Fn() -> bool + Send>);
 
     fn log(&self, message: &str);
 
@@ -225,7 +225,7 @@ pub struct Firewall<M> {
     profiles: Profiles,
     automatic: Mutex<Automatic>,
     /// How far each limit is. Any site stands for all data.
-    limit_stages: Mutex<HashMap<Part, Stage>>,
+    limit_stages: Arc<Mutex<HashMap<Part, Stage>>>,
     lists_in_use: ListsInUse,
     blocklists: Blocklists,
     signers: Mutex<KnownSigners>,
@@ -361,7 +361,7 @@ impl<M: Mac> Firewall<M> {
             log,
             profiles,
             automatic,
-            limit_stages: Mutex::default(),
+            limit_stages: Arc::default(),
             lists_in_use,
             blocklists,
             signers,
@@ -1114,11 +1114,14 @@ impl<M: Mac> Firewall<M> {
         let stages = limits.iter().map(|usage| (usage.part.clone(), usage.stage())).collect();
         let last = mem::replace(&mut *self.limit_stages.lock().unwrap(), stages);
         for usage in &limits {
-            if usage.stage() > last.get(&usage.part).copied().unwrap_or_default()
+            let stage = usage.stage();
+            if stage > last.get(&usage.part).copied().unwrap_or_default()
                 && let Ok(profile) = self.profiles.current()
                 && let Some((title, text)) = usage.notice(&profile, self.mac.now())
             {
-                self.mac.tell(&title, &text);
+                let (stages, part) = (self.limit_stages.clone(), usage.part.clone());
+                let is_over = move || stages.lock().unwrap().get(&part) != Some(&stage);
+                self.mac.tell(&title, &text, Box::new(is_over));
             }
         }
         limits.into_iter().filter(|usage| usage.stage() == Stage::Reached).map(|usage| usage.part).collect()

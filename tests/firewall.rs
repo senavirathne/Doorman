@@ -36,7 +36,7 @@ struct FakeMac {
     routers: Arc<Mutex<Vec<Router>>>,
     way_out: Arc<Mutex<Option<WayOut>>>,
     is_running: Arc<AtomicBool>,
-    notices: Arc<Mutex<Vec<String>>>,
+    notices: Arc<Mutex<Vec<Notice>>>,
     /// The text of every other blocklist, and its version.
     blocklist: Arc<Mutex<Option<(String, u32)>>>,
     /// Those at certain addresses.
@@ -69,6 +69,24 @@ struct FakeMac {
     servers: Arc<Mutex<BTreeMap<u16, Server>>>,
     /// Of every server.
     country: Arc<Mutex<Option<Country>>>,
+}
+
+/// What Doorman has told the person at the Mac, until it's over.
+struct Notice {
+    title: String,
+    is_over: Box<dyn Fn() -> bool + Send>,
+}
+
+impl FakeMac {
+    fn notices(&self) -> Vec<String> {
+        self.notices.lock().unwrap().iter().map(|notice| notice.title.clone()).collect()
+    }
+
+    /// If nobody closes one.
+    fn open_notices(&self) -> Vec<String> {
+        let notices = self.notices.lock().unwrap();
+        notices.iter().filter(|notice| !(notice.is_over)()).map(|notice| notice.title.clone()).collect()
+    }
 }
 
 impl Mac for FakeMac {
@@ -157,8 +175,8 @@ impl Mac for FakeMac {
         })
     }
 
-    fn tell(&self, title: &str, _: &str) {
-        self.notices.lock().unwrap().push(title.to_string());
+    fn tell(&self, title: &str, _: &str, is_over: Box<dyn Fn() -> bool + Send>) {
+        self.notices.lock().unwrap().push(Notice { title: title.to_string(), is_over });
     }
 
     fn log(&self, message: &str) {
@@ -1860,17 +1878,11 @@ async fn a_limit_warns_first_and_then_blocks() {
     for (bytes, expected) in [
         (390, &[][..]),
         (15, &["Doorman: The profile Default has used 815 B of 1 KB today"]),
-        (
-            100,
-            &[
-                "Doorman: The profile Default has used 815 B of 1 KB today",
-                "Doorman: The profile Default has reached its limit of 1 KB a day",
-            ],
-        ),
+        (100, &["Doorman: The profile Default has reached its limit of 1 KB a day"]),
     ] {
         exchange(setup.connect().await, &vec![7; bytes]).await.unwrap();
         tokio::time::sleep(Duration::from_millis(1_200)).await;
-        assert_eq!(*setup.mac.notices.lock().unwrap(), expected);
+        assert_eq!(setup.mac.open_notices(), expected, "each takes the place of the one before");
     }
     assert_eq!(open.read(&mut [0; 8]).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
     assert!(exchange(setup.connect().await, b"hello").await.is_err());
@@ -1880,6 +1892,8 @@ async fn a_limit_warns_first_and_then_blocks() {
     *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     exchange(setup.connect().await, b"hello").await.unwrap();
+    assert!(setup.mac.open_notices().is_empty(), "it isn't true any more");
+    assert_eq!(setup.mac.notices().len(), 2);
 }
 
 /// The other sites go on. Each byte counts twice, because the server sends everything back.
@@ -1898,11 +1912,11 @@ async fn a_limit_can_be_for_one_site() {
     let used: Vec<String> =
         setup.activity().await.limits.iter().map(|usage| format!("{} {}", usage.part, usage.used)).collect();
     assert_eq!(used, ["site:youtube.com 17000", "*.other.example 10000"]);
-    assert_eq!(*setup.mac.notices.lock().unwrap(), ["Doorman: YouTube has used 17 KB of 20 KB today"]);
+    assert_eq!(setup.mac.notices(), ["Doorman: YouTube has used 17 KB of 20 KB today"]);
 
     assert!(send("www.youtube.com", 2_000).await);
     tokio::time::sleep(Duration::from_millis(1_200)).await;
-    let last = setup.mac.notices.lock().unwrap().last().cloned();
+    let last = setup.mac.notices().pop();
     assert_eq!(last.as_deref(), Some("Doorman: YouTube has reached its limit of 20 KB a day"));
     assert!(!send("rr3---sn-a.googlevideo.com", 100).await && !send("www.youtube.com", 100).await);
     assert!(send("www.example.com", 100).await && send("a.other.example", 100).await);
@@ -1939,11 +1953,11 @@ async fn a_limit_can_be_for_one_app() {
     assert!(send(&setup, CHAT, "www.example.com", 6_000).await && send(&setup, HELPER, "www.youtube.com", 2_500).await);
     assert!(send(&setup, "/usr/bin/curl", "www.youtube.com", 50_000).await);
     assert_eq!(used(&setup).await, [17_000, 5_000, 105_000]);
-    assert_eq!(*setup.mac.notices.lock().unwrap(), ["Doorman: My Chat has used 17 KB of 20 KB today"]);
+    assert_eq!(setup.mac.notices(), ["Doorman: My Chat has used 17 KB of 20 KB today"]);
 
     assert!(send(&setup, CHAT, "www.example.com", 2_000).await);
     assert_eq!(used(&setup).await, [21_000, 5_000, 105_000]);
-    let last = setup.mac.notices.lock().unwrap().last().cloned();
+    let last = setup.mac.notices().pop();
     assert_eq!(last.as_deref(), Some("Doorman: My Chat has reached its limit of 20 KB a day"));
     for (app, host) in [(CHAT, "www.example.com"), (HELPER, "www.youtube.com"), (CHAT, "example.net")] {
         assert!(!send(&setup, app, host, 100).await, "{app} {host}");
@@ -1995,7 +2009,7 @@ async fn a_limit_can_count_from_a_moment_on_and_end() {
     exchange(setup.connect().await, &[7; 450]).await.unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert!(exchange(setup.connect().await, b"hello").await.is_err());
-    let notices = setup.mac.notices.lock().unwrap().clone();
+    let notices = setup.mac.notices();
     assert_eq!(notices.last().unwrap(), "Doorman: The profile Default has reached its limit of 1 KB");
 
     let mut news = setup.news().await;
