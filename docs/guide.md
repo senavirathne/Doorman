@@ -360,7 +360,7 @@ These choices belong to a profile, and the narrowest one counts.
 - **Show** only what was allowed, or only what was blocked.
 - **Group by** app, site, country, date, or allowed and blocked.
 - **Sort** the list with a click on the title of a column, and with another click the other way round.
-- **Search** for an app or a site with ⌘F.
+- **Search** for an app or a site with ⌘F. The list follows while you type, and shows everything again once the field is empty.
 - **Filters** can hide web browsers, hide what you exported before, show one line for each app and site, or show only what was faster than a speed.
 
 | Column | What it says |
