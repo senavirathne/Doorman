@@ -349,7 +349,7 @@ check "macOS asks whether Doorman may show notifications" within 20 notification
 screencapture -x permission.png
 check "Allow can be chosen" notification "“Doorman” Notifications" "Name:Allow"
 notification_log() {
-    log show --last 1m --style compact --predicate 'eventMessage CONTAINS "com.local.doorman.menu"
+    log show --last 2m --style compact --predicate 'eventMessage CONTAINS "com.local.doorman.menu"
         AND (subsystem == "com.apple.UserNotifications" OR subsystem == "com.apple.unc")' | cut -c1-300
 }
 can_be_clicked() {  # can_be_clicked <program>
@@ -357,23 +357,23 @@ can_be_clicked() {  # can_be_clicked <program>
     notification_log | tail -40
     return 1
 }
-tells_about() {  # tells_about <program>: macOS takes a banner away after 5 seconds, but it also writes it down
-    within 20 notification "$(basename "$1") can’t connect" && return
-    notification_log | grep "Presenting " | grep -F "req:\"$1\"" && return
+tells() {  # tells <seconds> <part of its text> <identifier>: macOS shows it only for 5 seconds, but it also writes it down
+    within "$1" notification "$2" && return
+    notification_log | grep "Presenting " | grep -F "req:\"$3\"" && return
     notification_log | tail -40
     return 1
 }
 # This one comes while macOS still takes its question away. Once, it was only in the list of notifications then.
-check "a notification tells about curl" tells_about /usr/bin/curl
+check "a notification tells about curl" tells 20 "curl can’t connect" /usr/bin/curl
 within 10 refute notification "curl can’t connect" >/dev/null  # so that the next one doesn't cover it
 /usr/bin/openssl s_client -connect www.iana.org:443 </dev/null >/dev/null 2>&1
 check "a notification can be clicked" can_be_clicked openssl
 check "that leads to the app" within 30 page openssl
 echo | /usr/bin/nc -w 5 www.iana.org 80
-check "a notification comes while the window is in front" tells_about /usr/bin/nc
+check "a notification comes while the window is in front" tells 20 "nc can’t connect" /usr/bin/nc
 open_menu
 /usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=5 www.iana.org 2>/dev/null
-check "a notification comes while the menu is open" tells_about /usr/bin/ssh
+check "a notification comes while the menu is open" tells 20 "ssh can’t connect" /usr/bin/ssh
 check "the menu leads to the window" within 10 menu "Open Doorman…" click
 check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
 check "a switch can be clicked there" within 20 page curl press
@@ -462,6 +462,9 @@ check "that applies while someone types" within 5 refute page "openssl*"
 osascript -e 'tell application "System Events" to keystroke "a" using command down' -e 'tell application "System Events" to key code 51'
 check "without the term, everything is back" within 5 page "openssl*"
 osascript -e 'tell application "System Events" to keystroke "curl"' -e 'tell application "System Events" to key code 36'
+firewall=$(pgrep -f "doorman run")
+sudo kill -STOP "$firewall"; sleep 7; sudo kill -CONT "$firewall"  # the app waits 5 seconds for an answer
+check "the window goes on after the firewall was busy" within 5 page "Sort by data"
 sudo doorman add-profile Another ask
 check "the profiles at the side follow the command" within 5 page Another
 sudo doorman remove-profile Another
@@ -542,7 +545,7 @@ check "the command says so" shows "^Limit for curl: [0-9.]+ KB of 1 KB used sinc
 sudo doorman limit Default /usr/bin/curl none
 check "without its limit, it connects again" within 10 fetch https://www.iana.org
 sudo doorman limit Default 1 GB for 1 min
-within 90 notification "The data limit of 1 GB has ended" >ended.txt & ended=$!
+tells 80 "The data limit of 1 GB has ended" "" >ended.txt & ended=$!
 hosts=https://raw.githubusercontent.com/blocklistproject/Lists/master/gambling.txt
 domains=https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling.medium-onlydomains.txt
 past_doorman /usr/bin/curl --silent --compressed $hosts --output hosts.txt $domains --output domains.txt
@@ -580,6 +583,7 @@ is_checked_again() { [[ $(last_check) > "$before" ]]; }
 check "Doorman asks for them" within 30 is_checked_again
 check "a purpose can be switched off" sudo doorman remove-blocklist Gambling
 check "a notification says that the time of a limit is over" wait $ended
+cat ended.txt
 check "then there is none" refute grep -q "^limit" "$rules"
 
 printf https://example.com/pasted.txt | pbcopy
@@ -707,7 +711,7 @@ check "a large download is too fast" within 10 shows "^$site until " doorman rul
 check "that ends it" within 10 refute kill -0 $download
 check "its site is blocked for a while" is_refused $large_file
 check "other sites aren't" fetch https://www.iana.org
-check "a notification says so" within 20 notification "curl is blocked at static.rust-lang.org until"
+check "a notification says so" tells 20 "curl is blocked at static.rust-lang.org until" /usr/bin/curl
 open_menu
 check "the menu shows the data of this month" within 10 menu "Show the data of this session"
 check "the menu has the app" within 10 menu "Connections of curl" click
@@ -765,7 +769,7 @@ sudo doorman add-ai-app /usr/bin/curl
 check "a program may restrict an app that someone has chosen" \
     shows "^Done without asking" doorman block /usr/bin/curl www.iana.org
 check "that applies at once" is_refused https://www.iana.org
-check "a notification says who it was" within 20 notification "test-package.sh has restricted curl"
+check "a notification says who it was" tells 20 "test-package.sh has restricted curl" "?terminal#changes"
 check "the command knows it too" shows "  block /usr/bin/curl www.iana.org  [(]Default, by test-package.sh[)]$" doorman ai-changes
 sleep 2
 screencapture -x ai.png

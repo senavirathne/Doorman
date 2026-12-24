@@ -47,14 +47,20 @@ function display(text) {
 }
 
 // The page follows what happens elsewhere while someone looks at it. A long log takes a while, so it gets more rest.
-let restUntil = 0
+let restUntil = 0, timeBefore = 0
 function rest() {  // time to read what a click has done, or why it hasn't
     if (main.querySelector("[role=alert], [role=status]")) restUntil = performance.now() + 8000
 }
 async function count() {
     const start = performance.now()
-    if (!document.hidden && start > restUntil) await show(document.body.dataset.live)
-    setTimeout(count, Math.max(1000, 10 * (performance.now() - start)))
+    try {
+        if (!document.hidden && start > restUntil) await show(document.body.dataset.live)
+    } finally {  // also without an answer
+        const time = performance.now() - start
+        // A busy Mac can take long for once. That says nothing about the page.
+        setTimeout(count, Math.max(1000, 10 * Math.min(time, timeBefore, 1000)))
+        timeBefore = time
+    }
 }
 if (document.body.dataset.live) {
     rest()
@@ -157,12 +163,12 @@ function update(old, wanted) {
     if (chosen) old.value = chosen  // its place can be another one now
 }
 
-// What tells an element from those next to it.
+// What tells an element from those next to it. Its first class says what it is, and others how it looks right now.
 function kind(node) {
     if (!node.attributes) return node.nodeName
     const fields = node.localName === "form" ? Array.from(node.elements, field => field.name) : []
     const heading = /^h[1-6]$/.test(node.localName) ? node.textContent : ""
-    return [node.localName, node.id, node.getAttribute("class"), ...fields, heading].join("|")
+    return [node.localName, node.id, node.classList[0], ...fields, heading].join("|")
 }
 
 // What someone sees stays the same element, even if something new has come before it, or something is gone.
