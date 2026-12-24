@@ -690,7 +690,9 @@ open -a Safari https://example.net
 check "the rule applies to Safari" within 30 logs "block .*/Safari.app/Contents/MacOS/Safari example.net:443"
 
 sudo doorman slow /usr/bin/curl static.rust-lang.org to 4 Mbit/s
-speed=$(/usr/bin/curl --silent --max-time 8 --output /dev/null --write-out '%{speed_download}' $large_file)
+# From the first byte on, because the start can take seconds on a busy Mac.
+times='%{size_download} %{time_starttransfer} %{time_total}'
+speed=$(/usr/bin/curl --silent --max-time 8 --output /dev/null --write-out "$times" $large_file | awk '{ print int($1 / ($3 - $2)) }')
 echo "$speed bytes a second"
 is_half_a_megabyte() { awk "BEGIN { exit !(350000 < $speed && $speed < 560000) }"; }
 check "a site can be slower" is_half_a_megabyte
