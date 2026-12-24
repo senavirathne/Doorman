@@ -525,7 +525,7 @@ check "a limit can be for one app" alert 'get name of first static text of windo
 check "that can be closed too" alert 'click button "OK" of window 1'
 check "this app can't connect then" is_refused https://www.iana.org
 check "others can" python3 -c 'import urllib.request; urllib.request.urlopen("http://example.com", timeout=10)'
-check "the command says so" shows "^Limit for curl: [0-9.]+ KB of 1 KB used today" doorman status
+check "the command says so" shows "^Limit for curl: [0-9.]+ KB of 1 KB used since [0-9:]+$" doorman status
 sudo doorman limit Default /usr/bin/curl none
 check "without its limit, it connects again" within 10 fetch https://www.iana.org
 sudo doorman limit Default 1 GB for 1 min
@@ -747,6 +747,7 @@ check "the data can have a limit there" within 10 page "Data limit" focus
 osascript -e 'tell application "System Events" to keystroke "1"'  # chooses the first that begins with it
 check "that is a limit" within 10 grep -Eqx "limit 100 MB from .* until .*" "$rules"
 check "it counts from now on" shows "^Limit: .* of 100.0 MB used since [0-9:]+$" doorman status
+sudo doorman limit Default 100 GB for 24 h  # the updates of macOS could reach the other one, and its notice takes the keyboard
 sudo doorman add-ai-app /usr/bin/curl
 check "a program may restrict an app that someone has chosen" \
     shows "^Done without asking" doorman block /usr/bin/curl www.iana.org
