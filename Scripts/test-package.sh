@@ -83,7 +83,8 @@ ui() { ./ui "$(pgrep -x Doorman)" "$@"; }
 
 front() { osascript -e 'tell application "System Events" to set frontmost of process "Doorman" to true'; }
 page() {  # page <label> [press|focus|show|click]: finds something on the page, and does something with it
-    if [ "$2" = click ]; then front; fi  # the first click on a window behind others only brings it to the front
+    # The first click on a window behind others only brings it to the front, and what someone types goes to the one in front.
+    case "$2" in click | focus) front ;; esac
     ui window "$@"
 }
 
@@ -414,10 +415,11 @@ sudo doorman block "$caller"
 check "an app that is off can't call" refute call 203.0.113.7
 check "it hears that at once" shows "Connection refused" cat call.txt
 sudo doorman remove "$caller"
-sudo doorman limit Travel "$caller" 100 KB a day
+sudo doorman limit Travel "$caller" 10 KB a day  # so little that Doorman can't warn before
 check "a call ends at the app's limit" refute call 203.0.113.7
-check "a notice says why" alert 'get name of first static text of window 1 whose name contains "reached its limit of 100 KB a day"'
+check "a notice says why" alert 'get name of first static text of window 1 whose name contains "reached its limit of 10 KB a day"'
 check "OK closes it" alert 'click button "OK" of window 1'
+check "no other one is there" within 5 has_no_alert  # it would take what this types
 sudo doorman limit Travel "$caller" none
 check "without the limit, it can call again" within 20 call 203.0.113.7
 check "the month can be clicked" within 10 page "This month" press
