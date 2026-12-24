@@ -164,7 +164,7 @@ pub struct Firewall<M> {
     file: RulesFile,
     last_good: Mutex<Rules>,
     one_approval_at_a_time: tokio::sync::Mutex<()>,
-    /// When someone has last refused to approve something.
+    /// When someone has last said no to a program.
     last_no: Mutex<Option<Instant>>,
     one_alert_at_a_time: tokio::sync::Mutex<()>,
     questions: Questions<(AppPath, Destination), Action>,
@@ -460,7 +460,11 @@ impl<M: Mac> Firewall<M> {
             return Err(NotChanged::Problem("Someone has just said no. Ask them what they want instead.".into()));
         }
         let has_left = has_left.clone();
-        self.approve(Some(user), &question, move || has_left.load(Ordering::Relaxed)).await?;
+        let answer = self.approve(Some(user), &question, move || has_left.load(Ordering::Relaxed)).await;
+        if !by.is_empty() && matches!(answer, Err(NotChanged::Cancelled)) {
+            *self.last_no.lock().unwrap() = Some(Instant::now());
+        }
+        answer?;
         if step.command == Command::Quit {
             return Ok((String::new(), true));
         }
@@ -481,7 +485,6 @@ impl<M: Mac> Firewall<M> {
         let answer = answer.unwrap_or_else(|error| Err(NotChanged::Problem(error.to_string())));
         match &answer {
             Ok(()) => self.mac.log(&format!("someone has approved to {}", question.text)),
-            Err(NotChanged::Cancelled) => *self.last_no.lock().unwrap() = Some(Instant::now()),
             Err(problem) => self.mac.log(&format!("nobody has approved to {}: {problem}", question.text)),
         }
         answer

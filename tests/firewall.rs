@@ -1979,6 +1979,17 @@ async fn every_change_needs_an_approval() {
     }
 }
 
+/// It is only about programs that ask, and not about someone who changes their mind.
+#[tokio::test]
+async fn a_no_to_doormans_own_app_keeps_nobody_waiting() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    setup.mac.says_no.store(true, Ordering::Relaxed);
+    *setup.mac.senders.lock().unwrap() = [[1; 8]; 2].into();
+    assert_eq!(setup.change("off").await.unwrap_err(), "cancelled, so nothing has changed");
+    setup.mac.says_no.store(false, Ordering::Relaxed);
+    assert_eq!(setup.change("block /usr/bin/nc.example").await, Ok(String::new()));
+}
+
 /// So an AI needs one approval for all that it sets up.
 #[tokio::test]
 async fn several_changes_need_one_approval() {

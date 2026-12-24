@@ -92,9 +92,22 @@ notification() {  # notification <part of its text> [action]: finds a notificati
     perl -e 'alarm 30; exec @ARGV' ./ui "$(pgrep -x NotificationCenter)" notification "$@"
 }
 
-doorman_change() {  # asks for a change as another program would
-    perl -MIO::Socket::UNIX -e '$s = IO::Socket::UNIX->new("/var/run/doorman.sock"); print $s "change block /usr/bin/true\n"; $s->flush; ($c) = <$s> =~ /repeat (.*)/; print $s "$c\n"; $s->flush; print <$s>'
+# macOS asks for an approval of every change.
+question() {  # its texts, if it is on the screen
+    osascript -e 'tell application "System Events" to get value of static texts of window 1 of process "coreautha"' 2>/dev/null
 }
+asks() { question | grep -Fq "$1"; }  # asks <a part of the question>
+cancel() { osascript -e 'tell application "System Events" to key code 53'; }
+enter_password() {  # of this Mac's user, who logs in without typing it. macOS keeps it in this file for that.
+    local password
+    password=$(sudo perl -e 'open $file, "<:raw", "/etc/kcpassword"; read $file, $text, 100;
+        @key = (0x7D, 0x89, 0x52, 0x23, 0xD2, 0xBC, 0xDD, 0xEA, 0xA3, 0xB9, 0x1F);
+        for (split //, $text) { $letter = ord ^ $key[$i++ % @key]; last unless $letter; print chr $letter }')
+    osascript -e "tell application \"System Events\" to keystroke \"$password\"" -e 'tell application "System Events" to key code 36'
+}
+# Nobody sits here to answer the many questions of the other tests. Only root can change this.
+always_approve() { sudo security authorizationdb write com.local.doorman.change allow 2>/dev/null; }
+ask_again() { sudo security authorizationdb remove com.local.doorman.change 2>/dev/null; }
 
 popover='pop over 1 of last menu bar of process "Doorman"'
 menu() { ui menu "$@"; }  # menu <label> [click]: the same for what opens below the door
@@ -177,6 +190,11 @@ check "it says who signed the app" \
     alert 'get name of first static text of window 1 whose name contains "Signed by Apple"'
 screencapture -x alert.png
 check "Allow can be clicked" alert 'click button "Allow" of window 1'
+check "an answer that lasts needs an approval" \
+    within 10 asks "Doorman is trying to allow curl (/usr/bin/curl) at example.com"
+check "there is no rule before that" refute grep -q "example.com" "$rules"
+screencapture -x question.png
+enter_password
 check "the app gets its page" wait $request
 check "it is the right page" grep -q "Example Domain" page.html
 check "the answer is remembered" grep -qx "allow /usr/bin/curl example.com" "$rules"
@@ -215,6 +233,7 @@ check "Block can be clicked, only for this time" alert 'click pop up button 1 of
     click menu item "Only this time" of menu 1 of pop up button 1 of window 1
     delay 1  -- the list has to close first
     click button "Block" of window 1'
+check "this time needs no approval" refute asks Doorman
 check "the app gets no page" refute wait $request
 check "that closes the alert too" within 5 has_no_alert
 check "this answer isn't remembered" refute grep example.org "$rules"
@@ -223,30 +242,57 @@ open_menu
 check "the menu lists the apps" within 10 menu "Connections of curl"
 check "an app opens" menu "Connections of curl" click
 check "it shows its sites" within 10 menu "example.org: *"
-sudo security authorizationdb read system.privilege.admin >admin.plist 2>/dev/null
 check "a site opens, with what can be done with its only connection" menu "example.org: *" click
 sleep 1
 screencapture -x menu.png
-check "it can be blocked for an hour, without a password" within 10 menu "For an hour" click
-check "that adds a rule" within 10 grep -q "^block /usr/bin/curl example.org until " "$rules"
-check "a switch needs no password either" menu curl click
-check "it allows the app" within 10 grep -qx "allow /usr/bin/curl \*" "$rules"
+check "it can be blocked for an hour" within 10 menu "For an hour" click
+check "macOS says what changes, and asks" \
+    within 10 asks "Doorman is trying to block curl (/usr/bin/curl) at example.org until"
+screencapture -x asked.png
+cancel
+check "a no closes the question" within 5 refute asks Doorman
+check "it changes nothing" refute grep -q "^block /usr/bin/curl example.org" "$rules"
+check "the menu is still open, for another try" within 5 menu "For an hour" click
+check "it asks again" within 10 asks "Doorman is trying to block"
+enter_password
+check "the password adds the rule" within 10 grep -q "^block /usr/bin/curl example.org until " "$rules"
+
+doorman block /usr/bin/true >answer.txt 2>&1 & asking=$!
+check "another program has its name in the question" within 10 asks "Asked by test-package.sh"
+kill $asking
+check "the question goes away with the command" within 5 refute asks Doorman
+steps=()
+for number in $(seq 40); do steps+=("block /usr/bin/true host$number.example.com until 18:0$((number % 10))"); done
+doorman do "${steps[@]}" >answer.txt 2>&1 & asking=$!
+list='window 1 of (first process whose name is "doorman-approval" or name is "Doorman Approval")'
+check "many changes come as a list to read first" within 10 is_shown "$list"
+sleep 1
+screencapture -x list.png
+osascript -e 'tell application "System Events" to key code 36'  # Return goes on
+check "then macOS asks once" within 10 asks "make the 40 changes that you have just read"
+cancel
+check "the command says that nothing has changed" refute wait $asking
+check "nothing has" refute grep -q /usr/bin/true "$rules"
+check "a program can't ask again at once" grep -q "Someone has just said no" <(doorman block /usr/bin/true 2>&1)
+always_approve
+sleep 20  # until programs may ask again
+
+open_menu
+check "the menu shows the app" within 10 menu curl click
+check "its switch allows it" within 10 grep -qx "allow /usr/bin/curl \*" "$rules"
 sleep 1  # the page follows
 check "it can be switched off" menu curl click
 check "it blocks the app" within 10 grep -qx "block /usr/bin/curl \*" "$rules"
 screencapture -x switched.png
 check "that applies without an alert" is_refused https://example.org
 sudo doorman remove /usr/bin/curl
-check "another program can't do that" grep -q "Only Doorman" <(doorman_change)
-check "nothing has changed" refute grep -q /usr/bin/true "$rules"
-sudo security authorizationdb write system.privilege.admin allow  # as if someone entered the password
 sudo doorman block /usr/bin/curl example.org
 app="$HOME/It's \"Crème\" \\.app"  # its name could trip up a shell or AppleScript
 check "an app can have any name" doorman block "$app" example.net
 check "its rule is there" grep -Fqx "block $app example.net" "$rules"
 
 check "the command says what is in use" shows "^Doorman is on, with the profile Default" doorman status
-check "it needs no sudo, because macOS asks for the password" doorman block /opt/tool "*.example.net"
+check "it needs no sudo, because macOS asks" doorman block /opt/tool "*.example.net"
 check "the rule is there" grep -qx "block /opt/tool \*.example.net" "$rules"
 check "it does several things at once" \
     doorman do "remove /opt/tool *.example.net" "add-profile \"It's \\\"odd\\\"\" ask" "limit \"It's \\\"odd\\\"\" 1 GB a day"
@@ -549,7 +595,9 @@ print_pictures() {  # print_pictures <height> <width> <top> <left> <name...>
 }
 width=$(sips -g pixelWidth menu.png | awk '/pixelWidth/ {print $2}')
 print_menu() { print_pictures 420 960 0 $((width - 960)) "$@"; }
-print_menu menu switched permission notification
+print_menu menu asked switched permission notification
+print_pictures 420 480 130 $(((width - 480) / 2)) question
+print_pictures 620 800 110 $(((width - 800) / 2)) list
 print_pictures 620 800 110 $(((width - 800) / 2)) window data month session speed icons columns connections map blocklists pasted import \
     settings rules limit signer
 
@@ -564,6 +612,14 @@ echo "$speed bytes a second"
 is_half_a_megabyte() { awk "BEGIN { exit !(350000 < $speed && $speed < 560000) }"; }
 check "a site can be slower" is_half_a_megabyte
 sudo doorman slow /usr/bin/curl static.rust-lang.org never
+sudo doorman slow /usr/bin/curl to 4 Mbit/s
+speed=0
+for part in $(for _ in 1 2; do
+    /usr/bin/curl --silent --max-time 8 --output /dev/null --write-out '%{speed_download} ' $large_file &
+done; wait); do speed=$(awk "BEGIN { print $speed + $part }"); done
+echo "$speed bytes a second for two downloads"
+check "all connections of an app can share a speed" is_half_a_megabyte
+sudo doorman slow /usr/bin/curl never
 
 sudo doorman pause /usr/bin/curl "*" above 4 Mbit/s over 5 s for 10 min
 fetch --limit-rate 2M $large_file & download=$!
@@ -602,7 +658,10 @@ check "it sets the limit" within 10 shows "^slow /usr/bin/curl www.iana.org to 2
 screencapture -x typed.png
 sudo doorman slow /usr/bin/curl www.iana.org never
 
-sudo security authorizationdb write system.privilege.admin <admin.plist  # macOS would ask for the password again
+check "the app has a speed for all its connections" within 10 menu "All connections of curl" click
+check "it can be chosen" within 10 menu "2.5" click
+check "that is one limit" within 10 grep -qx "slow /usr/bin/curl \* to 2.5 Mbit/s" "$rules"
+sudo doorman slow /usr/bin/curl never
 check "the menu has a simple mode" within 10 menu Simple click
 check "the app stays open, and each site has one switch" within 10 menu "curl to iana.org" click
 check "that is one rule" within 10 grep -qx "block /usr/bin/curl site:iana.org" "$rules"
@@ -618,7 +677,7 @@ check "it leads to the window" within 10 menu "Open Doorman…" click
 sleep 2
 check "the data can have a limit there" within 10 page "Data limit" focus
 osascript -e 'tell application "System Events" to keystroke "1"'  # chooses the first that begins with it
-check "that needs no password" within 10 grep -Eqx "limit 100 MB from .* until .*" "$rules"
+check "that is a limit" within 10 grep -Eqx "limit 100 MB from .* until .*" "$rules"
 check "it counts from now on" shows "^Limit: .* of 100.0 MB used since [0-9:]+$" doorman status
 sudo doorman add-ai-app /usr/bin/curl
 check "a program may restrict an app that someone has chosen" \
@@ -661,7 +720,6 @@ check "the window has the advanced mode too" within 10 page Advanced press
 check "with its pages" within 10 page Connections press
 check "a command can change the mode" doorman set mode simple
 check "the open window follows" within 20 page "Save data"
-sudo security authorizationdb write system.privilege.admin allow
 sudo doorman limit Default none
 
 doorman set mode advanced
@@ -781,6 +839,7 @@ check "a site is blocked at first" is_refused https://example.net
 open_menu
 while true; do fetch https://example.net 2>/dev/null; sleep 1; done & trying=$!
 check "a dot shows that an app keeps trying" within 10 menu "Trying to connect, but blocked"
+check "so does the command" within 10 shows "^  doorman allow /usr/bin/curl example.net$" doorman status
 screencapture -x trying.png
 kill $trying
 check "the dot goes away" within 20 refute menu "Trying to connect, but blocked"
@@ -834,8 +893,15 @@ check "it can be pinned once more" within 10 menu Pin click
 check "the window is there again" within 10 is_pinned
 osascript -e 'tell application "System Events" to click button 1 of window "Doorman live" of process "Doorman"' >/dev/null
 check "its own button closes it" within 5 refute is_pinned
+check "the settings know that" shows "^pin off$" doorman settings
 click_door
 check "then the door opens the menu" within 5 is_shown "$popover"
+click_door
+check "a command pins it too" doorman set pin on
+check "that window opens by itself" within 10 is_pinned
+check "with the apps" within 10 pinned "Connections of curl"
+doorman set pin off
+check "and closes" within 10 refute is_pinned
 print_menu trying no-profile pinned
 
 open_menu
@@ -848,8 +914,12 @@ check "apps connect directly then" fetch https://example.net
 open /Applications/Doorman.app
 check "the app says that it is off" within 15 page "Doorman is off, so every app can connect*"
 screencapture -x stopped.png
+# There is no firewall yet that could ask, so macOS asks for an administrator's password itself.
+sudo security authorizationdb read system.privilege.admin >admin.plist 2>/dev/null
+sudo security authorizationdb write system.privilege.admin allow
 check "it can start the firewall" page "Start Doorman…" press
 check "connections pass Doorman again" within 25 redirects
+sudo security authorizationdb write system.privilege.admin <admin.plist
 check "the site is blocked then" is_refused https://example.net
 check "the window shows the profile again" within 10 page "All rules"
 kill "$(pgrep -x Doorman)"  # someone has opened this one by hand
@@ -857,20 +927,14 @@ launchctl bootstrap "gui/$(id -u)" /Library/LaunchAgents/com.local.doorman.menu.
 check "launchd opens the door again" within 10 pgrep -x Doorman
 sleep 5  # until macOS has moved it to its place in the menu bar
 
-# Last, because the dialog stays on the screen.
-sudo security authorizationdb write system.privilege.admin <admin.plist
+ask_again
 open_menu
-check "Doorman can only quit with the password" within 10 menu "Quit Doorman…" click
-check "macOS asks for it" within 10 pgrep -qx SecurityAgent
-sleep 2
-check "nothing stops without it" redirects
-sudo pkill -x SecurityAgent
-sleep 2
-fetch https://example.com
-doorman block /usr/bin/curl example.com & asking=$!
-check "macOS asks for the password after a command too" within 10 pgrep -qx SecurityAgent
-kill $asking
-check "nothing changes without the password" refute grep -qx "block /usr/bin/curl example.com" "$rules"
+check "Doorman can only quit with an approval" within 10 menu "Quit Doorman…" click
+check "macOS asks for it" within 10 asks "Doorman is trying to quit, so that every app can connect"
+check "nothing stops before that" redirects
+cancel
+sleep 3
+check "nor after a no" redirects
 menu_process=$(pgrep -x Doorman)  # another one since the update
 kill "$menu_process"
 is_restarted() { pgrep -x Doorman | grep -qvx "$menu_process"; }
