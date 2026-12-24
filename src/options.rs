@@ -163,7 +163,7 @@ const DAYS_OR_FILTER: &str = "a number of days or a filter such as --by-domain";
 const COLUMN: &str = "a column: program, site, country, times, duration, data, speed or last";
 const GROUP: &str = "a kind of group: app, site, host, country, date or decision";
 const KEEP_LOG: &str = "a time or a size such as 14 days or 100 MB, up to 30 days and 10 GB";
-const SPEED_OVER: &str = "a number of seconds that Doorman averages over: 5, 10, 30 or 60";
+const SPEED_OVER: &str = "a number of seconds from 1 to 600";
 const COUNTRY: &str = "a country’s two letters such as LK";
 
 impl Options {
@@ -379,7 +379,6 @@ impl LogRequest {
                 "--only-blocked" => filter.only = Some(Action::Block),
                 "--new" => filter.without_exported = true,
                 "--by-domain" => filter.by_domain = true,
-                "--speed-over" => filter.speed_over = Some(read(value()?, SPEED_OVER)?),
                 "--faster-than" => {
                     let speed = value()?.to_string();
                     let unit = words.next_if(|word| ["Mbit/s", "MB/s"].contains(word)).copied();

@@ -23,16 +23,14 @@ use crate::connection_log::{ConnectionLog, Traffic};
 use crate::data_use::Meter;
 use crate::icons::{Icons, host_of};
 use crate::limit::Stage;
-use crate::pause::too_fast;
 use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
     Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Command, Connection, Day, Destination,
-    Download, DownloadSpeed, End, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit,
-    LoggedConnection, Moment, News, Options, OwnLists, Paused, Profiles, RULES, RecentConnection, Router, Rule, Rules,
-    RulesFile, Signer, Site, Step, StreamingSites, WayOut, http_path, http_request, icon_in_header, image_type,
-    requested_host,
+    Download, End, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit, LoggedConnection,
+    Moment, News, Options, OwnLists, Paused, Profiles, RULES, RecentConnection, Router, Rule, Rules, RulesFile, Signer,
+    Site, Step, StreamingSites, WayOut, http_path, http_request, icon_in_header, image_type, requested_host,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -560,7 +558,7 @@ impl<M: Mac> Firewall<M> {
             self.follow_switch();
             self.follow_network();
             self.count_data();
-            let downloads = self.log.lock().unwrap().tick(self.mac.now());
+            self.log.lock().unwrap().tick(self.mac.now());
             self.save_log(false);
             let is_time = last_save.elapsed() >= SAVE_INTERVAL;
             if is_time {
@@ -578,7 +576,7 @@ impl<M: Mac> Firewall<M> {
             // A mistake in the file changes nothing.
             if let Ok(rules) = self.file.load() {
                 let rules = self.without_ended_limit(self.without_ended(rules));
-                let rules = if self.is_on() { self.with_pauses(rules, &downloads) } else { rules };
+                let rules = if self.is_on() { self.with_pauses(rules) } else { rules };
                 let in_force = Some((self.watch_limit(rules.limit()), rules));
                 if last != in_force {
                     last = in_force;
@@ -681,8 +679,9 @@ impl<M: Mac> Firewall<M> {
     }
 
     /// Blocks for a while what downloads too fast, in the file too.
-    fn with_pauses(&self, mut rules: Rules, downloads: &[(Connection, DownloadSpeed)]) -> Rules {
-        for (rule, pause) in too_fast(&rules, downloads, self.mac.now()) {
+    fn with_pauses(&self, mut rules: Rules) -> Rules {
+        let too_fast = self.log.lock().unwrap().too_fast(&rules, self.mac.now());
+        for (rule, pause) in too_fast {
             self.mac.log(&format!("{rule}, because it downloads too fast"));
             if let Err(error) = self.file.change(|rules| rules.add(rule.clone())) {
                 self.mac.log(&format!("can't save that: {error}"));
@@ -792,8 +791,7 @@ impl<M: Mac> Firewall<M> {
             sent: 0,
             received: 0,
             list,
-            top_speed: DownloadSpeed::default(),
-            speed: DownloadSpeed::default(),
+            speed: 0,
             download_seconds: Some(0),
         };
         if action == Action::Block {

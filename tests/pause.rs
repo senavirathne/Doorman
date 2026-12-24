@@ -5,7 +5,7 @@ use doorman::{Moment, Pause, PauseTime, Rules};
 #[test]
 fn it_is_a_line_in_the_file() {
     let file = "allow * *\npause /Applications/My Chat.app media*.example.net above 5 Mbit/s over 10 s for 30 min\n\
-        pause * * above 1.5 Mbit/s over 60 s for 2 h\n";
+        pause * * above 1.5 Mbit/s over 47 s for 2 h\n";
     let mut rules: Rules = file.parse().unwrap();
     assert_eq!(rules.to_string(), file);
     assert_eq!(rules.pauses().count(), 2);
@@ -16,7 +16,9 @@ fn it_is_a_line_in_the_file() {
         "pause * *.a.com above 5 Mbit/s over 10 s",
         "pause * *.a.com above 5 Mbit/s for 30 min",
         "pause * *.a.com above 5 over 10 s for 30 min",
-        "pause * *.a.com above 5 Mbit/s over 7 s for 30 min",
+        "pause * *.a.com above 5 Mbit/s over 0 s for 30 min",
+        "pause * *.a.com above 5 Mbit/s over 2.5 s for 30 min",
+        "pause * *.a.com above 5 Mbit/s over 601 s for 30 min",
         "pause * *.a.com above 5 Mbit/s over 10 s for ever",
         "pause *.a.com above 5 Mbit/s over 10 s for 30 min",
     ] {
@@ -28,7 +30,7 @@ fn it_is_a_line_in_the_file() {
     assert_eq!(rules.pauses().count(), 2, "it replaces the other one");
     assert!(rules.remove_pause(&lower.app, &lower.destination));
     assert!(!rules.remove_pause(&lower.app, &lower.destination));
-    assert_eq!(rules.to_string(), "allow * *\npause * * above 1.5 Mbit/s over 60 s for 2 h\n");
+    assert_eq!(rules.to_string(), "allow * *\npause * * above 1.5 Mbit/s over 47 s for 2 h\n");
     assert_eq!(rules.iter().count(), 1, "it isn't a rule yet");
 }
 

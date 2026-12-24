@@ -8,8 +8,8 @@ use super::pause;
 use crate::blocklists::title;
 use crate::calendar::duration;
 use crate::{
-    Action, AveragedOver, Column, Country, Destination, DownloadSpeed, Downloaded, Group, GroupBy, Host, Moment,
-    OpenTimes, Signer, SpeedUnit, Summary, group, short_names, size,
+    Action, Column, Country, Destination, Downloaded, Group, GroupBy, Host, Moment, OpenTimes, Signer, SpeedUnit,
+    Summary, group, short_names, size,
 };
 
 /// More would make the page slow. The search finds the others.
@@ -144,9 +144,8 @@ impl Found<'_> {
     /// Leads to the form with a limit for these downloads. None without any.
     pub(super) fn limit(&self, line: &Summary) -> Option<String> {
         let Summary { latest, place, downloaded, .. } = line;
-        let filter = &self.selection.filter;
         let profile = self.in_use.filter(|_| latest.action == Action::Allow && downloaded.speed() > 0)?;
-        Some(pause::link(profile, &latest.program.bundle(), place, filter.faster_than, filter.speed_unit))
+        Some(pause::link(profile, &latest.program.bundle(), place))
     }
 
     pub(super) fn time(&self, Moment { day, hour, minute, .. }: Moment) -> Html {
@@ -169,9 +168,9 @@ fn data(sent: u64, received: u64) -> Html {
 }
 
 /// The average of the downloads, and of the last seconds.
-pub(super) fn speeds(downloaded: Downloaded, now: DownloadSpeed, unit: SpeedUnit) -> Html {
+pub(super) fn speeds(downloaded: Downloaded, now: u64, unit: SpeedUnit) -> Html {
     html! {
         @if let Some(average) = unit.text(downloaded.speed()) { (average) }
-        @if let Some(now) = unit.text(now.over(AveragedOver::default())) { small { (now) " now" } }
+        @if let Some(now) = unit.text(now) { small { (now) " now" } }
     }
 }

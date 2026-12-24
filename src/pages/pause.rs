@@ -4,16 +4,22 @@ use std::collections::BTreeSet;
 
 use maud::{Html, html};
 
-use super::speed::speed_of;
-use super::{EVERYTHING, Query};
-use crate::{App, AppPath, AveragedOver, Destination, Host, Pause, PauseTime, Profile, Rules, Speed, SpeedUnit, size};
+use super::{Query, address_of, place_name};
+use crate::{App, AppPath, Host, Pause, PauseTime, Profile, Rules, size};
 
 const TIMES: [&str; 6] = ["10 min", "30 min", "1 h", "2 h", "8 h", "24 h"];
+/// Over the seconds of a size, this is as much. A video in a low quality stays below it, and so does a slow connection.
+const SPEED: &str = "1.34 Mbit/s";
+/// Each with its seconds, and what has such a size.
+const SIZES: [(u64, &str, &str); 3] = [
+    (30, "5 MB", "such as short videos"),
+    (120, "20 MB", "such as long videos"),
+    (600, "100 MB", "such as films and updates"),
+];
 
 /// Leads to the form, with this app and site filled in.
-pub(super) fn link(profile: &Profile, app: &AppPath, site: &Host, above: Option<Speed>, unit: SpeedUnit) -> String {
-    let above = above.map(|speed| unit.number(speed)).unwrap_or_default();
-    profile.link(&[("suggest", ""), ("app", app.as_str()), ("to", &site.to_string()), ("above", &above)]) + "#downloads"
+pub(super) fn link(profile: &Profile, app: &AppPath, site: &Host) -> String {
+    profile.link(&[("suggest", ""), ("app", app.as_str()), ("to", &site.to_string())]) + "#downloads"
 }
 
 /// Leads to the form, with this site filled in.
@@ -22,27 +28,19 @@ pub(super) fn link_for_site(profile: &Profile, site: &Host) -> String {
 }
 
 /// Does what someone has filled in.
-pub(super) fn command(query: &Query, unit: SpeedUnit) -> Result<Vec<String>, String> {
+pub(super) fn command(query: &Query) -> Result<Vec<String>, String> {
     let app: App = query.get("app").ok_or("Choose an app.")?;
-    let to = query.text("to").map(str::trim).filter(|to| !to.is_empty()).unwrap_or("*");
-    let mistake = |_| format!("“{to}” isn’t a domain such as example.com or *.example.com.");
-    let destination: Destination = to.parse().map_err(mistake)?;
-    let speed = speed_of(query.text("above").unwrap_or_default(), unit)?;
-    let over: AveragedOver = query.get("over").unwrap_or_default();
+    let destination = address_of(query.text("to").unwrap_or_default())?;
+    let is_chosen = |(seconds, ..): &&(u64, &str, &str)| query.get("size") == Some(*seconds);
+    let (seconds, ..) = SIZES.iter().find(is_chosen).ok_or("Choose a size.")?;
     let time: PauseTime = query.get("time").ok_or("Choose a time.")?;
     let mut words = vec!["pause".to_string(), app.to_string(), destination.to_string()];
-    words.extend(format!("above {speed} over {over} s for {time}").split(' ').map(str::to_string));
+    words.extend(format!("above {SPEED} over {seconds} s for {time}").split(' ').map(str::to_string));
     Ok(words)
 }
 
 /// The query can suggest what to fill in.
-pub(super) fn section(
-    profile: &Profile,
-    rules: &Rules,
-    mut apps: BTreeSet<App>,
-    query: &Query,
-    unit: SpeedUnit,
-) -> Html {
+pub(super) fn section(profile: &Profile, rules: &Rules, mut apps: BTreeSet<App>, query: &Query) -> Html {
     let suggested = |key: &str| query.text(key).filter(|text| query.has("suggest") && !text.is_empty());
     let suggested_app = suggested("app").and_then(|app| app.parse::<App>().ok());
     apps.extend(suggested_app.clone());
@@ -50,26 +48,21 @@ pub(super) fn section(
     apps.sort_by_key(|app| app.name().to_lowercase());
     html! {
         h2.section id="downloads" { "Large downloads" }
-        p { "When an app downloads faster than this, Doorman blocks the site for a while. Under " a.quiet href="?connections" { "Connections" } " you can see how fast each site was." }
-        ul.networks { @for pause in rules.pauses() { (entry(profile, pause, unit)) } }
+        p { "Doorman can stop a download that is larger than you want. It blocks the site for a while, and small files still get through." }
+        ul.networks { @for pause in rules.pauses() { (entry(profile, pause)) } }
         form.settings {
             input type="hidden" name="profile" value=(profile.name);
             input type="hidden" name="pause" value="";
-            select name="app" aria-label="App that downloads" {
-                option value="*" { "Every app" }
-                @for app in &apps { option value=(app) selected[suggested_app.as_ref() == Some(app)] { (app.name()) } }
-            }
-            input type="text" name="to" placeholder="any site, or *.example.com" aria-label="Site" value=[suggested("to")];
-            label {
-                "above "
-                input.quantity type="number" name="above" required min="0.01" max="100000" step="any" placeholder="5" value=[suggested("above")];
-                " " (unit)
-            }
-            select name="over" aria-label="Seconds of the average" {
-                @for over in AveragedOver::choices() {
-                    option value=(over) { "over " (over) " seconds" }
+            select name="size" aria-label="Size of a download" {
+                @for (seconds, size, example) in SIZES {
+                    option value=(seconds) selected[size == "20 MB"] { "over " (size) ", " (example) }
                 }
             }
+            select name="app" aria-label="App that downloads" {
+                option value="*" { "in every app" }
+                @for app in &apps { option value=(app) selected[suggested_app.as_ref() == Some(app)] { (app.name()) } }
+            }
+            input type="text" name="to" placeholder="from any site, or youtube.com" aria-label="Site" value=[suggested("to")];
             select name="time" aria-label="Time without the site" {
                 @for time in TIMES { option value=(time) selected[time == "30 min"] { "then blocked for " (time) } }
             }
@@ -78,15 +71,16 @@ pub(super) fn section(
     }
 }
 
-fn entry(profile: &Profile, Pause { app, destination, speed, over, time }: &Pause, unit: SpeedUnit) -> Html {
-    let to = destination.to_string();
-    let remove = [("unpause", ""), ("app", &app.to_string()), ("to", &to)];
+fn entry(profile: &Profile, Pause { app, destination, speed, over, time }: &Pause) -> Html {
+    let (seconds, bytes) = (over.seconds(), speed.bits_per_second() / 8 * over.seconds());
+    let known = SIZES.iter().find(|(other, ..)| *other == seconds && speed.to_string() == SPEED);
+    let remove = [("unpause", ""), ("app", &app.to_string()), ("to", &destination.to_string())];
     html! {
         li {
-            span.app { strong { (app.name()) } small { @if *destination == EVERYTHING { "any site" } @else { (to) } } }
+            span.app { strong { (app.name()) } small { (place_name(destination)) } }
             span.amount {
-                "above " (unit.limit(*speed)) " over " (over) " s"
-                small { (size(speed.bits_per_second() / 8 * over.seconds())) " in " (over) " s, then blocked for " (time) }
+                @if let Some((_, size, _)) = known { "over " (size) } @else { "over " (size(bytes)) " in " (seconds) " s" }
+                small { "then blocked for " (time) }
             }
             a.quiet aria-label={ "Remove the pause for " (app.name()) } href=(profile.link(&remove)) { "Remove" }
         }

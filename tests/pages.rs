@@ -421,13 +421,13 @@ fn the_connections_can_be_browsed_as_in_finder() {
 fn the_connections_page_has_the_speed_of_downloads() {
     let mut mac = FakeDesktop::new("speed-log", "allow * *\n", &[]);
     let downloads = [
-        ("a.example", 6_000_000, 10, "75000,150000,50000,25000"), // 4.8 Mbit/s on average
+        ("a.example", 6_000_000, 10, "75000"), // 4.8 Mbit/s on average
         ("b.example", 15_000_000, 1, "-"),
         ("c.example", 90, 0, "-"),
     ];
     for (host, bytes, seconds, now) in downloads {
         let line = format!(
-            "2026-12-22 09:06:00|60|allow|/usr/bin/curl|-|{host}|1.2.3.4:443|-|5|{bytes}|-|-|9000000,0,0,0|{now}|{seconds}"
+            "2026-12-22 09:06:00|60|allow|/usr/bin/curl|-|{host}|1.2.3.4:443|-|5|{bytes}|-|-|-|{now}|{seconds}"
         );
         mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
     }
@@ -561,10 +561,10 @@ fn exports_exactly_the_connections_on_the_page() {
     let curl: Vec<LoggedConnection> = mac.log[..2].iter().map(|(_, line)| line.clone()).collect();
     let summaries = summarize(&curl);
     let copied = mac.click(&page, "Copy for an AI");
-    assert_eq!(*mac.copied.borrow(), question_for_ai(&summaries, &mac.countries, None));
+    assert_eq!(*mac.copied.borrow(), question_for_ai(&summaries, &mac.countries));
     assert!(copied.contains("Paste it into a chat") && rows(&copied).len() == 2, "{copied}");
     mac.click(&page, "Save as a file…");
-    let table = csv(&summaries, &mac.countries, None);
+    let table = csv(&summaries, &mac.countries);
     assert_eq!(*mac.saved.borrow(), [("Doorman connections.csv".to_string(), table)]);
 }
 
@@ -726,6 +726,8 @@ fn the_window_limits_the_log() {
     assert_eq!(mac.purposes.borrow()[0], "Doorman will delete connections from the log after 7 days.");
     let page = mac.click(&page, "20 MB");
     assert_eq!((state(&page, "7 days"), state(&page, "20 MB")), ("true", "true"));
+    let page = mac.open("doorman://window/?settings&keep-log=12+days"); // as someone can do in Terminal
+    assert_eq!((state(&page, "12 days"), state(&page, "7 days"), state(&page, "14 days")), ("true", "false", "false"));
     assert_eq!(
         mac.purposes.borrow()[1],
         "Doorman will delete the oldest connections once the log is larger than 20 MB."
@@ -749,16 +751,12 @@ fn speeds_can_be_in_bytes() {
     let connections = mac.open("doorman://window/?connections&days=1&faster=1.4");
     assert!(has(&connections, &["1.5 MB/s", "value=\"1.4\"", "</form></div></details>"]), "{connections}");
     let profile = mac.click(&connections, "Limit curl at b.example");
-    let expected = ["0.5 MB/s", "0.09 MB/s, for about 360p", "name=\"above\"", "value=\"1.4\"", " MB/s</label>"];
+    let expected = ["0.5 MB/s", "0.09 MB/s, for about 360p", " MB/s</label>"];
     assert!(has(&profile, &expected), "{profile}");
-    mac.open("doorman://window/?profile=Default&pause&app=*&to=&above=0.25&over=5&time=1+h");
     mac.open("doorman://window/?profile=Default&slow&site=YouTube&domain=&custom=0.125");
     mac.open("doorman://window/?menu&app=/usr/bin/curl&to=b.example&speed=0.5");
     let rules = mac.current_rules();
-    assert!(
-        has(&rules, &["pause * * above 2 Mbit/s", "googlevideo.com to 1 Mbit/s", "b.example to 4 Mbit/s"]),
-        "{rules}"
-    );
+    assert!(has(&rules, &["googlevideo.com to 1 Mbit/s", "b.example to 4 Mbit/s"]), "{rules}");
 }
 
 #[test]
@@ -928,7 +926,7 @@ fn large_downloads_can_be_stopped() {
     for part in [
         "<option value=\"/Applications/My Chat.app\" selected>My Chat</option>",
         "value=\"media.example.net\"",
-        "value=\"5\"",
+        "<option value=\"120\" selected>over 20 MB, such as long videos</option>",
         "<option value=\"30 min\" selected>",
         ">Google Chrome</option>",
     ] {
@@ -937,26 +935,28 @@ fn large_downloads_can_be_stopped() {
 
     let save = "doorman://window/?profile=Default&pause";
     let page =
-        mac.open(&format!("{save}&app=/Applications/My+Chat.app&to=media.example.net&above=5&over=10&time=30+min"));
-    let pause = "pause /Applications/My Chat.app media.example.net above 5 Mbit/s over 10 s for 30 min";
+        mac.open(&format!("{save}&app=/Applications/My+Chat.app&to=https://media.example.net/&size=120&time=30+min"));
+    let pause = "pause /Applications/My Chat.app *.media.example.net above 1.34 Mbit/s over 120 s for 30 min";
     assert_eq!(mac.current_rules(), format!("allow * *\n{pause}\n"));
     assert_eq!(mac.purposes.borrow()[0], format!("Doorman will change the profile Default:\n{pause}"));
     let words = texts(&page).join(" ");
-    assert!(
-        words.contains("My Chat media.example.net above 5 Mbit/s over 10 s 6.2 MB in 10 s, then blocked for 30 min"),
-        "{words}"
-    );
+    assert!(words.contains("My Chat *.media.example.net over 20 MB then blocked for 30 min"), "{words}");
     mac.click(&page, "Remove the pause for My Chat");
     assert_eq!(mac.current_rules(), "allow * *\n");
 
-    mac.open(&format!("{save}&app=*&to=&above=0.5&over=60&time=2+h"));
-    assert_eq!(mac.current_rules(), "allow * *\npause * * above 0.5 Mbit/s over 60 s for 2 h\n");
+    let page = mac.open(&format!("{save}&app=*&to=youtube.com&size=600&time=2+h"));
+    let whole_site = "pause * site:youtube.com above 1.34 Mbit/s over 600 s for 2 h\n";
+    assert_eq!(mac.current_rules(), format!("allow * *\n{whole_site}"));
+    assert!(texts(&page).contains(&"over 100 MB".into()), "{page}");
+    fs::write(mac.folder.join("doorman.rules"), "allow * *\npause * * above 8 Mbit/s over 45 s for 2 h\n").unwrap();
+    let page = texts(&mac.open("doorman://window/"));
+    assert!(page.contains(&"over 45.0 MB in 45 s".into()), "someone has chosen that in Terminal: {page:?}");
     let wrong = |fields: &str, problem: &str| {
         let page = mac.open(&format!("{save}&app=*&time=2+h{fields}"));
         assert!(page.contains(problem), "{problem}: {page}");
     };
-    wrong("&to=https://a.com/&above=5", "“https://a.com/” isn’t a domain such as example.com or *.example.com.");
-    wrong("&to=a.com&above=", "“” isn’t a speed such as 2.5.");
+    wrong("&to=two+words&size=30", "“two words” isn’t a site such as example.com.");
+    wrong("&to=a.com&size=7", "Choose a size.");
 }
 
 /// A limit can be for one app only. The command makes those.

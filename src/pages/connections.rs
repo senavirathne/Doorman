@@ -21,13 +21,13 @@ impl<D: Desktop> Pages<D> {
         let rules = RulesFile::new(self.profiles.file_in_use()).load()?;
         let are_blocked = |connections: &[Connection]| rules.block(connections, &self.desktop.listed(connections));
         let lines = selection.filter.summarize(&log.unwrap_or_default(), countries, &exported, are_blocked);
-        let question = question_for_ai(&lines, countries, None);
+        let question = question_for_ai(&lines, countries);
         let is_exported = match export {
             Some("copy") => {
                 self.desktop.copy(&question);
                 Ok(true)
             }
-            Some("save") => self.desktop.save("Doorman connections.csv", &csv(&lines, countries, None)),
+            Some("save") => self.desktop.save("Doorman connections.csv", &csv(&lines, countries)),
             _ => Ok(false),
         };
         let is_exported = is_exported.and_then(|is_exported| {
@@ -150,7 +150,6 @@ impl Selection {
             speed_unit: unit,
             order: query.get("sort").unwrap_or_default(),
             country: query.get("country"),
-            speed_over: None,
             faster_than: query.text("faster").and_then(|speed| unit.speed(speed).ok()),
             without_browsers: query.text("browsers") == Some("no"),
             only: match query.text("only") {

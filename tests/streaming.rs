@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use doorman::{HeavyAddress, Host, SiteName, StreamingAddress, StreamingSites, heavy_addresses, typed_address};
+use doorman::{
+    HeavyAddress, Host, SiteName, StreamingAddress, StreamingSites, heavy_addresses, typed_address, typed_site,
+};
 
 struct Folder(PathBuf);
 
@@ -144,6 +146,27 @@ fn an_address_can_be_written_in_many_ways() {
     assert!(
         "# mine".parse::<SiteName>().is_err() && "".parse::<SiteName>().is_err() && "a\nb".parse::<SiteName>().is_err()
     );
+}
+
+/// People know a site by its name or its address, and mean all of it.
+#[test]
+fn reads_a_site_as_people_type_it() {
+    for (typed, expected) in [
+        ("YouTube", "site:youtube.com"),
+        ("youtube", "site:youtube.com"),
+        ("https://www.youtube.com/watch?v=1", "site:youtube.com"),
+        ("m.facebook.com", "site:facebook.com"),
+        ("static.xx.fbcdn.net", "*.static.xx.fbcdn.net"),
+        ("*.facebook.com", "*.facebook.com"),
+        ("example.com", "*.example.com"),
+        ("https://video.example.com/a", "*.video.example.com"),
+        ("203.0.113.7", "203.0.113.7"),
+    ] {
+        assert_eq!(typed_site(typed).unwrap().to_string(), expected, "{typed}");
+    }
+    for wrong in ["", "*", "two words", "com", "https://"] {
+        assert!(typed_site(wrong).is_err(), "{wrong:?}");
+    }
 }
 
 /// The servers of a site have numbers, and another one can answer the next time.

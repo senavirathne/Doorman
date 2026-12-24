@@ -1,27 +1,24 @@
 //! How the lines of a report are sorted, grouped and searched.
 
-use doorman::{AveragedOver, Countries, Exported, Filter, GroupBy, LoggedConnection, Order, group, groups_csv};
+use doorman::{Countries, Exported, Filter, GroupBy, LoggedConnection, Order, group, groups_csv};
 
 const EDGE: &str = "/Applications/Microsoft Edge.app/Contents/Frameworks/Edge Helper.app/Contents/MacOS/Edge Helper";
 
-/// Each line has a time, a program, a host with its address, the bytes sent and received, and the highest speed. It took a
-/// second.
+/// Each line has a time, a program, a host with its address, and the bytes sent and received. It took a second.
 fn log() -> Vec<LoggedConnection> {
     let lines = [
-        ("09:00", EDGE, "www.facebook.com", "142.0.0.1", 10, 500, 900_000),
-        ("09:10", EDGE, "static.xx.fbcdn.net", "142.0.0.2", 10, 9_000, 500_000),
-        ("09:20", "/usr/bin/curl", "example.com", "142.0.0.3", 100, 3_000, 100_000),
-        ("09:30", "/usr/bin/curl", "example.com", "142.0.0.3", 100, 1_000, 50_000),
-        ("09:40", EDGE, "example.com", "142.0.0.3", 1, 1, 0),
-        ("09:50", "/usr/bin/nc", "-", "192.168.8.1", 20, 20, 0),
+        ("09:00", EDGE, "www.facebook.com", "142.0.0.1", 10, 500),
+        ("09:10", EDGE, "static.xx.fbcdn.net", "142.0.0.2", 10, 9_000),
+        ("09:20", "/usr/bin/curl", "example.com", "142.0.0.3", 100, 3_000),
+        ("09:30", "/usr/bin/curl", "example.com", "142.0.0.3", 100, 1_000),
+        ("09:40", EDGE, "example.com", "142.0.0.3", 1, 1),
+        ("09:50", "/usr/bin/nc", "-", "192.168.8.1", 20, 20),
     ];
-    let line = |(time, program, host, address, sent, received, speed): (&str, &str, &str, &str, u64, u64, u64)| {
-        format!(
-            "2026-12-22 {time}:00|1|allow|{program}|-|{host}|{address}:443|-|{sent}|{received}|-|-|{speed},0,0,0|-|1"
-        )
-        .replace('|', "\t")
-        .parse()
-        .unwrap()
+    let line = |(time, program, host, address, sent, received): (&str, &str, &str, &str, u64, u64)| {
+        format!("2026-12-22 {time}:00|1|allow|{program}|-|{host}|{address}:443|-|{sent}|{received}|-|-|-|-|1")
+            .replace('|', "\t")
+            .parse()
+            .unwrap()
     };
     lines.map(line).to_vec()
 }
@@ -47,9 +44,6 @@ fn any_column_can_come_first() {
     assert_eq!(sorted("times")[0], "curl example.com");
     assert_eq!(sorted("duration")[0], "curl example.com", "the longest first");
     assert_eq!(sorted("speed")[..2], ["Microsoft Edge static.xx.fbcdn.net", "curl example.com"]);
-    let over =
-        Filter { order: "speed".parse().unwrap(), speed_over: Some(AveragedOver::default()), ..Filter::default() };
-    assert_eq!(places(over)[..2], ["Microsoft Edge www.facebook.com", "Microsoft Edge static.xx.fbcdn.net"]);
     assert_eq!(sorted("program")[0], "curl example.com", "from A to Z");
     assert_eq!(sorted("site")[..2], ["nc 192.168.8.1", "Microsoft Edge example.com"]);
     for wrong in ["", "size", "--data", "Data"] {
@@ -115,11 +109,11 @@ fn lines_can_be_in_groups() {
     let filter = Filter { order: "data".parse().unwrap(), ..Filter::default() };
     let lines = filter.summarize(&log(), &countries(), &nowhere, |_| Vec::new());
     let groups = group(lines, GroupBy::Site, &countries(), &filter);
-    let table = groups_csv(&groups, GroupBy::Site, Some(AveragedOver::default()));
+    let table = groups_csv(&groups, GroupBy::Site);
     let expected = "\
-site,connections,seconds open,sent bytes,received bytes,highest Mbit/s over 5 s,last
-Facebook,2,2,20,9500,7.20,2026-12-22 09:10:00
-example.com,3,3,201,4001,0.80,2026-12-22 09:40:00
+site,connections,seconds open,sent bytes,received bytes,Mbit/s while downloading,last
+Facebook,2,2,20,9500,0.04,2026-12-22 09:10:00
+example.com,3,3,201,4001,0.01,2026-12-22 09:40:00
 Without a name,1,1,20,20,0.00,2026-12-22 09:50:00
 ";
     assert_eq!(table, expected);

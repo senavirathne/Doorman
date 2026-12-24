@@ -5,11 +5,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::report::{cell, megabits, speed, speed_title};
-use crate::{
-    Action, AveragedOver, Countries, Country, DownloadSpeed, Downloaded, Filter, Invalid, Moment, OpenTimes, Site,
-    Summary,
-};
+use crate::report::{cell, megabits};
+use crate::{Action, Countries, Country, Downloaded, Filter, Invalid, Moment, OpenTimes, Site, Summary};
 
 /// What comes first: names from A to Z, the largest numbers and the latest connections, or the other way round.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -57,9 +54,8 @@ pub struct Group {
     pub sent: u64,
     pub received: u64,
     pub downloaded: Downloaded,
-    /// The highest one of any line.
-    pub top_speed: DownloadSpeed,
-    pub speed: DownloadSpeed,
+    /// Right now, in bytes a second.
+    pub speed: u64,
     pub last: Moment,
 }
 
@@ -114,7 +110,7 @@ pub(crate) fn sort(lines: &mut [Summary], countries: &Countries, filter: &Filter
         times: line.count,
         seconds: line.open_times.seconds().unwrap_or_default(),
         data: line.sent + line.received,
-        speed: speed(line.downloaded, line.top_speed, filter.speed_over),
+        speed: line.downloaded.speed(),
         last: line.last,
     });
 }
@@ -125,7 +121,6 @@ pub fn group(lines: Vec<Summary>, by: GroupBy, countries: &Countries, filter: &F
     for line in lines {
         let name = name(&line, by, countries);
         let index = groups.iter().position(|group| group.name == name).unwrap_or_else(|| {
-            let (downloaded, top_speed, speed) = Default::default();
             groups.push(Group {
                 name,
                 lines: Vec::new(),
@@ -134,9 +129,8 @@ pub fn group(lines: Vec<Summary>, by: GroupBy, countries: &Countries, filter: &F
                 open_times: OpenTimes::default(),
                 sent: 0,
                 received: 0,
-                downloaded,
-                top_speed,
-                speed,
+                downloaded: Downloaded::default(),
+                speed: 0,
                 last: line.last,
             });
             groups.len() - 1
@@ -148,8 +142,7 @@ pub fn group(lines: Vec<Summary>, by: GroupBy, countries: &Countries, filter: &F
         group.sent += line.sent;
         group.received += line.received;
         group.downloaded += line.downloaded;
-        group.speed = group.speed + line.speed;
-        group.top_speed = group.top_speed.max(line.top_speed).max(group.speed);
+        group.speed += line.speed;
         group.last = group.last.max(line.last);
         group.lines.push(line);
     }
@@ -160,7 +153,7 @@ pub fn group(lines: Vec<Summary>, by: GroupBy, countries: &Countries, filter: &F
         times: group.count,
         seconds: group.open_times.seconds().unwrap_or_default(),
         data: group.sent + group.received,
-        speed: speed(group.downloaded, group.top_speed, filter.speed_over),
+        speed: group.downloaded.speed(),
         last: group.last,
     });
     groups
@@ -184,15 +177,13 @@ fn name(line: &Summary, by: GroupBy, countries: &Countries) -> String {
 }
 
 /// A table for a spreadsheet, with a line for each group.
-pub fn groups_csv(groups: &[Group], by: GroupBy, speed_over: Option<AveragedOver>) -> String {
-    let lines = groups.iter().map(|group| {
-        let Group { name, count, open_times, sent, received, downloaded, top_speed, last, .. } = group;
-        let speed = megabits(speed(*downloaded, *top_speed, speed_over));
+pub fn groups_csv(groups: &[Group], by: GroupBy) -> String {
+    let lines = groups.iter().map(|Group { name, count, open_times, sent, received, downloaded, last, .. }| {
         let seconds = open_times.seconds().map(|seconds| seconds.to_string()).unwrap_or_default();
+        let speed = megabits(downloaded.speed());
         format!("{},{count},{seconds},{sent},{received},{speed},{last}\n", cell(name.clone()))
     });
-    let speed = speed_title(speed_over);
-    let titles = format!("{by},connections,seconds open,sent bytes,received bytes,{speed},last\n");
+    let titles = format!("{by},connections,seconds open,sent bytes,received bytes,Mbit/s while downloading,last\n");
     [titles].into_iter().chain(lines).collect()
 }
 

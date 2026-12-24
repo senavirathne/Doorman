@@ -50,6 +50,12 @@ impl Site {
         Self { name: name.to_string(), home: home.parse().unwrap_or_else(|_| host.clone()) }
     }
 
+    /// Such as `YouTube`, whatever the case.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        let (_, (name, home)) = table().find(|(_, (other, _))| other.eq_ignore_ascii_case(name))?;
+        Some(Self { name: name.to_string(), home: home.parse().ok()? })
+    }
+
     /// What a rule calls it, such as `facebook.com`.
     pub(crate) fn address(&self) -> &str {
         let home = self.home.as_str();

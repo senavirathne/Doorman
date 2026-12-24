@@ -39,10 +39,12 @@ impl<D: Desktop> Pages<D> {
             MenuData::Month => "This month",
         };
         let limit = LogLimit::load(self.profiles.file_in_use());
+        // Someone can have set any other value in Terminal.
         let choices = |title: &str, choices: [KeepLog; 3], now: KeepLog| {
+            let other = Some(now).filter(|now| !choices.contains(now));
             html! {
                 div.kinds role="radiogroup" aria-label=(title) {
-                    @for choice in choices {
+                    @for choice in choices.into_iter().chain(other) {
                         a role="radio" aria-checked=(choice == now) href={ "?settings&keep-log=" (choice) } { (choice) }
                     }
                 }

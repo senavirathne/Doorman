@@ -4,10 +4,9 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::calendar::minutes_of;
+use crate::download_speed::LastSeconds;
 use crate::rule::specificity;
-use crate::{
-    Action, App, AveragedOver, Connection, Destination, DownloadSpeed, End, Host, Invalid, Moment, Rule, Rules, Speed,
-};
+use crate::{Action, App, AveragedOver, Connection, Destination, End, Host, Invalid, Moment, Rule, Rules, Speed};
 
 /// Such as `/Applications/Chat.app * above 5 Mbit/s over 10 s for 30 min`. A star stands for whichever app or site
 /// is too fast, and only that one gets blocked.
@@ -70,17 +69,21 @@ impl Pause {
 
 /// The rules that have to block for a while what is too fast now, each with the pause that wants it. The local network
 /// may always be fast.
-pub(crate) fn too_fast(rules: &Rules, downloads: &[(Connection, DownloadSpeed)], now: Moment) -> Vec<(Rule, Pause)> {
+pub(crate) fn too_fast<'a>(
+    rules: &Rules,
+    downloads: impl Iterator<Item = (&'a Connection, &'a LastSeconds)> + Clone,
+    now: Moment,
+) -> Vec<(Rule, Pause)> {
     let mut blocks = Vec::new();
     for pause in rules.pauses() {
         let mut speeds = Vec::<(Rule, u64)>::new();
-        for (connection, speed) in downloads {
+        for (connection, last_seconds) in downloads.clone() {
             let rule = rules.deciding_rule(connection);
             let is_settled = |rule: &Rule| rule.action == Action::Block || pause.has_exception(rule);
             if connection.is_local() || !pause.includes(connection) || rule.is_some_and(is_settled) {
                 continue;
             }
-            let (block, bits) = (pause.rule(connection, rule, now), speed.over(pause.over) * 8);
+            let (block, bits) = (pause.rule(connection, rule, now), last_seconds.average(pause.over) * 8);
             match speeds.iter_mut().find(|(rule, _)| *rule == block) {
                 Some((_, sum)) => *sum += bits,
                 None => speeds.push((block, bits)),

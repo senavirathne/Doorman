@@ -22,7 +22,7 @@ In the profile in use, or in another one with --profile <name>.
   doorman slow <app> <destination> never    remove the speed limit
   doorman pause <app> <destination> above <speed> over <n> s for <time>
                                             block a site for a while once its download is faster than this on
-                                            average over 5, 10, 30 or 60 seconds, such as a large file. With
+                                            average over 1 to 600 seconds, such as a large file. With
                                             "*", this blocks only the app or the site that was too fast.
   doorman pause <app> <destination> never   no longer do that
 
@@ -126,8 +126,6 @@ WHAT THE WORDS MEAN
                  --faster-than <speed>
                                     only what was downloaded faster than this. The speed is the average
                                     of the seconds in which something was downloaded
-                 --speed-over <n>   instead, take the highest average over 5, 10, 30 or 60 seconds, as a
-                                    pause does
                  --new              without what an export or an earlier --new had
                  --sort <column>    by program, site, country, times, duration, data, speed or last. With a
                                     minus before it, the other way round, such as -last

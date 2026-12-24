@@ -9,8 +9,8 @@ use crate::arrange::sort;
 use crate::blocklists::title;
 use crate::calendar::duration;
 use crate::{
-    Action, AppPath, AveragedOver, Column, Connection, Countries, Country, DownloadSpeed, Downloaded, Exported, Host,
-    LoggedConnection, Moment, OpenTimes, Order, Range, Rule, Rules, Signer, Speed, SpeedUnit, format_for_ai, size,
+    Action, AppPath, Column, Connection, Countries, Country, Downloaded, Exported, Host, LoggedConnection, Moment,
+    OpenTimes, Order, Range, Rule, Rules, Signer, Speed, SpeedUnit, format_for_ai, size,
 };
 
 /// All connections of a program to one destination, unless something else started the program, or Doorman
@@ -29,9 +29,8 @@ pub struct Summary {
     pub sent: u64,
     pub received: u64,
     pub downloaded: Downloaded,
-    /// The highest one of any connection.
-    pub top_speed: DownloadSpeed,
-    pub speed: DownloadSpeed,
+    /// Right now, in bytes a second.
+    pub speed: u64,
     pub is_open: bool,
 }
 
@@ -45,9 +44,6 @@ pub struct Filter {
     /// Regular expressions for what single columns show. A line has to match all of them.
     pub columns: Vec<(Column, String)>,
     pub country: Option<Country>,
-    /// What the speed of a download is: the highest average over so many seconds, or else the average over all seconds in
-    /// which something downloaded.
-    pub speed_over: Option<AveragedOver>,
     pub speed_unit: SpeedUnit,
     /// Only downloads whose speed is above this.
     pub faster_than: Option<Speed>,
@@ -126,9 +122,7 @@ impl Filter {
             Column::Times => vec![line.count.to_string()],
             Column::Duration => line.open_times.seconds().map(duration).into_iter().collect(),
             Column::Data => vec![size(line.sent), size(line.received)],
-            Column::Speed => {
-                self.speed_unit.text(speed(line.downloaded, line.top_speed, self.speed_over)).into_iter().collect()
-            }
+            Column::Speed => self.speed_unit.text(line.downloaded.speed()).into_iter().collect(),
             Column::Last => {
                 let Moment { hour, minute, .. } = line.last;
                 vec![format!("{hour:02}:{minute:02}"), line.last.to_string()]
@@ -162,8 +156,7 @@ impl Filter {
         }
         let mut summaries = if self.by_domain { by_domain(summaries, self.by_day) } else { summaries };
         if let Some(limit) = self.faster_than {
-            let bits = |line: &Summary| speed(line.downloaded, line.top_speed, self.speed_over) * 8;
-            summaries.retain(|line| bits(line) > limit.bits_per_second());
+            summaries.retain(|line| line.downloaded.speed() * 8 > limit.bits_per_second());
         }
         let finds =
             |line: &Summary, (column, search): &(Column, Search)| search.finds(&self.texts(*column, line, countries));
@@ -222,8 +215,7 @@ fn lines(log: &[LoggedConnection], by_day: bool) -> Vec<Summary> {
                     sent: 0,
                     received: 0,
                     downloaded: Downloaded::default(),
-                    top_speed: DownloadSpeed::default(),
-                    speed: DownloadSpeed::default(),
+                    speed: 0,
                     is_open: false,
                 });
                 summaries.len() - 1
@@ -238,7 +230,6 @@ fn lines(log: &[LoggedConnection], by_day: bool) -> Vec<Summary> {
         summary.sent += sent;
         summary.received += received;
         summary.downloaded += connection.downloaded();
-        summary.top_speed = summary.top_speed.max(connection.top_speed);
         summary.speed = summary.speed.max(connection.speed); // each has that of all connections to the host
         summary.is_open |= connection.is_open;
     }
@@ -298,8 +289,7 @@ fn by_domain(summaries: Vec<Summary>, by_day: bool) -> Vec<Summary> {
                 line.sent += summary.sent;
                 line.received += summary.received;
                 line.downloaded += summary.downloaded;
-                line.speed = line.speed + summary.speed;
-                line.top_speed = line.top_speed.max(summary.top_speed).max(line.speed);
+                line.speed += summary.speed;
                 line.is_open |= summary.is_open;
             }
         }
@@ -338,27 +328,17 @@ impl Summary {
     }
 }
 
-/// In bytes a second, as `Filter::speed_over` says.
-pub(crate) fn speed(downloaded: Downloaded, top_speed: DownloadSpeed, over: Option<AveragedOver>) -> u64 {
-    over.map_or(downloaded.speed(), |over| top_speed.over(over))
-}
-
-/// The title and the number of the column with `speed`.
-pub(crate) fn speed_title(over: Option<AveragedOver>) -> String {
-    over.map_or("Mbit/s while downloading".to_string(), |over| format!("highest Mbit/s over {over} s"))
-}
-
+/// What a table has for bytes a second.
 pub(crate) fn megabits(bytes: u64) -> String {
     format!("{:.2}", bytes as f64 * 8.0 / 1e6)
 }
 
 /// A table for a spreadsheet, with commas between its columns.
-pub fn csv(summaries: &[Summary], countries: &Countries, speed_over: Option<AveragedOver>) -> String {
-    let mut table = format!(
+pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
+    let mut table =
         "program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,\
-        seconds open,sent bytes,received bytes,{},still open\n",
-        speed_title(speed_over)
-    );
+        seconds open,sent bytes,received bytes,Mbit/s while downloading,still open\n"
+            .to_string();
     for summary in summaries {
         let Summary { latest, place, ports, count, first, last, sent, received, is_open, .. } = summary;
         let address = latest.address.ip();
@@ -384,7 +364,7 @@ pub fn csv(summaries: &[Summary], countries: &Countries, speed_over: Option<Aver
             summary.open_times.seconds().map(|seconds| seconds.to_string()).unwrap_or_default(),
             sent.to_string(),
             received.to_string(),
-            megabits(speed(summary.downloaded, summary.top_speed, speed_over)),
+            megabits(summary.downloaded.speed()),
             if *is_open { "yes" } else { "no" }.to_string(),
         ];
         table += &row.map(cell).join(",");
@@ -398,7 +378,7 @@ pub(crate) fn cell(text: String) -> String {
 }
 
 /// Text to paste into a chat with an AI.
-pub fn question_for_ai(summaries: &[Summary], countries: &Countries, speed_over: Option<AveragedOver>) -> String {
+pub fn question_for_ai(summaries: &[Summary], countries: &Countries) -> String {
     format!(
         "These are the connections that programs on my Mac made or tried to make, as recorded by the firewall \
         Doorman. Each line is one program and one destination. \"started by\" names the programs and scripts \
@@ -412,7 +392,7 @@ pub fn question_for_ai(summaries: &[Summary], countries: &Countries, speed_over:
         3. What could I block without breaking anything, such as ads, trackers and telemetry? Answer that with a \
         block list.\n\n{}\n\nThe connections:\n\n{}",
         format_for_ai(),
-        csv(summaries, countries, speed_over)
+        csv(summaries, countries)
     )
 }
 

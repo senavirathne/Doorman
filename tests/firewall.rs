@@ -1440,9 +1440,7 @@ async fn logs_each_connection_with_its_details() {
 
     let lines: Vec<String> = setup.log(1).await.iter().map(|line| line.to_string().replace('\t', " ")).collect();
     let expected = [
-        format!(
-            "2027-01-31 12:00:00 0 allow /usr/bin/curl /bin/zsh example.com {address} /api 47 47 Apple - 9,4,1,0 - 0"
-        ),
+        format!("2027-01-31 12:00:00 0 allow /usr/bin/curl /bin/zsh example.com {address} /api 47 47 Apple - - - 0"),
         format!("2027-01-31 12:00:00 0 block /usr/bin/curl /bin/zsh x.ads.com {address} / 0 0 Apple - - - 0"),
         format!("2027-01-31 12:00:00 0+ allow /usr/bin/curl /bin/zsh - {address} - 5 0 Apple - - - 0"),
     ];
@@ -1464,23 +1462,18 @@ async fn download_server(bytes: usize) -> SocketAddr {
     address
 }
 
-/// A large file has a high average, but a picture is over in a moment.
+/// Over the last five seconds.
 #[tokio::test]
-async fn measures_how_fast_an_app_downloads() {
+async fn measures_how_fast_an_app_downloads_now() {
     let setup = Setup::new("allow * *\n", Some(download_server(3_000_000).await), &[]).await;
     let mut app = setup.connect().await;
     app.write_all(b"hello").await.unwrap();
     app.read_exact(&mut vec![0; 3_000_000]).await.unwrap();
-    let speeds = async || {
-        let line = setup.log(1).await.remove(0);
-        (line.top_speed.to_string(), line.speed.to_string())
-    };
-    let is = |top: &str, now: &str| (top.to_string(), now.to_string());
+    let speed = async || setup.log(1).await.remove(0).speed;
     tokio::time::sleep(Duration::from_millis(1_500)).await;
-    let all = "600000,300000,100000,50000";
-    assert_eq!(speeds().await, is(all, all));
+    assert_eq!(speed().await, 600_000);
     tokio::time::sleep(Duration::from_millis(5_500)).await;
-    assert_eq!(speeds().await, is(all, "0,300000,100000,50000"), "nothing came in the last 5 seconds");
+    assert_eq!(speed().await, 0);
 }
 
 /// A page that stays open says now and then that it's still there.
@@ -1548,11 +1541,12 @@ allow * *
 pause /usr/bin/curl *.video.com above 4 Mbit/s over 5 s for 1 h
 pause * b.example above 4 Mbit/s over 5 s for 1 h
 pause * c.example above 5 Mbit/s over 5 s for 1 h
-pause * d.example above 4 Mbit/s over 10 s for 1 h
+pause * d.example above 4 Mbit/s over 7 s for 1 h
+pause * f.example above 7 Mbit/s over 3 s for 1 h
 pause /usr/bin/nc e.example above 4 Mbit/s over 5 s for 1 h
 ";
     let setup = Setup::new(rules, Some(echo_server().await), &[]).await;
-    for host in ["x.video.com", "b.example", "c.example", "d.example", "e.example"] {
+    for host in ["x.video.com", "b.example", "c.example", "d.example", "e.example", "f.example"] {
         downloads(&setup, host).await;
     }
     tokio::time::sleep(Duration::from_millis(1_200)).await;
@@ -1562,6 +1556,7 @@ pause /usr/bin/nc e.example above 4 Mbit/s over 5 s for 1 h
     let expected = [
         "block /usr/bin/curl *.video.com until 2027-01-31 13:00",
         "block /usr/bin/curl b.example until 2027-01-31 13:00",
+        "block /usr/bin/curl f.example until 2027-01-31 13:00",
     ];
     assert_eq!(blocked, expected);
 }
@@ -1598,9 +1593,6 @@ async fn the_connections_to_a_host_share_their_speed() {
         request.resize(1_000_000, 7);
         exchange(setup.connect().await, &request).await.unwrap();
     }
-    let log = setup.log(1).await;
-    let speeds: Vec<u64> = log.iter().map(|line| line.top_speed.over(AveragedOver::default())).collect();
-    assert_eq!(speeds, [200_000, 200_000, 400_000]);
     tokio::time::sleep(Duration::from_millis(1_100)).await;
     let lines = summarize(&setup.log(1).await);
     let both = lines.iter().find(|line| line.count == 2).unwrap();

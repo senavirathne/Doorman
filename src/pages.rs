@@ -38,7 +38,7 @@ use self::connections::Selection;
 use self::simple::Simple;
 use crate::{
     Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, End, Host, Kind,
-    LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject,
+    LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject, typed_site,
 };
 
 /// What the window needs from the Mac.
@@ -273,7 +273,7 @@ impl<D: Desktop> Pages<D> {
         } else if let (true, Some(app), Some(to)) = (query.has("fast"), query.get::<App>("app"), query.text("to")) {
             self.change_rules(&profile, words(&[&"slow", &app, &to, &"never"]))?;
         } else if query.has("pause") {
-            self.change_rules(&profile, pause::command(query, self.settings().speed_unit)?)?;
+            self.change_rules(&profile, pause::command(query)?)?;
         } else if let (true, Some(app), Some(to)) = (query.has("unpause"), query.get::<App>("app"), query.text("to")) {
             self.change_rules(&profile, words(&[&"pause", &app, &to, &"never"]))?;
         } else if query.has("amount") {
@@ -615,6 +615,24 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
 
 fn percent(part: u64, whole: u64) -> u64 {
     (part as f64 / whole as f64 * 100.0).round() as u64
+}
+
+/// What someone has typed as a site: its name, its web address, or nothing for all of them.
+fn address_of(text: &str) -> Result<Destination, String> {
+    let host = match text.trim() {
+        "" | "*" => Host::Any,
+        site => typed_site(site).map_err(|_| format!("“{site}” isn’t a site such as example.com."))?,
+    };
+    Ok(Destination { host, port: None })
+}
+
+/// What people call a destination.
+fn place_name(destination: &Destination) -> String {
+    match &destination.host {
+        Host::Any => "any site".to_string(),
+        Host::Site(site) => site.name.clone(),
+        _ => destination.to_string(),
+    }
 }
 
 fn problem_note(problem: &str) -> Html {

@@ -237,6 +237,27 @@ pub fn typed_address(text: &str) -> Result<Host, Invalid> {
     }
 }
 
+/// The same for a whole site. One that people know stands for all of its hosts, also those with other names, such as
+/// `site:youtube.com` for `YouTube` and `https://www.youtube.com/watch?v=1`.
+pub fn typed_site(text: &str) -> Result<Host, Invalid> {
+    let text = text.trim();
+    if let Some(site) = Site::named(text) {
+        return Ok(Host::Site(site));
+    }
+    let address = typed_address(text)?;
+    let known = match &address {
+        Host::Name(name) | Host::Domain(name) if !text.contains('*') => {
+            Some(Site::of(name)).filter(|site| site.name.contains(char::is_uppercase))
+        }
+        _ => None,
+    };
+    let is_home = |site: &Site| match &address {
+        Host::Name(name) | Host::Domain(name) => site::domain_of(name) == site::domain_of(&site.home),
+        _ => false,
+    };
+    Ok(known.filter(is_home).map_or(address.clone(), Host::Site))
+}
+
 /// The one that has used the most comes first.
 pub fn heavy_addresses(
     list: &[StreamingAddress],

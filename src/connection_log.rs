@@ -13,9 +13,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use crate::download_speed::Gauges;
+use crate::pause::too_fast;
 use crate::{
-    Action, AppPath, Connection, Day, Destination, DownloadSpeed, Downloaded, Hostname, Invalid, LogLimit, Moment,
-    Rule, Signer, activity, records,
+    Action, AppPath, Connection, Day, Destination, Downloaded, Hostname, Invalid, LogLimit, Moment, Pause, Rule, Rules,
+    Signer, activity, records,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,10 +40,9 @@ pub struct LoggedConnection {
     pub received: u64,
     /// The blocklist that is the reason for blocking it.
     pub list: Option<String>,
-    /// The highest speed at which the program downloaded from there meanwhile, over all its connections to it.
-    pub top_speed: DownloadSpeed,
-    /// The speed right now. It is zero once the connection has ended.
-    pub speed: DownloadSpeed,
+    /// The bytes that the program downloads from there in a second right now, over all its connections to it. It is zero
+    /// once the connection has ended.
+    pub speed: u64,
     /// In how many seconds the program downloaded from there. If several connections did so at the same time, one of them
     /// has counted it. None in the logs of versions that didn't count.
     pub download_seconds: Option<u64>,
@@ -144,7 +144,6 @@ impl OpenConnection {
     fn note(&mut self, gauges: &Gauges, counted: &mut HashSet<Downloader>) {
         let connection = self.logged.connection();
         self.logged.speed = gauges.speed(&connection);
-        self.logged.top_speed = self.logged.top_speed.max(self.logged.speed);
         let has_arrived = mem::take(&mut self.arrived) > 0;
         let destination = Destination::of(&connection);
         if has_arrived
@@ -163,7 +162,7 @@ impl OpenConnection {
 
     fn up_to_now(&self) -> LoggedConnection {
         let seconds = self.start.elapsed().as_secs();
-        LoggedConnection { seconds, is_open: false, speed: DownloadSpeed::default(), ..self.logged.clone() }
+        LoggedConnection { seconds, is_open: false, speed: 0, ..self.logged.clone() }
     }
 
     /// Begins from zero. Returns what has happened on the day before.
@@ -172,7 +171,7 @@ impl OpenConnection {
         self.start = Instant::now();
         self.before = [self.before[0] + day_before.sent, self.before[1] + day_before.received];
         (self.logged.start, self.logged.sent, self.logged.received) = (now, 0, 0);
-        (self.logged.top_speed, self.logged.download_seconds) = (DownloadSpeed::default(), Some(0));
+        self.logged.download_seconds = Some(0);
         day_before
     }
 }
@@ -210,17 +209,20 @@ impl ConnectionLog {
         }
     }
 
-    /// Measures the last second. Returns how fast each app downloads from each host now, over all its connections.
-    pub(crate) fn tick(&mut self, now: Moment) -> Vec<(Connection, DownloadSpeed)> {
+    /// Measures the last second.
+    pub(crate) fn tick(&mut self, now: Moment) {
         self.open.iter_mut().for_each(|open| open.measure(&mut self.gauges));
         if now.day != self.day {
             self.begin_day(now);
         }
         self.open.iter_mut().for_each(|open| open.note(&self.gauges, &mut self.counted));
         self.counted.clear();
-        let downloads = self.gauges.all().collect();
         self.gauges.turn();
-        downloads
+    }
+
+    /// Each app and host whose download is too fast for one of these rules, over all connections between them.
+    pub(crate) fn too_fast(&self, rules: &Rules, now: Moment) -> Vec<(Rule, Pause)> {
+        too_fast(rules, self.gauges.all(), now)
     }
 
     /// Each day has its own part of the connections that are open at midnight.
@@ -331,8 +333,8 @@ impl FromStr for LoggedConnection {
             started_by: optional(started_by).unwrap_or_default(),
             signer: rest.first().copied().and_then(optional).map(|signer| read(&signer)).transpose()?,
             list: rest.get(1).copied().and_then(optional),
-            top_speed: rest.get(2).map(|speed| read(speed)).transpose()?.unwrap_or_default(),
-            speed: rest.get(3).map(|speed| read(speed)).transpose()?.unwrap_or_default(),
+            // Version 0.6 has written its highest averages before this.
+            speed: rest.get(3).copied().and_then(optional).map(|speed| read(&speed)).transpose()?.unwrap_or_default(),
             download_seconds: rest.get(4).copied().and_then(optional).map(|seconds| read(&seconds)).transpose()?,
             host: optional(host).map(|host| read(&host)).transpose()?,
             address: read(address)?,
@@ -347,17 +349,18 @@ impl FromStr for LoggedConnection {
 /// a connection that is still open.
 impl fmt::Display for LoggedConnection {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let Self { start, seconds, action, program, address, sent, received, top_speed, speed, .. } = self;
+        let Self { start, seconds, action, program, address, sent, received, .. } = self;
         let more = if self.is_open { "+" } else { "" };
         let started_by = if self.started_by.is_empty() { "-" } else { &self.started_by };
         let host = self.host.as_ref().map_or("-", Hostname::as_str);
         let path = self.path.as_deref().unwrap_or("-");
         let signer = self.signer.as_ref().map_or("-".to_string(), Signer::to_string);
         let list = self.list.as_deref().unwrap_or("-");
+        let speed = if self.speed == 0 { "-".to_string() } else { self.speed.to_string() };
         let download_seconds = self.download_seconds.map_or("-".to_string(), |seconds| seconds.to_string());
         write!(
             formatter,
-            "{start}\t{seconds}{more}\t{action}\t{program}\t{started_by}\t{host}\t{address}\t{path}\t{sent}\t{received}\t{signer}\t{list}\t{top_speed}\t{speed}\t{download_seconds}"
+            "{start}\t{seconds}{more}\t{action}\t{program}\t{started_by}\t{host}\t{address}\t{path}\t{sent}\t{received}\t{signer}\t{list}\t-\t{speed}\t{download_seconds}"
         )
     }
 }
