@@ -826,6 +826,7 @@ check "the window shows the profile again" within 10 page "All rules"
 kill "$(pgrep -x Doorman)"  # someone has opened this one by hand
 launchctl bootstrap "gui/$(id -u)" /Library/LaunchAgents/com.local.doorman.menu.plist
 check "launchd opens the door again" within 10 pgrep -x Doorman
+sleep 5  # until macOS has moved it to its place in the menu bar
 
 # Last, because the dialog stays on the screen.
 sudo security authorizationdb write system.privilege.admin <admin.plist

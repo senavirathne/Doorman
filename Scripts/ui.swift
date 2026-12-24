@@ -97,8 +97,6 @@ guard let root = root(arguments[2]) else {
     fail("there is no \(arguments[2]), \(AXIsProcessTrusted() ? "with" : "without") permission")
 }
 if arguments[2] == "door" {
-    // A new one is below the screen until macOS has made room for it in the menu bar.
-    for _ in 1...50 where frame(root).minY > 50 { Thread.sleep(forTimeInterval: 0.2) }
     click(root, lasting: arguments.count > 3 ? Double(arguments[3])! : 0.1)
     exit(0)
 }
