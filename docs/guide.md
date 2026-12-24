@@ -51,7 +51,7 @@ macOS shows you what will change, such as "Doorman is trying to block Dropbox ev
 - **Not asked:** how things look, taking back what an AI has changed, and the restrictions for the [apps that you have chosen for an AI](#what-an-ai-may-change-without-your-approval).
 - **In an account that isn't an administrator's,** macOS asks for an administrator's name and password.
 
-In Terminal, you can also put `sudo` in front of a command. That works over SSH, too.
+In Terminal, `sudo` in front of a command works too, such as over SSH. The question on the screen is safer, because it comes from macOS and names the change.
 
 ## Menu bar
 

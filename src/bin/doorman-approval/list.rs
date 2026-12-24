@@ -1,6 +1,6 @@
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy, NSModalPanelWindowLevel,
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationPolicy, NSFont, NSModalPanelWindowLevel,
     NSTextView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, ns_string};
@@ -13,6 +13,8 @@ pub fn has_read(list: &str, main_thread: MainThreadMarker) -> bool {
     view.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(480.0, 260.0)));
     let text = view.documentView().and_then(|view| view.downcast::<NSTextView>().ok());
     let text = text.expect("a scrollable text view has a text view");
+    text.setFont(Some(&NSFont::systemFontOfSize(NSFont::smallSystemFontSize())));
+    text.setTextContainerInset(NSSize::new(4.0, 6.0));
     text.setString(&NSString::from_str(list));
     text.setEditable(false);
 

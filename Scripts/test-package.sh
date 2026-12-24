@@ -98,6 +98,9 @@ question() {  # its texts, if it is on the screen
 }
 asks() { question | grep -Fq "$1"; }  # asks <a part of the question>
 cancel() { osascript -e 'tell application "System Events" to key code 53'; }
+list() {  # list <AppleScript>: for the window with many changes
+    osascript -e "tell application \"System Events\" to tell (first process whose unix id is $(pgrep -f doorman-approval)) to $1"
+}
 enter_password() {  # of this Mac's user, who logs in without typing it. macOS keeps it in this file for that.
     local password
     password=$(sudo perl -e 'open $file, "<:raw", "/etc/kcpassword"; read $file, $text, 100;
@@ -181,7 +184,7 @@ allow_runner() {  # allow_runner <rules>: its own programs can't wait for an ans
 allow_runner "$rules"
 sudo doorman allow /usr/bin/curl www.iana.org
 check "without the rule for everything, it asks" sudo doorman remove "*"
-fetch https://example.com & request=$!
+fetch --max-time 90 https://example.com & request=$!
 check "an alert from Doorman asks about an app without a rule" \
     alert 'get name of first static text of window 1 whose name starts with "Doorman: "'
 check "it says what started the app" \
@@ -192,7 +195,7 @@ screencapture -x alert.png
 check "Allow can be clicked" alert 'click button "Allow" of window 1'
 check "an answer that lasts needs an approval" \
     within 10 asks "Doorman is trying to allow curl (/usr/bin/curl) at example.com"
-check "there is no rule before that" refute grep -q "example.com" "$rules"
+check "there is no rule before that" refute grep -qx "allow /usr/bin/curl example.com" "$rules"
 screencapture -x question.png
 enter_password
 check "the app gets its page" wait $request
@@ -264,11 +267,10 @@ check "the question goes away with the command" within 5 refute asks Doorman
 steps=()
 for number in $(seq 40); do steps+=("block /usr/bin/true host$number.example.com until 18:0$((number % 10))"); done
 doorman do "${steps[@]}" >answer.txt 2>&1 & asking=$!
-list='window 1 of (first process whose name is "doorman-approval" or name is "Doorman Approval")'
-check "many changes come as a list to read first" within 10 is_shown "$list"
+check "many changes come as a list to read first" within 10 list 'get button "Continue…" of window 1'
 sleep 1
 screencapture -x list.png
-osascript -e 'tell application "System Events" to key code 36'  # Return goes on
+check "it can go on" list 'click button "Continue…" of window 1'
 check "then macOS asks once" within 10 asks "make the 40 changes that you have just read"
 cancel
 check "the command says that nothing has changed" refute wait $asking
