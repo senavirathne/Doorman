@@ -162,12 +162,12 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     let switch = firewall.switch();
     let filter = redirect(&ports, *switch.borrow())?;
     log("started");
+    tokio::spawn(firewall.clone().follow_app());
     tokio::select! {
         () = firewall.clone().guard(tcp_v4) => {}
         () = firewall.clone().guard(tcp_v6) => {}
         () = firewall.clone().answer_requests(requests) => {}
         () = firewall.clone().watch() => {}
-        () = firewall.clone().follow_app() => {}
         () = firewall.clone().keep_blocklists() => {}
         result = refuse_quic(quic_v4) => result?,
         result = refuse_quic(quic_v6) => result?,

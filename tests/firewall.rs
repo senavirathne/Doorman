@@ -2134,23 +2134,22 @@ async fn doorman_uninstalls_itself_once_someone_has_approved_it() {
 /// That is how people remove an app. Without the question, the firewall would go on, and nothing would show it.
 #[tokio::test]
 async fn doorman_offers_to_remove_the_rest_when_its_app_is_in_the_trash() {
-    let setup = Setup::new("allow * *\n", None, &[]).await;
-    let uninstalled = || *setup.mac.uninstalled.lock().unwrap();
     let question = "uninstall the rest of itself, because its app is no longer in the Applications folder";
     let wait = async || tokio::time::sleep(Duration::from_millis(4_500)).await;
-    setup.mac.says_no.store(true, Ordering::Relaxed);
-    setup.mac.is_app_gone.store(true, Ordering::Relaxed);
+    let (yes, no) = (Setup::new("allow * *\n", None, &[]).await, Setup::new("allow * *\n", None, &[]).await);
+    no.mac.says_no.store(true, Ordering::Relaxed);
+    for setup in [&yes, &no] {
+        setup.mac.is_app_gone.store(true, Ordering::Relaxed);
+    }
     wait().await;
-    assert_eq!((setup.questions(), uninstalled()), (vec![question.to_string()], None));
-    wait().await;
-    assert!(setup.questions().is_empty(), "it asks only once");
+    assert_eq!((yes.questions(), *yes.mac.uninstalled.lock().unwrap()), (vec![question.to_string()], Some(false)));
+    assert_eq!((no.questions(), *no.mac.uninstalled.lock().unwrap()), (vec![question.to_string()], None));
 
-    setup.mac.is_app_gone.store(false, Ordering::Relaxed);
+    no.mac.is_app_gone.store(false, Ordering::Relaxed);
     tokio::time::sleep(Duration::from_millis(1_200)).await;
-    setup.mac.says_no.store(false, Ordering::Relaxed);
-    setup.mac.is_app_gone.store(true, Ordering::Relaxed);
+    no.mac.is_app_gone.store(true, Ordering::Relaxed);
     wait().await;
-    assert_eq!((setup.questions(), uninstalled()), (vec![question.to_string()], Some(false)));
+    assert!(no.questions().is_empty(), "no program can go on asking until someone gives in");
 }
 
 /// Someone who sits down at the Mac, or a program that can click, could answer an alert. That alone makes no rule.

@@ -686,22 +686,20 @@ impl<M: Mac> Firewall<M> {
     }
 
     /// People remove an app by dragging it to the Trash. Then this offers to remove the rest too, because the firewall
-    /// would go on, and nothing would show it. Never returns.
+    /// would go on, and nothing would show it. It asks only once, so that no program can move the app back and forth
+    /// until someone gives in.
     pub async fn follow_app(self: Arc<Self>) {
         const LOOKS: usize = 3; // while Finder replaces an app, it's gone for a moment
         let mut looks: usize = 0;
-        loop {
+        while looks < LOOKS {
             sleep(Duration::from_secs(1)).await;
             looks = if self.mac.is_app_gone() { looks + 1 } else { 0 };
-            if looks != LOOKS {
-                continue; // it has asked already, or not yet
-            }
-            let _turn = self.one_approval_at_a_time.lock().await;
-            if self.approve(None, &Question::about_missing_app(), || false).await.is_ok()
-                && let Err(error) = self.mac.uninstall(false)
-            {
-                self.mac.log(&format!("can't uninstall: {error}"));
-            }
+        }
+        let _turn = self.one_approval_at_a_time.lock().await;
+        if self.approve(None, &Question::about_missing_app(), || false).await.is_ok()
+            && let Err(error) = self.mac.uninstall(false)
+        {
+            self.mac.log(&format!("can't uninstall: {error}"));
         }
     }
 
