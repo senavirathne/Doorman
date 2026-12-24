@@ -24,6 +24,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.commit }}
-      - run: |
+      - if: ${{ inputs.tests == 'script' }}
+        run: bash .github/trial.sh
+      - if: ${{ inputs.tests != 'script' }}
+        run: |
           cargo test --config 'target."cfg(unix)".runner = "sudo"' --test macos -- --ignored --test-threads 1 --nocapture \
               ${{ inputs.tests }}
