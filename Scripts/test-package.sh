@@ -454,9 +454,17 @@ check "the log says what started a program" \
     grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,,www.iana.org," <(doorman log)
 check "the window has a page for it" page Connections press
 sleep 2
+check "it has the connections of all apps" within 10 page "openssl*"
 check "it can be searched" within 10 page "Search for an app or a site" focus
+osascript -e 'tell application "System Events" to keystroke "curl"'
+check "that applies while someone types" within 5 refute page "openssl*"
+osascript -e 'tell application "System Events" to keystroke "a" using command down' -e 'tell application "System Events" to key code 51'
+check "without the term, everything is back" within 5 page "openssl*"
 osascript -e 'tell application "System Events" to keystroke "curl"' -e 'tell application "System Events" to key code 36'
-sleep 2
+sudo doorman add-profile Another ask
+check "the profiles at the side follow the command" within 5 page Another
+sudo doorman remove-profile Another
+check "also when one is gone" within 5 refute page Another
 check "it shows the speed, and leads to a limit" within 20 page "Limit curl at www.iana.org"
 check "a column sorts the lines" within 10 page "Sort by data" press
 sleep 2

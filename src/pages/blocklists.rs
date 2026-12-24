@@ -125,7 +125,7 @@ impl<D: Desktop> Pages<D> {
         let added = added.filter(|source| matches!(source, ListSource::Address(_)));
         Ok(html! {
             (navigation(&self.profiles.list()?, &Page::Blocklists(None)))
-            main data-live="?blocklists" {
+            main {
                 h1 { "Blocklists" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 @if let Some(note) = note { p.note role="status" { (note) } }

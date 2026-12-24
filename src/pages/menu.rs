@@ -19,7 +19,7 @@ impl Overview<'_> {
         let in_use = profiles.iter().find(|profile| profile.is_in_use).map(|profile| profile.name.to_string());
         let in_use = in_use.as_deref().unwrap_or("Off");
         html! {
-            main.menu data-live="?menu" {
+            main.menu {
                 @if !self.is_stopped() {
                     header {
                         details.profile data-key="profile" {

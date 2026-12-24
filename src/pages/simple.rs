@@ -63,7 +63,7 @@ impl<D: Desktop> Pages<D> {
 impl Simple<'_> {
     pub(super) fn menu(&self) -> Html {
         html! {
-            main.menu.simple data-live="?menu" {
+            main.menu.simple {
                 @if !self.overview.is_stopped() { header { (self.total()) (self.profiles()) } }
                 (self.notes())
                 (self.apps())
@@ -78,7 +78,7 @@ impl Simple<'_> {
 
     fn window(&self, ads: &Html, ai_changes: &Html) -> Html {
         html! {
-            main.simple data-live="?" {
+            main.simple {
                 @if self.overview.is_stopped() {
                     h1 { "Doorman" }
                 } @else {

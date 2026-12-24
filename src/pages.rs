@@ -162,7 +162,8 @@ impl<D: Desktop> Pages<D> {
                 }
                 (false, _) => self.simple_window(query.get("app"), problem),
             };
-            return document(content, mode, is_menu);
+            let again = if is_menu { "?menu" } else { "?" };
+            return document(content, Some(again.to_string()), mode, is_menu);
         }
         let (page, problem) = match changed.and_then(|()| self.change(&query)) {
             Ok(page) => (page, None),
@@ -178,6 +179,7 @@ impl<D: Desktop> Pages<D> {
             }
             Err(problem) => (Page::Profile(query.get("profile")), Some(problem)),
         };
+        let again = self.again(&page, &query);
         let content = match page {
             Page::Profile(None) if self.profiles.is_off() => self.off_page(problem),
             Page::Profile(name) => self.profile_page(name, &query, problem),
@@ -194,7 +196,34 @@ impl<D: Desktop> Pages<D> {
             Page::Settings => self.settings_page(problem),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
-        document(content, mode, is_menu)
+        document(content, again, mode, is_menu)
+    }
+
+    /// The address that loads a page again, so that it follows what happens elsewhere. It repeats no change. None for the
+    /// draft of a list, which nothing else changes.
+    fn again(&self, page: &Page, query: &Query) -> Option<String> {
+        let profile = |name: &ProfileName, keys: &[&str]| {
+            let mut address = Serializer::new(String::new());
+            address.append_pair("profile", &name.to_string());
+            address.extend_pairs(keys.iter().filter_map(|key| Some((key, query.text(key)?))));
+            format!("?{}", address.finish())
+        };
+        Some(match page {
+            Page::Profile(None) => "?".to_string(),
+            // The query can say which app to show, and suggest what to fill in.
+            Page::Profile(Some(name)) if query.has("suggest") => profile(name, &["app", "suggest", "to"]),
+            Page::Profile(Some(name)) => profile(name, &["app", "limit"]),
+            Page::Rules(name) => profile(name, &["rules"]),
+            Page::New => "?new".to_string(),
+            Page::Off => "?off".to_string(),
+            Page::Data => format!("?data={}", query.text("data").unwrap_or_default()),
+            Page::Connections => Selection::of(query, self.settings().speed_unit).address(None),
+            Page::Blocklists(_) => "?blocklists".to_string(),
+            Page::List => return None,
+            Page::Streaming => "?streaming".to_string(),
+            Page::Terminal => "?terminal".to_string(),
+            Page::Settings => "?settings".to_string(),
+        })
     }
 
     /// Without a change to make, this only says which page the address is for.
@@ -443,7 +472,7 @@ impl<D: Desktop> Pages<D> {
     }
 }
 
-fn document(content: io::Result<Html>, mode: Mode, is_menu: bool) -> Html {
+fn document(content: io::Result<Html>, again: Option<String>, mode: Mode, is_menu: bool) -> Html {
     let content = content.unwrap_or_else(|error| {
         html! { main { (problem_note(&error.to_string())) (mode_switch(mode, is_menu)) } }
     });
@@ -458,7 +487,7 @@ fn document(content: io::Result<Html>, mode: Mode, is_menu: bool) -> Html {
                 style { (STYLE) }
                 script defer src=(SCRIPT_NAME) {}
             }
-            body data-mode=[(!is_menu).then_some(mode)] { (content) @if is_menu { (pin()) } }
+            body data-mode=[(!is_menu).then_some(mode)] data-live=[again] { (content) @if is_menu { (pin()) } }
         }
     }
 }
