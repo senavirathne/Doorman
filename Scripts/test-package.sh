@@ -276,6 +276,10 @@ check "a long press opens it" within 5 is_shown "$popover"
 click_door 0.6
 sleep 1
 check "another one closes it" refute is_shown "$popover"
+# These stay on the screen until someone closes them, and leave little room for others.
+for title in "Background Items Added" "App Background Activity"; do
+    for _ in 1 2 3; do notification "$title" Name:Close >/dev/null && sleep 1; done
+done
 check "macOS asks whether Doorman may show notifications" within 20 notification "“Doorman” Notifications"
 screencapture -x permission.png
 check "Allow can be chosen" notification "“Doorman” Notifications" "Name:Allow"

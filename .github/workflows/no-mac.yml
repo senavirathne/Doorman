@@ -1,0 +1,26 @@
+name: No Mac
+
+# Has the jobs of this run repeated that found no Mac. A test that has failed stays as it is.
+on:
+  workflow_call:
+
+permissions:
+  actions: write
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Look for jobs without a Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          actions="repos/$GITHUB_REPOSITORY/actions"
+          jobs="$actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=50"
+          without=$(gh api "$jobs" --jq '[.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "") | .name] | join(", ")')
+          echo "Without a Mac in try $GITHUB_RUN_ATTEMPT: ${without:-none}"
+          if [ -n "$without" ] && [ "$GITHUB_RUN_ATTEMPT" -lt 10 ]; then
+              gh api -X POST "$actions/workflows/try-again.yml/dispatches" \
+                  -f ref="$GITHUB_REF_NAME" -f "inputs[run]=$GITHUB_RUN_ID"
+          fi

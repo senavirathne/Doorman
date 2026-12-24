@@ -1,7 +1,7 @@
 name: Apple silicon
 
-# All tests for macOS on arm64. Each Build starts them once the package is there. GitHub has few of these Macs, and gives
-# up after 15 minutes without one. So each of them has several tries here, and holds up nothing else.
+# All tests for macOS on arm64. Each Build starts them once the package is there. GitHub has few of these Macs, so this
+# holds up nothing else.
 on:
   workflow_dispatch:
     inputs:
@@ -26,9 +26,16 @@ jobs:
       fail-fast: false
       matrix:
         mac: [macos-15, macos-26]
-    uses: ./.github/workflows/mac-in-queue.yml
+    uses: ./.github/workflows/mac.yml
     with:
       chip: Apple-silicon
       mac: ${{ matrix.mac }}
       run: ${{ inputs.run }}
       commit: ${{ inputs.commit }}
+
+  no-mac:
+    needs: test
+    if: ${{ !cancelled() && needs.test.result != 'success' }}
+    uses: ./.github/workflows/no-mac.yml
+    permissions:
+      actions: write

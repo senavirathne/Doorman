@@ -79,6 +79,13 @@ jobs:
       chip: Intel
       mac: ${{ matrix.mac }}
 
+  no-mac:
+    needs: test
+    if: ${{ !cancelled() && needs.test.result != 'success' }}
+    uses: ./.github/workflows/no-mac.yml
+    permissions:
+      actions: write
+
   # Those Macs have a workflow of their own.
   apple-silicon:
     needs: build

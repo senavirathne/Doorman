@@ -1,0 +1,27 @@
+name: Try again
+
+# GitHub gives up after 15 minutes if it has no free Mac. This repeats such jobs in the same run, so that the run is
+# green once every test has passed, and red only if one has failed. The other workflows start it.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The number of the run
+        required: true
+
+permissions:
+  actions: write
+
+jobs:
+  again:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Wait for the end of the run, and repeat what hasn't passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          until [ "$(gh api "$run" --jq .status)" = completed ]; do sleep 10; done
+          gh api -X POST "$run/rerun-failed-jobs"
