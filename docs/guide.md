@@ -9,17 +9,22 @@
 
 ## Install
 
-1. Download the file for your Mac: [Apple silicon](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Apple-silicon.tar.gz) or [Intel](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Intel.tar.gz). **Apple menu → About This Mac** names the chip or processor.
-2. Double-click the file to unpack it.
-3. Paste this into Terminal. It asks for your password, because only an administrator may change the Mac's packet filter.
+1. [Download Doorman.pkg](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman.pkg). It is for every Mac with macOS 13 or later, with Apple silicon or Intel.
+2. Open it. macOS says that it could not verify it, because Doorman isn't registered with Apple, which costs money each year. Click **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down to Doorman.pkg, and click **Open Anyway**. macOS asks once more, and wants your password.
+4. Click through the installer. It asks for your password too, because Doorman works for the whole Mac.
+
+Doorman now runs in the background and starts with your Mac. Click the door in the menu bar to see your apps.
+
+This does the same in Terminal. macOS only stops files that come from a browser, so steps 2 and 3 aren't needed:
 
 ```bash
-bash ~/Downloads/Doorman/install.sh
+curl -Lo /tmp/Doorman.pkg https://github.com/senavirathne/Doorman/releases/latest/download/Doorman.pkg && sudo installer -pkg /tmp/Doorman.pkg -target /
 ```
 
-If you open `Doorman.app` in the folder instead, macOS says that it could not verify it. Click **Done**. Doorman isn't registered with Apple, which costs money each year. The command puts the app into the Applications folder, and there it opens.
+To install a newer version, do the same again. Your profiles and rules stay.
 
-Doorman now runs in the background and starts with your Mac. To install a newer version, first move the old `Doorman` folder and its `.tar.gz` file from Downloads to the Trash, then do the same again. Your profiles and rules stay.
+There are also two smaller files, each for one kind of Mac: [Apple silicon](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Apple-silicon.tar.gz) and [Intel](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Intel.tar.gz). They have a folder with everything in it. Unpack it, and paste `bash ~/Downloads/Doorman/install.sh` into Terminal.
 
 ## Simple and advanced
 
@@ -575,11 +580,21 @@ doorman start
 
 ## Remove
 
+There are three ways. Each asks for your fingerprint or password, because every app can connect afterwards.
+
+- **The Trash.** Drag Doorman from the Applications folder to the Trash. A few seconds later, it offers to remove the rest too. If you quit Doorman before, it offers that when your Mac has restarted.
+- **The window.** Choose **Advanced**, then **Settings**, and click **Uninstall Doorman…**.
+- **Terminal:**
+
 ```bash
-bash ~/Downloads/Doorman/uninstall.sh
+doorman uninstall
 ```
 
-Your rules stay in `/etc/doorman.rules` and `/etc/doorman.profiles`, your blocklists in `/etc/doorman.blocklists` and `/etc/doorman.lists`, and your streaming sites in `/etc/doorman.streaming-sites`.
+Your rules, profiles and lists stay for the next time. They are in `/etc`, and their names start with `doorman.`. If you don't want to keep them, tick the box in the window, or use this:
+
+```bash
+doorman uninstall everything
+```
 
 ## Credits
 
