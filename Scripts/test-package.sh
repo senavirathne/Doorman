@@ -279,19 +279,28 @@ check "another one closes it" refute is_shown "$popover"
 check "macOS asks whether Doorman may show notifications" within 20 notification "“Doorman” Notifications"
 screencapture -x permission.png
 check "Allow can be chosen" notification "“Doorman” Notifications" "Name:Allow"
+notification_log() {
+    log show --last 1m --style compact --predicate 'eventMessage CONTAINS "com.local.doorman.menu"
+        AND (subsystem == "com.apple.UserNotifications" OR subsystem == "com.apple.unc")' | cut -c1-300
+}
 tells_about_curl() {
     within 20 notification "can’t connect" AXPress && return
-    log show --last 1m --style compact --predicate 'eventMessage CONTAINS "com.local.doorman.menu"
-        AND (subsystem == "com.apple.UserNotifications" OR subsystem == "com.apple.unc")' | cut -c1-300 | tail -40
+    notification_log | tail -40
+    return 1
+}
+tells_about() {  # tells_about <program>: macOS takes a banner away after 5 seconds, but it also writes it down
+    within 20 notification "$(basename "$1") can’t connect" && return
+    notification_log | grep "Presenting " | grep -F "req:\"$1\"" && return
+    notification_log | tail -40
     return 1
 }
 check "a notification tells about curl, and can be clicked" tells_about_curl
 check "that leads to the app" within 30 page curl
 /usr/bin/openssl s_client -connect www.iana.org:443 </dev/null >/dev/null 2>&1
-check "a notification comes while the window is in front" within 20 notification "openssl can’t connect"
+check "a notification comes while the window is in front" tells_about /usr/bin/openssl
 open_menu
 echo | /usr/bin/nc -w 5 www.iana.org 80
-check "a notification comes while the menu is open" within 20 notification "nc can’t connect"
+check "a notification comes while the menu is open" tells_about /usr/bin/nc
 check "the menu leads to the window" within 10 menu "Open Doorman…" click
 check "the window opens" within 10 is_shown 'window "Doorman" of process "Doorman"'
 check "a switch can be clicked there" within 20 page curl press
