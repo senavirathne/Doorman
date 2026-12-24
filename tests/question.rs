@@ -26,7 +26,7 @@ fn it_says_each_change_in_plain_words() {
         ("allow '/Applications/Web Browser.app'", "allow Web Browser everywhere"),
         ("allow '/Applications/Mail .app'", "allow Mail  (/Applications/Mail .app) everywhere"),
         ("allow /Applications/Mail.app site:facebook.com", "allow Mail at Facebook"),
-        ("block '*' ads.example.com until 18:00", "block every app at ads.example.com until 18:00"),
+        ("block '*' ads.example.com until 2026-12-24 18:00", "block every app at ads.example.com until 18:00"),
         ("--profile Travel block '*'", "block every app everywhere, in the profile “Travel”"),
         ("remove /Applications/Mail.app a.com", "remove the rule for Mail at a.com"),
         (
