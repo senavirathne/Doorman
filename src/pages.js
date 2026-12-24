@@ -46,8 +46,9 @@ function display(text) {
     for (const list of main.querySelectorAll(".at-once select")) list.value = list.querySelector("[selected]").value
 }
 
-// The page follows what happens elsewhere while someone looks at it. A long log takes a while, so it gets more rest.
-let restUntil = 0, timeBefore = 0
+// The page follows what happens elsewhere while someone looks at it. A long log takes a while, so it gets more rest. But
+// a busy Mac can take long for once, so that isn't for longer than 3 seconds.
+let restUntil = 0
 function rest() {  // time to read what a click has done, or why it hasn't
     if (main.querySelector("[role=alert], [role=status]")) restUntil = performance.now() + 8000
 }
@@ -57,9 +58,7 @@ async function count() {
         if (!document.hidden && start > restUntil) await show(document.body.dataset.live)
     } finally {  // also without an answer
         const time = performance.now() - start
-        // A busy Mac can take long for once. That says nothing about the page.
-        setTimeout(count, Math.max(1000, 10 * Math.min(time, timeBefore, 1000)))
-        timeBefore = time
+        setTimeout(count, Math.min(Math.max(1000, 10 * time), 3000))
     }
 }
 if (document.body.dataset.live) {
