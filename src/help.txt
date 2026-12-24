@@ -30,8 +30,8 @@ In the profile in use, or in another one with --profile <name>.
 PROXIES
 The apps and sites that you choose connect through a proxy. If it doesn't answer, they can't connect.
   doorman proxies                           show them
-  doorman proxy add <name> <address>        add one with socks5://, http://, https:// or a vless:// link. If
-                                            you leave out the password, it asks for it.
+  doorman proxy add <name> <address>        add one with socks5://, http://, https:// or vless:// in front.
+                                            If you leave out the password, it asks for it.
   doorman proxy test <name>                 say whether it works
   doorman proxy use <name> <app> [<place>...]
                                             send an app through it, or only its connections to some places. A
