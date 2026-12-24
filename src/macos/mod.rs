@@ -74,8 +74,8 @@ impl Mac for ThisMac {
         uninstall::is_app_gone()
     }
 
-    fn tell(&self, title: &str, text: &str) {
-        alert::tell(title, text);
+    fn tell(&self, title: &str, text: &str, is_over: Box<dyn Fn() -> bool + Send>) {
+        alert::tell(title, text, is_over);
     }
 
     fn log(&self, message: &str) {
