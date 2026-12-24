@@ -90,7 +90,7 @@ pub(super) fn quality_section(
     html! {
         h2.section { "Video quality" }
         p {
-            "Streaming sites send a video in the quality that the speed allows. A lower one uses less data, and pages stay fast. "
+            "A lower quality uses less data, and everything else stays fast. "
             a.quiet href="?streaming" { "Which sites are these?" }
         }
         ul.networks {
@@ -137,7 +137,7 @@ pub(super) fn section(
     };
     html! {
         h2.section { "Speed of a site or an app" }
-        p { "All its connections together get no more than this speed. The rest stays free for everything else." }
+        p { "Everything that the site or the app loads shares this speed." }
         ul.networks {
             @for limit in rules.speed_limits().filter(|limit| !is_of(limit, streaming)) { (entry(profile, limit, unit)) }
         }

@@ -89,9 +89,9 @@ impl<D: Desktop> Pages<D> {
                 }
                 @if let (Some(profile), false) = (in_use, heavy.is_empty()) { (suggestions(profile, &heavy)) }
                 @if span == Span::Session {
-                    p { "A session begins when this Mac connects to a network, such as when you plug in a dongle. It ends when this Mac disconnects." }
+                    p { "A session lasts for as long as this Mac stays on the same network, such as that of a dongle." }
                 }
-                p { "This counts what your apps send and receive over the internet. It leaves out your own network, and what doesn’t use TCP, such as most calls." }
+                p { "This counts downloads and uploads. Most calls and your own network aren’t part of it." }
                 (mode_switch(Mode::Advanced, false))
             }
         })
@@ -102,7 +102,7 @@ impl<D: Desktop> Pages<D> {
 fn suggestions(profile: &Profile, heavy: &[HeavyAddress]) -> Html {
     html! {
         h2.section { "These use a lot" }
-        p { "Give a site a limit, and Doorman blocks it for a while when it downloads too fast." }
+        p { "Give a site a limit, and Doorman stops its large downloads." }
         ul {
             @for HeavyAddress { site, host, bytes, .. } in heavy {
                 li {

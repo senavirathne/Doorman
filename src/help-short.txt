@@ -1,0 +1,23 @@
+Doorman decides which apps may use the internet. macOS asks you before each change.
+
+SEE
+  doorman status                                          what happens now
+  doorman data                                            how much data each app has used
+
+BLOCK AND ALLOW
+  doorman block "/Applications/Google Chrome.app"         an app
+  doorman block "*" site:facebook.com until 18:00         a site in every app, for some time
+  doorman allow "/Applications/Google Chrome.app"         allow it again
+  doorman add-blocklist "Ads, trackers and malware"       block ads
+
+USE LESS DATA
+  doorman slow streaming to 1.1 Mbit/s                    smaller videos on every streaming site
+  doorman slow /Applications/Dropbox.app to 2 Mbit/s      a slower app
+  doorman limit Default 1 GB for 24 h                     stop everything after 1 GB
+
+PROFILES
+  doorman profiles                                        show them
+  doorman profile Default                                 use one
+  doorman off                                             let everything through, until "doorman on"
+
+  doorman help all                                        all commands, also for an AI

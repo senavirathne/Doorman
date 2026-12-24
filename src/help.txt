@@ -97,7 +97,8 @@ OTHERS
   doorman keep-log <size>                   delete the oldest once the log is larger, such as than 100 MB
   doorman do "<command>" ["<command>"...]   do several things, so that macOS asks for the password only once
   doorman run                               run the firewall (macOS does this by itself)
-  doorman help                              show this
+  doorman help                              show the commands that people need most
+  doorman help all                          show this
 
 WHAT THE WORDS MEAN
   <app>          The full path of a program, an app or a folder, or "*" for every app.

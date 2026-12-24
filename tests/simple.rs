@@ -45,7 +45,7 @@ fn every_page_can_change_the_mode() {
     let mac = mac("mode", "allow * *\n");
     let settings = || fs::read_to_string(mac.folder.join("settings")).unwrap();
     let page = mac.click(&mac.open("doorman://window/"), "Advanced");
-    assert!(page.contains("<nav") && settings().ends_with("mode advanced\n"), "{page}");
+    assert!(page.contains("<nav") && settings().contains("\nmode advanced\n"), "{page}");
     let pages =
         ["", "?data", "?connections", "?blocklists", "?terminal", "?settings", "?new", "?profile=Default&rules"];
     for address in pages.into_iter().chain(["?menu", "?profile=Nobody&kind=ask", "?blocklists&import=clipboard"]) {
@@ -55,7 +55,7 @@ fn every_page_can_change_the_mode() {
     let answer = mac.pages().open("doorman://window/mode");
     assert_eq!((answer.content_type, answer.body.as_str()), ("text/plain", "advanced"), "an open window asks for it");
     let menu = mac.click(&mac.open("doorman://window/?menu"), "Simple");
-    assert!(settings().ends_with("mode simple\n") && state(&menu, "Simple") == "true", "{menu}");
+    assert!(settings().contains("\nmode simple\n") && state(&menu, "Simple") == "true", "{menu}");
     assert!(!mac.open("doorman://window/?connections").contains("<nav"), "the window follows");
 }
 

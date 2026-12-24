@@ -80,16 +80,15 @@ impl<D: Desktop> Pages<D> {
             main {
                 h1 { "Streaming sites" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
-                p { "These sites choose the quality of a video by the speed they get. Slow them down, and they use less data, while their pages stay fast. This is also the video quality in the simple mode." }
+                p { "Videos use the most data. A lower quality uses less, and everything else stays fast." }
                 h2.section { "Video quality in the profile " (profile) }
                 form.settings {
                     input type="hidden" name="streaming" value="";
                     (speed::qualities(Some("Full"), speed, self.settings().speed_unit))
                     button.button { "Save this quality" }
                 }
-                h2.section { "Add an address" }
                 @if !suggested.is_empty() {
-                    p { "These look like streaming sites too, and use a lot of data." }
+                    h2.section { "These use a lot of data too" }
                     ul {
                         @for HeavyAddress { site, host, bytes, .. } in &suggested {
                             li {
@@ -99,7 +98,11 @@ impl<D: Desktop> Pages<D> {
                         }
                     }
                 }
-                p { "For another one, play a video and look under Connections for the host with the most data." }
+                h2.section { "Sites" }
+                ul { @for addresses in &sites { (entry(addresses, switched == Some(addresses[0].site.to_string().as_str()))) } }
+                @if has_changes { div.buttons { a.quiet href="?streaming&reset" { "Back to Doorman’s own list" } } }
+                h2.section { "Another site" }
+                p { "Is a site missing? Play a video there, and look under Connections for what uses the most data." }
                 form.settings {
                     input type="hidden" name="streaming" value="";
                     input type="text" name="add" required placeholder="*.example.com, or https://…" aria-label="Another address";
@@ -107,9 +110,6 @@ impl<D: Desktop> Pages<D> {
                     datalist id="sites" { @for addresses in &sites { option value=(addresses[0].site) {} } }
                     button.button { "Add this address" }
                 }
-                h2.section { "Sites" }
-                ul { @for addresses in &sites { (entry(addresses, switched == Some(addresses[0].site.to_string().as_str()))) } }
-                @if has_changes { div.buttons { a.quiet href="?streaming&reset" { "Back to Doorman’s own list" } } }
                 (mode_switch(Mode::Advanced, false))
             }
         })

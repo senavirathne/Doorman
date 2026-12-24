@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use doorman::{
     Action, Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment, Options,
-    Setting, SiteName, SpeedUnit, Step, Undo, typed_site,
+    SHORT_HELP, Setting, SiteName, SpeedUnit, Step, Undo, typed_site,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -327,7 +327,7 @@ fn says_what_is_wrong() {
         (&["--rules"], "--rules needs a value."),
     ] {
         assert!(mistake(arguments).contains(part), "{arguments:?}: {}", mistake(arguments));
-        assert!(mistake(arguments).ends_with("doorman help"), "{}", mistake(arguments));
+        assert!(mistake(arguments).ends_with("doorman help all"), "{}", mistake(arguments));
     }
 }
 
@@ -429,4 +429,20 @@ fn the_help_shows_every_command() {
         );
     }
     assert!(HELP.lines().all(|line| line.chars().count() <= 110), "fits into a window");
+}
+
+/// People see it first.
+#[test]
+fn the_short_help_is_short_and_its_examples_work() {
+    assert!(SHORT_HELP.lines().count() < 30 && SHORT_HELP.lines().all(|line| line.chars().count() <= 100));
+    let examples = SHORT_HELP.lines().filter_map(|line| line.strip_prefix("  doorman ")?.split("  ").next());
+    let examples: Vec<&str> = examples.collect();
+    assert!(examples.len() >= 12, "{examples:?}");
+    for example in examples {
+        assert!(Options::parse(shell_words::split(example).unwrap()).is_ok(), "{example}");
+    }
+    assert_eq!(
+        (command(&[]), command(&["help"]), command(&["help", "all"])),
+        (Command::Help, Command::Help, Command::AllHelp)
+    );
 }

@@ -17,6 +17,8 @@ pub const RULES: &str = "/etc/doorman.rules";
 
 /// Explains every command, to people and to AIs.
 pub const HELP: &str = include_str!("help.txt");
+/// For people, with an example for what they need most.
+pub const SHORT_HELP: &str = include_str!("help-short.txt");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
@@ -34,7 +36,9 @@ pub struct Step {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
+    /// The commands that people need most.
     Help,
+    AllHelp,
     Run,
     Status,
     Rules,
@@ -220,6 +224,7 @@ impl Command {
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         Ok(match words[..] {
             [] | ["help" | "--help" | "-h"] => Self::Help,
+            ["help", "all"] => Self::AllHelp,
             ["run"] => Self::Run,
             ["status"] => Self::Status,
             ["log", ref words @ ..] => Self::Log(LogRequest::parse(words)?),
@@ -334,7 +339,7 @@ impl Command {
 
     /// Whether it can't be one of several.
     fn is_for_itself(&self) -> bool {
-        matches!(self, Self::Help | Self::Run | Self::Do(_) | Self::Set(_) | Self::Quit | Self::Start)
+        matches!(self, Self::Help | Self::AllHelp | Self::Run | Self::Do(_) | Self::Set(_) | Self::Quit | Self::Start)
     }
 
     /// Whether it needs an administrator.
@@ -342,6 +347,7 @@ impl Command {
         match self {
             Self::Do(steps) => steps.iter().any(|step| step.command.is_change()),
             Self::Help
+            | Self::AllHelp
             | Self::Run
             | Self::Status
             | Self::Rules
@@ -491,7 +497,7 @@ fn usage(words: &[&str]) -> WrongArguments {
 
 impl fmt::Display for WrongArguments {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{}\nTo see everything: doorman help", self.0)
+        write!(formatter, "{}\nTo see all commands: doorman help all", self.0)
     }
 }
 

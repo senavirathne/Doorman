@@ -16,7 +16,7 @@ use std::time::Duration;
 use doorman::{
     ACTIVITY_SOCKET, Activity, AiApps, AiChanges, BlocklistStatus, COUNTRIES, Changes, Command, Connection, Countries,
     DayUse, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Moment, NotChanged, Options,
-    OwnList, OwnLists, ProfileName, Profiles, Question, RULES, Router, RulesFile, Settings, Status, Step,
+    OwnList, OwnLists, ProfileName, Profiles, Question, RULES, Router, RulesFile, SHORT_HELP, Settings, Status, Step,
     StreamingSites, ai_changes_text, blocklists_text, by_country, change, countries_csv, coverage_text, csv,
     data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, question_for_ai,
     read_list, rule_uses, rule_uses_text, streaming_sites_text, user_folder,
@@ -73,7 +73,8 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
     };
     let (lists, own_lists) = (ListsInUse::new(rules), OwnLists::new(rules));
     match command {
-        Command::Help => show(HELP),
+        Command::Help => show(SHORT_HELP),
+        Command::AllHelp => show(HELP),
         Command::Run => run_firewall(file(profile)?),
         Command::Quit => quit(),
         Command::Start => start(),

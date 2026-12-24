@@ -47,9 +47,9 @@ impl<D: Desktop> Pages<D> {
                 @match &is_exported {
                     Ok(true) if export == Some("copy") => {
                         p.note role="status" {
-                            "Copied, with a question for an AI. Paste it into a chat. It says which sites you visited, so read it first."
+                            "Copied. Paste it into a chat with an AI. It says which sites you visited, so read it first."
                             @if question.len() > 100_000 {
-                                " It is long (" (size(question.len() as u64)) "). If that is too much for the AI, use a filter, or save it as a file and attach that."
+                                " It is long (" (size(question.len() as u64)) "). If that is too much for the AI, save it as a file and attach that."
                             }
                         }
                     }
@@ -73,7 +73,7 @@ impl<D: Desktop> Pages<D> {
                     View::Map => {
                         @if countries.is_empty() { (problem_note("The table of countries is missing. Install Doorman again.")) }
                         (map::map(&lines, countries, selection))
-                        p { "The country comes from public records about an address. For a large company, it can be the country of the company, and not of the server." }
+                        p { "The countries come from public records. For a large company, this can be where the company is, and not its server." }
                     }
                 }
                 footer.status {
@@ -361,7 +361,7 @@ impl Selection {
                 Filter { without_exported: !filter.without_exported, ..filter.clone() },
             ),
             option(
-                "One line for each app and domain",
+                "One line for each app and site",
                 filter.by_domain,
                 Filter { by_domain: !filter.by_domain, ..filter.clone() },
             ),

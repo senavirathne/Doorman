@@ -195,7 +195,11 @@ input[type="search"] { box-sizing: border-box; width: 100%; padding: 5px 8px; bo
 .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 12px; }
 form.list { display: block; max-width: none; }
 pre { margin: 8px 0 0; padding: 10px 12px; overflow-x: auto; border-radius: 8px; background: var(--side); font: 11px/1.5 ui-monospace, Menlo, monospace; user-select: text; }
-code { font: 12px ui-monospace, Menlo, monospace; }
+code { font: 12px ui-monospace, Menlo, monospace; user-select: all; -webkit-user-select: all; }
+.steps { margin: 10px 0 14px; padding: 0; counter-reset: step; }
+.steps li { padding: 5px 0; border: 0; }
+.steps li::before { counter-increment: step; content: counter(step); flex: none; width: 20px; border-radius: 10px; background: var(--button); font-size: 11px; font-weight: 600; line-height: 20px; text-align: center; }
+.controls { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .lines th:nth-child(1) { width: 30px; }
 .lines th:nth-child(2) { width: auto; }
 .lines th:nth-child(3) { width: 38%; }

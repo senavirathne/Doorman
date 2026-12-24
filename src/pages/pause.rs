@@ -43,7 +43,7 @@ pub(super) fn section(profile: &Profile, rules: &Rules, apps: &[&App], query: &Q
     let suggested_app = suggested("app").and_then(|app| app.parse::<App>().ok());
     html! {
         h2.section id="downloads" { "Large downloads" }
-        p { "Doorman can stop a download that is larger than you want. It blocks the site for a while, and small files still get through." }
+        p { "Doorman can stop downloads that are too large for you. It then blocks the site for a while." }
         ul.networks { @for pause in rules.pauses() { (entry(profile, pause)) } }
         form.settings {
             input type="hidden" name="profile" value=(profile.name);

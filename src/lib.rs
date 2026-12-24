@@ -72,7 +72,7 @@ pub use names::{AppPath, Hostname, Invalid, ListName, ProfileName, SiteName};
 pub use networks::{Network, Router, WayOut, routers, way_out};
 pub use news::{BlockedApps, ByAi, LimitEnded, News, Paused};
 pub use open_times::OpenTimes;
-pub use options::{Command, HELP, LogForm, LogRequest, Options, RULES, Step, WrongArguments};
+pub use options::{Command, HELP, LogForm, LogRequest, Options, RULES, SHORT_HELP, Step, WrongArguments};
 pub use pages::{Desktop, PageAnswer, Pages};
 pub use pattern::Pattern;
 pub use pause::{Pause, PauseTime};

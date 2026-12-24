@@ -768,7 +768,7 @@ fn any_other_site_can_have_a_speed() {
 fn the_window_limits_the_log() {
     let mac = FakeDesktop::new("keep-log", "allow * *\n", &DATA);
     let page = mac.open("doorman://window/?settings");
-    assert!(page.contains("It has 12.3 MB now."), "{page}");
+    assert!(page.contains("The log has 12.3 MB now."), "{page}");
     assert_eq!((state(&page, "30 days"), state(&page, "100 MB"), state(&page, "7 days")), ("true", "true", "false"));
     let page = mac.click(&page, "7 days");
     assert_eq!((state(&page, "7 days"), state(&page, "100 MB")), ("true", "true"));
@@ -1045,7 +1045,7 @@ fn a_purpose_and_each_of_its_addresses_is_a_switch() {
     let texts = texts(&page);
     for text in [
         "436,601 entries, without 22,569 duplicates",
-        "2 of 3 addresses",
+        "2 of 3 lists",
         first.address,
         "116,547 entries",
         "Changed today: 1,120 added, 15 removed. Checked 14:03.",
@@ -1250,8 +1250,15 @@ fn the_format_can_be_copied() {
 fn an_ai_can_learn_the_commands() {
     let mac = FakeDesktop::new("terminal", "allow * *\n", &[]);
     let page = mac.click(&mac.open("doorman://window/"), "Terminal and AI");
-    assert!(page.contains("doorman add-profile &lt;name&gt; &lt;kind&gt;"), "{page}");
-    let page = mac.click(&page, "Copy the guide for an AI");
+    let commands =
+        page.split("<code>").skip(1).map(|part| part.split_once("</code>").unwrap().0.replace("&quot;", "\""));
+    let commands: Vec<String> = commands.collect();
+    assert!(commands.len() == 5, "{page}");
+    for command in commands {
+        let words = shell_words::split(command.strip_prefix("doorman ").unwrap()).unwrap();
+        assert!(Options::parse(words).is_ok(), "{command}");
+    }
+    let page = mac.click(&page, "Copy the instructions");
     assert!(mac.copied.borrow().ends_with(HELP) && page.contains("Copied."), "{page}");
 }
 
@@ -1275,7 +1282,7 @@ fn an_export_can_leave_out_what_repeats() {
     let all = mac.open("doorman://window/?connections");
     assert_eq!(rows(&all).len(), 8, "{all}");
 
-    let combined = mac.click(&all, "One line for each app and domain");
+    let combined = mac.click(&all, "One line for each app and site");
     let shown = rows(&combined);
     assert_eq!(shown.len(), 6, "{combined}");
     assert!(shown[5].contains("*.example.co.uk") && shown[5].contains("20 B") && shown[5].contains("40 B"));

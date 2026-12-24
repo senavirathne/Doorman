@@ -129,13 +129,13 @@ impl<D: Desktop> Pages<D> {
                 h1 { "Blocklists" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 @if let Some(note) = note { p.note role="status" { (note) } }
-                p { "Doorman blocks what is on these lists for every app and in every profile. Only a rule that names a host or its domain comes first." }
+                p { "Switch on what you don’t want. It is then blocked in every app." }
                 h2.section { "Ready-made lists" }
-                p { "Each of them comes from public lists, and you choose from which. Doorman looks for new versions once a week, and says what they have changed." }
+                p { "These lists are public, and Doorman updates them every week." }
                 ul { @for purpose in Purpose::ALL { (lists.purpose(purpose, switched.as_ref().and_then(ListSource::purpose) == Some(purpose))) } }
                 div.buttons { a.button href="?blocklists&update" { "Look for new versions now" } }
                 h2.section { "Your own lists" }
-                p { "Under Connections, copy the log for an AI. It answers with a block list, which you copy and import here. You see what the list blocks before anything changes." }
+                p { "An AI can write a list for you. Under Connections, click “Copy for an AI” and paste that into a chat. Then copy the answer, and import it here. You see what is on it before anything changes." }
                 ul {
                     @for name in own.names()? {
                         @let source = ListSource::Own(name.clone());
@@ -164,7 +164,7 @@ impl<D: Desktop> Pages<D> {
                     input id="add-list" type="text" name="add-list" aria-label="Another list, by its address" required placeholder="https://";
                     button.button { "Add this list" }
                 }
-                p { "Doorman reads hosts files, lists of domains, and the rules of ad blockers that are about whole domains, such as ||example.com^." }
+                p { "This works with hosts files, lists of sites and most lists for ad blockers." }
                 (mode_switch(Mode::Advanced, false))
             }
         })
@@ -259,7 +259,7 @@ impl Lists {
                 }
                 details open[is_open] {
                     summary aria-label={ "Addresses of " (purpose) } {
-                        @if !chosen.is_empty() { (chosen.len()) " of " } (count(lists.len(), "address", "addresses"))
+                        @if !chosen.is_empty() { (chosen.len()) " of " } (count(lists.len(), "list", "lists"))
                     }
                     ul { @for (source, list) in &lists { li { (self.address(source, Some(list.name))) } } }
                 }

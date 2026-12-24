@@ -419,10 +419,10 @@ impl<D: Desktop> Pages<D> {
                 }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 @if is_off { (Off::NoProfile.note(false)) }
-                p { "Without a profile, Doorman does nothing. It doesn’t block, slow down or ask about any app. Data limits and blocklists don’t apply, and it counts no data." }
-                p { "It stays off, also after this Mac restarts, until you choose a profile." }
+                p { "Every app can connect then. Doorman blocks nothing, limits nothing and counts no data." }
+                p { "It stays off until you choose a profile again." }
                 h2.section { "Quit" }
-                p { "This closes Doorman completely, and its door leaves the menu bar. macOS asks for your password. Doorman is back when you open it from the Applications folder, or when this Mac restarts." }
+                p { "This also removes the door from the menu bar. Open Doorman or restart this Mac to get it back." }
                 div.buttons { (quit_link(false, "Quit Doorman…")) }
                 (mode_switch(Mode::Advanced, false))
             }
@@ -517,9 +517,9 @@ fn title(kind: Kind) -> &'static str {
 
 fn explanation(kind: Kind) -> &'static str {
     match kind {
-        Kind::BlockList => "Every app may connect, except the ones you switch off.",
-        Kind::AllowList => "No app may connect, except the ones you switch on.",
-        Kind::Ask => "Doorman asks about each app that you haven’t switched on or off.",
+        Kind::BlockList => "Every app may connect, except the ones you switch off. Good for every day.",
+        Kind::AllowList => "No app may connect, except the ones you switch on. Good for mobile data and hotspots.",
+        Kind::Ask => "Doorman asks you about each new app. Good for finding out what your apps do.",
     }
 }
 

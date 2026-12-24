@@ -22,7 +22,7 @@ impl<D: Desktop> Pages<D> {
             main {
                 h1 { "Rules of " (profile) }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
-                p { "How many connections of the last " (DAYS_OF_LOG) " days each rule covers. One that covers none may no longer be needed." }
+                p { "This shows how often each rule was used in the last " (DAYS_OF_LOG) " days. You may not need the others any more." }
                 table.rules {
                     tr { th { "App" } th { "Where to" } th { "What" } th.number { "Times" } th.number { "Last" } th {} }
                     @for (rule, count, last) in rule_uses(&rules, &log) {

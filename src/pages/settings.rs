@@ -57,23 +57,22 @@ impl<D: Desktop> Pages<D> {
                         a role="radio" aria-checked=(unit == speed_unit) href={ "?settings&speeds=" (unit) } { (unit) }
                     }
                 }
-                p { "Internet providers and streaming sites count in megabits. 8 Mbit/s are 1 MB/s." }
+                p { "Internet providers use Mbit/s. 8 Mbit/s are 1 MB/s." }
                 h2.section { "Data in the menu" }
                 div.kinds role="radiogroup" aria-label="Data in the menu" {
                     @for data in MenuData::ALL {
                         a role="radio" aria-checked=(data == menu_data) href={ "?settings&menu-data=" (data) } { (title(data)) }
                     }
                 }
-                p { "You can also click the total in the menu. A session lasts as long as this Mac stays on one network, such as a dongle’s." }
+                p { "A click on the total in the menu changes this too." }
                 h2.section { "Log of connections" }
                 div.controls {
                     (choices("Time that connections stay", [7, 14, 30].map(KeepLog::Days), KeepLog::Days(limit.days)))
                     (choices("Size of the log", [20, 100, 500].map(|size| KeepLog::Bytes(size * 1_000_000)), KeepLog::Bytes(limit.bytes)))
                 }
                 p {
-                    "Doorman deletes older connections, and the oldest ones once the log is larger."
-                    @if let Some(bytes) = self.desktop.log_size() { " It has " (size(bytes)) " now." }
-                    " The daily sums of the apps stay for a year, which takes about 1 MB."
+                    "Doorman deletes what is older, or what is too much."
+                    @if let Some(bytes) = self.desktop.log_size() { " The log has " (size(bytes)) " now." }
                 }
                 (mode_switch(Mode::Advanced, false))
             }

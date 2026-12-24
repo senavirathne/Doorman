@@ -10,6 +10,15 @@ use super::overview::icon;
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note};
 use crate::{AiApps, AiChange, AiChanges, AppPath, HELP, Mode, Moment};
 
+/// What people may want to try first.
+const EXAMPLES: [(&str, &str); 5] = [
+    ("See what happens now", "doorman status"),
+    ("Block a site for some time", "doorman block \"*\" site:facebook.com until 18:00"),
+    ("Make videos smaller", "doorman slow streaming to 1.1 Mbit/s"),
+    ("Stop everything after 1 GB", "doorman limit Default 1 GB for 24 h"),
+    ("See more commands", "doorman help"),
+];
+
 impl<D: Desktop> Pages<D> {
     /// Without a change to make, this does nothing.
     pub(super) fn change_scope(&self, query: &Query) -> Result<(), String> {
@@ -42,15 +51,17 @@ impl<D: Desktop> Pages<D> {
                 h1 { "Terminal and AI" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 @if query.has("copy") { p.note role="status" { "Copied. Paste it into a chat with an AI, and say what you want." } }
-                p { "Everything in this window also works in Terminal, with the command " code { "doorman" } ". So an AI can set up Doorman for you:" }
-                ul {
-                    li { span.app { strong { "In a chat" } small { "Copy the guide into the chat, and say what you want. The AI answers with commands, which you paste into Terminal." } } }
-                    li { span.app { strong { "In Terminal" } small { "Tell an AI that runs commands, such as Claude Code, to read “doorman help” first. When it changes something, macOS shows you the change and asks for your password." } } }
+                p { "An AI can set up Doorman for you. macOS shows you each change, and you approve it with your fingerprint or password." }
+                ol.steps {
+                    li { "Copy the instructions for the AI. " a.button href="?terminal&copy" { "Copy the instructions" } }
+                    li { "Paste them into a chat with the AI." }
+                    li { "Say what you want, such as “use less data for videos”." }
+                    li { "Paste the answer into Terminal." }
                 }
-                div.buttons { a.button href="?terminal&copy" { "Copy the guide for an AI" } }
-                h2.section { "Without your password" }
-                p { "An AI may restrict the apps that you switch on here: block them, slow them down, or block a site when it gets too fast. It can never allow anything, or change what you have set yourself. Doorman tells you about each change, and you can take it back." }
-                p { "Doorman can’t tell an AI from other programs. So leave out what protects you, such as a virus scanner." }
+                p { "Can your AI use Terminal by itself? Then tell it: “Read doorman help all.”" }
+                h2.section { "Without asking you" }
+                p { "An AI may block or slow down these apps at once. It can never allow anything, and you can take back each change." }
+                p { "Every other program can do that too. So leave out what protects you, such as a virus scanner." }
                 ul { @for app in &chosen { (entry(app, true)) } }
                 @if !others.is_empty() {
                     details.section open[chosen.is_empty() || query.has("ai-app")] {
@@ -60,8 +71,10 @@ impl<D: Desktop> Pages<D> {
                 }
                 div.buttons { a.button href="?terminal&pick" { "Another app…" } }
                 (self.ai_changes("changes", "What an AI has changed", |change| undo("?terminal&", change))?)
-                h2.section { "All commands" }
-                pre { (HELP) }
+                h2.section { "Commands for Terminal" }
+                ul {
+                    @for (purpose, command) in EXAMPLES { li { span.app { (purpose) } code { (command) } } }
+                }
                 (mode_switch(Mode::Advanced, false))
             }
         })
@@ -116,6 +129,7 @@ fn guide_for_ai() -> String {
     format!(
         "On my Mac, the firewall Doorman decides which apps may connect to the internet. This is the help of its \
         command for Terminal. When I say what I want, answer with the commands for it, so that I can paste them into \
-        Terminal. Explain in a sentence what they do.\n\n{HELP}"
+        Terminal. Put several into one “doorman do”, because macOS asks me before each command. Explain in one short \
+        sentence what they do, in words that I understand without knowing about networks.\n\n{HELP}"
     )
 }

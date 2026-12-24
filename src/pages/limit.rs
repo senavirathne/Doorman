@@ -36,7 +36,7 @@ pub(super) fn section(profile: &Profile, rules: &Rules, used: &[LimitUse], now: 
     let use_of = |site: &Host| used.iter().find(|usage| usage.site == *site);
     html! {
         h2.section { "Data limits" }
-        p { "A limit counts from the moment you save it. Doorman warns you before it is reached, and then no app can connect any more. A limit for a site only stops this site." }
+        p { "Doorman counts from now on and warns you in time. At the limit, no app can connect any more. A limit for a site stops only this site." }
         ul.networks { @for (site, limit) in limits { (entry(profile, site, limit, use_of(site), now)) } }
         form.settings {
             input type="hidden" name="profile" value=(profile.name);

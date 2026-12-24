@@ -5,7 +5,7 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use doorman::{AiChanges, Moment, Options, Purpose};
+use doorman::{AiChanges, HELP, Moment, Options, Purpose, SHORT_HELP};
 
 /// A folder of its own for each test, removed afterwards.
 struct Folder(PathBuf);
@@ -205,11 +205,10 @@ fn says_which_argument_is_wrong() {
 }
 
 #[test]
-fn explains_everything() {
-    for arguments in [&[][..], &["help"]] {
-        let output = Folder::new("help").doorman(arguments);
-        assert!(output.status.success() && output.stdout.starts_with(b"Doorman is a firewall."));
-    }
+fn explains_what_people_need_and_everything() {
+    let help = |arguments: &[&str]| Folder::new("help").doorman(arguments).stdout;
+    assert_eq!((help(&[]), help(&["help"])), (SHORT_HELP.into(), SHORT_HELP.into()));
+    assert_eq!(help(&["help", "all"]), HELP.as_bytes());
 }
 
 #[test]

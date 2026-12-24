@@ -101,7 +101,7 @@ impl<D: Desktop> Pages<D> {
             profiles.iter().find_map(|other| Some((other, other.networks.iter().find(|network| is_here(network))?)));
         html! {
             h2.section { "Automatic use" }
-            p { "Doorman uses this profile by itself at the times and on the networks that you choose. Then it goes back to the one before." }
+            p { "Doorman can use this profile by itself at some times, or on a network such as your phone’s." }
             (schedule_form(profile))
             ul.networks {
                 @for network in &profile.networks {
@@ -198,7 +198,7 @@ impl List<'_> {
                 }
                 @if !destinations.is_empty() {
                     details open[*app == App::Any || self.was_clicked(entry)] {
-                        summary { (destinations.len()) @if destinations.len() == 1 { " destination" } @else { " destinations" } }
+                        summary { (destinations.len()) @if destinations.len() == 1 { " site" } @else { " sites" } }
                         ul {
                             @for destination in destinations {
                                 li {
