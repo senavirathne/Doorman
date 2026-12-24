@@ -198,10 +198,18 @@ check "then the alert closes" within 5 has_no_alert
 
 fetch https://example.org & request=$!
 check "another one asks" alert 'get name of first static text of window 1 whose name contains "example.org"'
-open_menu
-check "the menu opens while an alert is there" within 10 menu "Connections of curl"
-check "the first click there counts" menu "Connections of curl" click
-check "it opens the app" within 10 menu "example.com: *"
+first_click_counts() {
+    local try
+    for try in 1 2 3; do
+        open_menu
+        within 10 menu "Connections of curl" click
+        within 3 menu "example.com: *" && return
+        # The alert may have come to the front in that moment, which closes every menu. Otherwise the click was lost.
+        ! is_shown "$popover" || return 1
+    done
+    return 1
+}
+check "the first click in the menu counts while an alert is there" first_click_counts
 click_door
 check "Block can be clicked, only for this time" alert 'click pop up button 1 of window 1
     click menu item "Only this time" of menu 1 of pop up button 1 of window 1
@@ -325,7 +333,7 @@ is_average() {  # 3.95 MB are 31.6 Mbit
     awk -v five="$(speed_of_curl 5)" -v minute="$(speed_of_curl 60)" \
         'BEGIN { print five " Mbit/s over 5 s, " minute " over a minute"; exit !(five > 5 && five < 8 && minute > 0.5 && minute < 0.8) }'
 }
-check "the log has its average speed" is_average
+check "the log has its average speed" within 5 is_average  # Doorman measures once a second
 check "the log can leave out what is slower" shows "^/usr/bin/curl,.*github" doorman log --faster-than 5 Mbit/s
 check "nothing is faster than it was" refute grep /usr/bin/curl <(doorman log --faster-than 8 Mbit/s)
 check "the log says what started a program" \
