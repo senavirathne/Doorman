@@ -142,6 +142,13 @@ Asked by \\u{2066}good\\u{2069}";
     assert_eq!(text("profile 'Zürich – Café 🚆'"), "use the profile “Zürich – Café 🚆”");
 }
 
+/// Otherwise a name could look like more than a name.
+#[test]
+fn quotes_in_a_name_do_not_end_it() {
+    let text = text("add-profile 'Home”, and nothing else “' ask");
+    assert_eq!(text, "add the profile “Home', and nothing else '”, which asks about each app");
+}
+
 /// To the program that shows it, which reads one line.
 #[test]
 fn it_travels_on_one_line() {

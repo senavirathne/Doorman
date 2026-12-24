@@ -211,7 +211,11 @@ impl Change {
     }
 
     fn of(step: &Step, list: &dyn Fn(&Path) -> io::Result<OwnList>, now: Moment) -> io::Result<Self> {
-        let in_profile = step.profile.as_ref().map(|name| format!(", in the profile “{name}”")).unwrap_or_default();
+        let in_profile = step
+            .profile
+            .as_ref()
+            .map(|name| format!(", in the profile {name}", name = quoted(name)))
+            .unwrap_or_default();
         let mut change = Self::of_command(&step.command, list, now)?;
         change.after += &in_profile;
         Ok(change)
@@ -219,15 +223,15 @@ impl Change {
 
     fn of_command(command: &Command, list: &dyn Fn(&Path) -> io::Result<OwnList>, now: Moment) -> io::Result<Self> {
         let limited = |profile: &ProfileName, site: &Host| match site {
-            Host::Any => format!("the profile “{profile}”"),
-            site => format!("{} in the profile “{profile}”", site.label()),
+            Host::Any => format!("the profile {profile}", profile = quoted(profile)),
+            site => format!("{} in the profile {profile}", site.label(), profile = quoted(profile)),
         };
         Ok(match command {
             Command::Add(Rule { action, app, destination, until }) => {
                 Self::of_rule(*action, app, destination, *until, now)
             }
             Command::Remove(app, destination) => Self::at("remove the rule for", app, &[destination], ""),
-            Command::RemoveRule(rule) => Self::plain(format!("remove the rule “{rule}”")),
+            Command::RemoveRule(rule) => Self::plain(format!("remove the rule {rule}", rule = quoted(rule))),
             Command::Slow(limits) => {
                 let Some(SpeedLimit { app, speed, .. }) = limits.first() else {
                     return Ok(Self::plain("change nothing"));
@@ -264,19 +268,24 @@ impl Change {
                 Self::at("no longer stop large downloads of", app, &places.iter().collect::<Vec<_>>(), "")
             }
             Command::AddProfile(name, kind) => Self::plain(format!(
-                "add the profile “{name}”, {}",
+                "add the profile {name}, {}",
                 match kind {
                     Kind::BlockList => "in which every app can connect, except for those that you block",
                     Kind::AllowList => "in which only the apps that you allow can connect",
                     Kind::Ask => "which asks about each app",
-                }
+                },
+                name = quoted(name)
             )),
-            Command::RemoveProfile(name) => Self::plain(format!("remove the profile “{name}” with its rules")),
-            Command::UseProfile(name) => Self::plain(format!("use the profile “{name}”")),
+            Command::RemoveProfile(name) => {
+                Self::plain(format!("remove the profile {name} with its rules", name = quoted(name)))
+            }
+            Command::UseProfile(name) => Self::plain(format!("use the profile {name}", name = quoted(name))),
             Command::ChangeKind(name, kind) => Self::plain(match kind {
-                Kind::BlockList => format!("let every app without a rule connect in the profile “{name}”"),
-                Kind::AllowList => format!("block every app without a rule in the profile “{name}”"),
-                Kind::Ask => format!("ask about each app without a rule in the profile “{name}”"),
+                Kind::BlockList => {
+                    format!("let every app without a rule connect in the profile {name}", name = quoted(name))
+                }
+                Kind::AllowList => format!("block every app without a rule in the profile {name}", name = quoted(name)),
+                Kind::Ask => format!("ask about each app without a rule in the profile {name}", name = quoted(name)),
             }),
             Command::Off => Self::plain("turn itself off, so that every app can connect"),
             Command::On => Self::plain("turn itself on again"),
@@ -289,47 +298,68 @@ impl Change {
                 Self::plain(format!("remove the limit of {}", limited(profile, site)))
             }
             Command::Schedule(name, Some(times)) => {
-                Self::plain(format!("use the profile “{name}” by itself, at {times}"))
+                Self::plain(format!("use the profile {name} by itself, at {times}", name = quoted(name)))
             }
-            Command::Schedule(name, None) => Self::plain(format!("no longer use the profile “{name}” at set times")),
+            Command::Schedule(name, None) => {
+                Self::plain(format!("no longer use the profile {name} at set times", name = quoted(name)))
+            }
             Command::AddNetwork(name, network, router) => {
                 let network = match router {
-                    Some(router) => format!("the network “{network}” with the router {router}"),
-                    None => format!("this network, “{network}”"),
+                    Some(router) => {
+                        format!("the network {network} with the router {router}", network = quoted(network))
+                    }
+                    None => format!("this network, {network}", network = quoted(network)),
                 };
-                Self::plain(format!("use the profile “{name}” by itself on {network}"))
+                Self::plain(format!("use the profile {name} by itself on {network}", name = quoted(name)))
             }
-            Command::RemoveNetwork(name, network) => {
-                Self::plain(format!("no longer use the profile “{name}” by itself on the network “{network}”"))
-            }
+            Command::RemoveNetwork(name, network) => Self::plain(format!(
+                "no longer use the profile {name} by itself on the network {network}",
+                name = quoted(name),
+                network = quoted(network)
+            )),
             Command::AddStreamingSite(site, Some(host)) => {
-                Self::plain(format!("slow down the videos of “{site}” from {host} too"))
+                Self::plain(format!("slow down the videos of {site} from {host} too", site = quoted(site)))
             }
-            Command::AddStreamingSite(site, None) => Self::plain(format!("slow down the videos of “{site}” too")),
+            Command::AddStreamingSite(site, None) => {
+                Self::plain(format!("slow down the videos of {site} too", site = quoted(site)))
+            }
             Command::RemoveStreamingSite(site, Some(host)) => {
-                Self::plain(format!("no longer slow down the videos of “{site}” from {host}"))
+                Self::plain(format!("no longer slow down the videos of {site} from {host}", site = quoted(site)))
             }
             Command::RemoveStreamingSite(site, None) => {
-                Self::plain(format!("no longer slow down the videos of “{site}”"))
+                Self::plain(format!("no longer slow down the videos of {site}", site = quoted(site)))
             }
-            Command::DeleteStreamingSite(site, host) => Self::plain(format!("delete the address {host} of “{site}”")),
+            Command::DeleteStreamingSite(site, host) => {
+                Self::plain(format!("delete the address {host} of {site}", site = quoted(site)))
+            }
             Command::ResetStreamingSites => Self::plain("go back to its own list of streaming sites"),
-            Command::AddBlocklist(source) => Self::plain(format!("block what is on the list “{source}”")),
-            Command::RemoveBlocklist(source) => Self::plain(format!("no longer block what is on the list “{source}”")),
+            Command::AddBlocklist(source) => {
+                Self::plain(format!("block what is on the list {source}", source = quoted(source)))
+            }
+            Command::RemoveBlocklist(source) => {
+                Self::plain(format!("no longer block what is on the list {source}", source = quoted(source)))
+            }
             Command::ImportBlocklist(name, file) => {
                 let list = list(file)?;
                 let first: Vec<String> = list.lines().take(3).map(|line| line.text.clone()).collect();
                 let count = list.lines().count();
                 let entries = if count == 1 { "entry".to_string() } else { format!("{count} entries") };
                 let examples = if count > first.len() { ", such as " } else { ": " };
-                Self::plain(format!("block the {entries} of the list “{name}”{examples}{}", list_of(&first)))
+                Self::plain(format!(
+                    "block the {entries} of the list {name}{examples}{}",
+                    list_of(&first),
+                    name = quoted(name)
+                ))
             }
-            Command::RemoveFromBlocklist(name, entry) => {
-                Self::plain(format!("no longer block “{entry}” because of the list “{name}”"))
-            }
-            Command::DeleteBlocklist(source) => {
-                Self::plain(format!("delete the list “{source}”, so that it blocks nothing any more"))
-            }
+            Command::RemoveFromBlocklist(name, entry) => Self::plain(format!(
+                "no longer block {entry} because of the list {name}",
+                entry = quoted(entry),
+                name = quoted(name)
+            )),
+            Command::DeleteBlocklist(source) => Self::plain(format!(
+                "delete the list {source}, so that it blocks nothing any more",
+                source = quoted(source)
+            )),
             Command::AddAiApp(app) => Self::plain(format!(
                 "let every program, and so an AI, block or slow down {} without asking you",
                 name(&App::At(app.clone()))
@@ -372,6 +402,11 @@ fn end(until: End, now: Moment) -> String {
         End::Quit => "it quits".to_string(),
         End::Restart => "the Mac restarts".to_string(),
     }
+}
+
+/// A name that someone has chosen. Quotes in it don't look like its end.
+fn quoted(name: &impl ToString) -> String {
+    format!("“{}”", name.to_string().replace(['“', '”'], "'"))
 }
 
 /// Such as `a.com, b.com and c.com`.
