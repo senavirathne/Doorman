@@ -137,6 +137,14 @@ impl Proxy {
             _ => error,
         }
     }
+
+    /// What is wrong if it has accepted the target, and then closes the connection.
+    pub(crate) fn explain_end(&self) -> io::Error {
+        problem(match self.protocol {
+            Protocol::Vless { .. } => "it has closed the connection. Is the user ID right?", // it never says so
+            _ => "it has closed the connection",
+        })
+    }
 }
 
 fn problem(text: impl Into<String>) -> io::Error {
@@ -270,7 +278,10 @@ async fn open_vless(stream: DuplexStream, user: UserId, target: &Target) -> io::
     let (mut from_app, mut to_app) = split(theirs);
     tokio::spawn(async move {
         let receiving = async {
-            let [_, additions] = read(&mut from).await?;
+            let [version, additions] = read(&mut from).await?;
+            if version != VERSION {
+                return Err(ErrorKind::InvalidData.into()); // such as a web page for someone that it doesn't know
+            }
             from.read_exact(&mut vec![0; additions.into()]).await?;
             copy(&mut from, &mut to_app).await
         };

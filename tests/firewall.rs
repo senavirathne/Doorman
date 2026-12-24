@@ -17,7 +17,7 @@ use doorman::{
     OwnLists, Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, Router, RulesFile, Scope,
     Server, Signer, Site, StreamingSites, Subject, WayOut, summarize, uninstalled_text,
 };
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, copy_bidirectional, duplex};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
@@ -203,8 +203,12 @@ impl Mac for FakeMac {
         *self.country.lock().unwrap()
     }
 
-    async fn connect_tls(&self, _: SocketAddr, _: String) -> io::Result<DuplexStream> {
-        Err(ErrorKind::Unsupported.into())
+    /// Without TLS.
+    async fn connect_tls(&self, address: SocketAddr, _: String) -> io::Result<DuplexStream> {
+        let mut server = TcpStream::connect(address).await?;
+        let (ours, mut theirs) = duplex(1024);
+        tokio::spawn(async move { copy_bidirectional(&mut server, &mut theirs).await });
+        Ok(ours)
     }
 
     fn app_of(&self, flow: &Flow) -> Option<AppPath> {
@@ -1781,6 +1785,25 @@ async fn says_whether_a_proxy_works() {
     setup.change(&format!("proxy add home socks5://127.0.0.1:{closed}")).await.unwrap();
     assert_eq!(test("home").await.unwrap_err(), format!("nothing answers at 127.0.0.1:{closed}"));
     assert_eq!(test("other").await.unwrap_err(), "there is no proxy other");
+}
+
+/// It doesn't say so. It only closes the connection, or shows a web page as if it were a usual server.
+#[tokio::test]
+async fn says_that_a_vless_server_may_not_know_the_user() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    for answer in ["", "HTTP/1.1 400 Bad Request\r\n\r\n<html>Bad Request</html>"] {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            stream.read(&mut [0; 1_000]).await.unwrap();
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        });
+        setup.change(&format!("proxy add home vless://d342d11e-d424-4583-b36e-524ab1f0afa4@{address}")).await.unwrap();
+        let socket = setup.socket.clone();
+        let result = spawn_blocking(move || Proxies::test(socket, &"home".parse().unwrap())).await.unwrap();
+        assert_eq!(result.unwrap_err().to_string(), "it has closed the connection. Is the user ID right?");
+    }
 }
 
 /// Each byte counts twice here, because the server sends everything back.

@@ -963,6 +963,7 @@ impl<M: Mac> Firewall<M> {
                 self.connect_through(&proxy, &target(443)).await?;
                 Ok(ProxyTest { time: start.elapsed(), is_only_for_https: true })
             }
+            Ok(_) if page.is_empty() => Err(proxy.explain_end()),
             Ok(_) if !String::from_utf8_lossy(&page).contains("Success") => {
                 Err(io::Error::other(format!("it changes the page of {HOST}")))
             }

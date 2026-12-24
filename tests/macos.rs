@@ -453,6 +453,11 @@ fn chosen_apps_connect_through_a_proxy() {
         }
         let data = change(&["data"]);
         assert!(data.contains("/usr/bin/curl") && !data.contains(&xray), "it counts once, for the app: {data}");
+        let stranger = format!("vless://{}@localhost:18444", ID.replace('d', "e"));
+        change(&["proxy", "add", "ssh", &stranger]);
+        let problem = doorman(&["proxy", "test", "ssh"]).output().unwrap().stderr;
+        let problem = String::from_utf8(problem).unwrap();
+        assert_eq!(problem, "doorman: it has closed the connection. Is the user ID right?\n");
     }
     run("/usr/bin/security", &["delete-certificate", "-c", "Doorman Test CA", keychain]);
     fs::remove_file("/var/run/doorman-test.proxies").unwrap();
