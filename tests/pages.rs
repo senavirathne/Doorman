@@ -364,6 +364,58 @@ fn the_connections_page_says_who_connects_where_and_why() {
     }
 }
 
+/// From an app to its sites and their hosts, as from one folder to the next.
+#[test]
+fn the_connections_can_be_browsed_as_in_finder() {
+    let mut mac = FakeDesktop::new("finder", "allow * *\n", &[]);
+    let web = "/Applications/Web.app/Contents/MacOS/Web|-";
+    let lines = [
+        "09:06:00|75|allow|/usr/bin/curl|/bin/zsh|a.example|1.2.3.4:443|-|5|9000|Apple".to_string(),
+        format!("09:07:00|7500+|allow|{web}|www.facebook.com|1.2.3.5:443|-|400|7000000|Apple|-|-|-|7"),
+        format!("09:08:00|0|allow|{web}|static.xx.fbcdn.net|1.2.3.6:443|-|5|1000|Apple"),
+        format!("09:09:00|0|block|{web}|ads.example.net|1.2.3.6:443|-|0|0|Apple|My ads"),
+    ];
+    mac.log = lines.map(|line| (1, format!("2026-12-22 {line}").replace('|', "\t").parse().unwrap())).to_vec();
+    mac.countries = Countries::from(&b"\0\0\0\x03\x01\x02\x03\0US\x01\x02\x03\x06LK\x01\x02\x04\0\0\0"[..]);
+    let columns = |page: &str| -> Vec<Vec<String>> {
+        let entries = |column: &str| texts(&format!("<main{}", column.split_once("</ul>").unwrap().0));
+        page.split("<ul class=\"column\"").skip(1).map(entries).collect()
+    };
+
+    let page = mac.click(&mac.open("doorman://window/?connections"), "Columns");
+    assert_eq!(columns(&page), [["Web", "7.0 MB", "curl", "9 KB"]], "{page}");
+    let page = mac.click(&page, "Web");
+    assert_eq!(columns(&page)[1], ["example.net", "blocked", "Facebook", "7.0 MB"], "{page}");
+    let page = mac.click(&page, "Facebook");
+    assert_eq!(columns(&page)[2], ["static.xx.fbcdn.net", "1 KB", "www.facebook.com", "7.0 MB"], "{page}");
+    assert!(tag(&page, "Facebook").unwrap().contains("aria-current") && !page.contains("<dl>"), "{page}");
+    let page = mac.click(&page, "www.facebook.com");
+    let details = texts(&format!("<main{}", page.split_once("<dl>").unwrap().1)).join(" ");
+    for part in
+        ["Country United States", "Duration 2 h 5 min still open", "Download 7.0 MB Upload 400 B", "Speed 8.0 Mbit/s"]
+    {
+        assert!(details.contains(part), "{part} in {details}");
+    }
+    let blocked = mac.click(&mac.click(&page, "example.net"), "ads.example.net");
+    assert!(blocked.contains("blocked it, because of the list My ads"), "{blocked}");
+
+    let page = mac.click(&page, "Icons");
+    assert!(page.contains("<dl>") && link(&page, "Web").is_some(), "the path leads back: {page}");
+    let page = mac.click(&page, "All");
+    assert!(link(&page, "Web").is_some() && link(&page, "curl").is_some() && !page.contains("<dl>"), "{page}");
+    let page = mac.click(&page, "Web");
+    assert!(link(&page, "Facebook").is_some() && link(&page, "curl").is_none(), "{page}");
+
+    let by_country = |view: &str| mac.open(&format!("doorman://window/?connections&days=1&view={view}&group=country"));
+    assert_eq!(columns(&by_country("columns")), [["Sri Lanka", "1 KB", "United States", "7.0 MB"]]);
+    let icons = by_country("icons");
+    assert!(texts(&icons).windows(2).any(|part| part == ["United States", "Web"]), "a heading: {icons}");
+    let sorted = mac.open("doorman://window/?connections&days=1&view=columns&sort=-data");
+    assert_eq!((columns(&sorted)[0][0].as_str(), choice(&sorted, "View as")), ("curl", "Columns"));
+    let list = mac.click(&page, "List");
+    assert!(list.contains("<table") && list.contains("icon?app=") && !list.contains("open="), "{list}");
+}
+
 /// It says what a limit for a site would do.
 #[test]
 fn the_connections_page_has_the_speed_of_downloads() {
@@ -380,7 +432,7 @@ fn the_connections_page_has_the_speed_of_downloads() {
         mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
     }
     let page = mac.open("doorman://window/?connections");
-    assert!(page.contains("<main data-live"), "{page}");
+    assert!(page.contains(" data-live="), "{page}");
     let speeds_of = |page: &str| -> Vec<Vec<String>> {
         let speeds = |row: &&str| texts(&format!("<main{row}")).into_iter().filter(|text| text.contains("Mbit/s"));
         rows(page).iter().map(|row| speeds(row).collect()).collect()
@@ -510,7 +562,7 @@ fn exports_exactly_the_connections_on_the_page() {
     let summaries = summarize(&curl);
     let copied = mac.click(&page, "Copy for an AI");
     assert_eq!(*mac.copied.borrow(), question_for_ai(&summaries, &mac.countries, None));
-    assert!(copied.contains("Paste it into a chat with an AI") && rows(&copied).len() == 2, "{copied}");
+    assert!(copied.contains("Paste it into a chat") && rows(&copied).len() == 2, "{copied}");
     mac.click(&page, "Save as a file…");
     let table = csv(&summaries, &mac.countries, None);
     assert_eq!(*mac.saved.borrow(), [("Doorman connections.csv".to_string(), table)]);
@@ -1203,7 +1255,11 @@ fn an_export_can_leave_out_what_repeats() {
     assert!(!shown[5].contains("started by"), "the app started its helper itself: {}", shown[5]);
     assert!(shown[2].contains("9.9.9.0/24:4000") && shown[1].contains("9.9.9.9:4000"), "only one address: {combined}");
 
-    let allowed = mac.click(&combined, "Hide what is blocked");
+    assert_eq!(choice(&combined, "Show"), "Everything");
+    let allowed = mac.open("doorman://window/?connections&days=1&by=domain&only=allowed");
+    assert_eq!(choice(&allowed, "Show"), "Only allowed");
+    let blocked = rows(&mac.open("doorman://window/?connections&days=1&only=blocked")).join(" ");
+    assert!(blocked.contains("Blocked") && !blocked.contains("Limit"), "{blocked}");
     assert!(rows(&allowed).len() == 4 && !allowed.contains("x.tracker.com"), "{allowed}");
     assert!(!allowed.contains("x.ads.com"), "a rule blocks it now: {allowed}");
     let new = mac.click(&allowed, "Hide what you exported before");
@@ -1232,7 +1288,8 @@ fn the_connections_can_be_on_a_map() {
     let words = texts(&map);
     let expected = ["Sri Lanka", "Mail, Safari, curl", "3", "42 B"];
     assert!(words.windows(4).any(|part| part == expected), "{words:?}");
-    assert_eq!(map.matches("<path").count(), 236, "each country with an outline");
+    let outlines = map.split_once("<figure").unwrap().1.matches("<path").count();
+    assert_eq!(outlines, 236, "each country with an outline");
 
     let there = mac.click(&map, "Sri Lanka: 3 connections");
     assert_eq!((rows(&there).len(), rows(&list).len()), (3, 4), "without the local network");

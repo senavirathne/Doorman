@@ -74,6 +74,35 @@ if (main.matches(".menu, .simple")) {
     })
 }
 
+// As in Finder, opening an entry leaves the others where they are.
+main.addEventListener("click", async event => {
+    const link = event.target.closest(":is(.columns-view li, .icons-view, .path) a")
+    if (!link) return
+    event.preventDefault()
+    link.focus()
+    await show(link.getAttribute("href"))
+    const columns = main.querySelector(".columns-view")
+    if (columns) columns.scrollLeft = columns.scrollWidth
+})
+
+// So do the keys: arrows in the columns, and with the command key 1 to 4 for the views and F for the search.
+addEventListener("keydown", event => {
+    const entry = document.activeElement.closest(".column li")
+    const column = entry?.parentElement
+    const next = event.metaKey ? main.querySelectorAll(".views a")[event.key - 1] : {
+        ArrowDown: entry?.nextElementSibling?.firstElementChild,
+        ArrowUp: entry?.previousElementSibling?.firstElementChild,
+        ArrowRight: column?.nextElementSibling?.querySelector("li a"),
+        ArrowLeft: column?.previousElementSibling?.querySelector("[aria-current]"),
+    }[event.key]
+    const search = event.metaKey && event.key === "f" && main.querySelector(".search input[type=search]")
+    if (!next && !search) return
+    event.preventDefault()
+    if (search) return search.select()
+    next.focus()
+    next.click()
+})
+
 // A form without a button applies once someone chooses something, or leaves one of its fields.
 main.addEventListener("change", ({ target }) => { if (target.form?.matches(".at-once")) target.form.requestSubmit() })
 
@@ -106,6 +135,9 @@ function updateList(old, wanted) {
         return same ?? entry
     })
     present.forEach(entry => entry.remove())
+    if (entries.every((entry, index) => entry === old.children[index])) return
     const canMove = wanted.dataset.list === "sorted" && !old.matches(":hover")
+    const focused = document.activeElement  // an entry loses the focus when it moves
     old.append(...canMove ? entries : entries.filter(entry => entry.parentNode !== old))
+    focused.focus({ preventScroll: true })
 }

@@ -5,6 +5,7 @@
 
 mod at_once;
 mod blocklists;
+mod browse;
 mod connections;
 mod data;
 mod limit;
@@ -18,6 +19,7 @@ mod settings;
 mod simple;
 mod speed;
 mod streaming;
+mod table;
 mod terminal;
 
 use std::cell::RefCell;

@@ -7,8 +7,8 @@ use std::str::FromStr;
 
 use crate::streaming::hosts_of;
 use crate::{
-    App, AppPath, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment, NewLimit,
-    Pause, ProfileName, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit, Undo, typed_address,
+    Action, App, AppPath, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment,
+    NewLimit, Pause, ProfileName, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit, Undo, typed_address,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -161,7 +161,7 @@ const LIST_NAME: &str = "a name for a list";
 const DAYS: &str = "a number of days";
 const DAYS_OR_FILTER: &str = "a number of days or a filter such as --by-domain";
 const COLUMN: &str = "a column: program, site, country, times, duration, data, speed or last";
-const GROUP: &str = "a kind of group: app, site, country, date or decision";
+const GROUP: &str = "a kind of group: app, site, host, country, date or decision";
 const KEEP_LOG: &str = "a time or a size such as 14 days or 100 MB, up to 30 days and 10 GB";
 const SPEED_OVER: &str = "a number of seconds that Doorman averages over: 5, 10, 30 or 60";
 const COUNTRY: &str = "a country’s two letters such as LK";
@@ -375,7 +375,8 @@ impl LogRequest {
                 }
                 "--country" => filter.country = Some(read(value()?, COUNTRY)?),
                 "--no-browsers" => filter.without_browsers = true,
-                "--no-blocked" => filter.without_blocked = true,
+                "--no-blocked" => filter.only = Some(Action::Allow),
+                "--only-blocked" => filter.only = Some(Action::Block),
                 "--new" => filter.without_exported = true,
                 "--by-domain" => filter.by_domain = true,
                 "--speed-over" => filter.speed_over = Some(read(value()?, SPEED_OVER)?),

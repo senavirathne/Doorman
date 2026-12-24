@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use doorman::{
-    Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment, Options, Setting,
-    SiteName, SpeedUnit, Step, Undo,
+    Action, Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment, Options,
+    Setting, SiteName, SpeedUnit, Step, Undo,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -67,7 +67,7 @@ fn reads_the_filters_of_the_log() {
     assert_eq!(command(&["log", "--search", "google", "7", "--country", "LK"]), log(7, search));
     let filter = Filter {
         without_browsers: true,
-        without_blocked: true,
+        only: Some(Action::Allow),
         without_exported: true,
         by_domain: true,
         ..Filter::default()
@@ -86,6 +86,8 @@ fn reads_the_filters_of_the_log() {
     let form = LogForm::Groups(GroupBy::Site);
     let by_site = LogRequest { days: 7, filter: Filter::default(), form };
     assert_eq!(command(&["log", "7", "--group-by", "site"]), Command::Log(by_site));
+    let only_blocked = Filter { only: Some(Action::Block), ..Filter::default() };
+    assert_eq!(command(&["log", "--only-blocked"]), log(1, only_blocked));
     let filter = Filter { by_day: true, ..Filter::default() };
     let by_date = LogRequest { days: 7, filter, form: LogForm::Groups(GroupBy::Date) };
     assert_eq!(command(&["log", "7", "--group-by", "date"]), Command::Log(by_date));
@@ -307,7 +309,7 @@ fn says_what_is_wrong() {
         ),
         (&["log", "--regex-in", "size", "1"], "“size” isn’t a column: program, site, country, times, duration, data"),
         (&["log", "--regex-in", "site"], "--regex-in needs a value."),
-        (&["log", "--group-by", "color"], "“color” isn’t a kind of group: app, site, country, date or decision."),
+        (&["log", "--group-by", "color"], "“color” isn’t a kind of group: app, site, host, country, date or decision."),
         (&["log", "--faster-than", "fast"], "“fast” isn’t a speed such as 1.1 Mbit/s."),
         (&["log", "--speed-over", "7"], "“7” isn’t a number of seconds that Doorman averages over: 5, 10, 30 or 60."),
         (&["--rules"], "--rules needs a value."),

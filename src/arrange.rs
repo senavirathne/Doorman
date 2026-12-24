@@ -36,6 +36,8 @@ pub enum Column {
 pub enum GroupBy {
     App,
     Site,
+    /// Or the address, if it has no name.
+    Host,
     Country,
     /// `Filter::by_day` keeps the days apart.
     Date,
@@ -79,7 +81,7 @@ impl Column {
 }
 
 impl GroupBy {
-    pub(crate) const ALL: [Self; 5] = [Self::App, Self::Site, Self::Country, Self::Date, Self::Decision];
+    pub(crate) const ALL: [Self; 6] = [Self::App, Self::Site, Self::Host, Self::Country, Self::Date, Self::Decision];
 }
 
 impl Order {
@@ -171,6 +173,7 @@ fn name(line: &Summary, by: GroupBy, countries: &Countries) -> String {
             Some(host) => Site::of(host).name,
             None => "Without a name".to_string(),
         },
+        GroupBy::Host => line.place.to_string(),
         GroupBy::Country => line.country(countries).map_or("Local network or unknown", Country::name).to_string(),
         GroupBy::Date => format!("{} {} {}", line.last.day.day, line.last.day.month_name(), line.last.day.year),
         GroupBy::Decision => match line.latest.action {
@@ -245,6 +248,7 @@ impl fmt::Display for GroupBy {
         formatter.write_str(match self {
             Self::App => "app",
             Self::Site => "site",
+            Self::Host => "host",
             Self::Country => "country",
             Self::Date => "date",
             Self::Decision => "decision",

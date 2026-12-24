@@ -52,8 +52,8 @@ pub struct Filter {
     /// Only downloads whose speed is above this.
     pub faster_than: Option<Speed>,
     pub without_browsers: bool,
-    /// Leaves out what Doorman blocked, or would block now.
-    pub without_blocked: bool,
+    /// Only what Doorman has allowed, and would still allow, or only what it has blocked.
+    pub only: Option<Action>,
     /// Leaves out what was in an export before.
     pub without_exported: bool,
     /// Has one line for each app and domain.
@@ -150,7 +150,9 @@ impl Filter {
         if self.without_exported {
             exported.leave_out(&mut summaries);
         }
-        if self.without_blocked {
+        if self.only == Some(Action::Block) {
+            summaries.retain(|summary| summary.latest.action == Action::Block);
+        } else if self.only == Some(Action::Allow) {
             let connections: Vec<Connection> = summaries.iter().map(|summary| summary.latest.connection()).collect();
             let mut are_blocked = are_blocked(&connections).into_iter();
             summaries.retain(|summary| {
