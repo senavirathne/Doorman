@@ -55,6 +55,14 @@ pub struct Proxies {
     file: PathBuf,
 }
 
+/// Of a proxy that works.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProxyTest {
+    pub time: Duration,
+    /// Many proxies in companies refuse every port but 443.
+    pub is_only_for_https: bool,
+}
+
 /// Such as `work /Applications/Slack.app *`: which connections go through a proxy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProxyRule {
@@ -82,12 +90,14 @@ impl Proxies {
         activity::ask(socket.as_ref(), "proxies")
     }
 
-    /// Asks a running firewall to load a page through a proxy. Returns how long that took, or what is wrong.
-    pub fn test(socket: impl AsRef<Path>, name: &ProxyName) -> io::Result<Duration> {
+    /// Asks a running firewall to load a page through a proxy. An error says what is wrong.
+    pub fn test(socket: impl AsRef<Path>, name: &ProxyName) -> io::Result<ProxyTest> {
         let answer = activity::ask_within(PATIENCE * 2, socket.as_ref(), &format!("proxy {name}"))?;
         let answer = String::from_utf8_lossy(&answer);
+        let read = |time: &str| time.trim().parse().map(Duration::from_millis).map_err(io::Error::other);
         match answer.split_once(' ') {
-            Some(("works", time)) => time.trim().parse().map(Duration::from_millis).map_err(io::Error::other),
+            Some(("works", time)) => Ok(ProxyTest { time: read(time)?, is_only_for_https: false }),
+            Some(("works-for-https", time)) => Ok(ProxyTest { time: read(time)?, is_only_for_https: true }),
             Some((_, problem)) => Err(io::Error::other(problem.trim().to_string())),
             None => Err(ErrorKind::UnexpectedEof.into()),
         }

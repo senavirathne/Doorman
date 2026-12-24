@@ -34,8 +34,9 @@ use crate::{
     Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Command, Connection, Country,
     Day, Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse,
     LogLimit, LoggedConnection, Moment, News, NotChanged, OwnLists, Part, Paused, Profiles, Proxies, Proxy, ProxyName,
-    ProxyPlace, Question, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step, StreamingSites, Undo,
-    WayOut, http_path, http_request, icon_in_header, image_type, proxies_text, requested_host, uninstalled_text,
+    ProxyPlace, ProxyTest, Question, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step,
+    StreamingSites, Undo, WayOut, http_path, http_request, icon_in_header, image_type, proxies_text, requested_host,
+    uninstalled_text,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -408,7 +409,8 @@ impl<M: Mac> Firewall<M> {
         }
         if let Some(name) = request.strip_prefix("proxy ") {
             let answer = match self.test_proxy(name.trim_end()).await {
-                Ok(time) => format!("works {}\n", time.as_millis()),
+                Ok(ProxyTest { time, is_only_for_https: false }) => format!("works {}\n", time.as_millis()),
+                Ok(ProxyTest { time, .. }) => format!("works-for-https {}\n", time.as_millis()),
                 Err(problem) => format!("problem {problem}\n"),
             };
             return client.write_all(answer.as_bytes()).await;
@@ -894,15 +896,16 @@ impl<M: Mac> Firewall<M> {
     }
 
     /// Loads a small page of Apple's through a proxy, as macOS does to find out whether a network works.
-    async fn test_proxy(&self, name: &str) -> io::Result<Duration> {
+    async fn test_proxy(&self, name: &str) -> io::Result<ProxyTest> {
         const HOST: &str = "captive.apple.com";
         let proxy = name.parse().ok().map(|name| self.proxies.find(&name)).transpose()?.flatten();
         let proxy = proxy.ok_or_else(|| io::Error::other(format!("there is no proxy {name}")))?;
-        let (start, target) = (Instant::now(), Target::Host(HOST.parse().expect("a host's name"), 80));
+        let start = Instant::now();
+        let target = |port| Target::Host(HOST.parse().expect("a host's name"), port);
         let request = format!("GET /hotspot-detect.html HTTP/1.0\r\nHost: {HOST}\r\n\r\n");
         let mut page = Vec::new();
         let load = async {
-            match self.connect_through(&proxy, &target).await? {
+            match self.connect_through(&proxy, &target(80)).await? {
                 ServerStream::Tcp(mut stream) => {
                     stream.write_all(request.as_bytes()).await?;
                     stream.take(MAX_REQUEST).read_to_end(&mut page).await
@@ -913,9 +916,17 @@ impl<M: Mac> Firewall<M> {
                 }
             }
         };
-        timeout(PATIENCE, load).await.map_err(|_| io::Error::other(format!("{HOST} doesn’t answer through it")))??;
-        let is_whole = String::from_utf8_lossy(&page).contains("Success");
-        if is_whole { Ok(start.elapsed()) } else { Err(io::Error::other(format!("it changes the page of {HOST}"))) }
+        let loaded = timeout(PATIENCE, load).await;
+        match loaded.map_err(|_| io::Error::other(format!("{HOST} doesn’t answer through it")))? {
+            Err(error) if error.kind() == ErrorKind::HostUnreachable => {
+                self.connect_through(&proxy, &target(443)).await?;
+                Ok(ProxyTest { time: start.elapsed(), is_only_for_https: true })
+            }
+            Ok(_) if !String::from_utf8_lossy(&page).contains("Success") => {
+                Err(io::Error::other(format!("it changes the page of {HOST}")))
+            }
+            result => result.map(|_| ProxyTest { time: start.elapsed(), is_only_for_https: false }),
+        }
     }
 
     /// Calls and games of blocked apps stop too. pf forgets a flow that it blocks, but the app can go on trying. So its

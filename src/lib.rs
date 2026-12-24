@@ -82,7 +82,7 @@ pub use pages::{Desktop, PageAnswer, Pages};
 pub use pattern::Pattern;
 pub use pause::{Pause, PauseTime};
 pub use profiles::{Kind, Profile, Profiles, UnknownKind};
-pub use proxy::{Proxies, Proxy, ProxyPlace, ProxyRule};
+pub use proxy::{Proxies, Proxy, ProxyPlace, ProxyRule, ProxyTest};
 pub use question::{Ask, Question};
 pub use quic::refuse_quic;
 pub use report::{CountrySummary, Filter, Summary, by_country, csv, is_browser, question_for_ai, rule_uses, summarize};

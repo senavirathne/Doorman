@@ -18,10 +18,11 @@ use std::time::Duration;
 use doorman::{
     ACTIVITY_SOCKET, Activity, AiApps, AiChanges, BlocklistStatus, COUNTRIES, Changes, Command, Connection, Countries,
     DayUse, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Moment, NotChanged, Options,
-    OwnList, OwnLists, ProfileName, Profiles, Proxies, Question, RULES, Router, RulesFile, SHORT_HELP, Settings,
-    Status, Step, StreamingSites, ai_changes_text, blocklists_text, by_country, change, countries_csv, coverage_text,
-    csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, proxies_text,
-    question_for_ai, read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text, user_folder,
+    OwnList, OwnLists, ProfileName, Profiles, Proxies, ProxyTest, Question, RULES, Router, RulesFile, SHORT_HELP,
+    Settings, Status, Step, StreamingSites, ai_changes_text, blocklists_text, by_country, change, countries_csv,
+    coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed,
+    proxies_text, question_for_ai, read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text,
+    user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -148,8 +149,10 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             Err(_) => show(&Proxies::read(ACTIVITY_SOCKET).map_err(explain_if_off)?),
         },
         Command::TestProxy(name) => {
-            let time = Proxies::test(ACTIVITY_SOCKET, &name).map_err(explain_if_off)?;
-            show(&format!("The proxy {name} works. A page took {:.1} s through it.\n", time.as_secs_f64()))
+            let ProxyTest { time, is_only_for_https } =
+                Proxies::test(ACTIVITY_SOCKET, &name).map_err(explain_if_off)?;
+            let but = if is_only_for_https { ", but only for port 443, which https:// uses" } else { "" };
+            show(&format!("The proxy {name} works{but}. It took {:.1} s.\n", time.as_secs_f64()))
         }
         Command::StreamingSites => show(&streaming_sites_text(&StreamingSites::new(rules).list()?)),
         Command::Blocklists => {

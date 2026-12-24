@@ -14,8 +14,8 @@ use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, Country, DataUse, Day, DayUse,
     Difference, Download, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
     ListSource, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, NotChanged, Origin,
-    OwnLists, Part, PlaceUse, Profiles, Proxies, ProxyName, Purpose, Question, Router, RulesFile, Scope, Signer, Site,
-    StreamingSites, Subject, WayOut, summarize, uninstalled_text,
+    OwnLists, Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, Router, RulesFile, Scope,
+    Signer, Site, StreamingSites, Subject, WayOut, summarize, uninstalled_text,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
@@ -1692,8 +1692,23 @@ async fn says_whether_a_proxy_works() {
         spawn_blocking(move || Proxies::test(socket, &name)).await.unwrap().map_err(|error| error.to_string())
     };
     setup.change(&format!("proxy add work socks5://127.0.0.1:{port}")).await.unwrap();
-    assert!(test("work").await.unwrap() < Duration::from_secs(5));
+    let ProxyTest { time, is_only_for_https } = test("work").await.unwrap();
+    assert!(time < Duration::from_secs(5) && !is_only_for_https);
     assert_eq!(*asked.lock().unwrap(), ["captive.apple.com"]);
+    // As in many companies.
+    let strict = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    setup.change(&format!("proxy add office http://{}", strict.local_addr().unwrap())).await.unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = strict.accept().await.unwrap();
+            let mut request = [0; 1_000];
+            let length = stream.read(&mut request).await.unwrap();
+            let is_https = String::from_utf8_lossy(&request[..length]).starts_with("CONNECT captive.apple.com:443 ");
+            let answer = if is_https { "200 OK" } else { "403 Forbidden" };
+            stream.write_all(format!("HTTP/1.1 {answer}\r\n\r\n").as_bytes()).await.unwrap();
+        }
+    });
+    assert!(test("office").await.unwrap().is_only_for_https);
     let closed = unused_address().await.port();
     setup.change(&format!("proxy add home socks5://127.0.0.1:{closed}")).await.unwrap();
     assert_eq!(test("home").await.unwrap_err(), format!("nothing answers at 127.0.0.1:{closed}"));
