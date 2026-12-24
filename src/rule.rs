@@ -1,6 +1,7 @@
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
+use std::sync::LazyLock;
 
 use crate::{AppPath, Hostname, Invalid, Moment, Pattern, Site};
 
@@ -29,14 +30,23 @@ impl Connection {
     }
 }
 
-/// Whether it belongs to a device nearby, or to all of them.
+/// The own network, and groups of devices nearby. Data to them costs no mobile data.
+pub const LOCAL_NETWORKS: [&str; 9] = [
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16",
+    "224.0.0.0/4",
+    "255.255.255.255/32",
+    "fc00::/7",
+    "fe80::/10",
+    "ff00::/8",
+];
+
 pub(crate) fn is_local(address: IpAddr) -> bool {
-    match address {
-        IpAddr::V4(address) => {
-            address.is_private() || address.is_link_local() || address.is_multicast() || address.is_broadcast()
-        }
-        IpAddr::V6(address) => address.is_unique_local() || address.is_unicast_link_local() || address.is_multicast(),
-    }
+    static RANGES: LazyLock<Vec<Range>> =
+        LazyLock::new(|| LOCAL_NETWORKS.iter().map(|network| network.parse().expect("a range of addresses")).collect());
+    RANGES.iter().any(|range| range.contains(address))
 }
 
 /// One line with tabs between its parts, and a dash for an unknown host.

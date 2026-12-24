@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::AppPath;
 use crate::rule::is_local;
 use crate::sockets::{end, field};
 
@@ -63,27 +64,48 @@ pub(crate) struct OpenFlows {
 }
 
 struct OpenFlow {
-    bytes: u64,
-    /// The inner one is None if nobody knows the app, and the outer one until the flow counts.
-    counter: Option<Option<Arc<AtomicU64>>>,
+    flow: Flow,
+    /// The inner one is None if nobody knows it, and the outer one until the flow counts.
+    owner: Option<Option<Owner>>,
+}
+
+/// The app that a flow belongs to, and what its data adds up to.
+pub(crate) struct Owner {
+    pub(crate) app: AppPath,
+    pub(crate) counter: Arc<AtomicU64>,
+}
+
+impl Flow {
+    /// Whether it looks up the address of a host. Every app needs that, and one part of macOS does it for most of them.
+    pub(crate) fn is_look_up(&self) -> bool {
+        const DNS: u16 = 53;
+        self.remote.port() == DNS
+    }
 }
 
 impl OpenFlows {
-    pub(crate) fn follow(&mut self, flows: Vec<Flow>, counter: impl Fn(&Flow) -> Option<Arc<AtomicU64>>) {
+    pub(crate) fn follow(&mut self, flows: Vec<Flow>, owner: impl Fn(&Flow) -> Option<Owner>) {
         let is_first_time = self.last.is_none();
         let mut last = self.last.take().unwrap_or_default();
         let follow = |flow: Flow| {
-            // What it had used before Doorman started isn't new.
-            let before = if is_first_time { flow.bytes } else { 0 };
-            let mut open = last.remove(&flow.id).unwrap_or(OpenFlow { bytes: before, counter: None });
+            let (before, mut known) = match last.remove(&flow.id) {
+                Some(open) => (open.flow.bytes, open.owner),
+                None if is_first_time => (flow.bytes, None), // what it had used before Doorman started isn't new
+                None => (0, None),
+            };
             if flow.counts
-                && let Some(counter) = open.counter.get_or_insert_with(|| counter(&flow))
+                && let Some(Owner { counter, .. }) = known.get_or_insert_with(|| owner(&flow))
             {
-                counter.fetch_add(flow.bytes.saturating_sub(open.bytes), Ordering::Relaxed);
+                counter.fetch_add(flow.bytes.saturating_sub(before), Ordering::Relaxed);
             }
-            open.bytes = flow.bytes;
-            (flow.id, open)
+            (flow.id, OpenFlow { flow, owner: known })
         };
         self.last = Some(flows.into_iter().map(follow).collect());
+    }
+
+    /// Those that count, with their apps.
+    pub(crate) fn of_apps(&self) -> impl Iterator<Item = (&Flow, &AppPath)> {
+        let open = self.last.iter().flat_map(HashMap::values).filter(|open| open.flow.counts);
+        open.filter_map(|OpenFlow { flow, owner }| Some((flow, &owner.as_ref()?.as_ref()?.app)))
     }
 }

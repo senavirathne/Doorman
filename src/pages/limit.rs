@@ -60,7 +60,7 @@ pub(super) fn section(
     let suggested: Option<App> = query.get("app").filter(|_| query.has("limit"));
     html! {
         h2.section id="limits" { "Data limits" }
-        p { "Doorman counts from now on and warns you in time. At the limit, no app can connect any more, and only calls and games go on. A limit for one app, or for one site with all its pages, stops only that." }
+        p { "Doorman counts from now on and warns you in time. At the limit, no app can connect any more. A limit for one app, or for one site with all its pages, stops only that." }
         ul.networks { @for (part, limit) in limits { (entry(profile, part, limit, use_of(part), now)) } }
         form.settings {
             input type="hidden" name="profile" value=(profile.name);

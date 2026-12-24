@@ -1,5 +1,6 @@
 //! pf, the packet filter in macOS, sends new outgoing connections to Doorman.
 
+use std::collections::BTreeSet;
 use std::ffi::{CStr, c_int, c_ulong, c_void};
 use std::fs::File;
 use std::io::{self, Write};
@@ -8,8 +9,10 @@ use std::os::fd::AsRawFd;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use doorman::Flow;
+use doorman::{Flow, LOCAL_NETWORKS};
 use tokio::net::UdpSocket;
+use tokio::select;
+use tokio::sync::watch;
 use tokio::time::timeout;
 
 use super::address_changes::AddressChanges;
@@ -35,6 +38,7 @@ pub fn join_exempt_group() -> io::Result<()> {
 }
 
 /// Doorman's ports on the loopback interface.
+#[derive(Clone, Copy)]
 pub struct Ports {
     pub tcp_v4: u16,
     pub tcp_v6: u16,
@@ -44,7 +48,9 @@ pub struct Ports {
 
 /// The redirect lasts as long as this value.
 pub struct PacketFilter {
-    rules: String,
+    ports: Ports,
+    /// The ports of calls and games that have to stop.
+    stopped: watch::Receiver<BTreeSet<u16>>,
     address_changes: AddressChanges,
     /// Only missing if pf couldn't be switched on again.
     token: Option<Token>,
@@ -53,9 +59,10 @@ pub struct PacketFilter {
 
 impl PacketFilter {
     /// Sends new connections to Doorman's ports. Open TCP connections continue as they are.
-    pub fn redirect(ports: &Ports) -> io::Result<Self> {
+    pub fn redirect(ports: Ports, stopped: watch::Receiver<BTreeSet<u16>>) -> io::Result<Self> {
         let filter = Self {
-            rules: rules(ports),
+            ports,
+            stopped,
             address_changes: AddressChanges::new()?,
             _small_packets: SmallPackets::new()?,
             token: Some(Token::new()?),
@@ -68,13 +75,16 @@ impl PacketFilter {
     /// go missing, because other programs use pf too.
     pub async fn maintain(&mut self) {
         loop {
-            let result = match timeout(CHECK_INTERVAL, self.address_changes.next()).await {
-                Ok(()) => self.load(),
-                Err(_) if rules_apply().await => Ok(()),
-                Err(_) => {
-                    log("another program has reset the packet filter");
-                    self.restore()
-                }
+            let result = select! {
+                Ok(()) = self.stopped.changed() => self.load().and_then(|()| end_flows()),
+                change = timeout(CHECK_INTERVAL, self.address_changes.next()) => match change {
+                    Ok(()) => self.load(),
+                    Err(_) if rules_apply().await => Ok(()),
+                    Err(_) => {
+                        log("another program has reset the packet filter");
+                        self.restore()
+                    }
+                },
             };
             if let Err(error) = result {
                 log(&error.to_string());
@@ -90,7 +100,7 @@ impl PacketFilter {
 
     fn load(&self) -> io::Result<()> {
         require_anchor()?;
-        pfctl(&["-a", ANCHOR, "-f", "-"], &self.rules).map(drop)
+        pfctl(&["-a", ANCHOR, "-f", "-"], &rules(&self.ports, &self.stopped.borrow())).map(drop)
     }
 }
 
@@ -100,6 +110,13 @@ impl Drop for PacketFilter {
             log(&error.to_string());
         }
     }
+}
+
+/// pf asks its rules only when a flow begins. The ones that may go on begin again with their next packet. Connections stay
+/// open, because their state belongs to no interface.
+fn end_flows() -> io::Result<()> {
+    let interfaces: BTreeSet<String> = CHECK_ADDRESSES.into_iter().filter_map(networks::interface_to).collect();
+    interfaces.iter().try_for_each(|name| pfctl(&["-i", name, "-F", "states"], "").map(drop))
 }
 
 /// What apps exchange over UDP right now. pf counts it.
@@ -215,12 +232,24 @@ fn set_offload(mut offload: libc::c_int) -> io::Result<libc::c_int> {
 /// addresses only reach devices nearby. Port 443 of UDP is QUIC's.
 ///
 /// The last rule lets all other UDP pass, as it would without it. But pf counts only what it keeps state of, and names
-/// the interface only if the state belongs to one.
-fn rules(ports: &Ports) -> String {
+/// the interface only if the state belongs to one. Before that come the ports that can only reach the local network. The
+/// app hears it at once.
+fn rules(ports: &Ports, stopped: &BTreeSet<u16>) -> String {
     let Ports { tcp_v4, tcp_v6, quic_v4, quic_v6 } = ports;
+    let nearby = LOCAL_NETWORKS.join(", ");
+    let stop = |port: &u16| {
+        format!(
+            "\
+block return out quick on ! lo0 proto udp from any port {port} to ! <nearby>
+block drop in quick on ! lo0 proto udp from ! <nearby> to any port {port}
+"
+        )
+    };
+    let stop: String = stopped.iter().map(stop).collect();
     format!(
         "\
 table <own> {{ self, 127.0.0.0/8, fe80::/10 }}
+table <nearby> {{ {nearby} }}
 rdr pass on lo0 inet proto tcp from any to ! <own> -> 127.0.0.1 port {tcp_v4}
 rdr pass on lo0 inet6 proto tcp from any to ! <own> -> ::1 port {tcp_v6}
 rdr pass on lo0 inet proto udp from any to ! <own> port 443 -> 127.0.0.1 port {quic_v4}
@@ -233,7 +262,7 @@ pass out quick on ! lo0 route-to (lo0 127.0.0.1) inet proto udp from any to any 
 user != unknown keep state
 pass out quick on ! lo0 route-to (lo0 ::1) inet6 proto udp from any to ! fe80::/10 port 443 \
 user != unknown keep state
-pass out on ! lo0 proto udp all user != unknown keep state (if-bound)
+{stop}pass out on ! lo0 proto udp all user != unknown keep state (if-bound)
 "
     )
 }

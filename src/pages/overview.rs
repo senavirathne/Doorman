@@ -55,7 +55,7 @@ pub(super) struct Entry {
     pub(super) is_trying: bool,
 }
 
-/// What an app has used for calls, games and everything else over UDP. Doorman can't block it.
+/// What an app has used for calls, games and everything else over UDP. Doorman only blocks it with the whole app.
 pub(super) struct Calls {
     pub(super) bytes: u64,
     pub(super) speed: u64,

@@ -168,7 +168,9 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
 
     let firewall = Arc::new(Firewall::new(ThisMac, rules, RECORDS));
     let switch = firewall.switch();
-    let filter = redirect(&ports, *switch.borrow())?;
+    // Only while a profile is in use. Without one, it is as if Doorman weren't there.
+    let redirect = |is_on: bool| is_on.then(|| PacketFilter::redirect(ports, firewall.stopped_ports())).transpose();
+    let filter = redirect(*switch.borrow())?;
     log("started");
     tokio::spawn(firewall.clone().follow_app());
     tokio::select! {
@@ -179,7 +181,7 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
         () = firewall.clone().keep_blocklists() => {}
         result = refuse_quic(quic_v4) => result?,
         result = refuse_quic(quic_v6) => result?,
-        result = maintain(filter, &ports, switch) => result?,
+        result = maintain(filter, redirect, switch) => result?,
         _ = hangup.recv() => {}
         _ = interrupt.recv() => {}
         _ = terminate.recv() => {}
@@ -189,15 +191,10 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     Ok(())
 }
 
-/// Only while a profile is in use. Without one, it is as if Doorman weren't there.
-fn redirect(ports: &Ports, is_on: bool) -> io::Result<Option<PacketFilter>> {
-    is_on.then(|| PacketFilter::redirect(ports)).transpose()
-}
-
 /// Never ends. Follows the switch.
 async fn maintain(
     mut filter: Option<PacketFilter>,
-    ports: &Ports,
+    redirect: impl Fn(bool) -> io::Result<Option<PacketFilter>>,
     mut switch: watch::Receiver<bool>,
 ) -> io::Result<()> {
     loop {
@@ -209,7 +206,7 @@ async fn maintain(
             None => drop(switch.wait_for(|is_on| *is_on).await),
         }
         drop(filter.take()); // first, because it would take the rules of the next one with it
-        filter = redirect(ports, *switch.borrow())?;
+        filter = redirect(*switch.borrow())?;
     }
 }
 

@@ -937,7 +937,7 @@ fn the_menu_says_which_site_uses_the_network() {
     assert!(!menu.contains("68.0 MB") && menu.contains("5.0 MB · 8.0 Mbit/s"), "of the same time as the app's: {menu}");
 }
 
-/// They have no site, and Doorman can't block them.
+/// They have no site, and Doorman only blocks them with the whole app.
 #[test]
 fn calls_and_games_have_one_line_without_choices() {
     let data = [

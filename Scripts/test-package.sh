@@ -377,7 +377,8 @@ screencapture -x data.png
 check "the command shows the data" shows "[MK]B today .* /usr/bin/curl$" doorman data
 check "for each host too" shows "bit/s now .*[MK]B today .* www.iana.org  /usr/bin/curl$" doorman data hosts
 
-# As in a call: 1000 packets, each with 1028 bytes. Nobody has these addresses, so nothing answers.
+# As in a call: 1000 packets, each with 1028 bytes. Nobody has these addresses, so nothing answers. It fails as soon as
+# macOS refuses a packet.
 cat >call.py <<'EOF'
 import fcntl, socket, struct, subprocess, sys, threading, time
 
@@ -395,15 +396,27 @@ if "tunnel" in sys.argv:
         subprocess.run(f"route -n add -host {address} 10.99.0.1", shell=True, check=True)
     threading.Thread(target=carry, args=[tunnel], daemon=True).start()
 call = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+call.connect((sys.argv[1], 3478))
 for _ in range(1000):
-    call.sendto(bytes(1000), (sys.argv[1], 3478))
-    time.sleep(0.001)
+    call.send(bytes(1000))
+    time.sleep(0.003)
 time.sleep(2)  # so that Doorman sees whose it is
 EOF
-/usr/bin/python3 call.py 203.0.113.7
+call() { /usr/bin/python3 call.py "$@" 2>call.txt; }
+check "an app can call" call 203.0.113.7
 check "calls and games count" within 5 shows " 1[.]0 MB today .*  Calls, games etc[.]  /" doorman data hosts
 sudo /usr/bin/python3 call.py 203.0.113.8 tunnel
 check "the tunnel of a VPN doesn't count twice" within 5 shows " 2[.]1 MB today .*  Calls, games etc[.]  /" doorman data hosts
+caller=$(doorman data hosts | sed -n 's/.*  Calls, games etc[.]  //p' | head -1)
+echo "the calls came from $caller"
+sudo doorman block "$caller"
+check "an app that is off can't call" refute call 203.0.113.7
+check "it hears that at once" shows "Connection refused" cat call.txt
+sudo doorman remove "$caller"
+sudo doorman limit Default "$caller" 100 KB a day
+check "a call ends at the app's limit" refute call 203.0.113.7
+sudo doorman limit Default "$caller" none
+check "without the limit, it can call again" within 20 call 203.0.113.7
 check "the month can be clicked" within 10 page "This month" press
 check "it has a chart" within 10 page "Data use over time"
 sleep 1

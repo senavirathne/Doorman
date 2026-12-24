@@ -165,7 +165,7 @@ fn high_use_leads_to_its_site() {
     }
 }
 
-/// Doorman can't block them, so they have no switch.
+/// Doorman only blocks them with the whole app, so they have no switch of their own.
 #[test]
 fn calls_and_games_have_a_line() {
     let calls = [

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::hash::Hash;
 use std::io::{self, Read};
@@ -8,7 +8,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
@@ -23,7 +23,7 @@ use crate::blocklists::{Blocklists, Listed};
 use crate::connect::{Route, connect, usual_source};
 use crate::connection_log::{ConnectionLog, Traffic};
 use crate::data_use::Meter;
-use crate::flows::OpenFlows;
+use crate::flows::{OpenFlows, Owner};
 use crate::icons::{Icons, host_of};
 use crate::limit::Stage;
 use crate::session::Session;
@@ -192,6 +192,9 @@ pub struct Firewall<M> {
     recent: Mutex<Recent>,
     meter: Mutex<Meter>,
     open_flows: Mutex<OpenFlows>,
+    /// The flows of blocked apps. pf blocks their ports.
+    stopped_flows: Mutex<Vec<(Flow, AppPath)>>,
+    stopped_ports: watch::Sender<BTreeSet<u16>>,
     session: Mutex<Session>,
     log: Mutex<ConnectionLog>,
     profiles: Profiles,
@@ -284,6 +287,8 @@ impl<M: Mac> Firewall<M> {
             recent: Mutex::default(),
             meter,
             open_flows: Mutex::default(),
+            stopped_flows: Mutex::default(),
+            stopped_ports: watch::Sender::default(),
             session: Mutex::default(),
             log,
             profiles,
@@ -309,6 +314,11 @@ impl<M: Mac> Firewall<M> {
     /// Whether a profile is in use, now and later. Without one, no connections should come here.
     pub fn switch(&self) -> watch::Receiver<bool> {
         self.switch.subscribe()
+    }
+
+    /// The local ports of the calls and games that have to stop, now and later.
+    pub fn stopped_ports(&self) -> watch::Receiver<BTreeSet<u16>> {
+        self.stopped_ports.subscribe()
     }
 
     fn is_on(&self) -> bool {
@@ -697,6 +707,7 @@ impl<M: Mac> Firewall<M> {
                     self.rule_changes.send_replace(());
                 }
             }
+            self.stop_flows();
             sleep(Duration::from_secs(1)).await;
         }
     }
@@ -764,12 +775,47 @@ impl<M: Mac> Firewall<M> {
     /// UDP doesn't pass through Doorman, so it looks up what pf has counted.
     fn count_flows(&self) -> io::Result<()> {
         let flows = self.mac.flows()?;
-        let counter = |flow: &Flow| {
+        let owner = |flow: &Flow| {
             let app = self.mac.app_of(flow)?;
-            Some(self.meter.lock().unwrap().counter(app.bundle(), None))
+            let counter = self.meter.lock().unwrap().counter(app.bundle(), None);
+            Some(Owner { app, counter })
         };
-        self.open_flows.lock().unwrap().follow(flows, counter);
+        self.open_flows.lock().unwrap().follow(flows, owner);
         Ok(())
+    }
+
+    /// Calls and games of blocked apps stop too. pf forgets a flow that it blocks, but the app can go on trying. So its
+    /// port stays blocked for as long as the app has it open.
+    fn stop_flows(&self) {
+        let open: Vec<(Flow, AppPath)> = {
+            let open = self.open_flows.lock().unwrap();
+            let of_apps = open.of_apps().filter(|(flow, _)| !flow.is_look_up());
+            of_apps.map(|(flow, app)| (flow.clone(), app.clone())).collect()
+        };
+        let mut stopped = self.stopped_flows.lock().unwrap();
+        if open.is_empty() && stopped.is_empty() {
+            return;
+        }
+        let connection =
+            |(flow, app): &(Flow, AppPath)| Connection { app: app.clone(), host: None, address: flow.remote };
+        let is_blocked = {
+            let rules = self.rules_in_force().clone();
+            move |flow: &(Flow, AppPath)| {
+                let decision = self.decide_by(&rules, &connection(flow), None);
+                decision.is_some_and(|decision| decision.action == Action::Block)
+            }
+        };
+        stopped.retain(|flow| is_blocked(flow) && self.mac.app_of(&flow.0).as_ref() == Some(&flow.1));
+        for flow in open {
+            let is_known = stopped.iter().any(|(other, _)| other.local.port() == flow.0.local.port());
+            if !is_known && is_blocked(&flow) {
+                self.report(Action::Block, &connection(&flow), "");
+                self.tell_about(&connection(&flow));
+                stopped.push(flow);
+            }
+        }
+        let ports = stopped.iter().map(|(flow, _)| flow.local.port()).collect();
+        self.stopped_ports.send_if_modified(|last| mem::replace(last, ports) != *last);
     }
 
     fn count_data(&self) {
@@ -1107,15 +1153,27 @@ impl<M: Mac> Firewall<M> {
         limits.iter().map(|limit| throttles.get(limit)).collect()
     }
 
-    /// None if someone has to be asked. Reads the rules each time, so an edit applies at once. A mistake in them
-    /// leaves the last good ones in force. The request is the web address without its host, if that is known.
+    /// None if someone has to be asked. The request is the web address without its host, if that is known.
     fn decide(&self, connection: &Connection, request: Option<&str>) -> Option<Decision> {
+        self.decide_by(&self.rules_in_force(), connection, request)
+    }
+
+    fn decide_by(&self, rules: &Rules, connection: &Connection, request: Option<&str>) -> Option<Decision> {
         if !self.is_on() {
             return Some(Action::Allow.into());
         }
         if self.is_over_limit(connection) {
             return Some(Action::Block.into());
         }
+        let Some(Listed { subject, list }) = self.blocklists.find(connection, request) else {
+            return rules.decide(connection).map(Decision::from);
+        };
+        let action = rules.decide_listed(connection, subject);
+        Some(Decision { action, list: (action == Action::Block).then_some(list) })
+    }
+
+    /// Reads the rules each time, so an edit applies at once. A mistake in them leaves the last good ones in force.
+    fn rules_in_force(&self) -> MutexGuard<'_, Rules> {
         let mut rules = self.last_good.lock().unwrap();
         match self.file.load() {
             Ok(current) => *rules = current,
@@ -1123,11 +1181,7 @@ impl<M: Mac> Firewall<M> {
         }
         let now = self.mac.now();
         rules.remove_where(|rule| matches!(rule.until, Some(End::At(end)) if end <= now));
-        let Some(Listed { subject, list }) = self.blocklists.find(connection, request) else {
-            return rules.decide(connection).map(Decision::from);
-        };
-        let action = rules.decide_listed(connection, subject);
-        Some(Decision { action, list: (action == Action::Block).then_some(list) })
+        rules
     }
 
     /// Whether the app that a rule is about is still the one that it was made for. Asks if somebody else has

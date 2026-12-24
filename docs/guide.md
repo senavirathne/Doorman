@@ -115,6 +115,7 @@ Open Doorman from its menu or the Applications folder to add a profile or to cha
 - A new allow list already has the parts of macOS that check certificates and sign in to networks such as a hotel's.
 - A profile can be used **by itself**: at set times, such as Work on weekdays from 9:00 to 17:00, and on chosen networks, such as a hotel's. Then Doorman goes back to the profile before. One that you choose in between stays until the next change. Doorman recognizes a network by its router.
 - **All rules** shows how often each rule was used in the last 30 days, so that you can remove those you no longer need.
+- From version 0.8 on, an allow list is for calls and games too. If you use a VPN, put its app on the list. Parts of macOS make some calls for other apps, such as FaceTime's. If one of them is blocked, the menu shows it under **Parts of macOS**.
 - When an allow list keeps an app from connecting, a notification says so, once a day for each app. Click it to put the app on the list. The first time, macOS asks whether Doorman may show notifications.
 - When Doorman asks, you can allow or block an app always for this host, always for every address, for an hour, until it quits, until the Mac restarts, or only this time. An answer that lasts needs your approval. Without an answer, the connection is blocked after a minute.
 
@@ -173,7 +174,7 @@ A limit counts from the moment you set it, so it comes on top of what you have a
 
 Without an app or a site, a limit is for everything.
 
-Doorman warns you at four fifths. At the limit, apps can't connect to the internet any more, only to your own network. Calls and games can go on. A limit belongs to a profile, and what you use under another profile doesn't count.
+Doorman warns you at four fifths. At the limit, apps can't connect to the internet any more, only to your own network. From version 0.8 on, calls and games stop too. A limit belongs to a profile, and what you use under another profile doesn't count.
 
 ```bash
 doorman limit Travel 1 GB for 24 h
@@ -541,7 +542,7 @@ An alert closes by itself when a command answers it. Two questions need someone 
 
 ## Limits
 
-- **TCP only.** Doorman refuses QUIC (UDP on port 443), so that apps use TCP instead. Other UDP traffic, such as DNS, calls and games, isn't filtered.
+- **Calls and games.** Most of them use UDP, which doesn't pass through Doorman. From version 0.8 on, Doorman counts their data, and stops them when it blocks their app or the address. That takes up to two seconds. It can't slow them down, and doesn't ask about them. DNS look-ups always pass, because every app needs them. QUIC (UDP on port 443) is refused, so that apps use TCP instead.
 - **Every address seems to answer.** macOS tells an app that it is connected as soon as its connection has come to Doorman, before Doorman has reached the server. So a tool that only tests whether a port is open finds every port open, and `curl -4` can succeed over IPv6. The [log](#connections) has the address that answered. An app that doesn't name its host, such as SSH, stays at its address.
 - **An app can lie about the host.** If you don't trust an app, block it for every address.
 - **Programs that nobody signed can be replaced.** Doorman knows an app by its path, and only notices when its signature is another developer's.

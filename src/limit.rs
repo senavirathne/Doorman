@@ -100,26 +100,24 @@ impl LimitUse {
         let is_for_everything = part.is_everything();
         let who = if is_for_everything { format!("The profile {profile}") } else { part.label() };
         let until = limit.next(now);
-        // They count too, but Doorman can't stop them. A site has none.
-        let except = if part.site == Host::Any { ", except for calls and games" } else { "" };
         Some(match self.stage() {
             Stage::Below => return None,
             Stage::Near => (
                 format!("Doorman: {who} has used {} of {} {}", size(*used), size(limit.bytes), limit.span(now)),
                 if is_for_everything {
-                    format!("At the limit, apps can’t connect to the internet any more{except}.")
+                    "At the limit, apps can’t connect to the internet any more.".to_string()
                 } else {
-                    format!("At the limit, Doorman blocks it{except}.")
+                    "At the limit, Doorman blocks it.".to_string()
                 },
             ),
             Stage::Reached => (
                 format!("Doorman: {who} has reached its limit of {}", limit.amount()),
                 if is_for_everything {
                     format!(
-                        "Apps can’t connect to the internet until {until}{except}. To go on now, raise the limit or use another profile."
+                        "Apps can’t connect to the internet until {until}. To go on now, raise the limit or use another profile."
                     )
                 } else {
-                    format!("Doorman blocks it until {until}{except}. To go on now, raise the limit.")
+                    format!("Doorman blocks it until {until}. To go on now, raise the limit.")
                 },
             ),
         })

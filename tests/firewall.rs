@@ -25,8 +25,6 @@ use tokio::task::spawn_blocking;
 /// Who was asked, and what.
 type Asked = (Option<u32>, Question);
 
-type OwnedFlow = (Flow, Option<&'static str>);
-
 /// Every connection comes from this app, at first curl, and wants to reach `server`.
 #[derive(Clone)]
 struct FakeMac {
@@ -61,8 +59,10 @@ struct FakeMac {
     addresses: Arc<Mutex<Vec<IpAddr>>>,
     /// Those of own addresses that aren't at "en0".
     interfaces: Arc<Mutex<BTreeMap<IpAddr, String>>>,
-    /// Each with its app, if anybody knows it. None if the kernel doesn't tell.
-    flows: Arc<Mutex<Option<Vec<OwnedFlow>>>>,
+    /// None if the kernel doesn't tell.
+    flows: Arc<Mutex<Option<Vec<Flow>>>>,
+    /// The apps that use a port for UDP.
+    sockets: Arc<Mutex<BTreeMap<u16, &'static str>>>,
 }
 
 impl Mac for FakeMac {
@@ -185,15 +185,11 @@ impl Mac for FakeMac {
     }
 
     fn flows(&self) -> io::Result<Vec<Flow>> {
-        let flows = self.flows.lock().unwrap();
-        let flows = flows.as_ref().ok_or_else(|| io::Error::other("no such device"))?;
-        Ok(flows.iter().map(|(flow, _)| flow.clone()).collect())
+        self.flows.lock().unwrap().clone().ok_or_else(|| io::Error::other("no such device"))
     }
 
     fn app_of(&self, flow: &Flow) -> Option<AppPath> {
-        let flows = self.flows.lock().unwrap();
-        let (_, app) = flows.as_ref()?.iter().find(|(other, _)| other == flow)?;
-        app.map(|app| app.parse().unwrap())
+        self.sockets.lock().unwrap().get(&flow.local.port()).map(|app| app.parse().unwrap())
     }
 }
 
@@ -254,6 +250,7 @@ impl Setup {
             addresses: Arc::default(),
             interfaces: Arc::default(),
             flows: Arc::new(Mutex::new(Some(Vec::new()))),
+            sockets: Arc::default(),
         };
         Self::start(mac, path).await
     }
@@ -1427,14 +1424,15 @@ async fn the_data_of_an_app_is_known_for_each_host() {
 #[tokio::test]
 async fn calls_and_games_count_too() {
     let setup = Setup::new("allow * *\nlimit 1 KB a day\nlimit example.com 1 KB a day\n", None, &[]).await;
-    let flow = |id, bytes, app| (Flow { id, bytes, counts: true, ..CALL }, app);
-    let set = |flows: &[OwnedFlow]| *setup.mac.flows.lock().unwrap() = Some(flows.to_vec());
-    const CURL: Option<&str> = Some("/usr/bin/curl");
+    setup.mac.sockets.lock().unwrap().insert(CALL.local.port(), "/usr/bin/curl");
+    let flow = |id, bytes| Flow { id, bytes, counts: true, ..CALL };
+    let of_nobody = Flow { local: "192.168.1.5:50001".parse().unwrap(), ..flow(2, 5_000) };
+    let set = |flows: &[Flow]| *setup.mac.flows.lock().unwrap() = Some(flows.to_vec());
     tokio::time::sleep(Duration::from_millis(100)).await; // what is there at the first look isn't new
-    set(&[flow(1, 300, CURL), flow(2, 5_000, None)]);
+    set(&[flow(1, 300), of_nobody]);
     setup.wait_for_usage(300, 300).await;
     assert_eq!(setup.activity().await.data.len(), 1, "nobody knows whose the other one is");
-    set(&[flow(1, 500, CURL), flow(3, 50, CURL)]);
+    set(&[flow(1, 500), flow(3, 50)]);
     setup.wait_for_usage(550, 550).await;
     set(&[]);
     tokio::time::sleep(Duration::from_millis(1_100)).await;
@@ -1444,14 +1442,13 @@ async fn calls_and_games_count_too() {
     assert_eq!(limits, [("*".to_string(), 550), ("site:example.com".to_string(), 0)]);
 
     // As when a VPN carries it for a while.
-    let elsewhere = (Flow { id: 4, bytes: 9_000, ..CALL }, CURL);
-    set(&[elsewhere]);
+    set(&[Flow { counts: false, ..flow(4, 9_000) }]);
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    set(&[flow(4, 9_100, CURL)]);
+    set(&[flow(4, 9_100)]);
     setup.wait_for_usage(650, 650).await;
     *setup.mac.flows.lock().unwrap() = None;
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    set(&[flow(4, 9_150, CURL)]);
+    set(&[flow(4, 9_150)]);
     setup.wait_for_usage(700, 700).await;
     let log = setup.mac.log.lock().unwrap().join("\n");
     assert_eq!(log.matches("can't count calls and games: no such device").count(), 1, "{log}");
@@ -1459,8 +1456,58 @@ async fn calls_and_games_count_too() {
     setup.firewall.save();
     let setup = setup.restart().await;
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    *setup.mac.flows.lock().unwrap() = Some(vec![flow(4, 9_350, CURL)]);
+    *setup.mac.flows.lock().unwrap() = Some(vec![flow(4, 9_350)]);
     setup.wait_for_usage(900, 900).await; // what it had used before the restart isn't new
+}
+
+/// pf blocks the ports that they use.
+#[tokio::test]
+async fn calls_and_games_of_a_blocked_app_stop() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    let ports = setup.firewall.stopped_ports();
+    let wait_for = async |expected: &[u16]| {
+        for _ in 0..30 {
+            if ports.borrow().iter().eq(expected) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("expected {expected:?}, got {:?}", *ports.borrow());
+    };
+    let call =
+        |id, port, bytes| Flow { id, bytes, local: SocketAddr::new(CALL.local.ip(), port), counts: true, ..CALL };
+    let set = |flows: &[Flow]| *setup.mac.flows.lock().unwrap() = Some(flows.to_vec());
+    let look_up = Flow { remote: "198.51.100.1:53".parse().unwrap(), ..call(3, 50_002, 60) };
+    *setup.mac.sockets.lock().unwrap() =
+        [(50_000, "/usr/bin/curl"), (50_001, "/opt/game"), (50_002, "/usr/bin/curl"), (50_003, "/usr/bin/curl")].into();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    set(&[call(1, 50_000, 300), call(2, 50_001, 300), look_up]);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    wait_for(&[]).await;
+
+    setup.change("block /usr/bin/curl").await.unwrap();
+    wait_for(&[50_000]).await; // every app needs the look-ups, and one part of macOS makes most of them
+    assert_eq!(setup.recent().await, ["block /usr/bin/curl 203.0.113.7:3478"], "the menu shows what happens");
+    set(&[call(2, 50_001, 600)]); // pf forgets a flow that it blocks
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    wait_for(&[50_000]).await; // but the app can go on trying
+    set(&[call(2, 50_001, 600), call(4, 50_003, 100)]);
+    wait_for(&[50_000, 50_003]).await;
+    setup.mac.sockets.lock().unwrap().remove(&50_000);
+    wait_for(&[50_003]).await; // another app can get that port now
+    setup.change("allow /usr/bin/curl").await.unwrap();
+    wait_for(&[]).await;
+
+    setup.change("limit Default /opt/game 1 KB a day").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    set(&[call(2, 50_001, 2_600)]);
+    wait_for(&[50_001]).await;
+    setup.change("limit Default /opt/game none").await.unwrap();
+    wait_for(&[]).await;
+    setup.change("block * 203.0.113.0/24").await.unwrap();
+    wait_for(&[50_001]).await;
+    setup.change("off").await.unwrap();
+    wait_for(&[]).await; // Doorman is off
 }
 
 /// Each byte counts twice here, because the server sends everything back.

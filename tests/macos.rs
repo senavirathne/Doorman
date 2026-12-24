@@ -306,6 +306,32 @@ fn counts_calls_and_games() {
     wait_until(|| counted() == before + 102_800);
 }
 
+/// The app hears it at once. When it may connect again, the same call goes on.
+#[test]
+#[ignore = "takes over the network"]
+fn a_call_of_a_blocked_app_stops() {
+    let doorman = Doorman::start("");
+    let program = this_program();
+    let change = |action: &str| assert!(self::doorman(&[action, &program]).status().unwrap().success());
+    let call = UdpSocket::bind("0.0.0.0:0").unwrap();
+    call.connect("203.0.113.7:3478").unwrap(); // nobody has this address
+    let passes = || {
+        let sent = (0..10).filter(|_| {
+            thread::sleep(Duration::from_millis(50));
+            call.send(&[7; 1000]).is_ok()
+        });
+        sent.count() == 10
+    };
+    assert!(passes() && passes() && passes());
+    change("block");
+    wait_until(|| !passes());
+    doorman.expect(&format!("block {program} 203.0.113.7:3478"));
+    assert!(!passes(), "pf doesn't forget it");
+    assert!(run("/usr/bin/dig", &["@1.1.1.1", "+short", "example.com"]).contains('.'), "others go on");
+    change("remove");
+    wait_until(passes);
+}
+
 #[test]
 #[ignore = "takes over the network"]
 fn leaves_connections_within_this_mac_alone() {
