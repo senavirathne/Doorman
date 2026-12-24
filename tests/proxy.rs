@@ -496,6 +496,21 @@ proxy home * 203.0.113.7:22
     assert_eq!(way(CHAT, "a.example.org", "192.0.2.1:443", germany).as_deref(), Some("home"), "a place is narrower");
     assert_eq!(way("/usr/bin/ssh", "-", "203.0.113.7:22", None).as_deref(), Some("home"));
 
+    // They look up where the proxy is, and let people sign in to a network such as a hotel's.
+    for app in [
+        "/usr/sbin/mDNSResponder",
+        "/System/Library/CoreServices/Captive Network Assistant.app/Contents/MacOS/Captive Network Assistant",
+    ] {
+        let connection =
+            Connection { app: app.parse().unwrap(), host: None, address: "192.0.2.1:443".parse().unwrap() };
+        let proxy = |rules: &str| {
+            let rules: Rules = rules.parse().unwrap();
+            rules.proxy_rule_for(&connection, None).is_some()
+        };
+        assert!(!proxy("proxy work * *\n"), "a rule for every app isn't about it: {app}");
+        assert!(proxy(&format!("proxy work * *\nproxy work {app} *\n")), "{app}");
+    }
+
     assert_eq!(rules.to_string().parse::<Rules>().unwrap(), rules);
     let place = |text: &str| text.parse::<ProxyPlace>().unwrap();
     assert_eq!((place("country:Germany"), place("country:sri lanka")), (place("country:DE"), place("country:LK")));

@@ -37,7 +37,8 @@ The apps and sites that you choose connect through a proxy. If it doesn't answer
                                             send an app through it, or only its connections to some places. A
                                             place is a site, an address or a country, such as country:Germany.
                                             "*" instead of an app is for every app.
-  doorman proxy use none <app> [<place>...] connect directly, as an exception
+  doorman proxy use none <app> [<place>...] connect directly, as an exception.
+                                            SSH needs one if `ssh -D` opens the proxy for every app.
   doorman proxy forget <app> [<place>...]   forget what you have chosen for an app, or for these places
   doorman proxy remove <name>               remove a proxy
 

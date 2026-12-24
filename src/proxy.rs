@@ -151,6 +151,14 @@ impl Proxies {
     }
 }
 
+/// These parts of macOS find out where a proxy is, and let people sign in to a network such as a hotel's. If they waited
+/// for the proxy, nobody could reach it. So they need a rule of their own to go through one.
+const FIRST_STEPS: [&str; 3] = [
+    "/usr/sbin/mDNSResponder",
+    "/usr/libexec/captiveagent",
+    "/System/Library/CoreServices/Captive Network Assistant.app",
+];
+
 impl ProxyRule {
     /// The country is that of the server.
     pub(crate) fn covers(&self, connection: &Connection, country: Option<Country>) -> bool {
@@ -158,7 +166,11 @@ impl ProxyRule {
             ProxyPlace::To(destination) => destination.includes(connection),
             ProxyPlace::In(place) => country == Some(*place),
         };
-        is_there && self.app.includes(&connection.app)
+        let is_app = match &self.app {
+            App::Any => !FIRST_STEPS.contains(&connection.app.bundle().as_str()),
+            app => app.includes(&connection.app),
+        };
+        is_there && is_app
     }
 
     /// How narrow it is. A country is narrower than everywhere, and wider than any site.

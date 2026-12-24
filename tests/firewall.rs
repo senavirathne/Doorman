@@ -1796,7 +1796,7 @@ async fn says_that_a_vless_server_may_not_know_the_user() {
         let address = server.local_addr().unwrap();
         tokio::spawn(async move {
             let (mut stream, _) = server.accept().await.unwrap();
-            stream.read(&mut [0; 1_000]).await.unwrap();
+            let _ = stream.read(&mut [0; 1_000]).await;
             stream.write_all(answer.as_bytes()).await.unwrap();
         });
         setup.change(&format!("proxy add home vless://d342d11e-d424-4583-b36e-524ab1f0afa4@{address}")).await.unwrap();

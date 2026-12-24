@@ -336,6 +336,7 @@ If it needs a name and a password, write only the name, such as `socks5://me@pro
 | One site, in every app | `doorman proxy use work "*" example.com` |
 | All servers in a country | `doorman proxy use work "*" country:Germany` |
 | An exception | `doorman proxy use none /Applications/Slack.app example.com` |
+| SSH directly, if `ssh -D` opens the proxy for every app | `doorman proxy use none /usr/bin/ssh` |
 | No proxy for an app any more | `doorman proxy forget /Applications/Slack.app` |
 | See your proxies | `doorman proxies` |
 | Remove one | `doorman proxy remove work` |
@@ -343,11 +344,11 @@ If it needs a name and a password, write only the name, such as `socks5://me@pro
 These choices belong to a profile, and the narrowest one counts.
 
 - **Your provider can still see the names of the sites.** Before an app connects, it asks your usual DNS server for the site's address, and that doesn't go through the proxy. The proxy hides the connection, not the name. To hide both, use a VPN.
-- **If the proxy doesn't work, the app can't connect.** Doorman never connects directly instead. `doorman status` says what is wrong.
-- **Calls and games of these apps stop,** because they would go around the proxy.
-- Your own network never goes through a proxy.
-- A proxy on this Mac, such as Tor, connects directly itself. Its data doesn't count a second time.
-- With TLS, Doorman checks the proxy's certificate. There is no way to switch that off.
+- **If the proxy doesn't work, the app can't connect.** Doorman never connects directly instead. `doorman status` says what is wrong. Only while Doorman is [off](#turn-off), every app connects directly.
+- **Calls and games of these apps stop** within two seconds, because they would go around the proxy.
+- **Some connections always go directly:** those in your own network, those of the proxy's own program, such as Tor, and what macOS needs to get online, such as DNS and the login page of a hotel.
+- With `socks5://` and `http://`, others on the way to the proxy can read your password. `https://` and `vless://` hide it, and Doorman checks the proxy's certificate. There is no way to switch that off.
+- If the proxy is on this Mac, its data doesn't count a second time.
 - While a profile uses a proxy, Doorman doesn't fetch the icons of sites. It still gets new versions of blocklists directly.
 - `doorman log` says which connections used a proxy.
 
