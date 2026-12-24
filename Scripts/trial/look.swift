@@ -15,7 +15,7 @@ while let element = waiting.popLast(), seen.count < 400 {
     let role = (value(element, "AXRole") as? String ?? "?").replacingOccurrences(of: "AX", with: "")
     let texts = ["AXTitle", "AXDescription", "AXValue", "AXIdentifier"].compactMap { value(element, $0) as? String }.filter { !$0.isEmpty }
     if !texts.isEmpty { seen.append("\(role) \(texts.map { "“\($0.prefix(220))”" }.joined(separator: " "))") }
-    if let wanted, role != "StaticText", texts.contains(where: { $0 == wanted || $0.hasPrefix(wanted) }) {
+    if let wanted, role != "StaticText", role != "Window", texts.contains(wanted) {
         AXUIElementPerformAction(element, "AXScrollToVisible" as CFString); usleep(300_000)
         print("  pressed \(role) \(texts[0]):", AXUIElementPerformAction(element, "AXPress" as CFString).rawValue); exit(0)
     }

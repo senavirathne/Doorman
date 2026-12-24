@@ -14,5 +14,10 @@ trap 'rm -rf "$work"' EXIT
 cp -R "$folder" "$work/scripts"
 mv "$work/scripts/install.sh" "$work/scripts/postinstall"  # this name has the Installer run it, as root
 pkgbuild --nopayload --identifier com.local.doorman --version "$version" --scripts "$work/scripts" "$work/Doorman.pkg"
-sed "s/VERSION/$version/; s/KILOBYTES/$kilobytes/" App/Installer/Distribution.xml >"$work/Distribution.xml"
+sed "s/VERSION/$version/" App/Installer/Distribution.xml >"$work/Distribution.xml"
 productbuild --distribution "$work/Distribution.xml" --package-path "$work" --resources App/Installer "$installer"
+
+# productbuild writes that it needs no space, because it only knows of the script.
+pkgutil --expand "$installer" "$work/installer"
+sed -i '' "s/installKBytes=\"0\"/installKBytes=\"$kilobytes\"/" "$work/installer/Distribution"
+pkgutil --flatten "$work/installer" "$installer"
