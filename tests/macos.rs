@@ -21,6 +21,7 @@ use doorman::{ACTIVITY_SOCKET, Activity, AppPath, LoggedConnection, PlaceUse, Si
 const RULES: &str = "/var/run/doorman-test.rules";
 /// Almost a megabyte.
 const LARGE_FILE: &str = "https://static.rust-lang.org/dist/channel-rust-1.90.0.toml";
+static PAGE: [u8; 1_000_000] = [b'x'; 1_000_000];
 
 /// The firewall, running until the end of a test.
 struct Doorman {
@@ -211,7 +212,8 @@ fn serve_page(address: &str) -> u16 {
     thread::spawn(move || {
         for mut stream in server.incoming().map_while(Result::ok) {
             let _ = stream.read(&mut [0; 1024]);
-            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html>");
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+            let _ = stream.write_all(&PAGE);
         }
     });
     port
@@ -545,24 +547,39 @@ fn leaves_connections_within_this_mac_alone() {
     doorman.expect(&format!("block /usr/bin/curl 198.51.100.7:{port}"));
 }
 
-/// macOS itself would send what Doorman answers to an app into the tunnel, because that is where the app's address is.
+/// The VPN comes and goes while Doorman runs. macOS itself would send Doorman's answers to an app into the tunnel.
 #[test]
 #[ignore = "takes over the network"]
 fn apps_connect_through_a_vpn() {
+    let doorman = Doorman::start("");
+    let before = network_settings();
     for other_end in ["10.99.0.1", "10.99.0.2"] {
-        let _vpn = Vpn::start(other_end);
+        let vpn = Vpn::start(other_end);
+        thread::sleep(Duration::from_secs(1)); // so that Doorman knows the new addresses
         let sites = [
             format!("203.0.113.8:{}", serve_page("10.99.0.2:0")),
             format!("[2001:db8:3::8]:{}", serve_page("[2001:db8:2::2]:0")),
         ];
-        assert!(sites.iter().all(|site| loads_with_curl(&format!("http://{site}"))), "without Doorman");
-        let doorman = Doorman::start("");
-        for site in &sites {
-            assert!(loads_with_curl(&format!("http://{site}")), "with Doorman, and {other_end} at the other end");
+        for site in sites {
+            let url = format!("http://{site}");
+            let size = curl(&["--output", "/dev/null", "--write-out", "%{size_download}", &url]);
+            assert_eq!(size, PAGE.len().to_string(), "{other_end} is at the other end");
             doorman.expect(&format!("allow /usr/bin/curl {site}"));
         }
+        assert!(refuses_quic("[2001:db8:3::8]:443"));
         assert!(refuses_quic("192.0.2.1:443"), "this is how Doorman checks its rules");
+        assert!(gets_packets(5556), "through the tunnel");
+        assert!(!gets_packets(5555), "from another network");
+        drop(vpn);
+        wait_until(|| network_settings() == before);
     }
+}
+
+/// Whether anything comes to this port of this Mac's address in the VPN.
+fn gets_packets(port: u16) -> bool {
+    let socket = UdpSocket::bind(("2001:db8:2::2", port)).unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    socket.recv(&mut [0; 100]).is_ok()
 }
 
 /// The runner has no IPv6 internet, so this gives it an address and a route. The connection never leaves the Mac.
@@ -661,10 +678,10 @@ fn anchor() -> String {
     ["nat", "rules"].map(|kind| String::from_utf8(rules(kind).stdout).unwrap()).concat()
 }
 
-/// Whether the packet filter is on, and TCP segmentation offload.
+/// Whether the packet filter is on, and the settings of the kernel that Doorman may change.
 fn network_settings() -> (bool, String) {
     let filter_is_on = run("/sbin/pfctl", &["-s", "info"]).contains("Status: Enabled");
-    (filter_is_on, run("/usr/sbin/sysctl", &["net.inet.tcp.tso"]))
+    (filter_is_on, run("/usr/sbin/sysctl", &["net.inet.tcp.tso", "net.inet6.ip6.check_interface"]))
 }
 
 /// Then apps connect directly, as if it weren't there.
