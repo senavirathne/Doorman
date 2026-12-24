@@ -23,19 +23,46 @@ pub fn interface_to(address: IpAddr) -> Option<String> {
 
 /// The interface that has this own address, such as `en0`.
 pub fn interface(own_address: IpAddr) -> Option<String> {
+    own_addresses().into_iter().find(|own| own.address == own_address).map(|own| own.interface)
+}
+
+/// This Mac's IPv4 addresses in tunnels, such as those of VPNs.
+pub fn tunnel_addresses() -> Vec<Ipv4Addr> {
+    let in_tunnel = |own: OwnAddress| match own.address {
+        IpAddr::V4(address) if own.is_in_tunnel => Some(address),
+        _ => None,
+    };
+    own_addresses().into_iter().filter_map(in_tunnel).collect()
+}
+
+struct OwnAddress {
+    address: IpAddr,
+    interface: String,
+    is_in_tunnel: bool,
+}
+
+/// None if the kernel doesn't tell.
+fn own_addresses() -> Vec<OwnAddress> {
     let mut first = ptr::null_mut();
     // SAFETY: this makes a list, which `freeifaddrs` below frees.
     if unsafe { libc::getifaddrs(&raw mut first) } != 0 {
-        return None;
+        return Vec::new();
     }
     // SAFETY: each entry leads to the next one, and the last one to null.
-    let mut entries = iter::successors(unsafe { first.as_ref() }, |entry| unsafe { entry.ifa_next.as_ref() });
-    // SAFETY: the addresses and the names are part of the list.
-    let found = entries.find(|entry| unsafe { address(entry.ifa_addr) } == Some(own_address));
-    let name = found.map(|entry| unsafe { CStr::from_ptr(entry.ifa_name) }.to_string_lossy().into_owned());
+    let entries = iter::successors(unsafe { first.as_ref() }, |entry| unsafe { entry.ifa_next.as_ref() });
+    let own_address = |entry: &libc::ifaddrs| {
+        Some(OwnAddress {
+            // SAFETY: the address is part of the list.
+            address: unsafe { address(entry.ifa_addr) }?,
+            // SAFETY: so is the name.
+            interface: unsafe { CStr::from_ptr(entry.ifa_name) }.to_string_lossy().into_owned(),
+            is_in_tunnel: entry.ifa_flags & libc::IFF_POINTOPOINT as u32 != 0,
+        })
+    };
+    let addresses = entries.filter_map(own_address).collect();
     // SAFETY: nothing uses the list any more.
     unsafe { libc::freeifaddrs(first) };
-    name
+    addresses
 }
 
 /// # Safety
