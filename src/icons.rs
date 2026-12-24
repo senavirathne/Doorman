@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 use crate::{Hostname, Site, activity};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
-const KEPT: Duration = HOUR.saturating_mul(30 * 24);
+const DAY: Duration = HOUR.saturating_mul(24);
 /// Stands for the icon of a site that didn't answer.
 const NO_ANSWER: &[u8] = b"no answer";
 
@@ -125,8 +125,8 @@ impl Icons {
         let icon = fs::read(file).ok()?;
         let time = match &icon[..] {
             NO_ANSWER => HOUR,
-            [] => HOUR * 24 * 7,
-            _ => KEPT,
+            [] => DAY * 7,
+            _ => DAY * 30,
         };
         (age < time).then_some(icon)
     }
@@ -137,13 +137,22 @@ impl Icons {
 
     pub(crate) fn save(&self, home: &Hostname, icon: &[u8]) -> io::Result<()> {
         fs::create_dir_all(&self.0)?;
-        for file in fs::read_dir(&self.0)? {
+        fs::write(self.0.join(home.as_str()), icon)
+    }
+
+    /// Icons say which sites someone has visited. So none stays for longer than the log.
+    pub(crate) fn forget_old(&self, days: u16) -> io::Result<()> {
+        let files = match fs::read_dir(&self.0) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            files => files?,
+        };
+        for file in files {
             let file = file?.path();
-            if age(&file).is_some_and(|age| age > KEPT) {
+            if age(&file).is_some_and(|age| age > DAY * days.into()) {
                 fs::remove_file(file)?;
             }
         }
-        fs::write(self.0.join(home.as_str()), icon)
+        Ok(())
     }
 }
 
