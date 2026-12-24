@@ -26,18 +26,17 @@ pub fn interface(own_address: IpAddr) -> Option<String> {
     own_addresses().into_iter().find(|own| own.address == own_address).map(|own| own.interface)
 }
 
-/// This Mac's IPv4 addresses in tunnels, such as those of VPNs.
-pub fn tunnel_addresses() -> Vec<Ipv4Addr> {
-    let in_tunnel = |own: OwnAddress| match own.address {
-        IpAddr::V4(address) if own.is_in_tunnel => Some(address),
-        _ => None,
-    };
-    own_addresses().into_iter().filter_map(in_tunnel).collect()
+/// This Mac's addresses in tunnels, such as those of VPNs. Link-local ones only reach the other end.
+pub fn in_tunnels() -> Vec<OwnAddress> {
+    let is_link_local =
+        |own: &OwnAddress| matches!(own.address, IpAddr::V6(address) if address.is_unicast_link_local());
+    own_addresses().into_iter().filter(|own| own.is_in_tunnel && !is_link_local(own)).collect()
 }
 
-struct OwnAddress {
-    address: IpAddr,
-    interface: String,
+/// One of this Mac's addresses, and the interface that has it, such as `en0`.
+pub struct OwnAddress {
+    pub address: IpAddr,
+    pub interface: String,
     is_in_tunnel: bool,
 }
 

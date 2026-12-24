@@ -16,7 +16,8 @@ use tokio::sync::watch;
 use tokio::time::timeout;
 
 use super::address_changes::AddressChanges;
-use super::{check, log, networks, read_table};
+use super::networks::{self, OwnAddress};
+use super::{check, log, read_table};
 
 /// Where Doorman's rules go. `/etc/pf.conf` evaluates everything below `com.apple`, so that file stays
 /// as it is. The kernel sees that `doorman` isn't one of Apple's own names there, and then keeps apps
@@ -54,17 +55,23 @@ pub struct PacketFilter {
     address_changes: AddressChanges,
     /// Only missing if pf couldn't be switched on again.
     token: Option<Token>,
-    _small_packets: SmallPackets,
+    /// Keeps macOS from leaving it to the network card to split data into packets (TSO). It would hand over up to 64 KB
+    /// at once, and pf drops what is larger than the 16 KB that the loopback interface takes. Large uploads would stall.
+    _small_packets: KernelSetting,
+    /// Only while this Mac has an IPv6 address in a tunnel. macOS drops all that comes to it from another interface, and
+    /// Doorman's answers come from the loopback interface. The rules drop the rest instead.
+    answers_pass: Option<KernelSetting>,
 }
 
 impl PacketFilter {
     /// Sends new connections to Doorman's ports. Open TCP connections continue as they are.
     pub fn redirect(ports: Ports, stopped: watch::Receiver<BTreeSet<u16>>) -> io::Result<Self> {
-        let filter = Self {
+        let mut filter = Self {
             ports,
             stopped,
             address_changes: AddressChanges::new()?,
-            _small_packets: SmallPackets::new()?,
+            _small_packets: KernelSetting::change(c"net.inet.tcp.tso", 0)?,
+            answers_pass: None,
             token: Some(Token::new()?),
         };
         filter.load()?;
@@ -98,15 +105,29 @@ impl PacketFilter {
         self.load()
     }
 
-    fn load(&self) -> io::Result<()> {
+    fn load(&mut self) -> io::Result<()> {
         require_anchor()?;
-        let rules = rules(&self.ports, &self.stopped.borrow(), &networks::tunnel_addresses());
-        pfctl(&["-a", ANCHOR, "-f", "-"], &rules).map(drop)
+        let in_tunnels = networks::in_tunnels();
+        let has_ipv6 = in_tunnels.iter().any(|own| own.address.is_ipv6());
+        if !has_ipv6 {
+            self.answers_pass = None; // before the rules, which are what makes up for it
+        }
+        let rules = rules(&self.ports, &self.stopped.borrow(), &in_tunnels);
+        pfctl(&["-a", ANCHOR, "-f", "-"], &rules)?;
+        if has_ipv6 && self.answers_pass.is_none() {
+            match KernelSetting::change(c"net.inet6.ip6.check_interface", 0) {
+                // macOS starts with 1. 0 would be from a Doorman that has crashed.
+                Ok(setting) => self.answers_pass = Some(setting.or_later(1)),
+                Err(error) => log(&format!("IPv6 doesn't work in a VPN: {error}")),
+            }
+        }
+        Ok(())
     }
 }
 
 impl Drop for PacketFilter {
     fn drop(&mut self) {
+        self.answers_pass = None; // before the rules, which are what makes up for it
         if let Err(error) = forget_rules() {
             log(&error.to_string());
         }
@@ -192,37 +213,40 @@ impl Drop for Token {
     }
 }
 
-/// Keeps macOS from leaving it to the network card to split data into packets (TSO). It would hand over
-/// up to 64 KB at once, and pf drops what is larger than the 16 KB that the loopback interface takes.
-/// Large uploads would stall.
-struct SmallPackets {
-    /// The setting from before.
-    offload: libc::c_int,
+/// A setting of the kernel, which goes back to the value from before.
+struct KernelSetting {
+    name: &'static CStr,
+    before: c_int,
 }
 
-impl SmallPackets {
-    fn new() -> io::Result<Self> {
-        Ok(Self { offload: set_offload(0)? })
+impl KernelSetting {
+    fn change(name: &'static CStr, value: c_int) -> io::Result<Self> {
+        Ok(Self { name, before: set(name, value)? })
+    }
+
+    /// Goes back to this value at least.
+    fn or_later(mut self, least: c_int) -> Self {
+        self.before = self.before.max(least);
+        self
     }
 }
 
-impl Drop for SmallPackets {
+impl Drop for KernelSetting {
     fn drop(&mut self) {
-        if let Err(error) = set_offload(self.offload) {
-            log(&format!("can't turn TSO back on: {error}"));
+        if let Err(error) = set(self.name, self.before) {
+            log(&format!("can't set {} back to {}: {error}", self.name.to_string_lossy(), self.before));
         }
     }
 }
 
-/// Changes the setting and returns the one before.
-fn set_offload(mut offload: libc::c_int) -> io::Result<libc::c_int> {
-    const NAME: &CStr = c"net.inet.tcp.tso";
-    let mut previous = 0;
-    let mut length = size_of::<libc::c_int>();
-    let (old, new) = ((&raw mut previous).cast(), (&raw mut offload).cast());
+/// Changes a setting of the kernel, and returns the value from before.
+fn set(name: &CStr, mut value: c_int) -> io::Result<c_int> {
+    let mut before = 0;
+    let mut length = size_of::<c_int>();
+    let (old, new) = ((&raw mut before).cast(), (&raw mut value).cast());
     // SAFETY: both values have the stated length.
-    check(unsafe { libc::sysctlbyname(NAME.as_ptr(), old, &mut length, new, length) })?;
-    Ok(previous)
+    check(unsafe { libc::sysctlbyname(name.as_ptr(), old, &mut length, new, length) })?;
+    Ok(before)
 }
 
 /// The `pass` rules send new connections to the loopback interface, and the `rdr` rules turn them to
@@ -232,13 +256,13 @@ fn set_offload(mut offload: libc::c_int) -> io::Result<libc::c_int> {
 /// Forwarded packets, such as a virtual machine's, have no user on this Mac and pass. Link-local IPv6
 /// addresses only reach devices nearby. Port 443 of UDP is QUIC's.
 ///
-/// macOS knows no way to this Mac's own IPv4 address in a tunnel. It would send the answers to an app there into the
-/// tunnel. `reply-to` keeps them on the loopback interface.
+/// macOS would send the answers to an address in a tunnel into the tunnel. `reply-to` keeps them on the loopback
+/// interface. What comes to an IPv6 address there from anywhere else is dropped, see `answers_pass`.
 ///
 /// The last rule lets all other UDP pass, as it would without it. But pf counts only what it keeps state of, and names
 /// the interface only if the state belongs to one. Before that come the ports that can only reach the local network. The
 /// app hears it at once.
-fn rules(ports: &Ports, stopped: &BTreeSet<u16>, tunnels: &[Ipv4Addr]) -> String {
+fn rules(ports: &Ports, stopped: &BTreeSet<u16>, in_tunnels: &[OwnAddress]) -> String {
     let Ports { tcp_v4, tcp_v6, quic_v4, quic_v6 } = ports;
     let nearby = LOCAL_NETWORKS.join(", ");
     let stop = |port: &u16| {
@@ -250,23 +274,29 @@ block drop in quick on ! lo0 proto udp from ! <nearby> to any port {port}
         )
     };
     let stop: String = stopped.iter().map(stop).collect();
-    let turn = |address: &Ipv4Addr| {
-        format!(
+    let in_tunnel = |OwnAddress { address, interface, .. }: &OwnAddress| {
+        let (family, loopback, tcp, quic) = match address {
+            IpAddr::V4(_) => ("inet", "127.0.0.1", tcp_v4, quic_v4),
+            IpAddr::V6(_) => ("inet6", "::1", tcp_v6, quic_v6),
+        };
+        let turn = format!(
             "\
-rdr on lo0 inet proto tcp from {address} to ! <own> -> 127.0.0.1 port {tcp_v4}
-rdr on lo0 inet proto udp from {address} to ! <own> port 443 -> 127.0.0.1 port {quic_v4}
+rdr on lo0 {family} proto tcp from {address} to ! <own> -> {loopback} port {tcp}
+rdr on lo0 {family} proto udp from {address} to ! <own> port 443 -> {loopback} port {quic}
 "
-        )
-    };
-    let turn: String = tunnels.iter().map(turn).collect();
-    let answer = |address: &Ipv4Addr| {
-        format!(
+        );
+        let answer = format!(
             "\
-pass in quick on lo0 reply-to (lo0 127.0.0.1) inet proto {{ tcp, udp }} from {address} to 127.0.0.1 keep state
+pass in quick on lo0 reply-to (lo0 {loopback}) {family} proto {{ tcp, udp }} from {address} to {loopback} keep state
 "
-        )
+        );
+        let check = match address {
+            IpAddr::V4(_) => String::new(),
+            IpAddr::V6(_) => format!("block drop in quick on ! {interface} inet6 from any to {address}\n"),
+        };
+        (turn, answer + &check)
     };
-    let answer: String = tunnels.iter().map(answer).collect();
+    let (turn, answer): (String, String) = in_tunnels.iter().map(in_tunnel).unzip();
     format!(
         "\
 table <own> {{ self, 127.0.0.0/8, fe80::/10 }}
