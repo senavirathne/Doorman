@@ -10,6 +10,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::iter;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
@@ -363,7 +364,7 @@ impl Drop for Helper {
 #[ignore = "takes over the network"]
 fn chosen_apps_connect_through_a_proxy() {
     let _doorman = Doorman::start("");
-    let folder = env::temp_dir().join("doorman-proxies");
+    let folder = PathBuf::from("/private/tmp/doorman-proxies"); // the one of root is closed to SSH, which isn't root here
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     let file = |name: &str| folder.join(name).to_str().unwrap().to_string();

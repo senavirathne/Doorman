@@ -200,7 +200,7 @@ impl Mac for FakeMac {
         *self.country.lock().unwrap()
     }
 
-    async fn connect_tls(&self, _: String, _: u16, _: String) -> io::Result<DuplexStream> {
+    async fn connect_tls(&self, _: SocketAddr, _: String) -> io::Result<DuplexStream> {
         Err(ErrorKind::Unsupported.into())
     }
 
@@ -1650,6 +1650,18 @@ async fn a_proxy_on_this_mac_connects_directly() {
     setup.wait_for_usage(10, 10).await; // only curl's
     let apps: Vec<String> = setup.activity().await.data.iter().map(|data| data.app.to_string()).collect();
     assert_eq!(apps, ["/usr/bin/curl"]);
+
+    // Its name only says where it is once it has answered.
+    let hosts = fs::read_to_string("/etc/hosts").unwrap();
+    let names = hosts.lines().filter(|line| line.starts_with("127.")).flat_map(|line| line.split_whitespace().skip(1));
+    let Some(name) = names.into_iter().find(|name| *name != "localhost") else { return };
+    asked.lock().unwrap().clear();
+    setup.change(&format!("proxy add work socks5://{name}:{port}")).await.unwrap();
+    for app in ["/usr/bin/curl", "/usr/bin/ssh", "/usr/bin/ssh"] {
+        *setup.mac.app.lock().unwrap() = app;
+        exchange(setup.connect().await, b"hello").await.unwrap();
+    }
+    assert_eq!(asked.lock().unwrap().len(), 1, "only curl's: {name}");
 }
 
 /// Its open connections, its calls, and Doorman's look for the icons of the sites.

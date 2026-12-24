@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, duplex, split};
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, lookup_host};
 use tokio::sync::Mutex;
 use tokio::time::{sleep, timeout};
 
@@ -61,28 +61,47 @@ impl fmt::Display for Target {
 }
 
 impl Proxy {
-    /// Connects to the target. The function connects to a host and port with TLS, and checks that the certificate is for
-    /// the name. An error says what is wrong with the proxy, such as `it doesn’t accept the name and password`.
+    /// Connects to the target, and says at which address the proxy has answered. The function connects to an address with
+    /// TLS, and checks that the certificate is for the name. An error says what is wrong with the proxy, such as `it doesn’t
+    /// accept the name and password`.
     pub async fn connect<Tls>(
         &self,
         target: &Target,
-        with_tls: impl FnOnce(String, u16, String) -> Tls,
-    ) -> io::Result<ServerStream>
+        with_tls: impl Fn(SocketAddr, String) -> Tls,
+    ) -> io::Result<(ServerStream, SocketAddr)>
     where
         Tls: Future<Output = io::Result<DuplexStream>>,
     {
         let connected = timeout(PATIENCE, async {
             let Self { protocol, host, port, certificate } = self;
+            let addresses = lookup_host((host.as_str(), *port)).await;
+            let addresses = addresses.map_err(|_| problem(format!("nobody knows the address of {host}")))?;
+            let mut last = ErrorKind::NotFound.into();
             let Some(name) = certificate else {
-                let connected = TcpStream::connect((host.as_str(), *port)).await;
-                let mut stream = connected.map_err(|error| self.explain(error))?;
-                stream.set_nodelay(true)?;
-                greet(&mut stream, protocol, target).await?;
-                return Ok(ServerStream::Tcp(stream));
+                for address in addresses {
+                    match TcpStream::connect(address).await {
+                        Ok(mut stream) => {
+                            stream.set_nodelay(true)?;
+                            greet(&mut stream, protocol, target).await?;
+                            return Ok((ServerStream::Tcp(stream), address));
+                        }
+                        Err(error) => last = error,
+                    }
+                }
+                return Err(self.explain(last));
             };
-            let connected = with_tls(host.clone(), *port, name.clone()).await;
-            let mut stream = connected.map_err(|error| self.explain(error))?;
-            Ok(ServerStream::Pipe(match protocol {
+            let mut connected = None;
+            for address in addresses {
+                match with_tls(address, name.clone()).await {
+                    Ok(stream) => {
+                        connected = Some((stream, address));
+                        break;
+                    }
+                    Err(error) => last = error,
+                }
+            }
+            let (mut stream, address) = connected.ok_or_else(|| self.explain(last))?;
+            let stream = match protocol {
                 Protocol::Vless { user: Some(user), web_socket } => {
                     if let Some(web_socket) = web_socket {
                         stream = open_web_socket(stream, web_socket).await?;
@@ -93,7 +112,8 @@ impl Proxy {
                     greet(&mut stream, protocol, target).await?;
                     stream
                 }
-            }))
+            };
+            Ok((ServerStream::Pipe(stream), address))
         });
         let late = |_| problem(format!("nothing answers at {}", self.place()));
         connected.await.map_err(late)?.map_err(|error: io::Error| match error.kind() {

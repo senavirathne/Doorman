@@ -143,8 +143,8 @@ impl Mac for ThisMac {
         TABLE.get_or_init(|| Countries::load(COUNTRIES).unwrap_or_default()).find(address)
     }
 
-    async fn connect_tls(&self, host: String, port: u16, name: String) -> io::Result<DuplexStream> {
-        tls::connect(&host, port, &name).await
+    async fn connect_tls(&self, address: SocketAddr, name: String) -> io::Result<DuplexStream> {
+        tls::connect(address, &name).await
     }
 }
 

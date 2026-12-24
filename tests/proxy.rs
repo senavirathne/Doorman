@@ -1,6 +1,7 @@
 //! The addresses of proxies, and how to talk to them. The servers here are written from the protocols' descriptions.
 
 use std::io;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use doorman::{Connection, Proxies, Proxy, ProxyName, ProxyPlace, ProxyRule, Rules, ServerStream, Target};
@@ -300,10 +301,10 @@ fn run(program: &str, input: &[u8]) -> Vec<u8> {
 }
 
 /// Stands for TLS, which is macOS's part. The proxy here gets the data as it is.
-async fn no_tls(host: String, port: u16, name: String) -> io::Result<DuplexStream> {
-    assert_eq!((host.as_str(), name.as_str()), ("127.0.0.1", "tls.example"));
+async fn no_tls(address: SocketAddr, name: String) -> io::Result<DuplexStream> {
+    assert_eq!(name, "tls.example");
     let (ours, mut theirs) = duplex(1_000);
-    let mut server = TcpStream::connect((host, port)).await?;
+    let mut server = TcpStream::connect(address).await?;
     tokio::spawn(async move { copy_bidirectional(&mut theirs, &mut server).await });
     Ok(ours)
 }
@@ -329,7 +330,9 @@ async fn passes(address: &str, target: &str) -> Result<(), String> {
         received.unwrap();
         assert!(back == data, "nothing gets lost or changed");
     }
-    match proxy(address).connect(&to(target), no_tls).await.map_err(|error| error.to_string())? {
+    let (stream, address) = proxy(address).connect(&to(target), no_tls).await.map_err(|error| error.to_string())?;
+    assert!(address.ip().is_loopback());
+    match stream {
         ServerStream::Tcp(stream) => talk(stream).await,
         ServerStream::Pipe(stream) => talk(stream).await,
     }

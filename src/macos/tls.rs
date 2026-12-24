@@ -3,6 +3,7 @@
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::future::Future;
 use std::io::{self, ErrorKind};
+use std::net::SocketAddr;
 use std::sync::Mutex;
 
 use block2::{Block, RcBlock};
@@ -56,8 +57,8 @@ unsafe extern "C" {
 }
 
 /// Connects to a server, whose certificate has to be for this name.
-pub async fn connect(host: &str, port: u16, name: &str) -> io::Result<DuplexStream> {
-    let (connection, is_ready) = Connection::open(host, port, name)?;
+pub async fn connect(address: SocketAddr, name: &str) -> io::Result<DuplexStream> {
+    let (connection, is_ready) = Connection::open(address, name)?;
     answer(is_ready).await?;
     let (ours, theirs) = duplex(BUFFER);
     tokio::spawn(connection.serve(theirs));
@@ -73,12 +74,13 @@ unsafe impl Sync for Connection {}
 
 impl Connection {
     /// Begins to connect, and tells later whether that has worked.
-    fn open(host: &str, port: u16, name: &str) -> io::Result<(Self, oneshot::Receiver<io::Result<()>>)> {
+    fn open(address: SocketAddr, name: &str) -> io::Result<(Self, oneshot::Receiver<io::Result<()>>)> {
         const WAITING: c_int = 1; // such as for a server that has refused the connection
         const READY: c_int = 3;
         const FAILED: c_int = 4;
         let text = |text: &str| CString::new(text).map_err(|_| io::Error::from(ErrorKind::InvalidInput));
-        let (host, port, name) = (text(host)?, text(&port.to_string())?, text(name)?);
+        let (host, port) = (text(&address.ip().to_string())?, text(&address.port().to_string())?);
+        let name = text(name)?;
         let use_name = RcBlock::new(move |options: Object| {
             // SAFETY: the framework calls this with the options for TLS. The name ends with a zero byte.
             unsafe {

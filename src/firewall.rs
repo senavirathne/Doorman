@@ -128,13 +128,8 @@ pub trait Mac: Send + Sync + 'static {
     /// Where a server is, as far as public records say.
     fn country(&self, address: IpAddr) -> Option<Country>;
 
-    /// Connects to a host and port with TLS. The certificate has to be for the name.
-    fn connect_tls(
-        &self,
-        host: String,
-        port: u16,
-        name: String,
-    ) -> impl Future<Output = io::Result<DuplexStream>> + Send;
+    /// Connects to an address with TLS. The certificate has to be for the name.
+    fn connect_tls(&self, address: SocketAddr, name: String) -> impl Future<Output = io::Result<DuplexStream>> + Send;
 
     /// Asks a server for a blocklist, unless it still has the version that Doorman knows.
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download>;
@@ -212,6 +207,8 @@ pub struct Firewall<M> {
     stopped_flows: Mutex<Vec<(Flow, AppPath)>>,
     stopped_ports: watch::Sender<BTreeSet<u16>>,
     proxies: Proxies,
+    /// Where they have answered, which says whether they are on this Mac.
+    proxy_addresses: Mutex<HashMap<ProxyName, SocketAddr>>,
     /// Of those that didn't work the last time.
     proxy_problems: Mutex<BTreeMap<ProxyName, String>>,
     session: Mutex<Session>,
@@ -333,6 +330,7 @@ impl<M: Mac> Firewall<M> {
             stopped_flows: Mutex::default(),
             stopped_ports: watch::Sender::default(),
             proxies,
+            proxy_addresses: Mutex::default(),
             proxy_problems: Mutex::default(),
             session: Mutex::default(),
             log,
@@ -851,7 +849,9 @@ impl<M: Mac> Firewall<M> {
         let is_here = |address: &SocketAddr| address.ip().is_loopback() || self.mac.interface(address.ip()).is_some();
         let has_proxies = rules.proxy_rules().next().is_some();
         let proxies = if has_proxies { self.proxies.list().unwrap_or_default() } else { Vec::new() };
-        let addresses = proxies.iter().filter(|(name, _)| is_used(name)).filter_map(|(_, proxy)| proxy.address());
+        let known = self.proxy_addresses.lock().unwrap();
+        let address = |(name, proxy): &(ProxyName, Proxy)| proxy.address().or_else(|| known.get(name).copied());
+        let addresses = proxies.iter().filter(|(name, _)| is_used(name)).filter_map(address);
         let programs = addresses.filter(is_here).filter_map(|address| self.mac.server_at(address)).collect();
         Ways { rules, programs }
     }
@@ -875,7 +875,9 @@ impl<M: Mac> Firewall<M> {
     async fn reach_through(&self, name: &ProxyName, connection: &Connection) -> io::Result<ServerStream> {
         let result = async {
             let proxy = self.proxies.find(name)?.ok_or_else(|| io::Error::other("it isn't there any more"))?;
-            self.connect_through(&proxy, &Target::of(connection)).await
+            let (stream, address) = self.connect_through(&proxy, &Target::of(connection)).await?;
+            self.proxy_addresses.lock().unwrap().insert(name.clone(), address);
+            Ok::<_, io::Error>(stream)
         };
         let result = result.await;
         if let Err(error) = &result {
@@ -891,8 +893,8 @@ impl<M: Mac> Firewall<M> {
         result
     }
 
-    async fn connect_through(&self, proxy: &Proxy, target: &Target) -> io::Result<ServerStream> {
-        proxy.connect(target, |host, port, name| self.mac.connect_tls(host, port, name)).await
+    async fn connect_through(&self, proxy: &Proxy, target: &Target) -> io::Result<(ServerStream, SocketAddr)> {
+        proxy.connect(target, |address, name| self.mac.connect_tls(address, name)).await
     }
 
     /// Loads a small page of Apple's through a proxy, as macOS does to find out whether a network works.
@@ -905,7 +907,7 @@ impl<M: Mac> Firewall<M> {
         let request = format!("GET /hotspot-detect.html HTTP/1.0\r\nHost: {HOST}\r\n\r\n");
         let mut page = Vec::new();
         let load = async {
-            match self.connect_through(&proxy, &target(80)).await? {
+            match self.connect_through(&proxy, &target(80)).await?.0 {
                 ServerStream::Tcp(mut stream) => {
                     stream.write_all(request.as_bytes()).await?;
                     stream.take(MAX_REQUEST).read_to_end(&mut page).await
