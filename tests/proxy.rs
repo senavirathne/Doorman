@@ -9,6 +9,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream
 use tokio::net::{TcpListener, TcpStream};
 
 const ID: &str = "d342d11e-d424-4583-b36e-524ab1f0afa4";
+const NO_ID: &str = "That isn’t a user ID, such as d342d11e-d424-4583-b36e-524ab1f0afa4.";
 
 fn proxy(address: &str) -> Proxy {
     address.parse().unwrap_or_else(|problem| panic!("{address}: {problem}"))
@@ -61,7 +62,7 @@ fn a_secret_can_come_later() {
 
     let mut vless = proxy("vless://example.com?type=ws&path=/chat");
     assert_eq!(vless.missing_secret(), Some("user ID"));
-    assert_eq!(vless.add_secret("not an ID").unwrap_err(), "“not an ID” isn’t a user ID, such as d342d11e-….");
+    assert_eq!(vless.add_secret("not an ID").unwrap_err(), NO_ID, "it can be almost the right one");
     vless.add_secret(ID).unwrap();
     assert_eq!(vless, proxy(&format!("vless://{ID}@example.com?type=ws&path=/chat")));
     assert_eq!(proxy("socks5://127.0.0.1").missing_secret(), None);
@@ -77,7 +78,7 @@ fn says_what_is_wrong_with_an_address() {
         ("socks5://two words", "It needs a host, such as 127.0.0.1 or proxy.example.com."),
         ("socks5://127.0.0.1:99999", "“99999” isn’t a port."),
         ("socks5://127.0.0.1:0", "“0” isn’t a port."),
-        ("vless://nobody@example.com", "“nobody” isn’t a user ID, such as d342d11e-…."),
+        ("vless://nobody@example.com", NO_ID),
         ("vless://example.com?security=reality", "Doorman only knows VLESS over TLS, not with security=reality."),
         ("vless://example.com?security=none", "Doorman only knows VLESS over TLS, not with security=none."),
         ("vless://example.com?type=kcp", "Doorman only knows type=tcp and type=ws, not type=kcp."),

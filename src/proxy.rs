@@ -418,7 +418,7 @@ impl FromStr for UserId {
     fn from_str(text: &str) -> Result<Self, String> {
         let digits = text.trim().replace('-', "");
         let number = (digits.len() == 32).then(|| u128::from_str_radix(&digits, 16).ok()).flatten();
-        let number = number.ok_or_else(|| format!("“{text}” isn’t a user ID, such as d342d11e-…."))?;
+        let number = number.ok_or("That isn’t a user ID, such as d342d11e-d424-4583-b36e-524ab1f0afa4.")?;
         Ok(Self(number.to_be_bytes()))
     }
 }

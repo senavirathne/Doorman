@@ -1,6 +1,6 @@
 # Doorman's guide
 
-[Install](#install) · [Simple and advanced](#simple-and-advanced) · [Your approval](#your-approval) · [Menu bar](#menu-bar) · [Settings](#settings) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
+[Install](#install) · [Simple and advanced](#simple-and-advanced) · [Your approval](#your-approval) · [Menu bar](#menu-bar) · [Settings](#settings) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Proxies](#proxies) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
 
 > [!NOTE]
 > This guide is about version 0.7, which is about to be published. In version 0.6, some things look different.
@@ -299,6 +299,58 @@ If you name sites instead of `"*"`, such as `"media*.example.net"`, they are mea
 doorman pause /Applications/WhatsApp.app "*" never
 ```
 
+## Proxies
+
+From version 0.8 on, Doorman can send the connections of chosen apps, sites or countries through a proxy. This works only [in Terminal](#terminal-and-ai). There is nothing about it in the menu or the window.
+
+1. Add the proxy, with a name that you choose:
+
+```bash
+doorman proxy add work socks5://127.0.0.1:1080
+```
+
+2. See whether it works:
+
+```bash
+doorman proxy test work
+```
+
+3. Choose what goes through it:
+
+```bash
+doorman proxy use work /Applications/Slack.app
+```
+
+| Kind of proxy | Its address |
+| --- | --- |
+| SOCKS5, such as Tor or `ssh -D` | `socks5://127.0.0.1:1080` |
+| HTTP | `http://proxy.example.com:8080` |
+| HTTP over TLS | `https://proxy.example.com` |
+| VLESS over TLS, also through a WebSocket | the `vless://` link of your server |
+
+If it needs a name and a password, write only the name, such as `socks5://me@proxy.example.com`. Doorman then asks for the password. That keeps it out of your shell's history and away from AIs. Only root can read it, in `/etc/doorman.proxies`, and Doorman shows it nowhere.
+
+| You want | Command |
+| --- | --- |
+| Every app through it | `doorman proxy use work "*"` |
+| One site, in every app | `doorman proxy use work "*" example.com` |
+| All servers in a country | `doorman proxy use work "*" country:Germany` |
+| An exception | `doorman proxy use none /Applications/Slack.app example.com` |
+| No proxy for an app any more | `doorman proxy forget /Applications/Slack.app` |
+| See your proxies | `doorman proxies` |
+| Remove one | `doorman proxy remove work` |
+
+These choices belong to a profile, and the narrowest one counts.
+
+- **Your provider can still see the names of the sites.** Before an app connects, it asks your usual DNS server for the site's address, and that doesn't go through the proxy. The proxy hides the connection, not the name. To hide both, use a VPN.
+- **If the proxy doesn't work, the app can't connect.** Doorman never connects directly instead. `doorman status` says what is wrong.
+- **Calls and games of these apps stop,** because they would go around the proxy.
+- Your own network never goes through a proxy.
+- A proxy on this Mac, such as Tor, connects directly itself. Its data doesn't count a second time.
+- With TLS, Doorman checks the proxy's certificate. There is no way to switch that off.
+- While a profile uses a proxy, Doorman doesn't fetch the icons of sites. It still gets new versions of blocklists directly.
+- `doorman log` says which connections used a proxy.
+
 ## Connections
 
 **Connections** in the advanced window shows where your apps connect to: today, or in the last 7 or 30 days. It works like Finder:
@@ -527,6 +579,7 @@ Everything that you can click has a command:
 | Off, and Quit | `doorman off`, `doorman on`, `doorman quit`, `doorman start` |
 | Streaming sites | `doorman slow streaming to 1.1 Mbit/s`, `doorman streaming-sites`, `doorman add-streaming-site` |
 | Speed limits | `doorman slow "*" example.com to 1.1 Mbit/s`, or `doorman slow /Applications/Dropbox.app to 2 Mbit/s` |
+| [Proxies](#proxies) | `doorman proxies`, `doorman proxy use work /Applications/Slack.app` |
 | Apps for an AI, and what it has changed | `doorman ai-apps`, `doorman add-ai-app`, `doorman ai-changes`, `doorman undo` |
 | Settings, and the pin | `doorman set speeds MB/s`, `doorman set pin on` |
 | Large downloads | `doorman pause "*" "*" above 1.34 Mbit/s over 120 s for 1 h` |
