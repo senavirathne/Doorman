@@ -596,6 +596,8 @@ An alert closes by itself when a command answers it. Two questions need someone 
 4. The rules decide, or you do. Doorman then connects to the server and passes the data along, or it resets the connection. When the rules change, it resets the open connections that are now blocked.
 5. If the server doesn't answer within 0.4 seconds, Doorman also tries the host's other addresses, such as an IPv6 address when only IPv6 works on your network. The rules apply to each of them, and it stays on the network that the app uses, such as your VPN. If nothing answers within 20 seconds, it resets the connection.
 
+Doorman changes two network settings of macOS, and puts them back when it stops: `net.inet.tcp.tso`, because large uploads would stall otherwise, and `net.inet6.ip6.check_interface`, but only while a VPN uses IPv6. There, macOS would drop Doorman's answers to your apps. What this setting checks, Doorman checks itself: nobody on your network can send anything to your address in the VPN.
+
 ## Limits
 
 - **Calls and games.** Most of them use UDP, which doesn't pass through Doorman. It counts their data, and stops them when it blocks their app or the address. That takes up to two seconds. It can't slow them down, and doesn't ask about them. DNS look-ups always pass, because every app needs them. QUIC (UDP on port 443) is refused, so that apps use TCP instead.
