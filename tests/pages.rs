@@ -289,6 +289,31 @@ fn an_app_on_the_data_page_opens_to_show_its_sites() {
     assert!(!mac.open("doorman://window/?data=2026-12-20").contains("<details"), "the log has these days");
 }
 
+/// Videos have a page of their own. What else uses a lot can get a limit too.
+#[test]
+fn what_uses_a_lot_is_suggested_where_it_belongs() {
+    let used = [
+        "used 0 0 92000000 117000000 /Applications/Chat.app",
+        "at media-sin6-1.cdn.whatsapp.net 0 0 60000000 60000000 /Applications/Chat.app",
+        "at media-sin2-2.cdn.whatsapp.net 0 0 20000000 20000000 /Applications/Chat.app",
+        "at vod7.example.net 0 0 12000000 12000000 /Applications/Chat.app",
+        "at scontent.fcmb1-2.fna.fbcdn.net 0 0 0 25000000 /Applications/Chat.app",
+    ];
+    let mac = FakeDesktop::new("heavy", "allow * *\n", &used);
+    let streaming = mac.open("doorman://window/?streaming");
+    for address in ["scontent*.fbcdn.net", "vod*.example.net"] {
+        assert!(link(&streaming, &format!("Add {address}")).is_some(), "{address} in {streaming}");
+    }
+    assert!(!streaming.contains("whatsapp"), "{streaming}");
+
+    let page = mac.open("doorman://window/?data");
+    assert!(texts(&page).windows(3).any(|part| part == ["WhatsApp", "media*.whatsapp.net", "80.0 MB"]), "{page}");
+    assert!(!page.contains("vod*.example.net") && !page.contains("scontent*"), "{page}");
+    let page = mac.click(&page, "Limit media*.whatsapp.net");
+    assert!(page.contains("aria-label=\"Site\" value=\"media*.whatsapp.net\""), "{page}");
+    assert!(!mac.open("doorman://window/?data=year").contains("Limit "), "the log has older ones");
+}
+
 #[test]
 fn the_data_page_leads_to_an_apps_switch() {
     let mac = FakeDesktop::new("data-link", "allow * *\n", &DATA);

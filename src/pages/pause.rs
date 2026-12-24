@@ -18,6 +18,11 @@ pub(super) fn link(profile: &Profile, app: &AppPath, site: &Host, filter: &Filte
         + "#downloads"
 }
 
+/// Leads to the form, with this site filled in.
+pub(super) fn link_for_site(profile: &Profile, site: &Host) -> String {
+    profile.link(&[("suggest", ""), ("to", &site.to_string())]) + "#downloads"
+}
+
 /// Does what someone has filled in.
 pub(super) fn command(query: &Query, unit: SpeedUnit) -> Result<Vec<String>, String> {
     let app: App = query.get("app").ok_or("Choose an app.")?;

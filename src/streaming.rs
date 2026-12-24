@@ -1,6 +1,7 @@
 //! The sites that stream videos, and the addresses that the videos come from. Such sites choose the quality by the
 //! speed they get, so a speed limit makes them use less data.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
@@ -31,9 +32,8 @@ const KNOWN: [(&str, &[&str]); 18] = [
     ("Pinterest", &["v*.pinimg.com"]),
 ];
 
-/// What an address has to have used before Doorman suggests it.
-const BYTES_TO_SUGGEST: u64 = 10_000_000;
-const SUGGESTIONS: usize = 5;
+/// What an address has to have used before Doorman mentions it.
+const A_LOT: u64 = 10_000_000;
 
 /// Where a site's videos come from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +44,17 @@ pub struct StreamingAddress {
     pub is_on: bool,
     /// Whether someone has added it to Doorman's own list, and can delete it again.
     pub is_added: bool,
+}
+
+/// Where a lot of data comes from, although it isn't on the list. The servers of a site have numbers, and another one can
+/// answer the next time, so one address stands for all of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeavyAddress {
+    pub site: SiteName,
+    pub host: Host,
+    pub bytes: u64,
+    /// Whether it belongs to a site on the list, or its name is about videos.
+    pub is_streaming: bool,
 }
 
 /// Doorman's own list, and what people have changed about it. A file has only the changes: the addresses that someone
@@ -226,25 +237,31 @@ pub fn typed_address(text: &str) -> Result<Host, Invalid> {
     }
 }
 
-/// What has used the most data and isn't on the list, with the bytes. The servers of a site have numbers, and another
-/// one can answer the next time, so one suggestion stands for all of them.
-pub fn suggested_addresses(
+/// The one that has used the most comes first.
+pub fn heavy_addresses(
     list: &[StreamingAddress],
     used: impl IntoIterator<Item = (Hostname, u64)>,
-) -> Vec<(SiteName, Host, u64)> {
-    let mut found = HashMap::<String, (SiteName, Host, u64)>::new();
-    for (host, bytes) in used {
-        let is_known = list.iter().any(|address| address.host.has(&host));
-        let (Ok(name), false) = (Site::of(&host).name.parse(), is_known) else { continue };
-        let address = with_similar_ones(&host);
-        found.entry(address.to_string()).or_insert((name, address, 0)).2 += bytes;
+) -> Vec<HeavyAddress> {
+    let mut found = HashMap::<String, HeavyAddress>::new();
+    for (name, bytes) in used {
+        let is_known = list.iter().any(|address| address.host.has(&name));
+        let (Ok(site), false) = (Site::of(&name).name.parse(), is_known) else { continue };
+        let host = with_similar_ones(&name);
+        let is_streaming = list.iter().any(|address| address.site == site) || is_about_videos(&name);
+        let new = HeavyAddress { site, host, bytes: 0, is_streaming };
+        found.entry(new.host.to_string()).or_insert(new).bytes += bytes;
     }
-    let mut found: Vec<_> = found.into_values().filter(|(_, _, bytes)| *bytes >= BYTES_TO_SUGGEST).collect();
-    found.sort_by(|(_, host, bytes), (_, other_host, other)| {
-        other.cmp(bytes).then_with(|| host.to_string().cmp(&other_host.to_string()))
-    });
-    found.truncate(SUGGESTIONS);
+    let mut found: Vec<HeavyAddress> = found.into_values().filter(|address| address.bytes >= A_LOT).collect();
+    found.sort_by_key(|address| (Reverse(address.bytes), address.host.to_string()));
     found
+}
+
+/// Such as `vod-adaptive.akamaized.net` and `cdn.peotv.example`.
+fn is_about_videos(host: &Hostname) -> bool {
+    let mut words = host.as_str().split(|letter: char| !letter.is_ascii_alphabetic());
+    words.any(|word| {
+        word.contains("video") || word.contains("stream") || word.ends_with("tv") || ["hls", "vod"].contains(&word)
+    })
 }
 
 /// Such as `scontent*.fbcdn.net` for `scontent-sin6-1.xx.fbcdn.net`.

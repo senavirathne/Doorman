@@ -7,8 +7,8 @@ use std::io;
 use maud::{Html, html};
 
 use super::overview::{HOSTS_SHOWN, PlaceEntry, SiteEntry, by_site, icon, is_high, places};
-use super::{Desktop, Page, Pages, mode_switch, navigation, percent, problem_note};
-use crate::{Activity, AppPath, DataUse, Day, DayUse, MenuData, Mode, SpeedUnit, size};
+use super::{Desktop, Page, Pages, mode_switch, navigation, pause, percent, problem_note};
+use crate::{Activity, AppPath, DataUse, Day, DayUse, HeavyAddress, MenuData, Mode, Profile, SpeedUnit, size};
 
 const DAYS_OF_HISTORY: u16 = 366;
 
@@ -50,6 +50,8 @@ impl<D: Desktop> Pages<D> {
         let numbers = Numbers { unit, has_speeds: is_live };
         let profiles = self.profiles.list()?;
         let in_use = profiles.iter().find(|profile| profile.is_in_use);
+        let heavy = span.time_of_hosts(today).map(|time| self.heavy_addresses(&activity, time, false));
+        let heavy = heavy.transpose()?.unwrap_or_default();
         Ok(html! {
             (navigation(&profiles, &Page::Data))
             main data-live=[is_live.then(|| format!("?data={}", span.key()))] {
@@ -85,6 +87,7 @@ impl<D: Desktop> Pages<D> {
                         }
                     }
                 }
+                @if let (Some(profile), false) = (in_use, heavy.is_empty()) { (suggestions(profile, &heavy)) }
                 @if span == Span::Session {
                     p { "A session begins when this Mac connects to a network, such as when you plug in a dongle. It ends when this Mac disconnects." }
                 }
@@ -92,6 +95,23 @@ impl<D: Desktop> Pages<D> {
                 (mode_switch(Mode::Advanced, false))
             }
         })
+    }
+}
+
+/// Streaming sites have a page of their own.
+fn suggestions(profile: &Profile, heavy: &[HeavyAddress]) -> Html {
+    html! {
+        h2.section { "These use a lot" }
+        p { "Give a site a limit, and Doorman blocks it for a while when it downloads too fast." }
+        ul {
+            @for HeavyAddress { site, host, bytes, .. } in heavy {
+                li {
+                    span.app { strong { (site) } small { (host) } }
+                    span.amount { (size(*bytes)) }
+                    a.quiet aria-label={ "Limit " (host) } href=(pause::link_for_site(profile, host)) { "Limit…" }
+                }
+            }
+        }
     }
 }
 

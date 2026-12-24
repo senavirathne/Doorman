@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use doorman::{Host, SiteName, StreamingAddress, StreamingSites, suggested_addresses, typed_address};
+use doorman::{HeavyAddress, Host, SiteName, StreamingAddress, StreamingSites, heavy_addresses, typed_address};
 
 struct Folder(PathBuf);
 
@@ -148,8 +148,8 @@ fn an_address_can_be_written_in_many_ways() {
 
 /// The servers of a site have numbers, and another one can answer the next time.
 #[test]
-fn suggests_what_is_missing_on_the_list() {
-    let sites = Folder::new("suggestions").sites().list().unwrap();
+fn finds_what_uses_a_lot_and_is_missing_on_the_list() {
+    let sites = Folder::new("heavy").sites().list().unwrap();
     let used = [
         ("rr3---sn-npoe7ns6.googlevideo.com", 200_000_000),
         ("scontent.fcmb1-2.fna.fbcdn.net", 40_000_000),
@@ -160,15 +160,44 @@ fn suggests_what_is_missing_on_the_list() {
         ("www.example.com", 1_000_000),
     ];
     let used = used.map(|(host, bytes)| (host.parse().unwrap(), bytes));
-    let suggestions: Vec<_> = suggested_addresses(&sites, used)
-        .into_iter()
-        .map(|(site, host, bytes)| (site.to_string(), host.to_string(), bytes))
-        .collect();
     let expected = [
-        ("Facebook", "scontent*.fbcdn.net", 70_000_000),
-        ("WhatsApp", "media*.whatsapp.net", 60_000_000),
-        ("d2nvs31859zcd8.cloudfront.net", "*.d2nvs31859zcd8.cloudfront.net", 20_000_000),
-        ("LinkedIn", "*.dms.licdn.com", 15_000_000),
+        ("Facebook", "scontent*.fbcdn.net", 70_000_000, true),
+        ("WhatsApp", "media*.whatsapp.net", 60_000_000, false),
+        ("d2nvs31859zcd8.cloudfront.net", "*.d2nvs31859zcd8.cloudfront.net", 20_000_000, false),
+        ("LinkedIn", "*.dms.licdn.com", 15_000_000, false),
     ];
-    assert_eq!(suggestions, expected.map(|(site, host, bytes)| (site.to_string(), host.to_string(), bytes)));
+    let expected = expected.map(|(site, host, bytes, is_streaming)| HeavyAddress {
+        site: site.parse().unwrap(),
+        host: host.parse().unwrap(),
+        bytes,
+        is_streaming,
+    });
+    assert_eq!(heavy_addresses(&sites, used), expected);
+}
+
+/// Most of what uses a lot isn't a video.
+#[test]
+fn knows_a_streaming_site_by_its_name() {
+    let sites = Folder::new("by-name").sites().list().unwrap();
+    let is_streaming = |host: &str| heavy_addresses(&sites, [(host.parse().unwrap(), 50_000_000)])[0].is_streaming;
+    for host in [
+        "www.facebook.com", // it's on the list with other addresses
+        "video-edge-7.example.net",
+        "livestream.example.org",
+        "hls-3.cdn.example.net",
+        "vod12.example.com",
+        "cdn.peotv.example",
+    ] {
+        assert!(is_streaming(host), "{host}");
+    }
+    for host in [
+        "media-sin6-1.cdn.whatsapp.net",
+        "audio-fa.scdn.co",
+        "swcdn.apple.com",
+        "content.dropboxapi.com",
+        "outlook.live.com",
+        "d2nvs31859zcd8.cloudfront.net",
+    ] {
+        assert!(!is_streaming(host), "{host}");
+    }
 }

@@ -81,7 +81,7 @@ pub use signer::Signer;
 pub use site::Site;
 pub use sockets::{Socket, sockets};
 pub use speed::{Speed, SpeedLimit};
-pub use streaming::{StreamingAddress, StreamingSites, suggested_addresses, typed_address};
+pub use streaming::{HeavyAddress, StreamingAddress, StreamingSites, heavy_addresses, typed_address};
 pub use terminal::{
     Status, ai_changes_text, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,
     data_text, rule_uses_text, streaming_sites_text,

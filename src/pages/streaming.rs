@@ -6,11 +6,31 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note, speed};
-use crate::{Host, Mode, SiteName, StreamingAddress, StreamingSites, size, suggested_addresses, typed_address};
+use crate::{
+    Activity, HeavyAddress, Host, MenuData, Mode, PlaceUse, SiteName, StreamingAddress, StreamingSites,
+    heavy_addresses, size, typed_address,
+};
+
+const SUGGESTIONS: usize = 5;
 
 impl<D: Desktop> Pages<D> {
     pub(super) fn streaming_sites(&self) -> StreamingSites {
         StreamingSites::new(self.profiles.file_in_use())
+    }
+
+    /// Those that have used the most in this time: streaming sites that are missing on the list, or everything else.
+    pub(super) fn heavy_addresses(
+        &self,
+        activity: &Activity,
+        time: MenuData,
+        is_streaming: bool,
+    ) -> io::Result<Vec<HeavyAddress>> {
+        let used = activity.places.iter().filter_map(|PlaceUse { host, data }| match host {
+            Host::Name(host) => Some((host.clone(), time.of(data))),
+            _ => None,
+        });
+        let addresses = heavy_addresses(&self.streaming_sites().list()?, used).into_iter();
+        Ok(addresses.filter(|address| address.is_streaming == is_streaming).take(SUGGESTIONS).collect())
     }
 
     /// Without a change to make, this does nothing.
@@ -61,12 +81,7 @@ impl<D: Desktop> Pages<D> {
         let speed = self.rules(&profile)?.streaming_speed();
         let list = self.streaming_sites().list()?;
         let sites: Vec<&[StreamingAddress]> = list.chunk_by(|address, next| address.site == next.site).collect();
-        let used =
-            self.desktop.activity().unwrap_or_default().places.into_iter().filter_map(|place| match place.host {
-                Host::Name(host) => Some((host, place.data.this_month)),
-                _ => None,
-            });
-        let suggested = suggested_addresses(&list, used);
+        let suggested = self.heavy_addresses(&self.desktop.activity().unwrap_or_default(), MenuData::Month, true)?;
         let has_changes = list.iter().any(|address| address.is_added || !address.is_on);
         Ok(html! {
             (navigation(&self.profiles.list()?, &Page::Streaming))
@@ -82,9 +97,9 @@ impl<D: Desktop> Pages<D> {
                 }
                 h2.section { "Add an address" }
                 @if !suggested.is_empty() {
-                    p { "These have used the most data, and aren’t on the list. Add those that send you videos." }
+                    p { "These look like streaming sites too, and use a lot of data." }
                     ul {
-                        @for (site, host, bytes) in &suggested {
+                        @for HeavyAddress { site, host, bytes, .. } in &suggested {
                             li {
                                 span.app { strong { (host) } small { (site) ", " (size(*bytes)) " this month" } }
                                 a.quiet aria-label={ "Add " (host) } href=(link(site, &[("add", &host.to_string())])) { "Add" }
