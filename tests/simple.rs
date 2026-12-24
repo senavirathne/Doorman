@@ -165,6 +165,27 @@ fn high_use_leads_to_its_site() {
     }
 }
 
+/// Doorman can't block them, so they have no switch.
+#[test]
+fn calls_and_games_have_a_line() {
+    let calls = [
+        "at - 1000000 0 208400000 208400000 /Applications/Microsoft Edge.app",
+        "used 0 0 50000000 50000000 /Applications/FaceTime.app",
+        "at - 0 0 50000000 50000000 /Applications/FaceTime.app",
+    ];
+    let mac = FakeDesktop::simple("simple-calls", "allow * *\n", &[&DATA[..], &calls].concat());
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        let page = mac.open(address);
+        let words = texts(&page).join("|");
+        assert!(words.contains("|Microsoft Edge|8.0 Mbit/s · Calls, games etc.|268.4 MB|"), "{page}");
+        assert!(words.contains("|Calls, games etc.|8.0 Mbit/s|208.4 MB|"), "{page}");
+        assert!(words.contains("|FaceTime|50.0 MB|Calls, games etc.|50.0 MB|"), "{page}");
+        let switches = ["Microsoft Edge", "Microsoft Edge to Facebook", "FaceTime"];
+        assert!(switches.iter().all(|label| tag(&page, label).is_some()), "{page}");
+        assert!(tag(&page, "FaceTime to Calls, games etc.").is_none(), "{page}");
+    }
+}
+
 /// Such as after an alert has allowed it. Then the switch of the app alone would mislead.
 #[test]
 fn an_app_that_is_off_names_the_sites_that_are_on() {

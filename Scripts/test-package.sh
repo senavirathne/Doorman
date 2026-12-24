@@ -376,6 +376,34 @@ sleep 2
 screencapture -x data.png
 check "the command shows the data" shows "[MK]B today .* /usr/bin/curl$" doorman data
 check "for each host too" shows "bit/s now .*[MK]B today .* www.iana.org  /usr/bin/curl$" doorman data hosts
+
+# As in a call: 1000 packets, each with 1028 bytes. Nobody has these addresses, so nothing answers.
+cat >call.py <<'EOF'
+import fcntl, socket, struct, subprocess, sys, threading, time
+
+def carry(tunnel):  # as a VPN does
+    outside = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    while True:
+        outside.sendto(tunnel.recv(2000), ("203.0.113.9", 51820))
+
+if "tunnel" in sys.argv:
+    tunnel = socket.socket(socket.PF_SYSTEM, socket.SOCK_DGRAM, socket.SYSPROTO_CONTROL)
+    name = struct.pack("I96s", 0, b"com.apple.net.utun_control")
+    tunnel.connect((struct.unpack("I96s", fcntl.ioctl(tunnel, 0xC0644E03, name))[0], 43))
+    subprocess.run("ifconfig utun42 10.99.0.2 10.99.0.1 mtu 1400 up", shell=True, check=True)
+    for address in ["192.0.2.1", "203.0.113.8"]:  # the first is where Doorman looks for the way out
+        subprocess.run(f"route -n add -host {address} 10.99.0.1", shell=True, check=True)
+    threading.Thread(target=carry, args=[tunnel], daemon=True).start()
+call = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+for _ in range(1000):
+    call.sendto(bytes(1000), (sys.argv[1], 3478))
+    time.sleep(0.001)
+time.sleep(2)  # so that Doorman sees whose it is
+EOF
+/usr/bin/python3 call.py 203.0.113.7
+check "calls and games count" within 5 shows " 1[.]0 MB today .*  Calls, games etc[.]  /" doorman data hosts
+sudo /usr/bin/python3 call.py 203.0.113.8 tunnel
+check "the tunnel of a VPN doesn't count twice" within 5 shows " 2[.]1 MB today .*  Calls, games etc[.]  /" doorman data hosts
 check "the month can be clicked" within 10 page "This month" press
 check "it has a chart" within 10 page "Data use over time"
 sleep 1

@@ -70,7 +70,7 @@ async fn first_that_answers(routes: impl Future<Output = Vec<Route>>) -> Option<
 }
 
 /// The own address that this computer uses for a server. This sends nothing.
-pub(crate) fn usual_source(to: SocketAddr) -> Option<IpAddr> {
+pub fn usual_source(to: SocketAddr) -> Option<IpAddr> {
     let any: IpAddr = if to.is_ipv4() { Ipv4Addr::UNSPECIFIED.into() } else { Ipv6Addr::UNSPECIFIED.into() };
     let socket = UdpSocket::bind((any, 0)).ok()?;
     socket.connect(to).ok()?;

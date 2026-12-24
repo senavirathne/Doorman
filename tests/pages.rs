@@ -937,6 +937,39 @@ fn the_menu_says_which_site_uses_the_network() {
     assert!(!menu.contains("68.0 MB") && menu.contains("5.0 MB · 8.0 Mbit/s"), "of the same time as the app's: {menu}");
 }
 
+/// They have no site, and Doorman can't block them.
+#[test]
+fn calls_and_games_have_one_line_without_choices() {
+    let data = [
+        "used 1100000 0 268400000 268400000 /Applications/Web Browser.app",
+        "at www.facebook.com 100000 0 60000000 60000000 /Applications/Web Browser.app",
+        "at - 1000000 0 208400000 208400000 /Applications/Web Browser.app",
+        "used 0 0 50000000 50000000 /Applications/FaceTime.app",
+        "at - 0 0 50000000 50000000 /Applications/FaceTime.app",
+        "used 0 0 5000 5000 /usr/bin/curl",
+    ];
+    let mac = FakeDesktop::new("calls", "allow * *\n", &data);
+    let menu = mac.open("doorman://window/?menu");
+    let words = texts(&menu).join("|");
+    assert!(words.contains("|Web Browser|8.0 Mbit/s · Calls, games etc.|"), "{menu}");
+    assert!(words.contains("|Calls, games etc.|208.4 MB · 8.0 Mbit/s|"), "{menu}");
+    assert!(words.contains("|Calls, games etc.|50.0 MB|"), "{menu}");
+    assert_eq!(words.matches("|Calls, games etc.|").count(), 2, "curl has none: {menu}");
+    assert_eq!(words.matches("No connections lately.").count(), 1, "only curl has no line: {menu}");
+    assert_eq!(
+        menu.matches("<details class=\"place\"").count(),
+        5,
+        "all of each app, and Facebook with its host: {menu}"
+    );
+
+    let page = texts(&mac.open("doorman://window/?data")).join("|");
+    let calls =
+        "|www.facebook.com|60.0 MB|0.80 Mbit/s|Calls, games etc.|208.4 MB|8.0 Mbit/s|Change what Web Browser may do|";
+    assert!(page.contains(calls), "all is there, so no others follow: {page}");
+    assert!(page.contains("|FaceTime|50.0 MB|Calls, games etc.|50.0 MB|Change what FaceTime may do|"), "{page}");
+    assert!(page.contains("|Others|5 KB|"), "{page}");
+}
+
 /// A browser has many connections, and most sites have several hosts.
 #[test]
 fn the_menu_groups_the_connections_of_an_app_by_site() {

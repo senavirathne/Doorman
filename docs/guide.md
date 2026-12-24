@@ -157,7 +157,7 @@ doorman data hosts
 This counts downloads and uploads together. [Connections](#connections) has the same numbers, with ↓ and ↑ apart. A connection that is open at midnight counts for both days. It leaves out:
 
 - your own network, such as a printer or a NAS
-- what doesn't use TCP, such as DNS and most calls and games
+- what doesn't use TCP, such as DNS and most calls and games. From version 0.8 on, calls and games count too. Each app then has a line for them, **Calls, games etc.** Only the list of connections doesn't have them.
 - the few percent that each network adds for sending data in packets
 
 The sums are in `/var/db/doorman`, in a file for each day of the last year. Those for each host stay only as long as the [log](#connections).
@@ -173,7 +173,7 @@ A limit counts from the moment you set it, so it comes on top of what you have a
 
 Without an app or a site, a limit is for everything.
 
-Doorman warns you at four fifths. At the limit, apps can't connect to the internet any more, only to your own network. A limit belongs to a profile, and what you use under another profile doesn't count.
+Doorman warns you at four fifths. At the limit, apps can't connect to the internet any more, only to your own network. Calls and games can go on. A limit belongs to a profile, and what you use under another profile doesn't count.
 
 ```bash
 doorman limit Travel 1 GB for 24 h

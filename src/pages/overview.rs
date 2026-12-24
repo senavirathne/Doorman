@@ -8,8 +8,9 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::{Desktop, EVERYTHING, Listed, Off, Pages, percent};
+use crate::data_use::CALLS;
 use crate::{
-    Action, Activity, App, AppPath, Destination, Host, LimitUse, MenuData, Moment, Period, PlaceUse, Profile,
+    Action, Activity, App, AppPath, DataUse, Destination, Host, LimitUse, MenuData, Moment, Period, PlaceUse, Profile,
     RecentConnection, Rules, Settings, Site, Speed, SpeedLimit, SpeedUnit, StreamingAddress, size,
 };
 
@@ -49,8 +50,15 @@ pub(super) struct Entry {
     pub(super) sites: Vec<SiteEntry>,
     /// Those without a name.
     pub(super) addresses: Vec<PlaceEntry>,
+    pub(super) calls: Option<Calls>,
     /// Whether it keeps trying to connect somewhere, and Doorman keeps blocking it.
     pub(super) is_trying: bool,
+}
+
+/// What an app has used for calls, games and everything else over UDP. Doorman can't block it.
+pub(super) struct Calls {
+    pub(super) bytes: u64,
+    pub(super) speed: u64,
 }
 
 pub(super) struct SiteEntry {
@@ -82,7 +90,9 @@ impl Entry {
         let speed = unit.text(self.speed).filter(|_| is_high(self.speed))?;
         let sites = self.sites.iter().map(|site| (site.speed(), site.site.name.clone()));
         let addresses = self.addresses.iter().map(|place| (place.speed, place.to.to_string()));
-        let busiest = sites.chain(addresses).max_by_key(|(speed, _)| *speed).filter(|(busy, _)| busy * 2 >= self.speed);
+        let calls = self.calls.iter().map(|calls| (calls.speed, CALLS.to_string()));
+        let all = sites.chain(addresses).chain(calls);
+        let busiest = all.max_by_key(|(speed, _)| *speed).filter(|(busy, _)| busy * 2 >= self.speed);
         Some(busiest.map_or(speed, |(speed, name)| format!("{} · {name}", unit.text_or_zero(speed))))
     }
 }
@@ -191,8 +201,9 @@ fn entries(rules: &Rules, activity: &Activity, time: MenuData) -> Vec<Entry> {
     }
     let entry = |(app, (bytes, speed)): (AppPath, (u64, u64))| {
         let (sites, addresses) = by_site(places(activity, &app, time));
+        let calls = calls(activity, &app, time);
         let is_trying = recent_of(activity, &app).any(RecentConnection::is_trying);
-        Entry { app, bytes, speed, sites, addresses, is_trying }
+        Entry { app, bytes, speed, sites, addresses, calls, is_trying }
     };
     let mut entries: Vec<Entry> = apps.into_iter().map(entry).collect();
     entries.sort_by_key(|entry| Reverse(entry.bytes));
@@ -207,8 +218,8 @@ pub(super) fn places(activity: &Activity, app: &AppPath, time: MenuData) -> Vec<
         let is_trying = recent_of(activity, app).any(|recent| is_there(recent) && recent.is_trying());
         PlaceEntry { to: Destination { host: host.clone(), port: None }, bytes, speed, is_trying }
     };
-    let mut places: Vec<PlaceEntry> =
-        of_app.map(|PlaceUse { host, data }| place(host, time.of(data), data.speed)).collect();
+    let has_host = |PlaceUse { host, data }: &PlaceUse| Some(place(host.as_ref()?, time.of(data), data.speed));
+    let mut places: Vec<PlaceEntry> = of_app.filter_map(has_host).collect();
     places.retain(|place| place.bytes > 0 || place.speed > 0);
     places.sort_by_key(|place| Reverse(place.bytes));
     for recent in recent_of(activity, app) {
@@ -218,6 +229,13 @@ pub(super) fn places(activity: &Activity, app: &AppPath, time: MenuData) -> Vec<
         }
     }
     places
+}
+
+/// None if the app has used nothing for them in this time.
+pub(super) fn calls(activity: &Activity, app: &AppPath, time: MenuData) -> Option<Calls> {
+    let is_theirs = |place: &&PlaceUse| place.data.app == *app && place.host.is_none();
+    let data: &DataUse = &activity.places.iter().find(is_theirs)?.data;
+    Some(Calls { bytes: time.of(data), speed: data.speed }).filter(|calls| calls.bytes > 0)
 }
 
 fn recent_of<'a>(activity: &'a Activity, app: &AppPath) -> impl Iterator<Item = &'a RecentConnection> {
@@ -282,6 +300,12 @@ pub(super) fn blinking_dot() -> Html {
 /// An icon, with that dot at its corner if there is something to mark.
 pub(super) fn marked(icon: Html, is_trying: bool) -> Html {
     html! { span.icon { (icon) @if is_trying { (blinking_dot()) } } }
+}
+
+/// A telephone, where a site has its icon.
+pub(super) fn calls_icon() -> Html {
+    let handset = "M5 2 2.5 3.2C2 8.7 7.3 14 12.8 13.5L14 11l-3.2-2-1.5 1.3C7.7 9.6 6.4 8.3 5.7 6.7L7 5.2z";
+    html! { svg.calls viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" { path d=(handset) {} } }
 }
 
 pub(super) fn icon(kind: &str, of: &str) -> String {

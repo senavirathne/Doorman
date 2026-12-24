@@ -25,10 +25,17 @@ pub struct Connection {
 impl Connection {
     /// Whether it stays within the local network, so that it costs no mobile data.
     pub fn is_local(&self) -> bool {
-        match self.address.ip() {
-            IpAddr::V4(address) => address.is_private() || address.is_link_local(),
-            IpAddr::V6(address) => address.is_unique_local() || address.is_unicast_link_local(),
+        is_local(self.address.ip())
+    }
+}
+
+/// Whether it belongs to a device nearby, or to all of them.
+pub(crate) fn is_local(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => {
+            address.is_private() || address.is_link_local() || address.is_multicast() || address.is_broadcast()
         }
+        IpAddr::V6(address) => address.is_unique_local() || address.is_unicast_link_local() || address.is_multicast(),
     }
 }
 

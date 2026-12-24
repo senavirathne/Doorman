@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{self, ErrorKind, Read as _};
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::fd::BorrowedFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
-    Difference, Download, Firewall, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName, ListSource,
-    ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, NotChanged, Origin, OwnLists, Part,
-    Profiles, Purpose, Question, Router, RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut, summarize,
-    uninstalled_text,
+    Difference, Download, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
+    ListSource, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, NotChanged, Origin,
+    OwnLists, Part, PlaceUse, Profiles, Purpose, Question, Router, RulesFile, Scope, Signer, Site, StreamingSites,
+    Subject, WayOut, summarize, uninstalled_text,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
@@ -24,6 +24,8 @@ use tokio::task::spawn_blocking;
 
 /// Who was asked, and what.
 type Asked = (Option<u32>, Question);
+
+type OwnedFlow = (Flow, Option<&'static str>);
 
 /// Every connection comes from this app, at first curl, and wants to reach `server`.
 #[derive(Clone)]
@@ -59,6 +61,8 @@ struct FakeMac {
     addresses: Arc<Mutex<Vec<IpAddr>>>,
     /// Those of own addresses that aren't at "en0".
     interfaces: Arc<Mutex<BTreeMap<IpAddr, String>>>,
+    /// Each with its app, if anybody knows it. None if the kernel doesn't tell.
+    flows: Arc<Mutex<Option<Vec<OwnedFlow>>>>,
 }
 
 impl Mac for FakeMac {
@@ -179,7 +183,27 @@ impl Mac for FakeMac {
     fn way_out(&self) -> Option<WayOut> {
         *self.way_out.lock().unwrap()
     }
+
+    fn flows(&self) -> io::Result<Vec<Flow>> {
+        let flows = self.flows.lock().unwrap();
+        let flows = flows.as_ref().ok_or_else(|| io::Error::other("no such device"))?;
+        Ok(flows.iter().map(|(flow, _)| flow.clone()).collect())
+    }
+
+    fn app_of(&self, flow: &Flow) -> Option<AppPath> {
+        let flows = self.flows.lock().unwrap();
+        let (_, app) = flows.as_ref()?.iter().find(|(other, _)| other == flow)?;
+        app.map(|app| app.parse().unwrap())
+    }
 }
+
+const CALL: Flow = Flow {
+    id: 0,
+    local: SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5)), 50_000),
+    remote: SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)), 3478),
+    bytes: 0,
+    counts: false,
+};
 
 const LAST_OF_JANUARY: Day = Day { year: 2027, month: 1, day: 31 };
 
@@ -229,6 +253,7 @@ impl Setup {
             started_by: Arc::default(),
             addresses: Arc::default(),
             interfaces: Arc::default(),
+            flows: Arc::new(Mutex::new(Some(Vec::new()))),
         };
         Self::start(mac, path).await
     }
@@ -1378,12 +1403,12 @@ async fn the_data_of_an_app_is_known_for_each_host() {
     exchange(setup.connect().await, &[7; 100]).await.unwrap();
     setup.wait_for_usage(21_200, 21_200).await;
     let activity = setup.activity().await;
-    let today: BTreeMap<String, u64> =
-        activity.places.iter().map(|place| (place.host.to_string(), place.data.today)).collect();
+    let host = |place: &PlaceUse| place.host.as_ref().unwrap().to_string();
+    let today: BTreeMap<String, u64> = activity.places.iter().map(|place| (host(place), place.data.today)).collect();
     let address = setup.mac.server.unwrap().ip().to_string();
     let expected = [("video.example", 20_000), ("www.example.com", 1_000), (address.as_str(), 200)];
     assert_eq!(today, expected.map(|(host, bytes)| (host.to_string(), bytes)).into());
-    let video = &activity.places.iter().find(|place| place.host.to_string() == "video.example").unwrap().data;
+    let video = &activity.places.iter().find(|place| host(place) == "video.example").unwrap().data;
     assert_eq!((video.app.as_str(), video.speed), ("/usr/bin/curl", 20_000 / 10), "on average over ten seconds");
     assert_eq!(activity.data[0].speed, activity.places.iter().map(|place| place.data.speed).sum::<u64>());
 
@@ -1391,13 +1416,51 @@ async fn the_data_of_an_app_is_known_for_each_host() {
     setup.firewall.save();
     fs::write(folder.join("2027-01-20"), "7 old.example /usr/bin/curl\n").unwrap();
     let setup = setup.restart().await;
-    let hosts = async |setup: &Setup| {
-        setup.activity().await.places.iter().map(|place| place.host.to_string()).collect::<Vec<_>>().join(" ")
-    };
+    let hosts = async |setup: &Setup| setup.activity().await.places.iter().map(host).collect::<Vec<_>>().join(" ");
     assert!(hosts(&setup).await.contains("video.example") && hosts(&setup).await.contains("old.example"));
     LogLimit::change(&setup.rules, KeepLog::Days(7)).unwrap();
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     assert!(!folder.join("2027-01-20").exists(), "it stays only as long as the log");
+}
+
+/// They use UDP, which doesn't pass through Doorman.
+#[tokio::test]
+async fn calls_and_games_count_too() {
+    let setup = Setup::new("allow * *\nlimit 1 KB a day\nlimit example.com 1 KB a day\n", None, &[]).await;
+    let flow = |id, bytes, app| (Flow { id, bytes, counts: true, ..CALL }, app);
+    let set = |flows: &[OwnedFlow]| *setup.mac.flows.lock().unwrap() = Some(flows.to_vec());
+    const CURL: Option<&str> = Some("/usr/bin/curl");
+    tokio::time::sleep(Duration::from_millis(100)).await; // what is there at the first look isn't new
+    set(&[flow(1, 300, CURL), flow(2, 5_000, None)]);
+    setup.wait_for_usage(300, 300).await;
+    assert_eq!(setup.activity().await.data.len(), 1, "nobody knows whose the other one is");
+    set(&[flow(1, 500, CURL), flow(3, 50, CURL)]);
+    setup.wait_for_usage(550, 550).await;
+    set(&[]);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let Activity { places, limits, .. } = setup.activity().await;
+    assert_eq!(places.iter().map(|place| (&place.host, place.data.today)).collect::<Vec<_>>(), [(&None, 550)]);
+    let limits: Vec<(String, u64)> = limits.iter().map(|usage| (usage.part.to_string(), usage.used)).collect();
+    assert_eq!(limits, [("*".to_string(), 550), ("site:example.com".to_string(), 0)]);
+
+    // As when a VPN carries it for a while.
+    let elsewhere = (Flow { id: 4, bytes: 9_000, ..CALL }, CURL);
+    set(&[elsewhere]);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    set(&[flow(4, 9_100, CURL)]);
+    setup.wait_for_usage(650, 650).await;
+    *setup.mac.flows.lock().unwrap() = None;
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    set(&[flow(4, 9_150, CURL)]);
+    setup.wait_for_usage(700, 700).await;
+    let log = setup.mac.log.lock().unwrap().join("\n");
+    assert_eq!(log.matches("can't count calls and games: no such device").count(), 1, "{log}");
+
+    setup.firewall.save();
+    let setup = setup.restart().await;
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    *setup.mac.flows.lock().unwrap() = Some(vec![flow(4, 9_350, CURL)]);
+    setup.wait_for_usage(900, 900).await; // what it had used before the restart isn't new
 }
 
 /// Each byte counts twice here, because the server sends everything back.

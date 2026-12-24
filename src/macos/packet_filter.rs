@@ -1,16 +1,19 @@
 //! pf, the packet filter in macOS, sends new outgoing connections to Doorman.
 
-use std::ffi::CStr;
+use std::ffi::{CStr, c_int, c_ulong, c_void};
+use std::fs::File;
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::os::fd::AsRawFd;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use doorman::Flow;
 use tokio::net::UdpSocket;
 use tokio::time::timeout;
 
 use super::address_changes::AddressChanges;
-use super::{check, log};
+use super::{check, log, networks, read_table};
 
 /// Where Doorman's rules go. `/etc/pf.conf` evaluates everything below `com.apple`, so that file stays
 /// as it is. The kernel sees that `doorman` isn't one of Apple's own names there, and then keeps apps
@@ -21,7 +24,7 @@ const ANCHOR: &str = "com.apple/doorman";
 pub const EXEMPT_GROUP: libc::gid_t = 28462;
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(5);
-/// Nobody has these addresses. They are for documentation.
+/// Nobody has these addresses. They are for documentation. Packets to them take the usual way out to the internet.
 const CHECK_ADDRESSES: [IpAddr; 2] =
     [IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1))];
 
@@ -97,6 +100,31 @@ impl Drop for PacketFilter {
             log(&error.to_string());
         }
     }
+}
+
+/// What apps exchange over UDP right now. pf counts it.
+pub fn flows() -> io::Result<Vec<Flow>> {
+    let ways_out = CHECK_ADDRESSES.map(networks::interface_to);
+    Ok(doorman::flows(&states()?, ways_out.each_ref().map(Option::as_deref)))
+}
+
+/// Everything that pf keeps state of.
+fn states() -> io::Result<Vec<u8>> {
+    /// `struct pfioc_states` in xnu. Without a buffer, the kernel only sets the length.
+    #[repr(C)]
+    struct States {
+        length: c_int,
+        buffer: *mut c_void,
+    }
+    const DIOCGETSTATES: c_ulong = 0xc010_4419; // _IOWR('D', 25, struct pfioc_states)
+    let device = File::open("/dev/pf")?;
+    read_table(|buffer, length| {
+        let mut states = States { length: c_int::try_from(*length).unwrap_or(c_int::MAX), buffer };
+        // SAFETY: the buffer has the length that `length` holds.
+        let result = unsafe { libc::ioctl(device.as_raw_fd(), DIOCGETSTATES, &raw mut states) };
+        *length = usize::try_from(states.length).unwrap_or_default();
+        result
+    })
 }
 
 /// Without them, apps connect directly.
@@ -185,6 +213,9 @@ fn set_offload(mut offload: libc::c_int) -> io::Result<libc::c_int> {
 ///
 /// Forwarded packets, such as a virtual machine's, have no user on this Mac and pass. Link-local IPv6
 /// addresses only reach devices nearby. Port 443 of UDP is QUIC's.
+///
+/// The last rule lets all other UDP pass, as it would without it. But pf counts only what it keeps state of, and names
+/// the interface only if the state belongs to one.
 fn rules(ports: &Ports) -> String {
     let Ports { tcp_v4, tcp_v6, quic_v4, quic_v6 } = ports;
     format!(
@@ -202,6 +233,7 @@ pass out quick on ! lo0 route-to (lo0 127.0.0.1) inet proto udp from any to any 
 user != unknown keep state
 pass out quick on ! lo0 route-to (lo0 ::1) inet6 proto udp from any to ! fe80::/10 port 443 \
 user != unknown keep state
+pass out on ! lo0 proto udp all user != unknown keep state (if-bound)
 "
     )
 }

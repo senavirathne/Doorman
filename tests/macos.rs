@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use doorman::{ACTIVITY_SOCKET, Activity, LoggedConnection, Signer};
+use doorman::{ACTIVITY_SOCKET, Activity, AppPath, LoggedConnection, PlaceUse, Signer};
 
 const RULES: &str = "/var/run/doorman-test.rules";
 
@@ -283,6 +283,27 @@ fn refuses_quic_and_no_other_udp() {
     let _doorman = Doorman::start("");
     assert!(refuses_quic("1.1.1.1:443"));
     assert!(run("/usr/bin/dig", &["@1.1.1.1", "+short", "example.com"]).contains('.'));
+}
+
+/// They don't pass through Doorman, but pf counts them, with 28 bytes for the headers of each packet.
+#[test]
+#[ignore = "takes over the network"]
+fn counts_calls_and_games() {
+    let _doorman = Doorman::start("");
+    let app: AppPath = this_program().parse().unwrap();
+    let counted = || {
+        let activity = Activity::read(ACTIVITY_SOCKET).unwrap();
+        let is_theirs = |place: &&PlaceUse| place.data.app == app && place.host.is_none();
+        activity.places.iter().find(is_theirs).map_or(0, |place| place.data.today)
+    };
+    thread::sleep(Duration::from_secs(2)); // what is there at Doorman's first look isn't new
+    let before = counted();
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    for _ in 0..100 {
+        socket.send_to(&[7; 1000], "203.0.113.7:3478").unwrap(); // nobody has this address
+        thread::sleep(Duration::from_millis(1));
+    }
+    wait_until(|| counted() == before + 102_800);
 }
 
 #[test]

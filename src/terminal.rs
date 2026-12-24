@@ -4,10 +4,11 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::fmt;
 
+use crate::data_use::CALLS;
 use crate::report::cell;
 use crate::{
     Action, Activity, AiChange, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Destination, Difference,
-    LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, RecentConnection,
+    Host, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, RecentConnection,
     Router, Rule, SpeedUnit, StreamingAddress, short_names, size,
 };
 
@@ -98,6 +99,7 @@ pub fn data_of_hosts_text(activity: &Activity, unit: SpeedUnit) -> String {
     let mut places: Vec<_> = activity.places.iter().collect();
     places.sort_by_key(|PlaceUse { data, .. }| Reverse((data.speed, data.today, data.this_month)));
     let line = |PlaceUse { host, data }: &PlaceUse| {
+        let host = host.as_ref().map_or(CALLS.to_string(), Host::to_string);
         format!("{:>12} now {} {host}  {}\n", unit.text_or_zero(data.speed), amounts(data), data.app)
     };
     session_text(activity).into_iter().chain(places.into_iter().map(line)).collect()

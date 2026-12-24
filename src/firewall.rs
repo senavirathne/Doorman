@@ -23,6 +23,7 @@ use crate::blocklists::{Blocklists, Listed};
 use crate::connect::{Route, connect, usual_source};
 use crate::connection_log::{ConnectionLog, Traffic};
 use crate::data_use::Meter;
+use crate::flows::OpenFlows;
 use crate::icons::{Icons, host_of};
 use crate::limit::Stage;
 use crate::session::Session;
@@ -30,7 +31,7 @@ use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
     Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Command, Connection, Day,
-    Destination, Download, End, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit,
+    Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit,
     LoggedConnection, Moment, News, NotChanged, OwnLists, Part, Paused, Profiles, Question, RecentConnection, Router,
     Rule, Rules, RulesFile, Signer, Site, Step, StreamingSites, Undo, WayOut, http_path, http_request, icon_in_header,
     image_type, requested_host, uninstalled_text,
@@ -113,6 +114,12 @@ pub trait Mac: Send + Sync + 'static {
     /// Gets a small file from the web, or a page up to the end of its header.
     fn page(&self, address: &str) -> io::Result<Vec<u8>>;
 
+    /// What the apps exchange over UDP right now, such as in calls.
+    fn flows(&self) -> io::Result<Vec<Flow>>;
+
+    /// None if the app has closed its socket already.
+    fn app_of(&self, flow: &Flow) -> Option<AppPath>;
+
     /// Asks a server for a blocklist, unless it still has the version that Doorman knows.
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download>;
 }
@@ -184,6 +191,7 @@ pub struct Firewall<M> {
     questions: Questions<(AppPath, Destination), Action>,
     recent: Mutex<Recent>,
     meter: Mutex<Meter>,
+    open_flows: Mutex<OpenFlows>,
     session: Mutex<Session>,
     log: Mutex<ConnectionLog>,
     profiles: Profiles,
@@ -275,6 +283,7 @@ impl<M: Mac> Firewall<M> {
             questions: Questions::default(),
             recent: Mutex::default(),
             meter,
+            open_flows: Mutex::default(),
             session: Mutex::default(),
             log,
             profiles,
@@ -651,10 +660,17 @@ impl<M: Mac> Firewall<M> {
     /// its limit, and ends the open connections that have become blocked. Never returns.
     pub async fn watch(self: Arc<Self>) {
         let mut last = None;
-        let (mut last_save, mut last_log_limit) = (Instant::now(), None);
+        let (mut last_save, mut last_log_limit, mut last_flows) = (Instant::now(), None, Ok(()));
         loop {
             self.follow_switch();
             self.follow_network();
+            let flows = self.count_flows().map_err(|error| format!("can't count calls and games: {error}"));
+            if last_flows != flows {
+                if let Err(problem) = &flows {
+                    self.mac.log(problem); // only once, not every second
+                }
+                last_flows = flows;
+            }
             self.count_data();
             self.log.lock().unwrap().tick(self.mac.now());
             self.save_log(false);
@@ -743,6 +759,17 @@ impl<M: Mac> Firewall<M> {
         if self.session.lock().unwrap().follow(self.mac.way_out(), self.mac.now()) {
             self.meter.lock().unwrap().begin_session();
         }
+    }
+
+    /// UDP doesn't pass through Doorman, so it looks up what pf has counted.
+    fn count_flows(&self) -> io::Result<()> {
+        let flows = self.mac.flows()?;
+        let counter = |flow: &Flow| {
+            let app = self.mac.app_of(flow)?;
+            Some(self.meter.lock().unwrap().counter(app.bundle(), None))
+        };
+        self.open_flows.lock().unwrap().follow(flows, counter);
+        Ok(())
     }
 
     fn count_data(&self) {
@@ -852,7 +879,8 @@ impl<M: Mac> Firewall<M> {
     /// Whether a limit that covers this connection is reached. The local network has none.
     fn is_over_limit(&self, connection: &Connection) -> bool {
         let host = Destination::of(connection).host;
-        let covers = |(part, stage): (&Part, &Stage)| *stage == Stage::Reached && part.covers(&connection.app, &host);
+        let covers =
+            |(part, stage): (&Part, &Stage)| *stage == Stage::Reached && part.covers(&connection.app, Some(&host));
         !connection.is_local() && self.limit_stages.lock().unwrap().iter().any(covers)
     }
 
@@ -955,7 +983,8 @@ impl<M: Mac> Firewall<M> {
         let total = if connection.is_local() {
             Arc::default() // that costs no mobile data
         } else {
-            self.meter.lock().unwrap().counter(connection.app.bundle(), Destination::of(&connection).host)
+            let host = Destination::of(&connection).host;
+            self.meter.lock().unwrap().counter(connection.app.bundle(), Some(host))
         };
         let count = Count { total: &total, sent: &traffic.sent, received: &traffic.received };
         let pace = Pace::default();

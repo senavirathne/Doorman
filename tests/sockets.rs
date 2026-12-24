@@ -1,4 +1,4 @@
-use doorman::{Socket, sockets};
+use doorman::{Socket, sender, sockets};
 
 const SOCKET: u32 = 0x01;
 const INTERNET: u32 = 0x10;
@@ -101,6 +101,30 @@ fn accepts_longer_records() {
     body[64..68].copy_from_slice(&0i32.to_ne_bytes());
     table = table.record(SOCKET, &body);
     assert_eq!(sockets(&table.end()), [socket("10.0.0.5:50123", "1.1.1.1:53", 712, None)]);
+}
+
+/// One that isn't connected can send to any address, such as in a call with several people.
+#[test]
+fn finds_the_socket_that_sends_from_one_end_to_the_other() {
+    let sockets = [
+        socket("0.0.0.0:50000", "0.0.0.0:0", 1, None),
+        socket("192.168.1.5:50000", "0.0.0.0:0", 2, None),
+        socket("192.168.1.5:50000", "203.0.113.7:3478", 3, None),
+        socket("0.0.0.0:50001", "0.0.0.0:0", 4, None),
+        socket("[::]:50002", "[::]:0", 5, None),
+        socket("10.8.0.2:50003", "0.0.0.0:0", 6, None),
+        socket("192.168.1.5:50003", "198.51.100.1:9", 7, None),
+    ];
+    let process = |local: &str, remote: &str| {
+        sender(&sockets, local.parse().unwrap(), remote.parse().unwrap()).map(|socket| socket.process)
+    };
+    assert_eq!(process("192.168.1.5:50000", "203.0.113.7:3478"), Some(3), "the one that is connected");
+    assert_eq!(process("192.168.1.5:50000", "203.0.113.8:3478"), Some(2), "the one with this address");
+    assert_eq!(process("192.168.1.6:50000", "203.0.113.7:3478"), Some(1), "the one for any address");
+    assert_eq!(process("192.168.1.5:50001", "203.0.113.7:3478"), Some(4));
+    assert_eq!(process("192.168.1.5:50002", "203.0.113.7:3478"), Some(5), "one for IPv6 can also use IPv4");
+    assert_eq!(process("192.168.1.5:50003", "203.0.113.7:3478"), None, "others with the same port");
+    assert_eq!(process("192.168.1.5:50009", "203.0.113.7:3478"), None);
 }
 
 #[test]

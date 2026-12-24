@@ -36,10 +36,13 @@ pub struct DataUse {
     pub this_month: u64,
 }
 
-/// What an app exchanges with one host.
+/// What uses UDP has no host to show.
+pub(crate) const CALLS: &str = "Calls, games etc.";
+
+/// What an app exchanges with one host. None stands for all that uses UDP, such as calls and games.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaceUse {
-    pub host: Host,
+    pub host: Option<Host>,
     pub data: DataUse,
 }
 
@@ -59,7 +62,7 @@ impl DayUse {
     }
 }
 
-/// Adds up what the firewall relays, for each app, each host and each profile.
+/// Adds up what apps send and receive, for each app, each host and each profile.
 pub(crate) struct Meter {
     counters: BTreeMap<Place, Counter>,
     apps: DailySums<AppPath>,
@@ -69,11 +72,12 @@ pub(crate) struct Meter {
     parts: Limited<PartOfProfile>,
 }
 
-/// Where an app connects to. A line has the host first, such as `www.example.com /Applications/Safari.app`.
+/// Where an app connects to. A line has the host first, such as `www.example.com /Applications/Safari.app`, or a dash.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Place {
     app: AppPath,
-    host: Host,
+    /// As in `PlaceUse`.
+    host: Option<Host>,
 }
 
 #[derive(Default)]
@@ -102,8 +106,8 @@ impl Meter {
         Self { counters: BTreeMap::new(), apps, places, profiles, parts }
     }
 
-    /// The app's connections to the host add their bytes to this.
-    pub(crate) fn counter(&mut self, app: AppPath, host: Host) -> Arc<AtomicU64> {
+    /// What the app exchanges with the host adds its bytes to this.
+    pub(crate) fn counter(&mut self, app: AppPath, host: Option<Host>) -> Arc<AtomicU64> {
         self.counters.entry(Place { app, host }).or_default().new.clone()
     }
 
@@ -134,7 +138,7 @@ impl Meter {
             self.apps.add(&place.app, bytes);
             self.places.add(place, bytes);
             self.profiles.add(bytes, |_| true);
-            self.parts.add(bytes, |PartOfProfile { part, .. }| part.covers(&place.app, &place.host));
+            self.parts.add(bytes, |PartOfProfile { part, .. }| part.covers(&place.app, place.host.as_ref()));
         }
         saved
     }
@@ -442,18 +446,27 @@ impl fmt::Display for DataUse {
     }
 }
 
+/// Such as `www.example.com`, or a dash for None.
+fn read_host(text: &str) -> Result<Option<Host>, Invalid> {
+    if text == "-" { Ok(None) } else { Ok(Some(text.parse::<Destination>()?.host)) }
+}
+
+fn write_host(host: Option<&Host>) -> String {
+    host.map_or("-".to_string(), Host::to_string)
+}
+
 impl FromStr for PlaceUse {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
         let (host, data) = text.split_once(' ').ok_or(Invalid)?;
-        Ok(Self { host: host.parse::<Destination>()?.host, data: data.parse()? })
+        Ok(Self { host: read_host(host)?, data: data.parse()? })
     }
 }
 
 impl fmt::Display for PlaceUse {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{} {}", self.host, self.data)
+        write!(formatter, "{} {}", write_host(self.host.as_ref()), self.data)
     }
 }
 
@@ -462,13 +475,13 @@ impl FromStr for Place {
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
         let (host, app) = text.split_once(' ').ok_or(Invalid)?;
-        Ok(Self { app: app.parse()?, host: host.parse::<Destination>()?.host })
+        Ok(Self { app: app.parse()?, host: read_host(host)? })
     }
 }
 
 impl fmt::Display for Place {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{} {}", self.host, self.app)
+        write!(formatter, "{} {}", write_host(self.host.as_ref()), self.app)
     }
 }
 

@@ -2,7 +2,7 @@ use std::ffi::CStr;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::{io, iter, ptr};
 
-use doorman::{Router, WayOut};
+use doorman::{Router, WayOut, usual_source};
 
 use super::read_table;
 
@@ -14,6 +14,11 @@ pub fn routers() -> Vec<Router> {
 /// None without a network, or if the kernel doesn't tell.
 pub fn way_out() -> Option<WayOut> {
     doorman::way_out(&table().ok()?)
+}
+
+/// The interface that leads to an address. This sends nothing. None if there is no way.
+pub fn interface_to(address: IpAddr) -> Option<String> {
+    interface(usual_source((address, 443).into())?)
 }
 
 /// The interface that has this own address, such as `en0`.

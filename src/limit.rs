@@ -100,24 +100,26 @@ impl LimitUse {
         let is_for_everything = part.is_everything();
         let who = if is_for_everything { format!("The profile {profile}") } else { part.label() };
         let until = limit.next(now);
+        // They count too, but Doorman can't stop them. A site has none.
+        let except = if part.site == Host::Any { ", except for calls and games" } else { "" };
         Some(match self.stage() {
             Stage::Below => return None,
             Stage::Near => (
                 format!("Doorman: {who} has used {} of {} {}", size(*used), size(limit.bytes), limit.span(now)),
                 if is_for_everything {
-                    "At the limit, apps can’t connect to the internet any more.".to_string()
+                    format!("At the limit, apps can’t connect to the internet any more{except}.")
                 } else {
-                    "At the limit, Doorman blocks it.".to_string()
+                    format!("At the limit, Doorman blocks it{except}.")
                 },
             ),
             Stage::Reached => (
                 format!("Doorman: {who} has reached its limit of {}", limit.amount()),
                 if is_for_everything {
                     format!(
-                        "Apps can’t connect to the internet until {until}. To go on now, raise the limit or use another profile."
+                        "Apps can’t connect to the internet until {until}{except}. To go on now, raise the limit or use another profile."
                     )
                 } else {
-                    format!("Doorman blocks it until {until}. To go on now, raise the limit.")
+                    format!("Doorman blocks it until {until}{except}. To go on now, raise the limit.")
                 },
             ),
         })
@@ -141,9 +143,9 @@ impl Part {
         *self == Self::EVERYTHING
     }
 
-    /// Whether what an app exchanges with a host belongs to it.
-    pub(crate) fn covers(&self, app: &AppPath, host: &Host) -> bool {
-        self.app.includes(app) && self.site.covers(host)
+    /// Whether what an app exchanges with a host belongs to it. Without a host, it belongs to no site.
+    pub(crate) fn covers(&self, app: &AppPath, host: Option<&Host>) -> bool {
+        self.app.includes(app) && host.map_or(self.site == Host::Any, |host| self.site.covers(host))
     }
 
     /// What people call it, such as `YouTube`, `Mail` or `YouTube in Safari`. If the app has the name of a site, it is such

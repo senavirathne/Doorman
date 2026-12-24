@@ -6,12 +6,13 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::blocklists::grouped;
-use super::overview::{Entry, Overview, SiteEntry, icon, is_high, marked, usage};
+use super::overview::{Calls, Entry, Overview, SiteEntry, calls_icon, icon, is_high, marked, usage};
 use super::speed::QUALITIES;
 use super::terminal::undo;
 use super::{
     Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, quit_link, state,
 };
+use crate::data_use::CALLS;
 use crate::{
     Action, App, BlocklistStatus, Destination, Limit, ListSource, ListsInUse, MenuData, Mode, Period, Profile, Purpose,
     Speed, size,
@@ -150,7 +151,7 @@ impl Simple<'_> {
 
     /// It opens to show its sites.
     fn app(&self, entry: &Entry, most: u64) -> Html {
-        let Entry { app: path, bytes, sites, addresses, is_trying, .. } = entry;
+        let Entry { app: path, bytes, sites, addresses, calls, is_trying, .. } = entry;
         let app = App::At(path.clone());
         let was_clicked = self.clicked.as_ref() == Some(&app);
         let state = |to: &Destination| state(self.overview.rules, self.overview.listed, &app, to);
@@ -183,8 +184,11 @@ impl Simple<'_> {
                     span.amount { @if *bytes > 0 { (size(*bytes)) } @else { "–" } }
                     (self.switch(path.name(), state(&EVERYTHING), &[("app", path.as_str())]))
                 }
-                ul data-list { @for site in sites { (self.site(&app, site)) } }
-                @if sites.is_empty() && addresses.is_empty() {
+                ul data-list {
+                    @for site in sites { (self.site(&app, site)) }
+                    @if let Some(calls) = calls { (self.calls(calls)) }
+                }
+                @if sites.is_empty() && addresses.is_empty() && calls.is_none() {
                     p { "No sites lately." }
                 } @else if !addresses.is_empty() {
                     p { @if !sites.is_empty() { "And " } (addresses.len()) @if addresses.len() == 1 { " address" } @else { " addresses" } " without a name" }
@@ -193,12 +197,26 @@ impl Simple<'_> {
         }
     }
 
+    fn calls(&self, Calls { bytes, speed }: &Calls) -> Html {
+        html! {
+            li data-key="calls" {
+                (calls_icon())
+                span.app { (CALLS) }
+                @if let Some(speed) = self.high_speed(*speed) { small.busy { (speed) } }
+                small.amount { (size(*bytes)) }
+            }
+        }
+    }
+
+    /// Other speeds would only be a distraction here.
+    fn high_speed(&self, speed: u64) -> Option<String> {
+        self.overview.settings.speed_unit.text(speed).filter(|_| is_high(speed))
+    }
+
     /// All of its hosts together.
     fn site(&self, app: &App, entry: &SiteEntry) -> Html {
         let SiteEntry { site, hosts } = entry;
         let Overview { rules, listed, now, .. } = self.overview;
-        // Other speeds would only be a distraction here.
-        let high_speed = self.overview.settings.speed_unit.text(entry.speed()).filter(|_| is_high(entry.speed()));
         let states: Vec<_> = hosts.iter().map(|place| state(rules, listed, app, &place.to)).collect();
         let state = states[0].filter(|_| states.iter().all(|state| *state == states[0]));
         let blocked = hosts.iter().zip(&states).filter(|(_, state)| **state == Some(Action::Block));
@@ -218,7 +236,7 @@ impl Simple<'_> {
                 (marked(html! { img src=(icon("site", home)) alt="" width="18" height="18" loading="lazy"; }, entry.is_trying()))
                 span.app title=(site.name) { (site.name) }
                 @if let Some(note) = note { small { (note) } }
-                @if let Some(speed) = high_speed { small.busy { (speed) } }
+                @if let Some(speed) = self.high_speed(entry.speed()) { small.busy { (speed) } }
                 @if entry.bytes() > 0 { small.amount { (size(entry.bytes())) } }
                 (self.switch(&label, state, &[("app", &app.to_string()), ("site", home)]))
             }

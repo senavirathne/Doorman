@@ -32,7 +32,7 @@ fn a_day_is_also_the_name_of_a_file() {
 
 #[test]
 fn activity_is_one_line_for_each_connection_and_app() {
-    let text = "allow /usr/bin/curl example.com:443\t/bin/zsh < /sbin/launchd\nnew block /usr/bin/nc 192.168.8.1:80\nused 1 15 20 300 /Applications/Google Chrome.app\nat www.example.com 1 14 18 200 /Applications/Google Chrome.app\nat 203.0.113.7 0 1 2 100 /Applications/Google Chrome.app\nsession 2026-12-22 09:12:30\n";
+    let text = "allow /usr/bin/curl example.com:443\t/bin/zsh < /sbin/launchd\nnew block /usr/bin/nc 192.168.8.1:80\nused 1 15 20 300 /Applications/Google Chrome.app\nat www.example.com 1 14 18 200 /Applications/Google Chrome.app\nat 203.0.113.7 0 1 2 100 /Applications/Google Chrome.app\nat - 0 0 0 5 /Applications/Google Chrome.app\nsession 2026-12-22 09:12:30\n";
     let activity: Activity = text.parse().unwrap();
     let recent = |rule: &str, started_by: &str, is_new| RecentConnection {
         rule: rule.parse().unwrap(),
@@ -46,8 +46,9 @@ fn activity_is_one_line_for_each_connection_and_app() {
         DataUse { app, speed, this_session, today, this_month }
     };
     assert_eq!(activity.data, [chrome(1, 15, 20, 300)]);
-    let place = |host: &str, data| PlaceUse { host: host.parse::<Destination>().unwrap().host, data };
-    let places = [place("www.example.com", chrome(1, 14, 18, 200)), place("203.0.113.7", chrome(0, 1, 2, 100))];
+    let place = |host: &str, data| PlaceUse { host: Some(host.parse::<Destination>().unwrap().host), data };
+    let calls = PlaceUse { host: None, data: chrome(0, 0, 0, 5) };
+    let places = [place("www.example.com", chrome(1, 14, 18, 200)), place("203.0.113.7", chrome(0, 1, 2, 100)), calls];
     assert_eq!(activity.places, places);
     assert_eq!(activity.session, Some("2026-12-22 09:12:30".parse().unwrap()));
     assert_eq!(activity.to_string(), text);

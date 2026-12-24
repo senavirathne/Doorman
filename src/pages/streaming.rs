@@ -26,7 +26,7 @@ impl<D: Desktop> Pages<D> {
         is_streaming: bool,
     ) -> io::Result<Vec<HeavyAddress>> {
         let used = activity.places.iter().filter_map(|PlaceUse { host, data }| match host {
-            Host::Name(host) => Some((host.clone(), time.of(data))),
+            Some(Host::Name(host)) => Some((host.clone(), time.of(data))),
             _ => None,
         });
         let addresses = heavy_addresses(&self.streaming_sites().list()?, used).into_iter();

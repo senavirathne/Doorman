@@ -5,40 +5,50 @@ use std::net::SocketAddr;
 use std::ptr;
 use std::str;
 
-use doorman::{AppPath, Origin, Signer, Socket, script_of, sockets};
+use doorman::{AppPath, Flow, Origin, Signer, Socket, script_of, sender, sockets};
 
 use super::{check, read_table, signature};
 
-const SOCKET_TABLE: &CStr = c"net.inet.tcp.pcblist_n";
+const TCP_SOCKETS: &CStr = c"net.inet.tcp.pcblist_n";
+const UDP_SOCKETS: &CStr = c"net.inet.udp.pcblist_n";
 /// Stands for connections that macOS itself makes, such as those to a mounted network drive.
 const KERNEL: &str = "/System/Library/Kernels/kernel";
 
 /// Finds the app by its end of the connection. Its socket still has the address the app asked for.
 pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
-    let sockets = sockets(&socket_table()?);
+    let sockets = sockets(&socket_table(TCP_SOCKETS)?);
     let is_app_end = |socket: &&Socket| socket.local == app_end && !socket.remote.ip().is_unspecified();
     let found: Vec<&Socket> = sockets.iter().filter(is_app_end).collect();
-    let [&Socket { remote, process, acting_for, .. }] = found[..] else {
+    let [socket] = found[..] else {
         let same_port: Vec<&Socket> = sockets.iter().filter(|socket| socket.local.port() == app_end.port()).collect();
         return Err(io::Error::other(format!("not one socket among {same_port:?}")));
     };
+    let Socket { remote, process, .. } = *socket;
     // The first came straight to Doorman's port, and the second would go in circles.
     if remote.ip().is_loopback() || process == std::process::id().cast_signed() {
         return Err(io::Error::other("the packet filter didn't redirect it"));
     }
-    let (process, app) = match acting_for.map(|app| (app, program(app))) {
-        Some((app_process, Ok(app))) => (app_process, app),
-        _ => {
-            let app = program(process);
-            (process, app.map_err(|error| io::Error::other(format!("process {process} wants {remote}: {error}")))?)
-        }
-    };
+    let owner = owner(socket);
+    let (process, app) =
+        owner.map_err(|error| io::Error::other(format!("process {process} wants {remote}: {error}")))?;
     let signer = if process == 0 { Signer::Apple } else { signature::signer(process) };
     // A process that has just quit seems to have no signature.
     if signer == Signer::Nobody && program(process).ok().as_ref() != Some(&app) {
         return Err(io::Error::other(format!("{app} has quit")));
     }
     Ok(Origin { app, started_by: started_by(process), signer, address: remote })
+}
+
+/// The app that sends a flow. None if its socket is closed already.
+pub fn app_of(flow: &Flow) -> Option<AppPath> {
+    let sockets = sockets(&socket_table(UDP_SOCKETS).ok()?);
+    owner(sender(&sockets, flow.local, flow.remote)?).map(|(_, app)| app).ok()
+}
+
+/// The process that uses a socket and its program, or those that it acts for.
+fn owner(socket: &Socket) -> io::Result<(i32, AppPath)> {
+    let app = socket.acting_for.and_then(|app| Some((app, program(app).ok()?)));
+    app.map_or_else(|| Ok((socket.process, program(socket.process)?)), Ok)
 }
 
 /// The scripts and programs that led to a process, the nearest first. Ends at launchd, with which macOS starts
@@ -104,10 +114,10 @@ fn script(process: i32) -> Option<String> {
     script_of(&arguments[..length])
 }
 
-fn socket_table() -> io::Result<Vec<u8>> {
+fn socket_table(name: &CStr) -> io::Result<Vec<u8>> {
     read_table(|buffer, length| {
         // SAFETY: the buffer has the length that `length` holds.
-        unsafe { libc::sysctlbyname(SOCKET_TABLE.as_ptr(), buffer, length, ptr::null_mut(), 0) }
+        unsafe { libc::sysctlbyname(name.as_ptr(), buffer, length, ptr::null_mut(), 0) }
     })
 }
 

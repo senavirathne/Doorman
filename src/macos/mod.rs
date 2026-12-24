@@ -31,7 +31,7 @@ use std::ptr;
 use std::sync::Arc;
 
 use doorman::{
-    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, Hostname, ListAddress, Mac, Moment,
+    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, Flow, Hostname, ListAddress, Mac, Moment,
     NotChanged, Origin, Profiles, Question, Router, RulesFile, Signer, WayOut, refuse_quic,
 };
 use packet_filter::{PacketFilter, Ports};
@@ -120,6 +120,14 @@ impl Mac for ThisMac {
 
     fn page(&self, address: &str) -> io::Result<Vec<u8>> {
         pages::download(address)
+    }
+
+    fn flows(&self) -> io::Result<Vec<Flow>> {
+        packet_filter::flows()
+    }
+
+    fn app_of(&self, flow: &Flow) -> Option<AppPath> {
+        processes::app_of(flow)
     }
 }
 

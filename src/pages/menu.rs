@@ -5,10 +5,11 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::overview::{
-    Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, blinking_dot, icon, is_high, marked, usage,
+    Calls, Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, blinking_dot, calls_icon, icon, is_high, marked, usage,
 };
 use super::speed::QUALITIES;
 use super::{EVERYTHING, brief, example, mode_switch, opposite, problem_note, quit_link, state};
+use crate::data_use::CALLS;
 use crate::{Action, App, Connection, Destination, End, Host, Mode, Rule, Speed, size};
 
 impl Overview<'_> {
@@ -57,7 +58,7 @@ impl Overview<'_> {
     }
 
     fn app(&self, entry: &Entry) -> Html {
-        let Entry { app: path, bytes, speed, sites, addresses, is_trying } = entry;
+        let Entry { app: path, bytes, speed, sites, addresses, calls, is_trying } = entry;
         let app = App::At(path.clone());
         let state = state(self.rules, self.listed, &app, &EVERYTHING);
         let checked = match state {
@@ -86,11 +87,14 @@ impl Overview<'_> {
                     }
                     a.switch role="checkbox" aria-checked=(checked) aria-label=(path.name()) href={ "?menu&" (change) } {}
                 }
-                @if sites.is_empty() && addresses.is_empty() { p { "No connections lately." } }
+                @if sites.is_empty() && addresses.is_empty() && calls.is_none() { p { "No connections lately." } }
                 div data-list {
                     (self.place(&app, "All connections", &whole(EVERYTHING), false))
                     @for site in sites { (self.site(&app, site)) }
                     @for place in addresses { (self.place(&app, &place.to.to_string(), place, false)) }
+                    @if let Some(Calls { bytes, speed }) = calls {
+                        div.calls data-key="calls" { (calls_icon()) span { (CALLS) } (self.facts("", *bytes, *speed)) }
+                    }
                 }
             }
         }
