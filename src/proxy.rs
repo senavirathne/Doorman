@@ -303,8 +303,9 @@ impl FromStr for Proxy {
 
     fn from_str(text: &str) -> Result<Self, String> {
         const NO_KIND: &str = "It starts with socks5://, http://, https:// or vless://.";
+        const TYPE_IT_LATER: &str = "The password has # or ? in it. Leave it out here, and Doorman asks for it.";
         let (scheme, rest) = text.trim().split_once("://").ok_or(NO_KIND)?;
-        let (rest, _) = rest.split_once('#').unwrap_or((rest, "")); // a name for people
+        let (rest, name) = rest.split_once('#').unwrap_or((rest, "")); // only people need it
         let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
         let rest = rest.strip_suffix('/').unwrap_or(rest);
         let (user, place) = rest.rsplit_once('@').map_or((None, rest), |(user, place)| (Some(user), place));
@@ -315,6 +316,10 @@ impl FromStr for Proxy {
             "https" | "vless" => 443,
             _ => return Err(NO_KIND.to_string()),
         };
+        // What stands before it would become the host, and a part of the password the port.
+        if scheme != "vless" && [query, name].iter().any(|rest| rest.contains('@')) {
+            return Err(TYPE_IT_LATER.to_string());
+        }
         let (host, port) = read_place(place, usual_port)?;
         let (protocol, certificate) = match scheme.as_str() {
             "http" => (Protocol::Http(user.map(Login::read)), None),
@@ -377,12 +382,15 @@ impl VlessOptions {
     }
 }
 
+/// The mistakes don't repeat what someone has typed, because it can be a part of a password.
 fn read_place(text: &str, usual_port: u16) -> Result<(String, u16), String> {
     const NO_HOST: &str = "It needs a host, such as 127.0.0.1 or proxy.example.com.";
-    let (host, port) = match text.strip_prefix('[').map(|rest| rest.split_once(']').ok_or(NO_HOST)) {
-        Some(parts) => {
-            let (address, port) = parts?;
-            (address.parse::<Ipv6Addr>().map_err(|_| NO_HOST)?.to_string(), port.strip_prefix(':'))
+    const NO_PORT: &str = "The port is a number from 1 to 65535, such as in 127.0.0.1:1080.";
+    let (host, port) = match text.strip_prefix('[') {
+        Some(rest) => {
+            let (address, port) = rest.split_once(']').ok_or(NO_HOST)?;
+            let port = if port.is_empty() { None } else { Some(port.strip_prefix(':').ok_or(NO_PORT)?) };
+            (address.parse::<Ipv6Addr>().map_err(|_| NO_HOST)?.to_string(), port)
         }
         None => {
             let (host, port) = text.rsplit_once(':').map_or((text, None), |(host, port)| (host, Some(port)));
@@ -391,8 +399,7 @@ fn read_place(text: &str, usual_port: u16) -> Result<(String, u16), String> {
             (host.map_err(|_| NO_HOST)?, port)
         }
     };
-    let read_port =
-        |text: &str| text.parse().ok().filter(|port| *port != 0).ok_or_else(|| format!("“{text}” isn’t a port."));
+    let read_port = |text: &str| text.parse().ok().filter(|port| *port != 0).ok_or(NO_PORT);
     Ok((host, port.map_or(Ok(usual_port), read_port)?))
 }
 
@@ -410,7 +417,8 @@ fn decode(text: &str) -> String {
     let mut parts = text.split('%');
     let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
     for part in parts {
-        let code = part.get(..2).and_then(|digits| u8::from_str_radix(digits, 16).ok());
+        let digits = part.get(..2).filter(|digits| is_hexadecimal(digits));
+        let code = digits.and_then(|digits| u8::from_str_radix(digits, 16).ok());
         match code {
             Some(byte) => {
                 bytes.push(byte);
@@ -422,12 +430,18 @@ fn decode(text: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+/// Rust's own functions for numbers would take a plus sign too.
+fn is_hexadecimal(text: &str) -> bool {
+    text.bytes().all(|digit| digit.is_ascii_hexdigit())
+}
+
 impl FromStr for UserId {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, String> {
         let digits = text.trim().replace('-', "");
-        let number = (digits.len() == 32).then(|| u128::from_str_radix(&digits, 16).ok()).flatten();
+        let is_id = digits.len() == 32 && is_hexadecimal(&digits);
+        let number = is_id.then(|| u128::from_str_radix(&digits, 16).ok()).flatten();
         let number = number.ok_or("That isn’t a user ID, such as d342d11e-d424-4583-b36e-524ab1f0afa4.")?;
         Ok(Self(number.to_be_bytes()))
     }

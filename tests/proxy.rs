@@ -32,6 +32,7 @@ fn a_proxy_has_an_address() {
             &format!("vless://{ID}@1.2.3.4:443?type=ws&path=%2Fchat&host=a.example&sni=b.example#Home"),
             "vless://1.2.3.4:443?type=ws",
         ),
+        (&format!("vless://{ID}@example.com#@my_channel"), "vless://example.com:443"),
     ] {
         assert_eq!(proxy(typed).to_string(), shown, "{typed}");
         assert_eq!(proxy(&proxy(typed).with_secrets()), proxy(typed), "the file has everything: {typed}");
@@ -69,16 +70,31 @@ fn a_secret_can_come_later() {
     assert_eq!(proxy("socks5://127.0.0.1").missing_secret(), None);
 }
 
+/// Only a percent sign with two digits stands for another letter.
+#[test]
+fn a_password_can_have_a_percent_sign() {
+    for (typed, written) in [("%41%2b", "A%2B"), ("100%+5", "100%25%2B5"), ("5%", "5%25"), ("%zz", "%25zz")] {
+        let address = proxy(&format!("socks5://me:{typed}@10.0.0.1")).with_secrets();
+        assert_eq!(address, format!("socks5://me:{written}@10.0.0.1:1080"));
+    }
+    assert_eq!(format!("vless://+{}@example.com", &ID[1..]).parse::<Proxy>().unwrap_err(), NO_ID);
+}
+
 #[test]
 fn says_what_is_wrong_with_an_address() {
     const KINDS: &str = "It starts with socks5://, http://, https:// or vless://.";
+    const PORT: &str = "The port is a number from 1 to 65535, such as in 127.0.0.1:1080.";
+    const TYPE_IT_LATER: &str = "The password has # or ? in it. Leave it out here, and Doorman asks for it.";
     for (address, problem) in [
         ("127.0.0.1:1080", KINDS),
         ("vmess://example.com", KINDS),
         ("socks5://", "It needs a host, such as 127.0.0.1 or proxy.example.com."),
         ("socks5://two words", "It needs a host, such as 127.0.0.1 or proxy.example.com."),
-        ("socks5://127.0.0.1:99999", "“99999” isn’t a port."),
-        ("socks5://127.0.0.1:0", "“0” isn’t a port."),
+        ("socks5://127.0.0.1:99999", PORT),
+        ("socks5://127.0.0.1:0", PORT),
+        ("socks5://[::1]1080", PORT),
+        ("socks5://me:se#cret@10.0.0.1", TYPE_IT_LATER),
+        ("http://me:12?cret@10.0.0.1", TYPE_IT_LATER),
         ("vless://nobody@example.com", NO_ID),
         ("vless://example.com?security=reality", "Doorman only knows VLESS over TLS, not with security=reality."),
         ("vless://example.com?security=none", "Doorman only knows VLESS over TLS, not with security=none."),
