@@ -45,7 +45,7 @@ Click the door in your menu bar, and there are your apps, with the data they use
 
 ### One page is enough
 
-Doorman starts with what you need every day: your apps, and three ways to save data. Ads off, smaller videos, and a data limit that ends by itself. It never asks for your password there.
+Doorman starts with what you need every day: your apps, and three ways to save data. Ads off, smaller videos, and a data limit that ends by itself.
 
 <p align="center">
   <picture>
@@ -58,7 +58,7 @@ Doorman starts with what you need every day: your apps, and three ways to save d
 
 ### You see who talks to whom
 
-Which app, to which site, in which country, how often, how much and how fast. Sort them, or group them by app, site or country. For the odd ones, you also see who signed the app and what started it.
+Which app, to which site, in which country, for how long, how much and how fast. Look through them as you do through files: as icons, as a list or in columns, by app, site, country or day. For the odd ones, you also see who signed the app and what started it.
 
 <p align="center">
   <picture>
@@ -80,11 +80,13 @@ Behind it are five public lists. Doorman turns them into one, with about 745,000
 | At 5 Mbit/s, for about 1080p | 2.3 GB |
 | **With Doorman's limit of 1.1 Mbit/s, for about 480p** | **0.5 GB** |
 
-You set the limit once, and streaming sites pick the smaller video by themselves. Doorman knows 18 of them. If yours is missing, one click adds it.
+You set the limit once, and streaming sites pick the smaller video by themselves. Doorman knows 18 of them, and you can add others.
 
 **A limit works like a data package.** Say 1 GB for 24 hours. It counts from now on, warns you before the end, and is gone by itself when the time is over.
 
-**Large files stop, small ones arrive.** Say which speed is still fine. Once an app downloads faster for a while, Doorman blocks that site for half an hour, or as long as you like.
+**Large files stop, small ones arrive.** Say how large is too large, such as 20 MB. When an app downloads more, Doorman blocks that site for half an hour, or as long as you like.
+
+**One app takes all the speed?** Give it a limit, and the rest is free for everything else.
 
 **Plug in your dongle, and the count begins at zero.** For a journey, make a profile: only the apps you need, and 500 MB a day.
 
@@ -110,9 +112,11 @@ Or say it to an AI that [works in your Terminal](docs/guide.md#terminal-and-ai):
 
 > Block ads in my apps, but leave my music player alone.
 
-Before anything about your connections changes this way, macOS shows you the change and asks for your password. An AI can prepare it. Only you can approve it.
-
 **Or give it a little freedom.** Choose the apps that an AI may block or slow down on its own. It can never allow anything. Doorman tells you about each change, and one click takes it back.
+
+### Nothing changes behind your back
+
+Every switch, rule and limit needs your fingerprint or password, whoever asks for it: you, a program or an AI. macOS shows you in plain words what will change, and which program wants it. An AI can prepare a change. Only you can approve it.
 
 ## Trying it is safe
 

@@ -73,18 +73,18 @@ They are for every app and every profile.
                                             remove an entry, written as show-blocklist shows it
   doorman delete-blocklist <list>           delete a list of your own, or a public one that you have added
 
-WHAT AN AI MAY CHANGE WITHOUT THE PASSWORD
+WHAT AN AI MAY CHANGE WITHOUT ASKING
 Programs, and so AIs, may block, slow down and pause the apps that the user has chosen for this. That works at
-once, but it can't replace what the user has set, or make anything faster. All else asks for the password.
+once, but it can't replace what the user has set, or make anything faster. All else needs an approval.
   doorman ai-apps                           show these apps
-  doorman add-ai-app <app>                  let programs restrict an app. This needs the password.
+  doorman add-ai-app <app>                  let programs restrict an app. This needs an approval.
   doorman remove-ai-app <app>               no longer let them
   doorman ai-changes                        show what programs have changed like this, and who it was
   doorman undo                              take back what the latest of these commands has changed
   doorman undo all                          take back all of it, or with a line instead of "all" only that one
 
 HOW IT LOOKS
-For the menu and the window of whoever runs this. It applies at once and needs no password, so leave out sudo.
+For the menu and the window of whoever runs this. It applies at once and needs no approval, so leave out sudo.
   doorman settings                          show the settings
   doorman set speeds <unit>                 show speeds in Mbit/s, or in MB/s. 8 Mbit/s are 1 MB/s.
   doorman set menu-data <span>              show the data of this session, today or month below each app
@@ -95,7 +95,7 @@ OTHERS
   doorman keep-log                          show how much of the log of connections stays
   doorman keep-log <number> days            delete connections after so many days, at most 30
   doorman keep-log <size>                   delete the oldest once the log is larger, such as than 100 MB
-  doorman do "<command>" ["<command>"...]   do several things, so that macOS asks for the password only once
+  doorman do "<command>" ["<command>"...]   do several things, so that macOS asks only once
   doorman run                               run the firewall (macOS does this by itself)
   doorman help                              show the commands that people need most
   doorman help all                          show this
@@ -146,8 +146,9 @@ HOW DOORMAN DECIDES
   Changes apply at once, also to open connections, and to an alert that is on the screen.
 
 WHO CAN CHANGE THIS
-  Only an administrator. Without sudo, macOS shows the change and asks for the password. An AI can run the
-  commands this way, but only a person can approve them, except for the apps that "doorman ai-apps" shows.
+  Only an administrator. macOS shows each change and asks for the fingerprint or the password, so leave out
+  sudo. The command waits for the answer, up to two minutes. An AI can run it, but only a person can approve
+  it, except for the apps that "doorman ai-apps" shows. After a no, wait 20 seconds and ask the user.
 
 EXAMPLES
   doorman block "/Applications/Google Chrome.app" site:facebook.com
