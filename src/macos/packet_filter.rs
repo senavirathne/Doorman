@@ -100,7 +100,8 @@ impl PacketFilter {
 
     fn load(&self) -> io::Result<()> {
         require_anchor()?;
-        pfctl(&["-a", ANCHOR, "-f", "-"], &rules(&self.ports, &self.stopped.borrow())).map(drop)
+        let rules = rules(&self.ports, &self.stopped.borrow(), &networks::tunnel_addresses());
+        pfctl(&["-a", ANCHOR, "-f", "-"], &rules).map(drop)
     }
 }
 
@@ -231,10 +232,13 @@ fn set_offload(mut offload: libc::c_int) -> io::Result<libc::c_int> {
 /// Forwarded packets, such as a virtual machine's, have no user on this Mac and pass. Link-local IPv6
 /// addresses only reach devices nearby. Port 443 of UDP is QUIC's.
 ///
+/// macOS knows no way to this Mac's own IPv4 address in a tunnel. It would send the answers to an app there into the
+/// tunnel. `reply-to` keeps them on the loopback interface.
+///
 /// The last rule lets all other UDP pass, as it would without it. But pf counts only what it keeps state of, and names
 /// the interface only if the state belongs to one. Before that come the ports that can only reach the local network. The
 /// app hears it at once.
-fn rules(ports: &Ports, stopped: &BTreeSet<u16>) -> String {
+fn rules(ports: &Ports, stopped: &BTreeSet<u16>, tunnels: &[Ipv4Addr]) -> String {
     let Ports { tcp_v4, tcp_v6, quic_v4, quic_v6 } = ports;
     let nearby = LOCAL_NETWORKS.join(", ");
     let stop = |port: &u16| {
@@ -246,11 +250,28 @@ block drop in quick on ! lo0 proto udp from ! <nearby> to any port {port}
         )
     };
     let stop: String = stopped.iter().map(stop).collect();
+    let turn = |address: &Ipv4Addr| {
+        format!(
+            "\
+rdr on lo0 inet proto tcp from {address} to ! <own> -> 127.0.0.1 port {tcp_v4}
+rdr on lo0 inet proto udp from {address} to ! <own> port 443 -> 127.0.0.1 port {quic_v4}
+"
+        )
+    };
+    let turn: String = tunnels.iter().map(turn).collect();
+    let answer = |address: &Ipv4Addr| {
+        format!(
+            "\
+pass in quick on lo0 reply-to (lo0 127.0.0.1) inet proto {{ tcp, udp }} from {address} to 127.0.0.1 keep state
+"
+        )
+    };
+    let answer: String = tunnels.iter().map(answer).collect();
     format!(
         "\
 table <own> {{ self, 127.0.0.0/8, fe80::/10 }}
 table <nearby> {{ {nearby} }}
-rdr pass on lo0 inet proto tcp from any to ! <own> -> 127.0.0.1 port {tcp_v4}
+{turn}rdr pass on lo0 inet proto tcp from any to ! <own> -> 127.0.0.1 port {tcp_v4}
 rdr pass on lo0 inet6 proto tcp from any to ! <own> -> ::1 port {tcp_v6}
 rdr pass on lo0 inet proto udp from any to ! <own> port 443 -> 127.0.0.1 port {quic_v4}
 rdr pass on lo0 inet6 proto udp from any to ! <own> port 443 -> ::1 port {quic_v6}
@@ -262,7 +283,7 @@ pass out quick on ! lo0 route-to (lo0 127.0.0.1) inet proto udp from any to any 
 user != unknown keep state
 pass out quick on ! lo0 route-to (lo0 ::1) inet6 proto udp from any to ! fe80::/10 port 443 \
 user != unknown keep state
-{stop}pass out on ! lo0 proto udp all user != unknown keep state (if-bound)
+{answer}{stop}pass out on ! lo0 proto udp all user != unknown keep state (if-bound)
 "
     )
 }
