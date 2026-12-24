@@ -33,7 +33,7 @@ const SIZE: NSSize = NSSize::new(380.0, 500.0);
 /// How the menu behaves, except while someone has to approve something.
 const CLOSES_ON_CLICK_ELSEWHERE: NSPopoverBehavior = NSPopoverBehavior::Transient;
 
-/// How often it reads whether the menu should be pinned.
+/// How often it looks for changes of the settings.
 const TIME_BETWEEN_LOOKS: Duration = Duration::from_secs(2);
 
 /// What launchd calls this program.
@@ -330,13 +330,14 @@ fn save_pin(is_pinned: bool) {
     let _ = settings.save(&user_folder()); // then only the command doesn't know it
 }
 
-/// Tells the menu when someone changes the setting for the pin. Also at the start, so that a pinned menu comes back.
+/// Tells the menu when someone changes the settings. Also at the start, so that a pinned menu comes back. The value itself
+/// can be the same as at the last look, such as when someone closes the menu and a command pins it again at once.
 fn watch_pin() {
     thread::spawn(|| {
-        let mut last = false;
+        let mut last = None;
         loop {
-            let is_pinned = Settings::load(&user_folder()).is_pinned;
-            if mem::replace(&mut last, is_pinned) != is_pinned {
+            let last_change = Settings::last_change(&user_folder());
+            if mem::replace(&mut last, last_change) != last_change {
                 DispatchQueue::main().exec_async(|| {
                     send(sel!(followPin:), MainThreadMarker::new().expect("the main queue runs on the main thread"));
                 });

@@ -924,14 +924,14 @@ check "the window is there again" within 10 is_pinned
 osascript -e 'tell application "System Events" to click button 1 of window "Doorman live" of process "Doorman"' >/dev/null
 check "its own button closes it" within 5 refute is_pinned
 check "the settings know that" shows "^pin off$" doorman settings
-click_door
-check "then the door opens the menu" within 5 is_shown "$popover"
-click_door
-check "a command pins it too" doorman set pin on
+check "a command pins it again, right after that" doorman set pin on
 check "that window opens by itself" within 10 is_pinned
 check "with the apps" within 10 pinned "Connections of curl"
 doorman set pin off
 check "and closes" within 10 refute is_pinned
+click_door
+check "then the door opens the menu" within 5 is_shown "$popover"
+click_door
 print_menu trying no-profile pinned
 
 open_menu

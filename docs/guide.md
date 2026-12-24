@@ -169,7 +169,7 @@ A limit counts from the moment you set it, so it comes on top of what you have a
 - **1 GB for 24 h** is like a package of mobile data. When the time is over, the limit ends by itself, and Doorman tells you what you used. The end can also be a time, such as `until 18:00` or `until midnight`.
 - **500 MB a day** or **5 GB a month** begins again each day or month. It can end as well: `500 MB a day for 7 days`.
 - **For one site,** such as YouTube, a limit stops only this site, with all its pages. You can paste any of its web addresses. Everything below `example.com` counts, and for 46 sites that Doorman knows, their other domains do too, such as those that YouTube's videos come from.
-- **For one app** (from version 0.8 on), such as Dropbox, it stops only this app. Under **Data use**, open the app and click **Limit its data…**. An app and a site together also work, such as YouTube in one browser.
+- **For one app**, such as Dropbox, it stops only this app. Under **Data use**, open the app and click **Limit its data…**. An app and a site together also work, such as YouTube in one browser.
 
 Without an app or a site, a limit is for everything.
 

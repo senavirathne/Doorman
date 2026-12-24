@@ -8,6 +8,7 @@ use doorman::{MenuData, Mode, Setting, Settings, Speed, SpeedUnit};
 fn settings_are_lines_in_a_file_of_the_user() {
     let folder = std::env::temp_dir().join(format!("doorman-settings-{}", std::process::id()));
     assert_eq!(Settings::load(&folder), Settings::default(), "there is no file yet");
+    assert_eq!(Settings::last_change(&folder), None);
     assert_eq!(Settings::default().to_string(), "speeds Mbit/s\nmenu-data today\nmode simple\npin off\n");
 
     let mut settings = Settings::default();
@@ -17,6 +18,10 @@ fn settings_are_lines_in_a_file_of_the_user() {
     settings.set(Setting::Pin(true));
     settings.save(&folder).unwrap();
     assert_eq!(Settings::load(&folder), settings);
+    let first = Settings::last_change(&folder);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    settings.save(&folder).unwrap();
+    assert!(first.is_some() && first < Settings::last_change(&folder), "even if it is as before");
     let expected = "speeds MB/s\nmenu-data session\nmode advanced\npin on\n";
     assert_eq!(fs::read_to_string(folder.join("settings")).unwrap(), expected);
     fs::write(folder.join("settings"), "speeds knots\nfrom-the-future 1\nmenu-data month\n").unwrap();

@@ -782,6 +782,24 @@ async fn a_speed_limit_is_for_a_site() {
 }
 
 /// Also to a site that could be faster.
+/// Then each portion of the data passes too late, and the next ones have to make up for it.
+#[tokio::test]
+async fn a_speed_limit_is_no_lower_on_a_busy_mac() {
+    let setup = Setup::new("allow * *\nslow * *.video.com to 1.6 Mbit/s\n", Some(echo_server().await), &[]).await;
+    let busy = tokio::spawn(async {
+        loop {
+            std::thread::sleep(Duration::from_millis(60)); // nothing else can run
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    let page = [b"GET / HTTP/1.1\r\nHost: a.video.com\r\n\r\n".to_vec(), vec![7; 150_000]].concat();
+    let start = Instant::now();
+    exchange(setup.connect().await, &page).await.unwrap();
+    let elapsed = start.elapsed().as_secs_f64();
+    busy.abort();
+    assert!((1.2..1.9).contains(&elapsed), "300 KB at 200 KB/s took {elapsed} s");
+}
+
 #[tokio::test]
 async fn all_connections_of_an_app_share_its_speed() {
     let rules = "allow * *\nslow /usr/bin/curl * to 1.6 Mbit/s\nslow * *.video.com to 50 Mbit/s\n";

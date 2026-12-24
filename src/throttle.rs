@@ -7,6 +7,10 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::{Speed, SpeedLimit};
 
+/// A busy Mac wakes a connection too late, again and again. The data makes up for so much each time. After a longer break,
+/// it starts anew, because it would rush otherwise.
+const LATENESS: Duration = Duration::from_millis(250);
+
 /// The connections under one speed limit take turns here.
 pub(crate) struct Throttle {
     bytes_per_second: f64,
@@ -22,7 +26,9 @@ impl Throttle {
     /// When so many bytes have had their time, after those before them.
     fn pass(&self, bytes: usize) -> Instant {
         let mut free = self.free.lock().unwrap();
-        *free = (*free).max(Instant::now()) + Duration::from_secs_f64(bytes as f64 / self.bytes_per_second);
+        let now = Instant::now();
+        let start = if *free + LATENESS < now { now } else { *free };
+        *free = start + Duration::from_secs_f64(bytes as f64 / self.bytes_per_second);
         *free
     }
 

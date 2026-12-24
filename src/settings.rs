@@ -4,6 +4,7 @@
 use std::fmt::{self, Display};
 use std::path::Path;
 use std::str::FromStr;
+use std::time::SystemTime;
 use std::{fs, io};
 
 use crate::{DataUse, Invalid, Speed};
@@ -64,6 +65,11 @@ impl Settings {
         let lines = text.lines().filter_map(|line| line.split_once(' '));
         lines.filter_map(|(name, value)| Setting::parse(name, value).ok()).for_each(|setting| settings.set(setting));
         settings
+    }
+
+    /// When something has changed the last time. None if nothing has.
+    pub fn last_change(folder: &Path) -> Option<SystemTime> {
+        fs::metadata(folder.join(FILE)).ok()?.modified().ok()
     }
 
     pub fn save(&self, folder: &Path) -> io::Result<()> {
