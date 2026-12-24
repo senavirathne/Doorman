@@ -1,7 +1,7 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::hash::Hash;
-use std::io::{self, Read};
+use std::io::{self, ErrorKind, Read};
 use std::mem;
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsFd, BorrowedFd};
@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, DuplexStream, split};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::sync::{OnceCell, broadcast, watch};
 use tokio::task::spawn_blocking;
@@ -29,12 +29,13 @@ use crate::limit::Stage;
 use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
+use crate::tunnel::{PATIENCE, ServerStream, Target};
 use crate::{
-    Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Command, Connection, Day,
-    Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit,
-    LoggedConnection, Moment, News, NotChanged, OwnLists, Part, Paused, Profiles, Question, RecentConnection, Router,
-    Rule, Rules, RulesFile, Signer, Site, Step, StreamingSites, Undo, WayOut, http_path, http_request, icon_in_header,
-    image_type, requested_host, uninstalled_text,
+    Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Command, Connection, Country,
+    Day, Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse,
+    LogLimit, LoggedConnection, Moment, News, NotChanged, OwnLists, Part, Paused, Profiles, Proxies, Proxy, ProxyName,
+    ProxyPlace, Question, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step, StreamingSites, Undo,
+    WayOut, http_path, http_request, icon_in_header, image_type, proxies_text, requested_host, uninstalled_text,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -120,6 +121,20 @@ pub trait Mac: Send + Sync + 'static {
     /// None if the app has closed its socket already.
     fn app_of(&self, flow: &Flow) -> Option<AppPath>;
 
+    /// The program on this Mac that accepts connections at this address.
+    fn server_at(&self, address: SocketAddr) -> Option<AppPath>;
+
+    /// Where a server is, as far as public records say.
+    fn country(&self, address: IpAddr) -> Option<Country>;
+
+    /// Connects to a host and port with TLS. The certificate has to be for the name.
+    fn connect_tls(
+        &self,
+        host: String,
+        port: u16,
+        name: String,
+    ) -> impl Future<Output = io::Result<DuplexStream>> + Send;
+
     /// Asks a server for a blocklist, unless it still has the version that Doorman knows.
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download>;
 }
@@ -195,6 +210,9 @@ pub struct Firewall<M> {
     /// The flows of blocked apps. pf blocks their ports.
     stopped_flows: Mutex<Vec<(Flow, AppPath)>>,
     stopped_ports: watch::Sender<BTreeSet<u16>>,
+    proxies: Proxies,
+    /// Of those that didn't work the last time.
+    proxy_problems: Mutex<BTreeMap<ProxyName, String>>,
     session: Mutex<Session>,
     log: Mutex<ConnectionLog>,
     profiles: Profiles,
@@ -219,6 +237,30 @@ pub struct Firewall<M> {
     rule_changes: watch::Sender<()>,
     /// Whether a profile is in use.
     switch: watch::Sender<bool>,
+}
+
+/// How a connection gets to its server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Way {
+    Direct,
+    Proxy(ProxyName),
+    /// Directly, because it is the one of a proxy on this Mac. It carries what has counted for the apps already.
+    OfProxy,
+}
+
+/// What the ways depend on.
+struct Ways<'a> {
+    rules: &'a Rules,
+    /// The proxies in use that are on this Mac, such as Tor.
+    programs: Vec<AppPath>,
+}
+
+/// Why a connection can't go on as it is.
+enum Ended {
+    /// With the list that is the reason.
+    Blocked(Option<String>),
+    /// The app connects again.
+    OtherWay,
 }
 
 /// What the rules and lists say about a connection.
@@ -266,7 +308,7 @@ impl<M: Mac> Firewall<M> {
         if let Err(error) = own_lists.rename_older(&lists_in_use) {
             mac.log(&format!("can't rename an older blocklist: {error}"));
         }
-        let ai_changes = Mutex::new(AiChanges::new(file.path()));
+        let (ai_changes, proxies) = (Mutex::new(AiChanges::new(file.path())), Proxies::new(file.path()));
         let streaming_sites = StreamingSites::new(file.path());
         let streaming_hosts = Mutex::new(streaming_sites.hosts().unwrap_or_default());
         let blocklists = Blocklists::new(records.join("blocklists"), own_lists);
@@ -289,6 +331,8 @@ impl<M: Mac> Firewall<M> {
             open_flows: Mutex::default(),
             stopped_flows: Mutex::default(),
             stopped_ports: watch::Sender::default(),
+            proxies,
+            proxy_problems: Mutex::default(),
             session: Mutex::default(),
             log,
             profiles,
@@ -362,6 +406,13 @@ impl<M: Mac> Firewall<M> {
             let icon = timeout(ANSWER_TIMEOUT, self.icon(home.trim_end())).await?;
             return client.write_all(&icon).await;
         }
+        if let Some(name) = request.strip_prefix("proxy ") {
+            let answer = match self.test_proxy(name.trim_end()).await {
+                Ok(time) => format!("works {}\n", time.as_millis()),
+                Err(problem) => format!("problem {problem}\n"),
+            };
+            return client.write_all(answer.as_bytes()).await;
+        }
         timeout(ANSWER_TIMEOUT, self.answer_request(&request, client)).await?
     }
 
@@ -378,6 +429,10 @@ impl<M: Mac> Firewall<M> {
         }
         if let Some(icon) = self.icons.read(&home) {
             return icon;
+        }
+        // Doorman would connect to the site directly.
+        if self.rules_in_force().proxy_rules().any(|rule| rule.proxy.is_some()) {
+            return Vec::new();
         }
         let (firewall, wanted) = (self.clone(), home.clone());
         let download = move || match firewall.find_icon(wanted.as_str()) {
@@ -627,6 +682,7 @@ impl<M: Mac> Firewall<M> {
                 (Vec::new(), connections.lines().map(|line| format!("{}\n", self.subject_of(line))).collect())
             }
             "log-size" => (Vec::new(), self.log.lock().unwrap().size().to_string()),
+            "proxies" => (Vec::new(), proxies_text(&self.proxies.list().unwrap_or_default())),
             "routers" => (Vec::new(), self.mac.routers().iter().map(|router| format!("{router}\n")).collect()),
             _ => {
                 let recent = self.recent.lock().unwrap().list(self.mac.now());
@@ -637,7 +693,9 @@ impl<M: Mac> Firewall<M> {
                 let session = self.session.lock().unwrap().start;
                 let limits = self.file.load().map(|rules| self.use_of_limits(&rules)).unwrap_or_default();
                 let questions = self.open_questions();
-                (Vec::new(), Activity { questions, recent, data, places, session, limits }.to_string())
+                let problems = self.proxy_problems.lock().unwrap();
+                let problems = problems.iter().map(|(name, problem)| format!("the proxy {name}: {problem}")).collect();
+                (Vec::new(), Activity { questions, recent, data, places, session, limits, problems }.to_string())
             }
         };
         for (day, file) in files {
@@ -775,13 +833,89 @@ impl<M: Mac> Firewall<M> {
     /// UDP doesn't pass through Doorman, so it looks up what pf has counted.
     fn count_flows(&self) -> io::Result<()> {
         let flows = self.mac.flows()?;
+        let rules = self.rules_in_force().clone();
+        let ways = self.ways(&rules);
         let owner = |flow: &Flow| {
-            let app = self.mac.app_of(flow)?;
+            let app = self.mac.app_of(flow).filter(|app| !ways.programs.contains(app))?;
             let counter = self.meter.lock().unwrap().counter(app.bundle(), None);
             Some(Owner { app, counter })
         };
         self.open_flows.lock().unwrap().follow(flows, owner);
         Ok(())
+    }
+
+    fn ways<'a>(&self, rules: &'a Rules) -> Ways<'a> {
+        let is_used = |name: &ProxyName| rules.proxy_rules().any(|rule| rule.proxy.as_ref() == Some(name));
+        let is_here = |address: &SocketAddr| address.ip().is_loopback() || self.mac.interface(address.ip()).is_some();
+        let has_proxies = rules.proxy_rules().next().is_some();
+        let proxies = if has_proxies { self.proxies.list().unwrap_or_default() } else { Vec::new() };
+        let addresses = proxies.iter().filter(|(name, _)| is_used(name)).filter_map(|(_, proxy)| proxy.address());
+        let programs = addresses.filter(is_here).filter_map(|address| self.mac.server_at(address)).collect();
+        Ways { rules, programs }
+    }
+
+    /// The local network needs no proxy.
+    fn way(&self, ways: &Ways, connection: &Connection, started_by: &str) -> Way {
+        let is_of_proxy = |program: &AppPath| connection.app == *program || started_by.contains(program.as_str());
+        if connection.is_local() || !self.is_on() {
+            return Way::Direct;
+        }
+        if ways.programs.iter().any(is_of_proxy) {
+            return Way::OfProxy;
+        }
+        let has_countries = ways.rules.proxy_rules().any(|rule| matches!(rule.place, ProxyPlace::In(_)));
+        let country = has_countries.then(|| self.mac.country(connection.address.ip())).flatten();
+        let proxy = ways.rules.proxy_rule_for(connection, country).and_then(|rule| rule.proxy.clone());
+        proxy.map_or(Way::Direct, Way::Proxy)
+    }
+
+    /// Whatever is wrong with the proxy, this never connects directly.
+    async fn reach_through(&self, name: &ProxyName, connection: &Connection) -> io::Result<ServerStream> {
+        let result = async {
+            let proxy = self.proxies.find(name)?.ok_or_else(|| io::Error::other("it isn't there any more"))?;
+            self.connect_through(&proxy, &Target::of(connection)).await
+        };
+        let result = result.await;
+        if let Err(error) = &result {
+            self.mac.log(&format!("{} can't use the proxy {name}: {error}", connection.app.name()));
+        }
+        let mut problems = self.proxy_problems.lock().unwrap();
+        match &result {
+            Err(error) if error.kind() != ErrorKind::HostUnreachable => {
+                problems.insert(name.clone(), error.to_string());
+            }
+            _ => drop(problems.remove(name)),
+        }
+        result
+    }
+
+    async fn connect_through(&self, proxy: &Proxy, target: &Target) -> io::Result<ServerStream> {
+        proxy.connect(target, |host, port, name| self.mac.connect_tls(host, port, name)).await
+    }
+
+    /// Loads a small page of Apple's through a proxy, as macOS does to find out whether a network works.
+    async fn test_proxy(&self, name: &str) -> io::Result<Duration> {
+        const HOST: &str = "captive.apple.com";
+        let proxy = name.parse().ok().map(|name| self.proxies.find(&name)).transpose()?.flatten();
+        let proxy = proxy.ok_or_else(|| io::Error::other(format!("there is no proxy {name}")))?;
+        let (start, target) = (Instant::now(), Target::Host(HOST.parse().expect("a host's name"), 80));
+        let request = format!("GET /hotspot-detect.html HTTP/1.0\r\nHost: {HOST}\r\n\r\n");
+        let mut page = Vec::new();
+        let load = async {
+            match self.connect_through(&proxy, &target).await? {
+                ServerStream::Tcp(mut stream) => {
+                    stream.write_all(request.as_bytes()).await?;
+                    stream.take(MAX_REQUEST).read_to_end(&mut page).await
+                }
+                ServerStream::Pipe(mut stream) => {
+                    stream.write_all(request.as_bytes()).await?;
+                    stream.take(MAX_REQUEST).read_to_end(&mut page).await
+                }
+            }
+        };
+        timeout(PATIENCE, load).await.map_err(|_| io::Error::other(format!("{HOST} doesn’t answer through it")))??;
+        let is_whole = String::from_utf8_lossy(&page).contains("Success");
+        if is_whole { Ok(start.elapsed()) } else { Err(io::Error::other(format!("it changes the page of {HOST}"))) }
     }
 
     /// Calls and games of blocked apps stop too. pf forgets a flow that it blocks, but the app can go on trying. So its
@@ -798,11 +932,14 @@ impl<M: Mac> Firewall<M> {
         }
         let connection =
             |(flow, app): &(Flow, AppPath)| Connection { app: app.clone(), host: None, address: flow.remote };
+        let rules = self.rules_in_force().clone();
         let is_blocked = {
-            let rules = self.rules_in_force().clone();
+            let ways = self.ways(&rules);
             move |flow: &(Flow, AppPath)| {
-                let decision = self.decide_by(&rules, &connection(flow), None);
+                let connection = connection(flow);
+                let decision = self.decide_by(ways.rules, &connection, None);
                 decision.is_some_and(|decision| decision.action == Action::Block)
+                    || matches!(self.way(&ways, &connection, ""), Way::Proxy(_)) // it would go around it
             }
         };
         stopped.retain(|flow| is_blocked(flow) && self.mac.app_of(&flow.0).as_ref() == Some(&flow.1));
@@ -984,6 +1121,11 @@ impl<M: Mac> Firewall<M> {
         };
         let Decision { action, list } = decision;
         self.report(action, &connection, &origin.started_by);
+        let way = {
+            let rules = self.rules_in_force();
+            self.way(&self.ways(&rules), &connection, &origin.started_by)
+        };
+        let proxy = if let Way::Proxy(name) = &way { Some(name.clone()) } else { None };
         let logged = LoggedConnection {
             start: self.mac.now(),
             seconds: 0,
@@ -1000,6 +1142,7 @@ impl<M: Mac> Firewall<M> {
             list,
             speed: 0,
             download_seconds: Some(0),
+            proxy: proxy.filter(|_| action == Action::Allow),
         };
         if action == Action::Block {
             self.log.lock().unwrap().add(&logged);
@@ -1026,8 +1169,8 @@ impl<M: Mac> Firewall<M> {
             }
         };
         let traffic = self.log.lock().unwrap().open(LoggedConnection { is_open: true, ..logged.clone() });
-        let total = if connection.is_local() {
-            Arc::default() // that costs no mobile data
+        let total = if connection.is_local() || way == Way::OfProxy {
+            Arc::default() // that costs no mobile data, or has counted already
         } else {
             let host = Destination::of(&connection).host;
             self.meter.lock().unwrap().counter(connection.app.bundle(), Some(host))
@@ -1037,11 +1180,16 @@ impl<M: Mac> Firewall<M> {
         pace.set(self.throttles_for(&connection));
         let result = tokio::select! {
             result = async {
-                let server = self.reach(&connection, app_end.ip(), &traffic).await?;
+                let server = match &way {
+                    Way::Proxy(name) => self.reach_through(name, &connection).await?,
+                    _ => ServerStream::Tcp(self.reach(&connection, app_end.ip(), &traffic).await?),
+                };
                 relay(app, server, &first_bytes, count, &pace, may_send).await
             } => result,
-            list = self.follow_rules(&connection, rule_changes, &pace) => {
-                block(logged.path.clone(), list);
+            end = self.follow_rules(&connection, &logged.started_by, &way, rule_changes, &pace) => {
+                if let Ended::Blocked(list) = end {
+                    block(logged.path.clone(), list);
+                }
                 Err(io::ErrorKind::PermissionDenied.into())
             }
         };
@@ -1123,21 +1271,29 @@ impl<M: Mac> Firewall<M> {
         self.recent.lock().unwrap().add(rule, self.mac.now(), started_by);
     }
 
-    /// Keeps an open connection's speed up to date. Returns once the connection has become blocked, with the list
-    /// that is the reason.
+    /// Keeps an open connection's speed up to date. Returns once the connection can't go on.
     async fn follow_rules(
         &self,
         connection: &Connection,
+        started_by: &str,
+        way: &Way,
         mut rule_changes: watch::Receiver<()>,
         pace: &Pace,
-    ) -> Option<String> {
+    ) -> Ended {
         while rule_changes.changed().await.is_ok() {
-            match self.decide(connection, None) {
-                Some(Decision { action: Action::Block, list }) => return list,
-                _ => pace.set(self.throttles_for(connection)),
+            if let Some(Decision { action: Action::Block, list }) = self.decide(connection, None) {
+                return Ended::Blocked(list);
             }
+            let new_way = {
+                let rules = self.rules_in_force();
+                self.way(&self.ways(&rules), connection, started_by)
+            };
+            if new_way != *way {
+                return Ended::OtherWay;
+            }
+            pace.set(self.throttles_for(connection));
         }
-        None
+        Ended::Blocked(None)
     }
 
     /// None if the connection may be as fast as it can. That's always so within the local network.
@@ -1289,28 +1445,47 @@ struct Count<'a> {
 
 async fn relay(
     app: &mut TcpStream,
-    mut server: TcpStream,
+    server: ServerStream,
     first_bytes: &[u8],
     count: Count<'_>,
     pace: &Pace,
     may_send: impl Fn(&[u8]) -> bool,
 ) -> io::Result<()> {
     app.set_nodelay(true)?;
-    server.set_nodelay(true)?;
-    let relayed = async {
-        server.write_all(first_bytes).await?;
-        for sum in [count.total, count.sent] {
-            sum.fetch_add(first_bytes.len() as u64, Ordering::Relaxed);
+    match server {
+        ServerStream::Tcp(mut server) => {
+            server.set_nodelay(true)?;
+            let (from, to) = server.split();
+            let result = relay_with(app, from, to, first_bytes, count, pace, may_send).await;
+            if result.is_err() {
+                let _ = server.set_zero_linger();
+            }
+            result
         }
-        let ((from_app, to_app), (from_server, to_server)) = (app.split(), server.split());
-        let sending = pass(from_app, to_server, [count.total, count.sent], pace, may_send);
-        tokio::try_join!(sending, pass(from_server, to_app, [count.total, count.received], pace, |_| true))
-    };
-    if let Err(error) = relayed.await {
-        let _ = server.set_zero_linger();
-        return Err(error);
+        ServerStream::Pipe(server) => {
+            let (from, to) = split(server);
+            relay_with(app, from, to, first_bytes, count, pace, may_send).await
+        }
     }
-    Ok(())
+}
+
+async fn relay_with(
+    app: &mut TcpStream,
+    from_server: impl AsyncRead + Unpin,
+    mut to_server: impl AsyncWrite + Unpin,
+    first_bytes: &[u8],
+    count: Count<'_>,
+    pace: &Pace,
+    may_send: impl Fn(&[u8]) -> bool,
+) -> io::Result<()> {
+    to_server.write_all(first_bytes).await?;
+    for sum in [count.total, count.sent] {
+        sum.fetch_add(first_bytes.len() as u64, Ordering::Relaxed);
+    }
+    let (from_app, to_app) = app.split();
+    let sending = pass(from_app, to_server, [count.total, count.sent], pace, may_send);
+    let receiving = pass(from_server, to_app, [count.total, count.received], pace, |_| true);
+    tokio::try_join!(sending, receiving).map(drop)
 }
 
 /// Passes data on until its end, no faster than it may be, and adds the bytes to both sums.

@@ -6,8 +6,10 @@
 #[cfg(target_os = "macos")]
 mod macos;
 
-use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, ErrorKind, Write};
+use std::mem;
+use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process::ExitCode;
 use std::thread::sleep;
@@ -16,10 +18,10 @@ use std::time::Duration;
 use doorman::{
     ACTIVITY_SOCKET, Activity, AiApps, AiChanges, BlocklistStatus, COUNTRIES, Changes, Command, Connection, Countries,
     DayUse, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Moment, NotChanged, Options,
-    OwnList, OwnLists, ProfileName, Profiles, Question, RULES, Router, RulesFile, SHORT_HELP, Settings, Status, Step,
-    StreamingSites, ai_changes_text, blocklists_text, by_country, change, countries_csv, coverage_text, csv,
-    data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, question_for_ai,
-    read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text, user_folder,
+    OwnList, OwnLists, ProfileName, Profiles, Proxies, Question, RULES, Router, RulesFile, SHORT_HELP, Settings,
+    Status, Step, StreamingSites, ai_changes_text, blocklists_text, by_country, change, countries_csv, coverage_text,
+    csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, proxies_text,
+    question_for_ai, read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text, user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -27,7 +29,7 @@ const DAYS_OF_LOG: u16 = 30;
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let result = Options::parse(&arguments).map_err(io::Error::other).and_then(|options| run(options, &arguments));
+    let result = Options::parse(&arguments).map_err(io::Error::other).and_then(|options| run(options, arguments));
     match result {
         Err(error) if error.kind() != ErrorKind::BrokenPipe => {
             eprintln!("doorman: {error}");
@@ -39,13 +41,18 @@ fn main() -> ExitCode {
 
 /// Performs a command. The firewall makes the changes to its own rules, once someone has approved them. Root may do
 /// everything itself.
-fn run(options: Options, arguments: &[String]) -> io::Result<()> {
-    let Options { rules, step } = options;
+fn run(options: Options, arguments: Vec<String>) -> io::Result<()> {
+    let Options { rules, mut step } = options;
+    let arguments = ask_for_secret(&mut step.command, arguments)?;
     if is_root() || rules != Path::new(RULES) || !step.command.is_change() {
         return perform(step, &rules);
     }
-    match change(ACTIVITY_SOCKET, arguments) {
+    match change(ACTIVITY_SOCKET, &arguments) {
         Ok(text) => show(&text),
+        // Its password would show up in the list of programs.
+        Err(NotChanged::Unheard(_)) if matches!(step.command, Command::AddProxy(..)) => {
+            Err(io::Error::other("the firewall is off. Put sudo in front of the command."))
+        }
         // There is no firewall that could ask, or this user isn't an administrator, so macOS asks for the password of one.
         Err(NotChanged::Unheard(_)) => {
             let question = Question::new(&step.real(), &read_file, "", Moment::now()).map_err(io::Error::other)?;
@@ -58,6 +65,45 @@ fn run(options: Options, arguments: &[String]) -> io::Result<()> {
         }
         Err(problem) => Err(io::Error::other(problem)),
     }
+}
+
+/// Someone can leave out the password of a proxy, so that no shell remembers it and no list of programs shows it. Then they
+/// type it here.
+fn ask_for_secret(command: &mut Command, mut arguments: Vec<String>) -> io::Result<Vec<String>> {
+    let Command::AddProxy(_, proxy) = command else { return Ok(arguments) };
+    let Some(secret) = proxy.missing_secret() else { return Ok(arguments) };
+    let is_address = |argument: &&mut String| argument.parse().as_ref() == Ok(&*proxy);
+    let address = arguments.iter_mut().find(is_address).expect("the address is one of the arguments");
+    let advice = format!("Run this command yourself in Terminal, because it asks for the {secret} then.");
+    let typed = read_hidden(&format!("Its {secret}: ")).map_err(|_| io::Error::other(advice))?;
+    proxy.add_secret(typed.trim_end_matches('\n')).map_err(io::Error::other)?;
+    *address = proxy.with_secrets();
+    Ok(arguments)
+}
+
+/// Reads a line from the keyboard, without showing it.
+fn read_hidden(prompt: &str) -> io::Result<String> {
+    let terminal = File::options().read(true).write(true).open("/dev/tty")?;
+    let mut line = String::new();
+    // SAFETY: the settings outlive the calls, and all zeros are valid in them.
+    let settings = unsafe {
+        let mut settings: libc::termios = mem::zeroed();
+        check(libc::tcgetattr(terminal.as_raw_fd(), &raw mut settings))?;
+        settings
+    };
+    let hidden = libc::termios { c_lflag: settings.c_lflag & !libc::ECHO, ..settings };
+    (&terminal).write_all(prompt.as_bytes())?;
+    // SAFETY: as above.
+    check(unsafe { libc::tcsetattr(terminal.as_raw_fd(), libc::TCSAFLUSH, &raw const hidden) })?;
+    let result = BufReader::new(&terminal).read_line(&mut line);
+    // SAFETY: as above.
+    check(unsafe { libc::tcsetattr(terminal.as_raw_fd(), libc::TCSAFLUSH, &raw const settings) })?;
+    (&terminal).write_all(b"\n")?;
+    result.map(|_| line)
+}
+
+fn check(result: libc::c_int) -> io::Result<()> {
+    if result == -1 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
 fn is_root() -> bool {
@@ -95,6 +141,15 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             let list = profiles.list()?;
             let lines = off.into_iter().chain(list.iter().map(|profile| format!("{profile}\n")));
             show(&lines.collect::<String>())
+        }
+        // Only root can read their file. The firewall says what others may see of it.
+        Command::Proxies => match Proxies::new(rules).list() {
+            Ok(proxies) => show(&proxies_text(&proxies)),
+            Err(_) => show(&Proxies::read(ACTIVITY_SOCKET).map_err(explain_if_off)?),
+        },
+        Command::TestProxy(name) => {
+            let time = Proxies::test(ACTIVITY_SOCKET, &name).map_err(explain_if_off)?;
+            show(&format!("The proxy {name} works. A page took {:.1} s through it.\n", time.as_secs_f64()))
         }
         Command::StreamingSites => show(&streaming_sites_text(&StreamingSites::new(rules).list()?)),
         Command::Blocklists => {

@@ -10,7 +10,7 @@ use crate::ai::SHELLS;
 use crate::firewall::random_code;
 use crate::{
     Action, App, AppPath, Command, Destination, End, Host, KeepLog, Kind, Moment, NotChanged, OwnList, Part, Pause,
-    ProfileName, Rule, Signer, SpeedLimit, Step, short_names, size,
+    ProfileName, ProxyPlace, ProxyRule, Rule, Signer, SpeedLimit, Step, short_names, size,
 };
 
 /// So much of the text macOS shows. It drops the rest without a word.
@@ -211,6 +211,17 @@ impl Change {
         Self { before: format!("{start} {} at ", name(app)), places, after: end.to_string() }
     }
 
+    fn at_proxy_places(start: &str, places: &[&ProxyPlace]) -> Self {
+        if places.contains(&&ProxyPlace::EVERYWHERE) {
+            return Self::plain(format!("{start} everywhere"));
+        }
+        let label = |place: &&ProxyPlace| match place {
+            ProxyPlace::To(destination) => destination.label(),
+            ProxyPlace::In(country) => country.name().to_string(),
+        };
+        Self { before: format!("{start} at "), places: places.iter().map(label).collect(), after: String::new() }
+    }
+
     fn of_rule(action: Action, app: &App, destination: &Destination, until: Option<End>, now: Moment) -> Self {
         let end = until.map(|until| format!(" until {}", end(until, now))).unwrap_or_default();
         Self::at(&action.to_string(), app, &[destination], &end)
@@ -277,6 +288,27 @@ impl Change {
             }
             Command::Unpause(app, places) => {
                 Self::at("no longer stop large downloads of", app, &places.iter().collect::<Vec<_>>(), "")
+            }
+            Command::AddProxy(name, proxy) => {
+                Self::plain(format!("add the proxy {name}, {proxy}", name = quoted(name)))
+            }
+            Command::RemoveProxy(name) => Self::plain(format!("remove the proxy {name}", name = quoted(name))),
+            Command::UseProxy(rules) => {
+                let Some(ProxyRule { proxy, app, .. }) = rules.first() else {
+                    return Ok(Self::plain("change nothing"));
+                };
+                let places: Vec<&ProxyPlace> = rules.iter().map(|rule| &rule.place).collect();
+                match proxy {
+                    Some(proxy) => {
+                        let through = format!("send {} through the proxy {}", name(app), quoted(proxy));
+                        Self::at_proxy_places(&through, &places)
+                    }
+                    None => Self::at_proxy_places(&format!("let {} connect without a proxy", name(app)), &places),
+                }
+            }
+            Command::ForgetProxy(app, places) => {
+                let places: Vec<&ProxyPlace> = places.iter().collect();
+                Self::at_proxy_places(&format!("forget which proxy is for {}", name(app)), &places)
             }
             Command::AddProfile(name, kind) => Self::plain(format!(
                 "add the profile {name}, {}",

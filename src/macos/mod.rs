@@ -14,6 +14,7 @@ mod packet_filter;
 mod pages;
 mod processes;
 mod signature;
+mod tls;
 mod uninstall;
 
 pub use administrator::ask_administrator;
@@ -28,13 +29,15 @@ use std::os::fd::BorrowedFd;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
 use std::ptr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use doorman::{
-    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, Flow, Hostname, ListAddress, Mac, Moment,
-    NotChanged, Origin, Profiles, Question, Router, RulesFile, Signer, WayOut, refuse_quic,
+    ACTIVITY_SOCKET, Action, Answer, AppPath, COUNTRIES, Connection, Countries, Country, Download, Firewall, Flow,
+    Hostname, ListAddress, Mac, Moment, NotChanged, Origin, Profiles, Question, Router, RulesFile, Signer, WayOut,
+    refuse_quic,
 };
 use packet_filter::{PacketFilter, Ports};
+use tokio::io::DuplexStream;
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
@@ -128,6 +131,20 @@ impl Mac for ThisMac {
 
     fn app_of(&self, flow: &Flow) -> Option<AppPath> {
         processes::app_of(flow)
+    }
+
+    fn server_at(&self, address: SocketAddr) -> Option<AppPath> {
+        processes::server_at(address)
+    }
+
+    /// Reads the table when someone needs it for the first time.
+    fn country(&self, address: IpAddr) -> Option<Country> {
+        static TABLE: OnceLock<Countries> = OnceLock::new();
+        TABLE.get_or_init(|| Countries::load(COUNTRIES).unwrap_or_default()).find(address)
+    }
+
+    async fn connect_tls(&self, host: String, port: u16, name: String) -> io::Result<DuplexStream> {
+        tls::connect(&host, port, &name).await
     }
 }
 

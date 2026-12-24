@@ -73,7 +73,7 @@ pub use flows::{Flow, flows};
 pub use icons::{icon_in_header, image_type};
 pub use limit::{Limit, LimitUse, NewLimit, Part, Period};
 pub use log_limit::{KeepLog, LogLimit};
-pub use names::{AppPath, Hostname, Invalid, ListName, ProfileName, SiteName};
+pub use names::{AppPath, Hostname, Invalid, ListName, ProfileName, ProxyName, SiteName};
 pub use networks::{Network, Router, WayOut, routers, way_out};
 pub use news::{BlockedApps, ByAi, LimitEnded, News, Paused};
 pub use open_times::OpenTimes;
@@ -82,7 +82,7 @@ pub use pages::{Desktop, PageAnswer, Pages};
 pub use pattern::Pattern;
 pub use pause::{Pause, PauseTime};
 pub use profiles::{Kind, Profile, Profiles, UnknownKind};
-pub use proxy::Proxy;
+pub use proxy::{Proxies, Proxy, ProxyPlace, ProxyRule};
 pub use question::{Ask, Question};
 pub use quic::refuse_quic;
 pub use report::{CountrySummary, Filter, Summary, by_country, csv, is_browser, question_for_ai, rule_uses, summarize};
@@ -98,6 +98,6 @@ pub use speed::{Speed, SpeedLimit};
 pub use streaming::{HeavyAddress, StreamingAddress, StreamingSites, heavy_addresses, typed_address, typed_site};
 pub use terminal::{
     Status, ai_changes_text, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,
-    data_text, rule_uses_text, streaming_sites_text, uninstalled_text,
+    data_text, proxies_text, rule_uses_text, streaming_sites_text, uninstalled_text,
 };
-pub use tunnel::{ProxyStream, Target};
+pub use tunnel::{ServerStream, Target};

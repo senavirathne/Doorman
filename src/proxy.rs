@@ -1,10 +1,18 @@
 //! Proxies, through which Doorman can open the connections of chosen apps and sites.
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::net::{IpAddr, Ipv6Addr};
+use std::fs::{self, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::Duration;
 
-use crate::Hostname;
+use crate::rule::{Specificity, specificity};
+use crate::tunnel::PATIENCE;
+use crate::{App, Connection, Country, Destination, Host, Hostname, Invalid, ProxyName, activity};
 
 /// How to reach a proxy, such as `socks5://me:secret@127.0.0.1:1080`. Only `with_secrets` shows the secrets.
 #[derive(Clone, PartialEq, Eq)]
@@ -40,6 +48,164 @@ pub(crate) struct UserId(pub(crate) [u8; 16]);
 pub(crate) struct WebSocket {
     pub(crate) host: String,
     pub(crate) path: String,
+}
+
+/// Those that someone has added. Only root can read their file, because it has the passwords.
+pub struct Proxies {
+    file: PathBuf,
+}
+
+/// Such as `work /Applications/Slack.app *`: which connections go through a proxy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProxyRule {
+    /// None if they connect directly, as an exception from a wider rule.
+    pub proxy: Option<ProxyName>,
+    pub app: App,
+    pub place: ProxyPlace,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProxyPlace {
+    To(Destination),
+    /// Every server there, as far as public records say.
+    In(Country),
+}
+
+impl Proxies {
+    /// The file is next to the rules, such as `/etc/doorman.proxies`.
+    pub fn new(rules: impl AsRef<Path>) -> Self {
+        Self { file: rules.as_ref().with_extension("proxies") }
+    }
+
+    /// Asks a running firewall for the list as people may see it, without the passwords.
+    pub fn read(socket: impl AsRef<Path>) -> io::Result<String> {
+        activity::ask(socket.as_ref(), "proxies")
+    }
+
+    /// Asks a running firewall to load a page through a proxy. Returns how long that took, or what is wrong.
+    pub fn test(socket: impl AsRef<Path>, name: &ProxyName) -> io::Result<Duration> {
+        let answer = activity::ask_within(PATIENCE * 2, socket.as_ref(), &format!("proxy {name}"))?;
+        let answer = String::from_utf8_lossy(&answer);
+        match answer.split_once(' ') {
+            Some(("works", time)) => time.trim().parse().map(Duration::from_millis).map_err(io::Error::other),
+            Some((_, problem)) => Err(io::Error::other(problem.trim().to_string())),
+            None => Err(ErrorKind::UnexpectedEof.into()),
+        }
+    }
+
+    pub fn list(&self) -> io::Result<Vec<(ProxyName, Proxy)>> {
+        let text = match fs::read_to_string(&self.file) {
+            Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
+            text => text?,
+        };
+        let lines = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty() && !line.starts_with('#'));
+        let read = |(index, line): (usize, &str)| {
+            let (name, proxy) = line.trim().split_once(' ')?;
+            Some((name.parse().ok()?, proxy.parse().ok()?)).ok_or(index).ok()
+        };
+        let proxies: BTreeMap<ProxyName, Proxy> = lines
+            .map(|(index, line)| {
+                let mistake = || format!("{}: line {} isn’t a proxy", self.file.display(), index + 1);
+                read((index, line)).ok_or_else(|| io::Error::new(ErrorKind::InvalidData, mistake()))
+            })
+            .collect::<io::Result<_>>()?;
+        Ok(proxies.into_iter().collect())
+    }
+
+    pub fn find(&self, name: &ProxyName) -> io::Result<Option<Proxy>> {
+        Ok(self.list()?.into_iter().find(|(other, _)| other == name).map(|(_, proxy)| proxy))
+    }
+
+    /// Takes the place of another one with this name.
+    pub fn add(&self, name: &ProxyName, proxy: Proxy) -> io::Result<()> {
+        let mut proxies: BTreeMap<_, _> = self.list()?.into_iter().collect();
+        proxies.insert(name.clone(), proxy);
+        self.save(&proxies)
+    }
+
+    /// Says whether it was there.
+    pub fn remove(&self, name: &ProxyName) -> io::Result<bool> {
+        let mut proxies: BTreeMap<_, _> = self.list()?.into_iter().collect();
+        let was_there = proxies.remove(name).is_some();
+        self.save(&proxies)?;
+        Ok(was_there)
+    }
+
+    fn save(&self, proxies: &BTreeMap<ProxyName, Proxy>) -> io::Result<()> {
+        let line = |(name, proxy): (&ProxyName, &Proxy)| format!("{name} {}\n", proxy.with_secrets());
+        let new = self.file.with_extension("proxies-new");
+        let _ = fs::remove_file(&new); // the one of a crash could be open to others
+        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
+        file.write_all(proxies.iter().map(line).collect::<String>().as_bytes())?;
+        fs::rename(new, &self.file)
+    }
+}
+
+impl ProxyRule {
+    /// The country is that of the server.
+    pub(crate) fn covers(&self, connection: &Connection, country: Option<Country>) -> bool {
+        let is_there = match &self.place {
+            ProxyPlace::To(destination) => destination.includes(connection),
+            ProxyPlace::In(place) => country == Some(*place),
+        };
+        is_there && self.app.includes(&connection.app)
+    }
+
+    /// How narrow it is. A country is narrower than everywhere, and wider than any site.
+    pub(crate) fn specificity(&self) -> (u8, Specificity) {
+        let (kind, destination) = match &self.place {
+            ProxyPlace::To(destination) if destination.host == Host::Any => (0, destination),
+            ProxyPlace::In(_) => (1, &Destination::EVERYTHING),
+            ProxyPlace::To(destination) => (2, destination),
+        };
+        (kind, specificity(&self.app, destination))
+    }
+}
+
+impl ProxyPlace {
+    pub const EVERYWHERE: Self = Self::To(Destination::EVERYTHING);
+}
+
+const COUNTRY: &str = "country:";
+
+impl FromStr for ProxyPlace {
+    type Err = Invalid;
+
+    /// Such as `site:example.com`, `203.0.113.7:22`, `country:DE` or `country:Germany`.
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        match text.strip_prefix(COUNTRY) {
+            Some(country) => Country::named(country).map(Self::In).ok_or(Invalid),
+            None => text.parse().map(Self::To),
+        }
+    }
+}
+
+impl fmt::Display for ProxyPlace {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::To(destination) => write!(formatter, "{destination}"),
+            Self::In(country) => write!(formatter, "{COUNTRY}{country}"),
+        }
+    }
+}
+
+impl FromStr for ProxyRule {
+    type Err = Invalid;
+
+    /// An app's path may hold spaces.
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let (proxy, rest) = text.trim().split_once(' ').ok_or(Invalid)?;
+        let (app, place) = rest.rsplit_once(' ').ok_or(Invalid)?;
+        let proxy = (proxy != ProxyName::NONE).then(|| proxy.parse()).transpose()?;
+        Ok(Self { proxy, app: app.trim().parse()?, place: place.parse()? })
+    }
+}
+
+impl fmt::Display for ProxyRule {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        let proxy = self.proxy.as_ref().map_or(ProxyName::NONE.to_string(), ProxyName::to_string);
+        write!(formatter, "{proxy} {} {}", self.app, self.place)
+    }
 }
 
 impl Proxy {
@@ -80,6 +246,13 @@ impl Proxy {
             }
         }
         address
+    }
+
+    /// Where it is, if it doesn't have a name.
+    pub(crate) fn address(&self) -> Option<SocketAddr> {
+        let is_here = self.host == "localhost";
+        let address = if is_here { Some(Ipv4Addr::LOCALHOST.into()) } else { self.host.parse().ok() };
+        address.map(|address| SocketAddr::new(address, self.port))
     }
 
     fn scheme(&self) -> &'static str {

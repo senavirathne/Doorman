@@ -15,8 +15,8 @@ use std::time::Instant;
 use crate::download_speed::Gauges;
 use crate::pause::too_fast;
 use crate::{
-    Action, AppPath, Connection, Day, Destination, Downloaded, Hostname, Invalid, LogLimit, Moment, Pause, Rule, Rules,
-    Signer, activity, records,
+    Action, AppPath, Connection, Day, Destination, Downloaded, Hostname, Invalid, LogLimit, Moment, Pause, ProxyName,
+    Rule, Rules, Signer, activity, records,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +46,8 @@ pub struct LoggedConnection {
     /// In how many seconds the program downloaded from there. If several connections did so at the same time, one of them
     /// has counted it. None in the logs of versions that didn't count.
     pub download_seconds: Option<u64>,
+    /// The one that it went through, if any.
+    pub proxy: Option<ProxyName>,
 }
 
 impl LoggedConnection {
@@ -336,6 +338,7 @@ impl FromStr for LoggedConnection {
             // Version 0.6 has written its highest averages before this.
             speed: rest.get(3).copied().and_then(optional).map(|speed| read(&speed)).transpose()?.unwrap_or_default(),
             download_seconds: rest.get(4).copied().and_then(optional).map(|seconds| read(&seconds)).transpose()?,
+            proxy: rest.get(5).copied().and_then(optional).map(|name| read(&name)).transpose()?,
             host: optional(host).map(|host| read(&host)).transpose()?,
             address: read(address)?,
             path: optional(path),
@@ -361,6 +364,7 @@ impl fmt::Display for LoggedConnection {
         write!(
             formatter,
             "{start}\t{seconds}{more}\t{action}\t{program}\t{started_by}\t{host}\t{address}\t{path}\t{sent}\t{received}\t{signer}\t{list}\t-\t{speed}\t{download_seconds}"
-        )
+        )?;
+        self.proxy.iter().try_for_each(|proxy| write!(formatter, "\t{proxy}"))
     }
 }

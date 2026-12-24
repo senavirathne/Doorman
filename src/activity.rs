@@ -33,6 +33,8 @@ pub struct Activity {
     pub session: Option<Moment>,
     /// Of the profile in use, for all data or for single apps and sites.
     pub limits: Vec<LimitUse>,
+    /// Why some connections fail, such as `the proxy work: nothing answers at 127.0.0.1:1080`.
+    pub problems: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,8 +74,12 @@ pub(crate) fn ask(socket: &Path, request: &str) -> io::Result<String> {
 }
 
 pub(crate) fn ask_for_bytes(socket: &Path, request: &str) -> io::Result<Vec<u8>> {
+    ask_within(Duration::from_secs(5), socket, request)
+}
+
+pub(crate) fn ask_within(time: Duration, socket: &Path, request: &str) -> io::Result<Vec<u8>> {
     let mut firewall = UnixStream::connect(socket)?;
-    firewall.set_read_timeout(Some(Duration::from_secs(5)))?;
+    firewall.set_read_timeout(Some(time))?;
     writeln!(firewall, "{request}")?;
     // The firewall can have answered and closed its end already. macOS calls that an error, but the answer is there.
     let _ = firewall.shutdown(Shutdown::Write);
@@ -94,6 +100,7 @@ impl FromStr for Activity {
                 Some(("at", place)) => activity.places.push(place.parse()?),
                 Some(("session", start)) => activity.session = Some(start.parse()?),
                 Some(("limit", limit)) => activity.limits.push(limit.parse()?),
+                Some(("problem", problem)) => activity.problems.push(problem.to_string()),
                 _ => activity.recent.push(line.parse()?),
             }
         }
@@ -108,7 +115,8 @@ impl fmt::Display for Activity {
         self.data.iter().try_for_each(|data| writeln!(formatter, "used {data}"))?;
         self.places.iter().try_for_each(|place| writeln!(formatter, "at {place}"))?;
         self.session.iter().try_for_each(|start| writeln!(formatter, "session {start}"))?;
-        self.limits.iter().try_for_each(|limit| writeln!(formatter, "limit {limit}"))
+        self.limits.iter().try_for_each(|limit| writeln!(formatter, "limit {limit}"))?;
+        self.problems.iter().try_for_each(|problem| writeln!(formatter, "problem {problem}"))
     }
 }
 

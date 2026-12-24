@@ -8,8 +8,8 @@ use std::str::FromStr;
 use crate::streaming::hosts_of;
 use crate::{
     Action, App, AppPath, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment,
-    NewLimit, Part, Pause, ProfileName, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit, Undo,
-    typed_address, typed_site,
+    NewLimit, Part, Pause, ProfileName, Proxy, ProxyName, ProxyPlace, ProxyRule, Router, Rule, Schedule, Setting,
+    SiteName, Speed, SpeedLimit, Undo, typed_address, typed_site,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -54,6 +54,15 @@ pub enum Command {
     Pause(Vec<Pause>),
     /// Remove the pauses.
     Unpause(App, Vec<Destination>),
+    Proxies,
+    AddProxy(ProxyName, Proxy),
+    RemoveProxy(ProxyName),
+    /// Say whether it works.
+    TestProxy(ProxyName),
+    /// Which connections go through a proxy, or directly as an exception.
+    UseProxy(Vec<ProxyRule>),
+    /// Remove these lines.
+    ForgetProxy(App, Vec<ProxyPlace>),
     Profiles,
     AddProfile(ProfileName, Kind),
     UseProfile(ProfileName),
@@ -157,6 +166,9 @@ const APP: &str = "an app. Write its full path, such as /Applications/Slack.app,
 const DESTINATION: &str = "a destination such as example.com, \"*.example.com\", 203.0.113.7 or example.com:443";
 const TIME: &str = "a time such as 18:00 or 2026-12-24 18:00, quit or restart";
 const SPEED: &str = "a speed such as 1.1 Mbit/s";
+const PROXY: &str = "a name for a proxy, such as work";
+const PROXY_PLACE: &str =
+    "a site such as example.com, an address such as 203.0.113.7, or a country such as country:Germany";
 const PAUSE_TIME: &str = "a time such as 30 min or 2 h";
 const PROFILE: &str = "a name for a profile";
 const KIND: &str = "a kind of profile: allow-list, block-list or ask";
@@ -204,6 +216,8 @@ impl Step {
                 | Command::FullSpeed(..)
                 | Command::Pause(_)
                 | Command::Unpause(..)
+                | Command::UseProxy(_)
+                | Command::ForgetProxy(..)
         );
         if profile.is_some() && !is_about_rules {
             return Err(WrongArguments("--profile is only for the commands that show or change rules.".to_string()));
@@ -258,6 +272,23 @@ impl Command {
                 let limit = |destination| SpeedLimit { app: app.clone(), destination, speed };
                 Self::Slow(read_places(places)?.into_iter().map(limit).collect())
             }
+            ["proxies"] => Self::Proxies,
+            ["proxy", "add", name, address] => {
+                // The address can have a password in it, so this doesn't repeat it.
+                let proxy = address
+                    .parse()
+                    .map_err(|problem| WrongArguments(format!("That isn’t the address of a proxy. {problem}")));
+                Self::AddProxy(read(name, PROXY)?, proxy?)
+            }
+            ["proxy", "remove", name] => Self::RemoveProxy(read(name, PROXY)?),
+            ["proxy", "test", name] => Self::TestProxy(read(name, PROXY)?),
+            ["proxy", "use", proxy, app, ref places @ ..] => {
+                let proxy = (proxy != ProxyName::NONE).then(|| read::<ProxyName>(proxy, PROXY)).transpose()?;
+                let app: App = read(app, APP)?;
+                let rule = |place| ProxyRule { proxy: proxy.clone(), app: app.clone(), place };
+                Self::UseProxy(read_proxy_places(places)?.into_iter().map(rule).collect())
+            }
+            ["proxy", "forget", app, ref places @ ..] => Self::ForgetProxy(read(app, APP)?, read_proxy_places(places)?),
             ["pause", app, ref places @ .., "never"] if !places.is_empty() => {
                 Self::Unpause(read(app, APP)?, read_places(places)?)
             }
@@ -366,6 +397,8 @@ impl Command {
             | Self::Rules
             | Self::RuleUses
             | Self::Profiles
+            | Self::Proxies
+            | Self::TestProxy(_)
             | Self::StreamingSites
             | Self::Blocklists
             | Self::UpdateBlocklists
@@ -470,6 +503,22 @@ fn read_address(text: &str) -> Result<Host> {
 fn read_places(places: &[&str]) -> Result<Vec<Destination>> {
     let hosts = places.iter().flat_map(|place| hosts_of(place).map_or(vec![*place], <[_]>::to_vec));
     hosts.map(|host| read(host, DESTINATION)).collect()
+}
+
+/// A whole site can have any of its web addresses, as for a data limit. Nothing stands for everywhere.
+fn read_proxy_places(places: &[&str]) -> Result<Vec<ProxyPlace>> {
+    if places.is_empty() {
+        return Ok(vec![ProxyPlace::EVERYWHERE]);
+    }
+    let read = |place: &&str| match (place.parse(), typed_site(place)) {
+        (Ok(ProxyPlace::To(Destination { port: None, host })), Ok(site)) if host != Host::Any => {
+            Ok(ProxyPlace::To(Destination { host: site, port: None }))
+        }
+        (Ok(place), _) => Ok(place),
+        (Err(_), Ok(host)) => Ok(ProxyPlace::To(Destination { host, port: None })),
+        (Err(_), Err(_)) => read(place, PROXY_PLACE),
+    };
+    places.iter().map(read).collect()
 }
 
 /// None if there are too few or too many words.

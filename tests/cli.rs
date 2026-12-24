@@ -32,6 +32,44 @@ impl Drop for Folder {
     }
 }
 
+/// Whatever goes wrong, a password shows up nowhere.
+#[test]
+fn chosen_apps_use_a_proxy() {
+    let folder = Folder::new("proxy");
+    let works = |arguments: &[&str]| {
+        let output = folder.doorman(arguments);
+        assert!(output.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let fails = |arguments: &[&str]| {
+        let output = folder.doorman(arguments);
+        assert!(!output.status.success(), "{arguments:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let missing =
+        "doorman: there is no proxy work. Add it first, such as: doorman proxy add work socks5://127.0.0.1:1080\n";
+    assert_eq!(fails(&["proxy", "use", "work", "/usr/bin/curl"]), missing);
+    assert_eq!(works(&["proxies"]), "");
+    works(&["proxy", "add", "work", "socks5://me:secret@127.0.0.1"]);
+    works(&["proxy", "add", "home", "http://10.0.0.1:8080"]);
+    assert_eq!(works(&["proxies"]), "home  http://10.0.0.1:8080\nwork  socks5://me@127.0.0.1:1080\n");
+    works(&["proxy", "use", "work", "/usr/bin/curl", "country:DE"]);
+    works(&["proxy", "use", "none", "*", "example.com"]);
+    assert_eq!(works(&["rules"]), "proxy work /usr/bin/curl country:DE\nproxy none * site:example.com\n");
+    let in_use =
+        "doorman: curl still uses it in the profile Default. First: doorman proxy forget /usr/bin/curl country:DE\n";
+    assert_eq!(fails(&["proxy", "remove", "work"]), in_use);
+    works(&["proxy", "forget", "/usr/bin/curl", "country:DE"]);
+    let nothing = "doorman: no proxy is chosen for /usr/bin/curl country:DE\n";
+    assert_eq!(fails(&["proxy", "forget", "/usr/bin/curl", "country:DE"]), nothing);
+    works(&["proxy", "remove", "work"]);
+    assert_eq!(fails(&["proxy", "remove", "work"]), "doorman: there is no proxy work\n");
+
+    let nobody_types = fails(&["proxy", "add", "work", "socks5://me@127.0.0.1"]);
+    let advice = "Run this command yourself in Terminal, because it asks for the password then.";
+    assert!(nobody_types.contains(advice), "{nobody_types}");
+}
+
 #[test]
 fn adds_shows_and_removes_rules() {
     let folder = Folder::new("rules");

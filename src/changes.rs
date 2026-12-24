@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::{
     AiApps, AiChanges, App, Command, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Part,
-    Pause, Profiles, Router, Rule, RulesFile, SpeedLimit, Step, StreamingSites,
+    Pause, Profiles, Proxies, ProxyName, ProxyRule, Router, Rule, RulesFile, SpeedLimit, Step, StreamingSites,
 };
 
 /// Everything is in files next to the rules, which the firewall reads again whenever they change.
@@ -27,7 +27,7 @@ impl Changes<'_> {
         let profiles = Profiles::new(rules);
         let file = profile.map_or_else(|| Ok(RulesFile::new(rules)), |name| profiles.rules(&name))?;
         let (lists, own_lists) = (ListsInUse::new(rules), OwnLists::new(rules));
-        let streaming_sites = StreamingSites::new(rules);
+        let (streaming_sites, proxies) = (StreamingSites::new(rules), Proxies::new(rules));
         match command {
             Command::Add(rule) => file.change(|rules| rules.add(rule)),
             Command::Remove(app, destination) => {
@@ -53,6 +53,46 @@ impl Changes<'_> {
                     destinations.iter().filter(|destination| rules.remove_pause(&app, destination)).count() > 0
                 })?;
                 expect(is_removed, || format!("there is no such pause for {app}"))
+            }
+            Command::AddProxy(name, proxy) => match proxy.missing_secret() {
+                Some(secret) => Err(io::Error::other(format!("the {secret} is missing"))),
+                None => proxies.add(&name, proxy),
+            },
+            Command::RemoveProxy(name) => {
+                for profile in profiles.list()? {
+                    let rules = profiles.rules(&profile.name)?.load()?;
+                    let used = rules.proxy_rules().find(|rule| rule.proxy.as_ref() == Some(&name));
+                    if let Some(rule) = used {
+                        let (app, words) = (
+                            rule.app.name(),
+                            ["forget", &rule.app.to_string(), &rule.place.to_string()].map(str::to_string),
+                        );
+                        let [forget, path, place] = words;
+                        let command = shell_words::join(
+                            ["proxy", &forget, &path].into_iter().chain((place != "*").then_some(place.as_str())),
+                        );
+                        let text =
+                            format!("{app} still uses it in the profile {}. First: doorman {command}", profile.name);
+                        return Err(io::Error::other(text));
+                    }
+                }
+                expect(proxies.remove(&name)?, || format!("there is no proxy {name}"))
+            }
+            Command::UseProxy(new) => {
+                let known = proxies.list()?;
+                let is_known = |name: &ProxyName| known.iter().any(|(other, _)| other == name);
+                if let Some(name) = new.iter().filter_map(|rule| rule.proxy.as_ref()).find(|name| !is_known(name)) {
+                    return Err(io::Error::other(format!(
+                        "there is no proxy {name}. Add it first, such as: doorman proxy add {name} socks5://127.0.0.1:1080"
+                    )));
+                }
+                file.change(|rules| new.into_iter().for_each(|rule| rules.add_proxy_rule(rule)))
+            }
+            Command::ForgetProxy(app, places) => {
+                let is_removed = file
+                    .change(|rules| places.iter().filter(|place| rules.remove_proxy_rule(&app, place)).count() > 0)?;
+                let places: String = places.iter().map(|place| format!(" {place}")).collect();
+                expect(is_removed, || format!("no proxy is chosen for {app}{}", places.trim_end_matches(" *")))
             }
             Command::AddAiApp(app) => AiApps::new(rules).add(&app),
             Command::RemoveAiApp(app) => {
@@ -153,6 +193,11 @@ impl Step {
                 Command::Pause(pauses.into_iter().map(real).collect())
             }
             Command::Unpause(app, places) => Command::Unpause(app.real(), places),
+            Command::UseProxy(rules) => {
+                let real = |rule: ProxyRule| ProxyRule { app: rule.app.real(), ..rule };
+                Command::UseProxy(rules.into_iter().map(real).collect())
+            }
+            Command::ForgetProxy(app, places) => Command::ForgetProxy(app.real(), places),
             Command::Limit(profile, part, limit) => {
                 // The data of its helpers counts for the whole app.
                 let app = match part.app.real() {

@@ -8,8 +8,8 @@ use crate::data_use::CALLS;
 use crate::report::cell;
 use crate::{
     Action, Activity, AiChange, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Destination, Difference,
-    Host, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, RecentConnection,
-    Router, Rule, SpeedUnit, StreamingAddress, short_names, size,
+    Host, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Proxy, ProxyName, Purpose,
+    RecentConnection, Router, Rule, SpeedUnit, StreamingAddress, short_names, size,
 };
 
 /// What is in use, and what has just happened.
@@ -29,7 +29,7 @@ impl fmt::Display for Status<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let profile = self.profile.to_string();
         let profile = profile.trim_start_matches(['*', ' ']);
-        let Some(Activity { questions, recent, data, limits, .. }) = self.activity else {
+        let Some(Activity { questions, recent, data, limits, problems, .. }) = self.activity else {
             return writeln!(
                 formatter,
                 "Doorman is off, so every app can connect. “doorman start” starts it with the profile {profile}."
@@ -52,6 +52,7 @@ impl fmt::Display for Status<'_> {
         }
         writeln!(formatter, "Blocklists: {}", list_or(self.blocklists, "none"))?;
         writeln!(formatter, "Network: {}", list_or(self.routers, "none"))?;
+        problems.iter().try_for_each(|problem| writeln!(formatter, "Problem with {problem}"))?;
         if !questions.is_empty() {
             writeln!(
                 formatter,
@@ -112,6 +113,12 @@ fn session_text(activity: &Activity) -> Option<String> {
 fn amounts(DataUse { this_session, today, this_month, .. }: &DataUse) -> String {
     let [session, today, month] = [this_session, today, this_month].map(|bytes| size(*bytes));
     format!("{session:>10} this session {today:>10} today {month:>10} this month ")
+}
+
+/// Without their passwords.
+pub fn proxies_text(proxies: &[(ProxyName, Proxy)]) -> String {
+    let width = proxies.iter().map(|(name, _)| name.to_string().len()).max().unwrap_or_default();
+    proxies.iter().map(|(name, proxy)| format!("{:width$}  {proxy}\n", name.to_string())).collect()
 }
 
 /// The data of each day, in bytes.

@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use doorman::{
-    Action, Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment, Options,
-    Part, SHORT_HELP, Setting, SiteName, SpeedUnit, Step, Undo,
+    Action, App, Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment,
+    Options, Part, ProxyName, ProxyPlace, ProxyRule, SHORT_HELP, Setting, SiteName, SpeedUnit, Step, Undo,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -204,6 +204,37 @@ fn reads_the_command_for_speed_limits() {
 }
 
 #[test]
+fn reads_the_commands_for_proxies() {
+    let work: ProxyName = "work".parse().unwrap();
+    let (name, address) = (work.clone(), "socks5://me:secret@127.0.0.1:1080");
+    assert_eq!(command(&["proxies"]), Command::Proxies);
+    assert_eq!(command(&["proxy", "add", "work", address]), Command::AddProxy(name.clone(), address.parse().unwrap()));
+    assert_eq!(command(&["proxy", "remove", "work"]), Command::RemoveProxy(name.clone()));
+    assert_eq!(command(&["proxy", "test", "work"]), Command::TestProxy(name));
+    let rule = |text: &str| text.parse::<ProxyRule>().unwrap();
+    for (typed, expected) in [
+        (&["proxy", "use", "work", "/Applications/My Chat.app"][..], &["work /Applications/My Chat.app *"][..]),
+        (&["proxy", "use", "none", "*", "example.com:443"], &["none * example.com:443"]),
+        (
+            &["proxy", "use", "work", "*", "https://www.example.com/a", "youtube", "country:Germany", "a.b.example"],
+            &["work * site:example.com", "work * site:youtube.com", "work * country:DE", "work * *.a.b.example"],
+        ),
+    ] {
+        assert_eq!(command(typed), Command::UseProxy(expected.iter().map(|text| rule(text)).collect()), "{typed:?}");
+    }
+    let forget = Command::ForgetProxy("/usr/bin/curl".parse().unwrap(), vec![rule("work * country:DE").place]);
+    assert_eq!(command(&["proxy", "forget", "/usr/bin/curl", "country:DE"]), forget);
+    let everywhere = Command::ForgetProxy(App::Any, vec![ProxyPlace::EVERYWHERE]);
+    assert_eq!(command(&["proxy", "forget", "*"]), everywhere);
+
+    assert!(mistake(&["proxy", "add", "none", address]).contains("“none” isn’t a name for a proxy, such as work."));
+    let wrong = mistake(&["proxy", "add", "work", "vmess://me:secret@example.com"]);
+    assert!(wrong.contains("It starts with socks5://") && !wrong.contains("secret"), "{wrong}");
+    assert!(mistake(&["proxy", "use", "work", "*", "country:Atlantis"]).contains("“country:Atlantis” isn’t"));
+    assert!(mistake(&["proxy", "use", "work"]).contains("doorman proxy use <name>"));
+}
+
+#[test]
 fn reads_the_command_that_blocks_large_downloads() {
     let words = |text: &str| command(&text.split(' ').collect::<Vec<_>>());
     let pauses = |hosts: &[&str], rest: &str| {
@@ -402,6 +433,8 @@ fn the_help_shows_every_command() {
         "remove",
         "slow",
         "pause",
+        "proxies",
+        "proxy",
         "profiles",
         "profile",
         "add-profile",

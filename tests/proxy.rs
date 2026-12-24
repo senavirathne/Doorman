@@ -3,7 +3,7 @@
 use std::io;
 use std::sync::{Arc, Mutex};
 
-use doorman::{Proxy, ProxyStream, Target};
+use doorman::{Connection, Proxies, Proxy, ProxyName, ProxyPlace, ProxyRule, Rules, ServerStream, Target};
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, copy_bidirectional, duplex};
 use tokio::net::{TcpListener, TcpStream};
@@ -329,8 +329,8 @@ async fn passes(address: &str, target: &str) -> Result<(), String> {
         assert!(back == data, "nothing gets lost or changed");
     }
     match proxy(address).connect(&to(target), no_tls).await.map_err(|error| error.to_string())? {
-        ProxyStream::Tcp(stream) => talk(stream).await,
-        ProxyStream::Pipe(stream) => talk(stream).await,
+        ServerStream::Tcp(stream) => talk(stream).await,
+        ServerStream::Pipe(stream) => talk(stream).await,
     }
     Ok(())
 }
@@ -412,4 +412,76 @@ async fn says_why_a_proxy_does_not_work() {
     let port = silent.local_addr().unwrap().port();
     tokio::spawn(async move { while silent.accept().await.is_ok() {} });
     assert_eq!(problem(format!("http://127.0.0.1:{port}")).await, "it has closed the connection");
+}
+
+#[test]
+fn a_proxy_has_a_name() {
+    for name in ["work", "my-server_2", "a.b"] {
+        assert_eq!(name.parse::<ProxyName>().unwrap().to_string(), name);
+    }
+    for name in ["", "none", "two words", "a/b", "work:1", &"a".repeat(31)] {
+        assert!(name.parse::<ProxyName>().is_err(), "{name}");
+    }
+}
+
+/// It has the passwords, so nobody else may read it.
+#[test]
+fn only_root_can_read_the_file_with_the_proxies() {
+    let rules = std::env::temp_dir().join(format!("doorman-proxies-{}.rules", std::process::id()));
+    let (proxies, file) = (Proxies::new(&rules), rules.with_extension("proxies"));
+    let (work, home): (ProxyName, ProxyName) = ("work".parse().unwrap(), "home".parse().unwrap());
+    assert_eq!(proxies.list().unwrap(), []);
+    assert_eq!(proxies.find(&work).unwrap(), None);
+    proxies.add(&work, proxy("socks5://me:s%3Acret@10.0.0.1")).unwrap();
+    proxies.add(&home, proxy("http://10.0.0.2")).unwrap();
+    proxies.add(&work, proxy("socks5://127.0.0.1")).unwrap();
+    let expected = [(home, proxy("http://10.0.0.2")), (work.clone(), proxy("socks5://127.0.0.1"))];
+    assert_eq!(proxies.list().unwrap(), expected, "a name stands for one proxy");
+    assert_eq!(std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(&file).unwrap()) & 0o777, 0o600);
+    assert!(proxies.remove(&work).unwrap() && !proxies.remove(&work).unwrap());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "home http://10.0.0.2:80\n");
+    std::fs::write(&file, "# mine\nwork carrier-pigeon://10.0.0.1\n").unwrap();
+    assert_eq!(proxies.list().unwrap_err().to_string(), format!("{}: line 2 isn’t a proxy", file.display()));
+    std::fs::remove_file(file).unwrap();
+}
+
+/// The narrowest line counts, as for rules.
+#[test]
+fn chosen_connections_go_through_a_proxy() {
+    let rules: Rules = "\
+allow * *
+proxy work /Applications/My Chat.app *
+proxy home * country:DE
+proxy none /Applications/My Chat.app site:example.com
+proxy none * *.example.net
+proxy home * 203.0.113.7:22
+"
+    .parse()
+    .unwrap();
+    let germany = Some("DE".parse().unwrap());
+    let way = |app: &str, host: &str, address: &str, country| {
+        let host = (host != "-").then(|| host.parse().unwrap());
+        let connection = Connection { app: app.parse().unwrap(), host, address: address.parse().unwrap() };
+        let rule = rules.proxy_rule_for(&connection, country)?;
+        Some(rule.proxy.as_ref().map_or("none".to_string(), ProxyName::to_string))
+    };
+    const CHAT: &str = "/Applications/My Chat.app/Contents/MacOS/Chat";
+    assert_eq!(way(CHAT, "a.example.org", "192.0.2.1:443", None).as_deref(), Some("work"));
+    assert_eq!(way(CHAT, "www.example.com", "192.0.2.1:443", germany).as_deref(), Some("none"), "an exception");
+    assert_eq!(way("/usr/bin/curl", "www.example.com", "192.0.2.1:443", None), None);
+    assert_eq!(way("/usr/bin/curl", "www.example.com", "192.0.2.1:443", germany).as_deref(), Some("home"));
+    assert_eq!(way("/usr/bin/curl", "a.example.net", "192.0.2.1:443", germany).as_deref(), Some("none"));
+    assert_eq!(way(CHAT, "a.example.org", "192.0.2.1:443", germany).as_deref(), Some("home"), "a place is narrower");
+    assert_eq!(way("/usr/bin/ssh", "-", "203.0.113.7:22", None).as_deref(), Some("home"));
+
+    assert_eq!(rules.to_string().parse::<Rules>().unwrap(), rules);
+    let place = |text: &str| text.parse::<ProxyPlace>().unwrap();
+    assert_eq!((place("country:Germany"), place("country:sri lanka")), (place("country:DE"), place("country:LK")));
+    assert_eq!(place("country:LK").to_string(), "country:LK");
+    assert!("country:Atlantis".parse::<ProxyPlace>().is_err());
+    let mut rules = rules;
+    let new: ProxyRule = "home /Applications/My Chat.app *".parse().unwrap();
+    rules.add_proxy_rule(new.clone());
+    assert!(!rules.to_string().contains("proxy work"), "one line for each app and place");
+    assert!(rules.remove_proxy_rule(&new.app, &new.place) && !rules.remove_proxy_rule(&new.app, &new.place));
 }

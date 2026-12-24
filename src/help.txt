@@ -27,6 +27,20 @@ In the profile in use, or in another one with --profile <name>.
                                             "*", this blocks only the app or the site that was too fast.
   doorman pause <app> <destination> never   no longer do that
 
+PROXIES
+The apps and sites that you choose connect through a proxy. If it doesn't answer, they can't connect.
+  doorman proxies                           show them
+  doorman proxy add <name> <address>        add one with socks5://, http://, https:// or a vless:// link. If
+                                            you leave out the password, it asks for it.
+  doorman proxy test <name>                 say whether it works
+  doorman proxy use <name> <app> [<place>...]
+                                            send an app through it, or only its connections to some places. A
+                                            place is a site, an address or a country, such as country:Germany.
+                                            "*" instead of an app is for every app.
+  doorman proxy use none <app> [<place>...] connect directly, as an exception
+  doorman proxy forget <app> [<place>...]   forget what you have chosen for an app, or for these places
+  doorman proxy remove <name>               remove a proxy
+
 PROFILES
   doorman profiles                          show them, with a star at the one in use
   doorman profile <name>                    use another profile

@@ -125,6 +125,31 @@ impl fmt::Display for ListName {
     }
 }
 
+/// The name of a proxy, such as `work`. In a line, the path of an app follows, which can hold spaces.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProxyName(String);
+
+impl ProxyName {
+    /// Stands for a direct connection.
+    pub(crate) const NONE: &str = "none";
+}
+
+impl FromStr for ProxyName {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let is_name = text.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte));
+        let is_name = is_name && (1..=30).contains(&text.len()) && text != Self::NONE;
+        if is_name { Ok(Self(text.to_string())) } else { Err(Invalid) }
+    }
+}
+
+impl fmt::Display for ProxyName {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
 /// The name of a streaming site, such as `Prime Video`. Behind an address, it ends the line.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SiteName(String);

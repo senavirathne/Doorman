@@ -11,13 +11,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use doorman::{
-    Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
+    Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, Country, DataUse, Day, DayUse,
     Difference, Download, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
     ListSource, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, NotChanged, Origin,
-    OwnLists, Part, PlaceUse, Profiles, Purpose, Question, Router, RulesFile, Scope, Signer, Site, StreamingSites,
-    Subject, WayOut, summarize, uninstalled_text,
+    OwnLists, Part, PlaceUse, Profiles, Proxies, ProxyName, Purpose, Question, Router, RulesFile, Scope, Signer, Site,
+    StreamingSites, Subject, WayOut, summarize, uninstalled_text,
 };
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
@@ -63,6 +63,10 @@ struct FakeMac {
     flows: Arc<Mutex<Option<Vec<Flow>>>>,
     /// The apps that use a port for UDP.
     sockets: Arc<Mutex<BTreeMap<u16, &'static str>>>,
+    /// The programs that accept connections at a port.
+    servers: Arc<Mutex<BTreeMap<u16, &'static str>>>,
+    /// Of every server.
+    country: Arc<Mutex<Option<Country>>>,
 }
 
 impl Mac for FakeMac {
@@ -188,6 +192,18 @@ impl Mac for FakeMac {
         self.flows.lock().unwrap().clone().ok_or_else(|| io::Error::other("no such device"))
     }
 
+    fn server_at(&self, address: SocketAddr) -> Option<AppPath> {
+        self.servers.lock().unwrap().get(&address.port()).map(|app| app.parse().unwrap())
+    }
+
+    fn country(&self, _: IpAddr) -> Option<Country> {
+        *self.country.lock().unwrap()
+    }
+
+    async fn connect_tls(&self, _: String, _: u16, _: String) -> io::Result<DuplexStream> {
+        Err(ErrorKind::Unsupported.into())
+    }
+
     fn app_of(&self, flow: &Flow) -> Option<AppPath> {
         self.sockets.lock().unwrap().get(&flow.local.port()).map(|app| app.parse().unwrap())
     }
@@ -251,6 +267,8 @@ impl Setup {
             interfaces: Arc::default(),
             flows: Arc::new(Mutex::new(Some(Vec::new()))),
             sockets: Arc::default(),
+            servers: Arc::default(),
+            country: Arc::default(),
         };
         Self::start(mac, path).await
     }
@@ -367,6 +385,17 @@ impl Setup {
         receiver
     }
 
+    async fn proxies(&self) -> String {
+        let socket = self.socket.clone();
+        spawn_blocking(move || Proxies::read(socket)).await.unwrap().unwrap()
+    }
+
+    /// Nothing if there is none.
+    async fn icon(&self, host: &str) -> Vec<u8> {
+        let (socket, site) = (self.socket.clone(), Site::of(&host.parse().unwrap()));
+        spawn_blocking(move || site.icon(socket)).await.unwrap().unwrap_or_default()
+    }
+
     async fn blocklists(&self) -> Vec<BlocklistStatus> {
         let socket = self.socket.clone();
         spawn_blocking(move || BlocklistStatus::read(socket)).await.unwrap().unwrap()
@@ -381,7 +410,7 @@ impl Drop for Setup {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.rules);
         let _ = fs::remove_file(&self.socket);
-        for file in ["blocklists", "ai-apps", "ai-changes", "off"] {
+        for file in ["blocklists", "ai-apps", "ai-changes", "off", "proxies"] {
             let _ = fs::remove_file(self.rules.with_extension(file));
         }
         let _ = fs::remove_dir_all(self.rules.with_extension("lists"));
@@ -1508,6 +1537,167 @@ async fn calls_and_games_of_a_blocked_app_stop() {
     wait_for(&[50_001]).await;
     setup.change("off").await.unwrap();
     wait_for(&[]).await; // Doorman is off
+}
+
+/// A SOCKS5 proxy that connects to nowhere: it notes what it was asked for, and sends everything back.
+async fn socks_proxy() -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (port, asked) = (listener.local_addr().unwrap().port(), Arc::<Mutex<Vec<String>>>::default());
+    let notes = asked.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let notes = notes.clone();
+            tokio::spawn(async move {
+                let mut greeting = [0; 3];
+                stream.read_exact(&mut greeting).await.unwrap();
+                stream.write_all(&[5, 0]).await.unwrap();
+                let mut request = [0; 4];
+                stream.read_exact(&mut request).await.unwrap();
+                let length = if request[3] == 3 { stream.read_u8().await.unwrap() } else { 4 };
+                let mut host = vec![0; length.into()];
+                stream.read_exact(&mut host).await.unwrap();
+                stream.read_u16().await.unwrap();
+                let host = if request[3] == 3 { String::from_utf8(host).unwrap() } else { format!("{host:?}") };
+                notes.lock().unwrap().push(host.clone());
+                stream.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await.unwrap();
+                if host == "captive.apple.com" {
+                    return stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n<TITLE>Success</TITLE>").await.unwrap();
+                }
+                let (mut from, mut to) = stream.split();
+                let _ = tokio::io::copy(&mut from, &mut to).await;
+                let _ = to.shutdown().await;
+            });
+        }
+    });
+    (port, asked)
+}
+
+fn page(host: &str) -> Vec<u8> {
+    format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n").into_bytes()
+}
+
+#[tokio::test]
+async fn chosen_connections_go_through_a_proxy() {
+    let (port, asked) = socks_proxy().await;
+    let asked = || asked.lock().unwrap().drain(..).collect::<Vec<_>>();
+    let direct = echo_server().await;
+    let setup = Setup::new("allow * *\n", Some(direct), &[]).await;
+    setup.change(&format!("proxy add work socks5://127.0.0.1:{port}")).await.unwrap();
+    assert_eq!(exchange(setup.connect().await, &page("a.example")).await.unwrap(), page("a.example"));
+    assert_eq!(asked(), [""; 0], "nobody has chosen it yet");
+
+    setup.change("proxy use work /usr/bin/curl").await.unwrap();
+    setup.change("proxy use none /usr/bin/curl example.com country:DE").await.unwrap();
+    assert_eq!(exchange(setup.connect().await, &page("a.example")).await.unwrap(), page("a.example"));
+    assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap(), b"hello");
+    assert_eq!(asked(), ["a.example", "[127, 0, 0, 1]"], "without a name, it is the address");
+    assert_eq!(exchange(setup.connect().await, &page("www.example.com")).await.unwrap(), page("www.example.com"));
+    *setup.mac.app.lock().unwrap() = "/usr/bin/nc";
+    exchange(setup.connect().await, &page("a.example")).await.unwrap();
+    assert_eq!(asked(), [""; 0], "an exception, and another app");
+    *setup.mac.app.lock().unwrap() = "/usr/bin/curl";
+    *setup.mac.country.lock().unwrap() = Some("DE".parse().unwrap());
+    exchange(setup.connect().await, &page("a.example")).await.unwrap();
+    assert_eq!(asked(), [""; 0], "a server in Germany");
+    *setup.mac.country.lock().unwrap() = None;
+
+    let log: Vec<Option<String>> =
+        setup.log(1).await.iter().map(|line| line.proxy.as_ref().map(ProxyName::to_string)).collect();
+    let work = Some("work".to_string());
+    assert_eq!(log, [None, work.clone(), work, None, None, None]);
+    assert_eq!(setup.proxies().await, format!("work  socks5://127.0.0.1:{port}\n"));
+}
+
+/// Otherwise, someone would think that it is in use.
+#[tokio::test]
+async fn nothing_connects_directly_if_the_proxy_does_not_work() {
+    let direct = echo_server().await;
+    let setup = Setup::new("allow * *\n", Some(direct), &[]).await;
+    let closed = unused_address().await.port();
+    setup.change(&format!("proxy add work http://me:secret@127.0.0.1:{closed}")).await.unwrap();
+    setup.change("proxy use work /usr/bin/curl").await.unwrap();
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
+    let log = || setup.mac.log.lock().unwrap().join("\n");
+    let problem = format!("curl can't use the proxy work: nothing answers at 127.0.0.1:{closed}");
+    assert!(log().contains(&problem) && !log().contains("secret"), "{}", log());
+    assert_eq!(setup.activity().await.problems, [format!("the proxy work: nothing answers at 127.0.0.1:{closed}")]);
+
+    fs::write(setup.rules.with_extension("proxies"), "").unwrap();
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
+    assert!(log().contains("curl can't use the proxy work: it isn't there any more"), "{}", log());
+
+    let (port, _) = socks_proxy().await;
+    setup.change(&format!("proxy add work socks5://127.0.0.1:{port}")).await.unwrap();
+    assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap(), b"hello");
+    assert_eq!(setup.activity().await.problems, [""; 0], "it works again");
+}
+
+/// Such as Tor, or `ssh -D`. Its own connections would go in circles, and the apps' data would count twice.
+#[tokio::test]
+async fn a_proxy_on_this_mac_connects_directly() {
+    let (port, asked) = socks_proxy().await;
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    setup.change(&format!("proxy add work socks5://127.0.0.1:{port}")).await.unwrap();
+    setup.change("proxy use work *").await.unwrap();
+    setup.mac.servers.lock().unwrap().insert(port, "/usr/bin/ssh");
+    *setup.mac.app.lock().unwrap() = "/usr/bin/ssh";
+    assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap(), b"hello");
+    assert_eq!(*asked.lock().unwrap(), [""; 0]);
+    *setup.mac.app.lock().unwrap() = "/usr/bin/curl";
+    exchange(setup.connect().await, b"hello").await.unwrap();
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    setup.wait_for_usage(10, 10).await; // only curl's
+    let apps: Vec<String> = setup.activity().await.data.iter().map(|data| data.app.to_string()).collect();
+    assert_eq!(apps, ["/usr/bin/curl"]);
+}
+
+/// Its open connections, its calls, and Doorman's look for the icons of the sites.
+#[tokio::test]
+async fn nothing_goes_around_a_proxy() {
+    let (port, _) = socks_proxy().await;
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    setup.change(&format!("proxy add work socks5://127.0.0.1:{port}")).await.unwrap();
+    setup.mac.sockets.lock().unwrap().insert(CALL.local.port(), "/usr/bin/curl");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    *setup.mac.flows.lock().unwrap() = Some(vec![Flow { id: 1, bytes: 100, counts: true, ..CALL }]);
+    let mut open = setup.connect().await;
+    open.write_all(&page("www.facebook.com")).await.unwrap();
+    let ports = setup.firewall.stopped_ports();
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    assert!(ports.borrow().is_empty());
+
+    setup.change("proxy use work /usr/bin/curl").await.unwrap();
+    let mut rest = Vec::new();
+    let end = tokio::time::timeout(Duration::from_secs(3), open.read_to_end(&mut rest)).await.expect("it ends soon");
+    assert!(end.is_err(), "so that the app connects again");
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while ports.borrow().is_empty() {
+        assert!(Instant::now() < deadline, "the call goes on");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    exchange(setup.connect().await, &page("www.facebook.com")).await.unwrap();
+    assert_eq!(setup.icon("www.facebook.com").await, b"");
+    assert!(!setup.mac.log.lock().unwrap().iter().any(|line| line.starts_with("asked for")));
+    setup.change("proxy forget /usr/bin/curl").await.unwrap();
+    assert!(setup.icon("www.facebook.com").await.starts_with(&[0x89]), "now it may look");
+}
+
+#[tokio::test]
+async fn says_whether_a_proxy_works() {
+    let (port, asked) = socks_proxy().await;
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    let test = async |name: &str| {
+        let (socket, name) = (setup.socket.clone(), name.parse().unwrap());
+        spawn_blocking(move || Proxies::test(socket, &name)).await.unwrap().map_err(|error| error.to_string())
+    };
+    setup.change(&format!("proxy add work socks5://127.0.0.1:{port}")).await.unwrap();
+    assert!(test("work").await.unwrap() < Duration::from_secs(5));
+    assert_eq!(*asked.lock().unwrap(), ["captive.apple.com"]);
+    let closed = unused_address().await.port();
+    setup.change(&format!("proxy add home socks5://127.0.0.1:{closed}")).await.unwrap();
+    assert_eq!(test("home").await.unwrap_err(), format!("nothing answers at 127.0.0.1:{closed}"));
+    assert_eq!(test("other").await.unwrap_err(), "there is no proxy other");
 }
 
 /// Each byte counts twice here, because the server sends everything back.

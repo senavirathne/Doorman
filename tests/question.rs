@@ -34,6 +34,15 @@ fn it_says_each_change_in_plain_words() {
             "slow down every app at *.cdninstagram.com and instagram*.fbcdn.net to 1.1 Mbit/s",
         ),
         ("slow '*' a.com never", "give every app at a.com its full speed again"),
+        ("proxy add work socks5://me:secret@127.0.0.1", "add the proxy “work”, socks5://me@127.0.0.1:1080"),
+        ("proxy remove work", "remove the proxy “work”"),
+        ("proxy use work /Applications/Mail.app", "send Mail through the proxy “work” everywhere"),
+        (
+            "proxy use work '*' facebook.com country:DE 203.0.113.7:22",
+            "send every app through the proxy “work” at Facebook, Germany and 203.0.113.7:22",
+        ),
+        ("proxy use none /Applications/Mail.app", "let Mail connect without a proxy everywhere"),
+        ("proxy forget /Applications/Mail.app a.com", "forget which proxy is for Mail at a.com"),
         ("slow streaming to 1.1 Mbit/s", "slow down the videos of all streaming sites to 1.1 Mbit/s"),
         ("slow streaming never", "give the videos of all streaming sites their full speed again"),
         (

@@ -12,11 +12,11 @@ use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio::time::{sleep, timeout};
 
-use crate::Hostname;
 use crate::proxy::{Login, Protocol, Proxy, UserId, WebSocket};
+use crate::{Connection, Hostname};
 
 /// Until the proxy has connected to the target. A proxy such as Tor takes a while.
-const PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 /// What the data can wait in, in each direction.
 const BUFFER: usize = 64 * 1024;
 const PORTION: usize = 16 * 1024;
@@ -32,10 +32,23 @@ pub enum Target {
     Address(SocketAddr),
 }
 
-/// Leads to the target.
-pub enum ProxyStream {
+/// Leads to the server, directly or through a proxy.
+pub enum ServerStream {
     Tcp(TcpStream),
     Pipe(DuplexStream),
+}
+
+impl Target {
+    /// Names the host if the app has, so that the proxy looks up its address. If that is only the name of those that hide
+    /// the real one, the address says more.
+    pub(crate) fn of(connection: &Connection) -> Self {
+        const HIDDEN: &str = "cloudflare-ech.com";
+        let Connection { host, address, .. } = connection;
+        match host.as_ref().filter(|host| host.as_str() != HIDDEN) {
+            Some(host) => Self::Host(host.clone(), address.port()),
+            None => Self::Address(*address),
+        }
+    }
 }
 
 impl fmt::Display for Target {
@@ -54,7 +67,7 @@ impl Proxy {
         &self,
         target: &Target,
         with_tls: impl FnOnce(String, u16, String) -> Tls,
-    ) -> io::Result<ProxyStream>
+    ) -> io::Result<ServerStream>
     where
         Tls: Future<Output = io::Result<DuplexStream>>,
     {
@@ -65,11 +78,11 @@ impl Proxy {
                 let mut stream = connected.map_err(|error| self.explain(error))?;
                 stream.set_nodelay(true)?;
                 greet(&mut stream, protocol, target).await?;
-                return Ok(ProxyStream::Tcp(stream));
+                return Ok(ServerStream::Tcp(stream));
             };
             let connected = with_tls(host.clone(), *port, name.clone()).await;
             let mut stream = connected.map_err(|error| self.explain(error))?;
-            Ok(ProxyStream::Pipe(match protocol {
+            Ok(ServerStream::Pipe(match protocol {
                 Protocol::Vless { user: Some(user), web_socket } => {
                     if let Some(web_socket) = web_socket {
                         stream = open_web_socket(stream, web_socket).await?;
@@ -104,6 +117,11 @@ impl Proxy {
 
 fn problem(text: impl Into<String>) -> io::Error {
     io::Error::other(text.into())
+}
+
+/// The proxy works, but not for this target.
+fn unreachable(text: String) -> io::Error {
+    io::Error::new(ErrorKind::HostUnreachable, text)
 }
 
 /// Asks for the target. After that, the stream itself leads there.
@@ -154,8 +172,8 @@ async fn greet_socks5(
     let [_, status, _, kind] = read(stream).await?;
     match status {
         0 => {}
-        2 => return Err(problem(format!("it doesn’t allow {target}"))),
-        _ => return Err(problem(format!("it can’t reach {target}"))),
+        2 => return Err(unreachable(format!("it doesn’t allow {target}"))),
+        _ => return Err(unreachable(format!("it can’t reach {target}"))),
     }
     // Its own end of that connection, and a port
     let length = match kind {
@@ -184,7 +202,7 @@ async fn greet_http(
     match read_header(stream).await?.status() {
         status if status.starts_with('2') => Ok(()),
         status if status.starts_with("407") => Err(problem(if login.is_some() { WRONG_PASSWORD } else { NO_PASSWORD })),
-        status => Err(problem(format!("it answers “{status}”"))),
+        status => Err(unreachable(format!("it answers “{status}”"))),
     }
 }
 

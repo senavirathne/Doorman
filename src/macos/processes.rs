@@ -39,6 +39,17 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
     Ok(Origin { app, started_by: started_by(process), signer, address: remote })
 }
 
+/// The program that accepts connections at one of this Mac's own addresses.
+pub fn server_at(address: SocketAddr) -> Option<AppPath> {
+    let sockets = sockets(&socket_table(TCP_SOCKETS).ok()?);
+    let is_there = |socket: &&Socket| {
+        let is_open = socket.remote.ip().is_unspecified() && socket.remote.port() == 0;
+        let is_reachable = socket.local.ip().is_unspecified() || socket.local.ip() == address.ip();
+        is_open && is_reachable && socket.local.port() == address.port()
+    };
+    owner(sockets.iter().find(is_there)?).map(|(_, app)| app).ok()
+}
+
 /// The app that sends a flow. None if its socket is closed already.
 pub fn app_of(flow: &Flow) -> Option<AppPath> {
     let sockets = sockets(&socket_table(UDP_SOCKETS).ok()?);

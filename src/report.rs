@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// All connections of a program to one destination, unless something else started the program, or Doorman
-/// decided otherwise.
+/// decided otherwise, or they went another way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Summary {
     /// The latest connection. What it says about itself holds for all, except the address and path.
@@ -197,12 +197,14 @@ fn lines(log: &[LoggedConnection], by_day: bool) -> Vec<Summary> {
     let mut places = HashMap::new();
     let mut summaries: Vec<Summary> = Vec::new();
     for connection in log {
-        let LoggedConnection { start, action, program, started_by, host, address, sent, received, .. } = connection;
+        let LoggedConnection { start, action, program, started_by, host, address, sent, received, proxy, .. } =
+            connection;
         // A host can have many addresses.
         let place = host.clone().map_or(Host::Address(address.ip()), Host::Name);
         let day = by_day.then_some(start.day);
-        let index =
-            places.entry((day, action, program, started_by, place.clone(), address.port())).or_insert_with(|| {
+        let index = places
+            .entry((day, action, program, started_by, proxy, place.clone(), address.port()))
+            .or_insert_with(|| {
                 let (first, last) = (*start, *start);
                 summaries.push(Summary {
                     latest: connection.clone(),
@@ -271,7 +273,8 @@ fn by_domain(summaries: Vec<Summary>, by_day: bool) -> Vec<Summary> {
         let (app, started_by) = summary.origin();
         (summary.latest.program, summary.latest.started_by) = (app.clone(), started_by.clone());
         let day = by_day.then_some(summary.last.day);
-        let key = (surroundings(&summary.place), day, summary.latest.action, app, started_by);
+        let key =
+            (surroundings(&summary.place), day, summary.latest.action, app, started_by, summary.latest.proxy.clone());
         match places.get(&key) {
             None => {
                 places.insert(key, lines.len());
@@ -337,7 +340,7 @@ pub(crate) fn megabits(bytes: u64) -> String {
 pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
     let mut table =
         "program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,\
-        seconds open,sent bytes,received bytes,Mbit/s while downloading,still open\n"
+        seconds open,sent bytes,received bytes,Mbit/s while downloading,still open,proxy\n"
             .to_string();
     for summary in summaries {
         let Summary { latest, place, ports, count, first, last, sent, received, is_open, .. } = summary;
@@ -366,6 +369,7 @@ pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
             received.to_string(),
             megabits(summary.downloaded.speed()),
             if *is_open { "yes" } else { "no" }.to_string(),
+            latest.proxy.as_ref().map(ToString::to_string).unwrap_or_default(),
         ];
         table += &row.map(cell).join(",");
         table.push('\n');

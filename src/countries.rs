@@ -26,6 +26,16 @@ impl Country {
         world().find(|(country, ..)| *country == Some(self)).map_or("another country", |(_, name, _)| name)
     }
 
+    /// By its name or its two letters, whatever the case.
+    pub(crate) fn named(text: &str) -> Option<Self> {
+        let is_this =
+            |country: &Self, name: &str| name.eq_ignore_ascii_case(text) || country.code().eq_ignore_ascii_case(text);
+        world()
+            .filter_map(|(country, name, _)| Some((country?, name)))
+            .find(|(country, name)| is_this(country, name))
+            .map(|(country, _)| country)
+    }
+
     pub fn code(&self) -> &str {
         str::from_utf8(&self.0).expect("two letters")
     }

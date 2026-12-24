@@ -5,8 +5,8 @@ use std::str::FromStr;
 use crate::limit::with_part;
 use crate::rule::specificity;
 use crate::{
-    Action, App, Connection, Destination, Host, Invalid, Kind, Limit, Network, Part, Pause, Rule, Schedule, Speed,
-    SpeedLimit, Subject,
+    Action, App, Connection, Country, Destination, Host, Invalid, Kind, Limit, Network, Part, Pause, ProxyPlace,
+    ProxyRule, Rule, Schedule, Speed, SpeedLimit, Subject,
 };
 
 /// The text of a rules file, with its comments. The order of the rules doesn't matter.
@@ -26,6 +26,7 @@ enum Line {
     /// For the videos of all streaming sites together.
     Streaming(Speed),
     Pause(Pause),
+    Proxy(ProxyRule),
     /// A comment or a blank line.
     Note(String),
 }
@@ -167,6 +168,29 @@ impl Rules {
         self.0.len() < before
     }
 
+    pub fn proxy_rules(&self) -> impl Iterator<Item = &ProxyRule> {
+        self.0.iter().filter_map(|line| if let Line::Proxy(rule) = line { Some(rule) } else { None })
+    }
+
+    /// The narrowest one. The country is that of the server.
+    pub fn proxy_rule_for(&self, connection: &Connection, country: Option<Country>) -> Option<&ProxyRule> {
+        let covering = self.proxy_rules().filter(|rule| rule.covers(connection, country));
+        covering.max_by_key(|rule| rule.specificity())
+    }
+
+    /// Adds one, in place of any other for the same app and place.
+    pub fn add_proxy_rule(&mut self, new: ProxyRule) {
+        self.remove_proxy_rule(&new.app, &new.place);
+        self.0.push(Line::Proxy(new));
+    }
+
+    /// Says whether there was one.
+    pub fn remove_proxy_rule(&mut self, app: &App, place: &ProxyPlace) -> bool {
+        let before = self.0.len();
+        self.0.retain(|line| !matches!(line, Line::Proxy(rule) if rule.app == *app && rule.place == *place));
+        self.0.len() < before
+    }
+
     /// Where Doorman uses these rules by itself.
     pub fn networks(&self) -> impl Iterator<Item = &Network> {
         self.0.iter().filter_map(|line| if let Line::Network(network) = line { Some(network) } else { None })
@@ -251,6 +275,7 @@ impl Rules {
                 None => self.add_speed_limit(limit.parse()?),
             },
             Some(("pause", pause)) => self.add_pause(pause.parse()?),
+            Some(("proxy", rule)) => self.add_proxy_rule(rule.parse()?),
             _ => self.0.push(Line::Rule(line.parse()?)),
         }
         Ok(())
@@ -287,6 +312,7 @@ impl fmt::Display for Rules {
             Line::Speed(limit) => writeln!(formatter, "slow {limit}"),
             Line::Streaming(speed) => writeln!(formatter, "slow streaming to {speed}"),
             Line::Pause(pause) => writeln!(formatter, "pause {pause}"),
+            Line::Proxy(rule) => writeln!(formatter, "proxy {rule}"),
             Line::Note(text) => writeln!(formatter, "{text}"),
         })
     }
