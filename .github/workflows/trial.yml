@@ -1,0 +1,33 @@
+name: Trial
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The Build with Doorman.pkg
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26-intel, macos-26]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: Doorman.pkg
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      - if: ${{ matrix.mac == 'macos-26-intel' }}
+        run: |
+          launchctl bootout "gui/$UID/com.apple.iconservices.iconservicesagent"
+          launchctl disable "gui/$UID/com.apple.iconservices.iconservicesagent"
+      - run: perl -e 'alarm 900; exec @ARGV' Scripts/trial/run.sh Doorman.pkg
