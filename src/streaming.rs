@@ -224,7 +224,7 @@ pub(crate) fn hosts_of(site: &str) -> Option<&'static [&'static str]> {
 }
 
 /// Reads what someone has typed or copied, such as `https://video.example.com/watch?v=1`. The names below a host belong
-/// to it.
+/// to it, and `www.example.com` is another name for `example.com`.
 pub fn typed_address(text: &str) -> Result<Host, Invalid> {
     let text = text.trim();
     let rest = text.split_once("://").map_or(text, |(_, rest)| rest);
@@ -233,12 +233,13 @@ pub fn typed_address(text: &str) -> Result<Host, Invalid> {
     match blocklists::place(host).ok_or(Invalid)? {
         Host::Site(_) => Err(Invalid),
         Host::Domain(domain) if !domain.as_str().contains('.') => Err(Invalid), // such as *.com
+        Host::Domain(domain) if !host.contains('*') => Ok(Host::Domain(site::without_www(domain))),
         host => Ok(host),
     }
 }
 
-/// The same for a whole site. One that people know stands for all of its hosts, also those with other names, such as
-/// `site:youtube.com` for `YouTube` and `https://www.youtube.com/watch?v=1`.
+/// The same for a whole site, such as `site:youtube.com` for `YouTube` and `https://www.youtube.com/watch?v=1`. One that
+/// people know stands for all of its hosts, also those with other names.
 pub fn typed_site(text: &str) -> Result<Host, Invalid> {
     let text = text.trim();
     if let Some(site) = Site::named(text) {
@@ -248,17 +249,13 @@ pub fn typed_site(text: &str) -> Result<Host, Invalid> {
         return Ok(host); // as rules have it
     }
     let address = typed_address(text)?;
-    let known = match &address {
-        Host::Name(name) | Host::Domain(name) if !text.contains('*') => {
-            Some(Site::of(name)).filter(|site| site.name.contains(char::is_uppercase))
+    match &address {
+        Host::Domain(name) if !text.contains('*') => {
+            let site = Site::of(name);
+            Ok(if site.is_meant_by(name) { Host::Site(site) } else { address })
         }
-        _ => None,
-    };
-    let is_home = |site: &Site| match &address {
-        Host::Name(name) | Host::Domain(name) => site::domain_of(name) == site::domain_of(&site.home),
-        _ => false,
-    };
-    Ok(known.filter(is_home).map_or(address.clone(), Host::Site))
+        _ => Ok(address),
+    }
 }
 
 /// The one that has used the most comes first.

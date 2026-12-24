@@ -65,6 +65,25 @@ fn block_wins_a_tie() {
     assert_eq!(rules("allow * *\nblock * *\n").decide(&connection), Some(Action::Block));
 }
 
+/// As when someone adds it again. Otherwise the older ones would stay, although nobody sees which one counts.
+#[test]
+fn the_last_of_several_limits_for_the_same_place_counts() {
+    let text = "allow * *\n\
+        slow * site:facebook.com to 2 Mbit/s\n\
+        limit site:facebook.com 1 GB a day from 2026-12-24 09:00\n\
+        pause * site:facebook.com above 5 Mbit/s over 30 s for 1 h\n\
+        limit 5 GB a month\n\
+        slow streaming to 1.1 Mbit/s\n\
+        slow /usr/bin/curl site:facebook.com to 3 Mbit/s\n";
+    let again = "slow * site:facebook.com to 5 Mbit/s\n\
+        limit site:facebook.com 500 MB a day from 2026-12-24 10:00\n\
+        pause * site:facebook.com above 8 Mbit/s over 10 s for 2 h\n\
+        limit 2 GB a month\n\
+        slow streaming to 2.5 Mbit/s\n";
+    let others = "allow * *\nslow /usr/bin/curl site:facebook.com to 3 Mbit/s\n";
+    assert_eq!(rules(&format!("{text}{again}")).to_string(), format!("{others}{again}"));
+}
+
 #[test]
 fn keeps_comments_and_blank_lines() {
     let text = "# macOS itself\nallow /System *\n\n# mine\nblock /usr/bin/curl *\n";

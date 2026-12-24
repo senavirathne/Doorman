@@ -133,6 +133,9 @@ fn an_address_can_be_written_in_many_ways() {
     for (text, expected) in [
         ("https://v16.tiktokcdn.com/abc/video.mp4?x=1", "*.v16.tiktokcdn.com"),
         ("videos.example.com", "*.videos.example.com"),
+        ("https://www.example.com/video?x=1", "*.example.com"),
+        ("www.gov.uk", "*.www.gov.uk"), // everything below gov.uk would be other sites
+        ("*.www.example.com", "*.www.example.com"),
         (" *.Example.com ", "*.example.com"),
         ("video*.example.com:443", "video*.example.com"),
         ("203.0.113.7", "203.0.113.7"),
@@ -148,7 +151,7 @@ fn an_address_can_be_written_in_many_ways() {
     );
 }
 
-/// People know a site by its name or its address, and mean all of it.
+/// People know a site by its name or its address, and mean all of it. So it's the same as when they click “All of …”.
 #[test]
 fn reads_a_site_as_people_type_it() {
     for (typed, expected) in [
@@ -159,7 +162,12 @@ fn reads_a_site_as_people_type_it() {
         ("site:facebook.com", "site:facebook.com"),
         ("static.xx.fbcdn.net", "*.static.xx.fbcdn.net"),
         ("*.facebook.com", "*.facebook.com"),
-        ("example.com", "*.example.com"),
+        ("example.com", "site:example.com"),
+        ("www.example.com", "site:example.com"),
+        (" HTTPS://www.Example.com/a?b=1#c ", "site:example.com"),
+        ("site:example.com", "site:example.com"),
+        ("*.example.com", "*.example.com"),
+        ("https://www.gov.uk/browse", "site:www.gov.uk"),
         ("https://video.example.com/a", "*.video.example.com"),
         ("203.0.113.7", "203.0.113.7"),
     ] {

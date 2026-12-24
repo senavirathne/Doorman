@@ -658,6 +658,38 @@ fn a_data_limit_can_be_for_one_site() {
     assert_eq!(mac.current_rules(), "allow * *\nlimit 500 MB a day\n");
 }
 
+/// Otherwise nobody would know which of the two counts.
+#[test]
+fn what_someone_adds_twice_is_there_once() {
+    let mac = FakeDesktop::new("twice", "allow * *\n", &["allow /usr/bin/curl www.example.com:443"]);
+    let add = |fields: &str| mac.open(&format!("doorman://window/?profile=Default&{fields}"));
+    for (site, speed) in [("example.com", 2), ("www.example.com", 5), ("https://www.example.com/a?b=1", 3)] {
+        add(&format!("slow&to={site}&speed={speed}"));
+    }
+    assert_eq!(mac.current_rules(), "allow * *\nslow * site:example.com to 3 Mbit/s\n");
+    let menu = mac.open("doorman://window/?menu");
+    mac.click(&from(&menu, "All of example.com"), "For every app");
+    let rules = "allow * *\nslow * site:example.com to 3 Mbit/s\nblock * site:example.com\n";
+    assert_eq!(mac.current_rules(), rules, "the menu means the same by it, and other settings stay");
+
+    fs::write(mac.folder.join("doorman.rules"), "allow * *\n").unwrap();
+    for (site, amount) in [("youtube.com", 1), ("YouTube", 2), ("https://www.youtube.com/watch?v=1", 3)] {
+        add(&format!("limit&unit=GB&amount={amount}&period=day&number=&span=h&site={site}"));
+    }
+    let rules = mac.current_rules();
+    assert!(rules.starts_with("allow * *\nlimit site:youtube.com 3 GB a day from "), "{rules}");
+    assert_eq!(rules.lines().count(), 2, "{rules}");
+
+    fs::write(mac.folder.join("doorman.rules"), "allow * *\n").unwrap();
+    for speed in [2, 5] {
+        add(&format!("slow&app=/usr/bin/curl&speed={speed}"));
+    }
+    for set in ["block", "allow", "block"] {
+        add(&format!("app=/usr/bin/curl&to=*&set={set}"));
+    }
+    assert_eq!(mac.current_rules(), "allow * *\nslow /usr/bin/curl * to 5 Mbit/s\nblock /usr/bin/curl *\n");
+}
+
 /// The addresses of a site change over time, so people can add what is missing, and leave out what is too much.
 #[test]
 fn the_streaming_sites_have_a_page() {
@@ -743,10 +775,10 @@ fn any_other_site_can_have_a_speed() {
     let save = "doorman://window/?profile=Default&slow";
     mac.open(&format!("{save}&to=https://example.com/a&speed=3.3"));
     let page = mac.open(&format!("{save}&to=facebook.com&speed=2"));
-    let expected = "allow * *\nslow * *.example.com to 3.3 Mbit/s\nslow * site:facebook.com to 2 Mbit/s\n";
+    let expected = "allow * *\nslow * site:example.com to 3.3 Mbit/s\nslow * site:facebook.com to 2 Mbit/s\n";
     assert_eq!(mac.current_rules(), expected);
     let words = texts(&page).join("|");
-    assert!(words.contains("|*.example.com|3.3 Mbit/s|") && words.contains("|Facebook|2 Mbit/s|"), "{words}");
+    assert!(words.contains("|example.com|3.3 Mbit/s|") && words.contains("|Facebook|2 Mbit/s|"), "{words}");
     mac.click(&page, "Remove the limit for Facebook");
     assert!(!mac.current_rules().contains("facebook"));
     for (fields, problem) in [

@@ -5,7 +5,8 @@ use std::str::FromStr;
 use crate::limit::with_site;
 use crate::rule::specificity;
 use crate::{
-    Action, App, Connection, Destination, Host, Kind, Limit, Network, Pause, Rule, Schedule, Speed, SpeedLimit, Subject,
+    Action, App, Connection, Destination, Host, Invalid, Kind, Limit, Network, Pause, Rule, Schedule, Speed,
+    SpeedLimit, Subject,
 };
 
 /// The text of a rules file, with its comments. The order of the rules doesn't matter.
@@ -91,9 +92,13 @@ impl Rules {
         self.limits().find(|(site, _)| **site == Host::Any).map(|(_, limit)| *limit)
     }
 
-    pub fn set_limit(&mut self, site: &Host, limit: Option<Limit>) {
+    /// Says whether there was one.
+    pub fn set_limit(&mut self, site: &Host, limit: Option<Limit>) -> bool {
+        let before = self.0.len();
         self.0.retain(|line| !matches!(line, Line::Limit(other, _) if other == site));
+        let was_there = self.0.len() < before;
         self.0.extend(limit.map(|limit| Line::Limit(site.clone(), limit)));
+        was_there
     }
 
     pub fn speed_limits(&self) -> impl Iterator<Item = &SpeedLimit> {
@@ -225,6 +230,32 @@ impl Rules {
         self.remove_where(|other| other == rule)
     }
 
+    /// Adds a line of the file. What can be there only once, such as the speed of a site, takes the place of the same
+    /// before it. Of two rules, both stay, because their order says nothing.
+    fn read(&mut self, line: &str) -> Result<(), Invalid> {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            self.0.push(Line::Note(line.to_string()));
+            return Ok(());
+        }
+        match line.trim().split_once(' ') {
+            Some(("use", occasion)) => match occasion.split_once(' ') {
+                Some(("network", network)) => self.add_network(network.parse()?),
+                _ => self.set_schedule(Some(occasion.parse()?)),
+            },
+            Some(("limit", limit)) => {
+                let (site, limit) = with_site(limit)?;
+                self.set_limit(&site, Some(limit));
+            }
+            Some(("slow", limit)) => match limit.strip_prefix("streaming to ") {
+                Some(speed) => self.set_streaming_speed(Some(speed.parse()?)),
+                None => self.add_speed_limit(limit.parse()?),
+            },
+            Some(("pause", pause)) => self.add_pause(pause.parse()?),
+            _ => self.0.push(Line::Rule(line.parse()?)),
+        }
+        Ok(())
+    }
+
     /// Says whether there were any.
     pub fn remove_where(&mut self, is_unwanted: impl Fn(&Rule) -> bool) -> bool {
         let before = self.0.len();
@@ -237,26 +268,11 @@ impl FromStr for Rules {
     type Err = InvalidLine;
 
     fn from_str(text: &str) -> Result<Self, InvalidLine> {
-        let line = |(index, text): (usize, &str)| {
-            if text.trim().is_empty() || text.trim_start().starts_with('#') {
-                return Ok(Line::Note(text.to_string()));
-            }
-            let line = match text.trim().split_once(' ') {
-                Some(("use", occasion)) => match occasion.split_once(' ') {
-                    Some(("network", network)) => network.parse().map(Line::Network),
-                    _ => occasion.parse().map(Line::Times),
-                },
-                Some(("limit", limit)) => with_site(limit).map(|(site, limit)| Line::Limit(site, limit)),
-                Some(("slow", limit)) => match limit.strip_prefix("streaming to ") {
-                    Some(speed) => speed.parse().map(Line::Streaming),
-                    None => limit.parse().map(Line::Speed),
-                },
-                Some(("pause", pause)) => pause.parse().map(Line::Pause),
-                _ => text.parse().map(Line::Rule),
-            };
-            line.map_err(|_| InvalidLine { number: index + 1, text: text.to_string() })
-        };
-        text.lines().enumerate().map(line).collect::<Result<_, _>>().map(Self)
+        let mut rules = Self::default();
+        for (index, line) in text.lines().enumerate() {
+            rules.read(line).map_err(|_| InvalidLine { number: index + 1, text: line.to_string() })?;
+        }
+        Ok(rules)
     }
 }
 

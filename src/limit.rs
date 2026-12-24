@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::calendar::minutes_of;
-use crate::{Day, Destination, End, Host, Invalid, Moment, ProfileName, size};
+use crate::{Day, End, Host, Invalid, Moment, ProfileName, size, typed_site};
 
 const UNITS: [(&str, f64); 4] = [("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("KB", 1e3)];
 
@@ -118,13 +118,14 @@ impl LimitUse {
     }
 }
 
-/// Reads a limit, or what is used of one, that can have its site in front. Without a site, it is about all data.
+/// Reads a limit, or what is used of one, that can have its site in front, as someone would type it. Without a site, it is
+/// about all data.
 pub(crate) fn with_site<T: FromStr<Err = Invalid>>(text: &str) -> Result<(Host, T), Invalid> {
     if let Ok(limit) = text.parse() {
         return Ok((Host::Any, limit));
     }
     let (site, limit) = text.split_once(' ').ok_or(Invalid)?;
-    Ok((site.parse::<Destination>()?.host, limit.parse()?))
+    Ok((typed_site(site)?, limit.parse()?))
 }
 
 impl Limit {

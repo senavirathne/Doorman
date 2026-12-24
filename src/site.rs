@@ -56,6 +56,17 @@ impl Site {
         Some(Self { name: name.to_string(), home: home.parse().ok()? })
     }
 
+    /// Whether someone who types this name wants all of it. `m.facebook.com` is Facebook, but `video.example.com` is only
+    /// a part of `example.com`.
+    pub(crate) fn is_meant_by(&self, name: &Hostname) -> bool {
+        let is_known = self.name != self.home.as_str();
+        if is_known {
+            domain_of(name) == domain_of(&self.home)
+        } else {
+            psl::domain_str(name.as_str()) == Some(name.as_str())
+        }
+    }
+
     /// What a rule calls it, such as `facebook.com`.
     pub(crate) fn address(&self) -> &str {
         let home = self.home.as_str();
@@ -67,6 +78,12 @@ impl Site {
 /// What someone has registered, such as `fbcdn.net` for `static.xx.fbcdn.net`.
 pub(crate) fn domain_of(host: &Hostname) -> &str {
     psl::domain_str(host.as_str()).unwrap_or(host.as_str())
+}
+
+/// The pages at `www.example.com` load the rest from other hosts of `example.com`. In `www.gov.uk`, it belongs to the name.
+pub(crate) fn without_www(host: Hostname) -> Hostname {
+    let rest = host.as_str().strip_prefix("www.").filter(|rest| rest.len() >= domain_of(&host).len());
+    rest.and_then(|rest| rest.parse().ok()).unwrap_or(host)
 }
 
 /// Google has a domain in almost every country, such as `google.lk` and `google.co.uk`.

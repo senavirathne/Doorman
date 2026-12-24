@@ -4,8 +4,8 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 
 use crate::{
-    AiApps, AiChanges, Command, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Pause, Profiles,
-    Router, Rule, RulesFile, SpeedLimit, Step, StreamingSites,
+    AiApps, AiChanges, Command, Host, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Pause,
+    Profiles, Router, Rule, RulesFile, SpeedLimit, Step, StreamingSites,
 };
 
 /// Everything is in files next to the rules, which the firewall reads again whenever they change.
@@ -72,7 +72,11 @@ impl Changes<'_> {
             Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
             Command::Limit(name, site, limit) => {
                 let limit = limit.map(|limit| limit.starting(self.now));
-                profiles.rules(&name)?.change(|rules| rules.set_limit(&site, limit))
+                let was_there = profiles.rules(&name)?.change(|rules| rules.set_limit(&site, limit))?;
+                expect(was_there || limit.is_some(), || match &site {
+                    Host::Any => format!("{name} has no limit"),
+                    site => format!("{name} has no limit for {}", site.label()),
+                })
             }
             Command::AddNetwork(name, network, router) => {
                 let router = router.map_or_else(self.router, Ok)?;

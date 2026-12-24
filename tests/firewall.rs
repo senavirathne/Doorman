@@ -779,6 +779,23 @@ async fn all_connections_of_an_app_share_its_speed() {
     assert!((0.9..1.6).contains(&elapsed), "200 KB at 200 KB/s took {elapsed} s");
 }
 
+/// The others stay, and apply again once the site is allowed.
+#[tokio::test]
+async fn a_block_counts_more_than_a_speed_and_a_data_limit_for_the_same_site() {
+    let limits = "slow * site:example.com to 1.6 Mbit/s\nlimit site:example.com 60 KB a day\n";
+    let setup = Setup::new(&format!("block * site:example.com\n{limits}"), Some(echo_server().await), &[]).await;
+    assert!(!setup.reaches("www.example.com").await);
+    fs::write(&setup.rules, format!("allow * site:example.com\n{limits}")).unwrap();
+    let request = b"GET / HTTP/1.1\r\nHost: www.example.com\r\n\r\n";
+    let page = [request.as_slice(), &vec![7; 50_000]].concat();
+    let start = Instant::now();
+    assert!(exchange(setup.connect().await, &page).await.unwrap() == page, "nothing gets lost");
+    let elapsed = start.elapsed().as_secs_f64();
+    assert!((0.4..1.0).contains(&elapsed), "100 KB at 200 KB/s took {elapsed} s");
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(!setup.reaches("www.example.com").await, "it has used more than 60 KB");
+}
+
 #[tokio::test]
 async fn a_change_of_the_speed_applies_to_open_connections() {
     let rules = "allow * *\n";

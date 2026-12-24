@@ -255,6 +255,18 @@ Good to know:
 - A limit for a single site comes before the one for all streaming sites.
 - Calls and games mostly use UDP, which doesn't pass Doorman. So no limit slows them down.
 
+### If you add the same site or app twice
+
+| You add | What happens |
+| --- | --- |
+| the same setting again, such as another speed | The new one takes the place of the old one. A data limit counts from now on again. |
+| a speed and a data limit | Both apply: it's slower, and stops at the limit. |
+| a block on top | Only the block counts. Once you allow it again, its speed and its data limit still apply. |
+| settings for a site in one app, and for the same site in every app | In that app, only its own settings count. |
+| settings for an app, and for a site | The site's rule decides whether the app may connect to it. Of two speeds, the lower one counts. |
+
+`example.com`, `www.example.com` and `https://www.example.com/page` are the same site in the window. If you want different settings for the same site, such as at home and with mobile data, use a [profile](#profiles) for each.
+
 ## Large downloads
 
 Doorman can stop a large file, such as a long video in a chat, while messages and pictures still arrive. On a profile's page, under **Large downloads**, choose the size, the app and the time: "over 20 MB, in WhatsApp, then blocked for 30 min".

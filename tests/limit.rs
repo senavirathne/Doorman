@@ -106,6 +106,9 @@ limit *.example.com 1 GB from 2026-12-23 14:05 until 2026-12-24 14:05
     rules.set_limit(&youtube, None);
     rules.set_limit(&Host::Any, None);
     assert_eq!(rules.to_string(), "allow * *\nlimit *.example.com 1 GB from 2026-12-23 14:05 until 2026-12-24 14:05\n");
+    // In the file, a site can be written as in the command.
+    let by_hand: Rules = "limit www.example.com 1 GB a day\nlimit YouTube 1 GB a day\n".parse().unwrap();
+    assert_eq!(by_hand.to_string(), "limit site:example.com 1 GB a day\nlimit site:youtube.com 1 GB a day\n");
     for wrong in ["site:youtube.com", "site:youtube.com 500 MB", "youtube.com a day", "two words 500 MB a day"] {
         assert!(format!("limit {wrong}").parse::<Rules>().is_err(), "{wrong:?}");
     }
