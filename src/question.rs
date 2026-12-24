@@ -233,7 +233,7 @@ impl Change {
             match (app, site) {
                 (App::Any, Host::Any) => profile,
                 (App::Any, site) => format!("{} in {profile}", site.label()),
-                (app, Host::Any) => format!("{} in {profile}", name(app)),
+                (app, Host::Any) => format!("the app {} in {profile}", name(app)),
                 (app, site) => format!("{} in {} in {profile}", site.label(), name(app)),
             }
         };

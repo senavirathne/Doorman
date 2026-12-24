@@ -39,6 +39,13 @@ fn says_that_a_limit_has_ended() {
     let of_app = line.replace("limit-ended ", "limit-ended /Applications/Google Chrome.app * ");
     let Ok(News::LimitEnded(of_app)) = of_app.parse() else { panic!("{of_app}") };
     assert_eq!(of_app.title(), "The data limit of 1 GB for Google Chrome has ended");
+    // Some apps have the name of a site.
+    for (part, name) in [("/Applications/Dropbox.app *", "Dropbox app"), ("site:dropbox.com", "Dropbox")] {
+        let Ok(News::LimitEnded(ended)) = line.replace("ended ", &format!("ended {part} ")).parse() else {
+            panic!("{part}")
+        };
+        assert_eq!(ended.title(), format!("The data limit of 1 GB for {name} has ended"));
+    }
     assert_eq!(ended.text(), "It has used 640.0 MB of it. Now it has no limit any more.");
 }
 

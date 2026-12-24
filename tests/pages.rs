@@ -690,7 +690,7 @@ fn a_data_limit_can_be_for_one_app() {
     let page = mac.open(&format!("{save}&app=/Applications/Google Chrome.app&site="));
     let rules = mac.current_rules();
     assert!(rules.starts_with("allow * *\nlimit /Applications/Google Chrome.app * 1 GB a day from "), "{rules}");
-    assert_eq!(mac.questions.borrow()[0], "limit Google Chrome in the profile “Default” to 1 GB a day");
+    assert_eq!(mac.questions.borrow()[0], "limit the app Google Chrome in the profile “Default” to 1 GB a day");
     assert!(texts(&page).join("|").contains("|Google Chrome|1 GB a day|Remove|"), "{:?}", texts(&page));
     mac.open(&format!("{save}&app=/Applications/Google Chrome.app&site=https://www.youtube.com/"));
     mac.open(&format!("{save}&app=*&site=youtube.com"));

@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::calendar::minutes_of;
-use crate::{App, AppPath, Day, End, Host, Invalid, Moment, ProfileName, size, typed_site};
+use crate::{App, AppPath, Day, End, Host, Invalid, Moment, ProfileName, Site, size, typed_site};
 
 const UNITS: [(&str, f64); 4] = [("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("KB", 1e3)];
 
@@ -146,10 +146,12 @@ impl Part {
         self.app.includes(app) && self.site.covers(host)
     }
 
-    /// What people call it, such as `YouTube`, `Dropbox` or `YouTube in Safari`.
+    /// What people call it, such as `YouTube`, `Mail` or `YouTube in Safari`. If the app has the name of a site, it is such
+    /// as `Dropbox app`.
     pub(crate) fn label(&self) -> String {
         match self {
             Self { app: App::Any, site } => site.label(),
+            Self { app, site: Host::Any } if Site::named(app.name()).is_some() => format!("{} app", app.name()),
             Self { app, site: Host::Any } => app.name().to_string(),
             Self { app, site } => format!("{} in {}", site.label(), app.name()),
         }
