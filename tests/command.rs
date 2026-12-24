@@ -187,6 +187,8 @@ fn reads_the_command_for_speed_limits() {
         Command::FullSpeed("*".parse().unwrap(), hosts.iter().map(|host| host.parse().unwrap()).collect())
     };
     assert_eq!(command(&["slow", "*", "*.a.com", "never"]), full_speed(&["*.a.com"]));
+    assert_eq!(command(&["slow", "*", "to", "1.1", "Mbit/s"]), limits(&["*"]), "all connections");
+    assert_eq!(command(&["slow", "*", "never"]), full_speed(&["*"]));
     let instagram = ["*.cdninstagram.com", "instagram*.fbcdn.net"];
     assert_eq!(command(&["slow", "*", "Instagram", "to", "1.1", "Mbit/s"]), limits(&instagram));
     assert_eq!(command(&["slow", "*", "instagram", "never"]), full_speed(&instagram));
@@ -342,7 +344,7 @@ fn rejects_wrong_arguments() {
         &["import-blocklist", "ads.txt"],
         &["import-blocklist", "a/b", "ads.txt"],
         &["slow", "*", "*.example.com"],
-        &["slow", "*", "to", "1.1", "Mbit/s"],
+        &["slow", "to", "1.1", "Mbit/s"],
         &["slow", "*", "*.example.com", "to", "1.1"],
         &["slow", "*.example.com", "to", "1.1", "Mbit/s"],
         &["pause", "*", "*.example.com", "above", "5", "Mbit/s"],

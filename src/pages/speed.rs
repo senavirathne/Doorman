@@ -2,7 +2,7 @@
 
 use maud::{Html, html};
 
-use super::{Query, address_of, place_name};
+use super::{EVERYTHING, Query, address_of, app_options, place_name};
 use crate::{App, Profile, Rules, Speed, SpeedLimit, SpeedUnit, StreamingAddress};
 
 /// What YouTube recommends for each quality, and what an hour uses at most:
@@ -16,11 +16,16 @@ pub(super) const QUALITIES: [(&str, &str, &str); 4] = [
 /// Fine on a small screen and in a window.
 const GOOD_QUALITY: &str = "1.1 Mbit/s";
 
-/// What someone has filled in: a quality for one streaming site or all of them, or a speed for any other site.
+/// What someone has filled in: a quality for one streaming site or all of them, or a speed for any other site or an app.
 pub(super) fn command(query: &Query, unit: SpeedUnit, streaming: &[StreamingAddress]) -> Result<Vec<String>, String> {
+    let speed = || speed_of(query.text("speed").unwrap_or_default(), unit);
     if let Some(to) = query.text("to") {
         let site = address_of(Some(to).filter(|to| !to.trim().is_empty()).ok_or("Say which site.")?)?;
-        return Ok(slow([site.to_string()], Some(speed_of(query.text("speed").unwrap_or_default(), unit)?)));
+        return Ok(slow(&App::Any, [site.to_string()], Some(speed()?)));
+    }
+    if query.has("app") {
+        let app: App = query.get("app").ok_or("Choose an app.")?;
+        return Ok(slow(&app, [EVERYTHING.to_string()], Some(speed()?)));
     }
     let speed = query.get("quality").ok_or("Choose a quality.")?;
     let site = query.text("site").unwrap_or_default();
@@ -29,12 +34,16 @@ pub(super) fn command(query: &Query, unit: SpeedUnit, streaming: &[StreamingAddr
     }
     let addresses = streaming.iter().filter(|address| address.is_on && address.site.to_string() == site);
     let hosts: Vec<String> = addresses.map(|address| address.host.to_string()).collect();
-    if hosts.is_empty() { Err(format!("All addresses of {site} are off.")) } else { Ok(slow(hosts, Some(speed))) }
+    if hosts.is_empty() {
+        Err(format!("All addresses of {site} are off."))
+    } else {
+        Ok(slow(&App::Any, hosts, Some(speed)))
+    }
 }
 
-/// Sets the speed of these places in every app, or takes it away.
-pub(super) fn slow(places: impl IntoIterator<Item = String>, speed: Option<Speed>) -> Vec<String> {
-    ["slow", "*"].map(str::to_string).into_iter().chain(places).chain(to(speed)).collect()
+/// Sets the speed of these places in an app, or takes it away.
+pub(super) fn slow(app: &App, places: impl IntoIterator<Item = String>, speed: Option<Speed>) -> Vec<String> {
+    ["slow".to_string(), app.to_string()].into_iter().chain(places).chain(to(speed)).collect()
 }
 
 /// Sets the speed for the videos of all streaming sites, or none.
@@ -111,10 +120,24 @@ pub(super) fn quality_section(
 }
 
 /// The speed limits that aren't about videos, and those of single apps.
-pub(super) fn section(profile: &Profile, rules: &Rules, streaming: &[StreamingAddress], unit: SpeedUnit) -> Html {
+pub(super) fn section(
+    profile: &Profile,
+    rules: &Rules,
+    streaming: &[StreamingAddress],
+    apps: &[&App],
+    unit: SpeedUnit,
+) -> Html {
+    let number = |label: &str| {
+        html! {
+            label {
+                input.quantity type="number" name="speed" required min="0.01" max="100000" step="any" placeholder="3" aria-label=(label);
+                " " (unit)
+            }
+        }
+    };
     html! {
-        h2.section { "Speed of any other site" }
-        p { "Give a site a speed of its own, and it leaves the rest of your connection to everything else." }
+        h2.section { "Speed of a site or an app" }
+        p { "All its connections together get no more than this speed. The rest stays free for everything else." }
         ul.networks {
             @for limit in rules.speed_limits().filter(|limit| !is_of(limit, streaming)) { (entry(profile, limit, unit)) }
         }
@@ -122,11 +145,18 @@ pub(super) fn section(profile: &Profile, rules: &Rules, streaming: &[StreamingAd
             input type="hidden" name="profile" value=(profile.name);
             input type="hidden" name="slow" value="";
             input type="text" name="to" required placeholder="example.com, or https://…" aria-label="Another site";
-            label {
-                input.quantity type="number" name="speed" required min="0.01" max="100000" step="any" placeholder="3" aria-label="Its speed";
-                " " (unit)
+            (number("Its speed"))
+            button.button { "Slow this site down" }
+        }
+        form.settings {
+            input type="hidden" name="profile" value=(profile.name);
+            input type="hidden" name="slow" value="";
+            select name="app" required aria-label="App to slow down" {
+                option value="" { "Choose an app" }
+                (app_options(apps, None))
             }
-            button.button { "Save this speed" }
+            (number("Speed of the app"))
+            button.button { "Slow this app down" }
         }
     }
 }
@@ -155,8 +185,10 @@ fn quality_entry(profile: &Profile, name: &str, remove: &[(&str, &str)], speeds:
 }
 
 fn entry(profile: &Profile, SpeedLimit { app, destination, speed }: &SpeedLimit, unit: SpeedUnit) -> Html {
-    let place = place_name(destination);
+    let is_everything = *destination == EVERYTHING;
+    let place = if is_everything { "all connections".to_string() } else { place_name(destination) };
     let (name, place) = match app {
+        App::Any if is_everything => ("Every app together", None),
         App::Any => (place.as_str(), None),
         App::At(_) | App::Pattern(_) => (app.name(), Some(&place)),
     };

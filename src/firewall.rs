@@ -912,7 +912,7 @@ impl<M: Mac> Firewall<M> {
         };
         let count = Count { total: &total, sent: &traffic.sent, received: &traffic.received };
         let pace = Pace::default();
-        pace.set(self.throttle_for(&connection));
+        pace.set(self.throttles_for(&connection));
         let result = tokio::select! {
             result = async {
                 let server = self.reach(&connection, app_end.ip(), &traffic).await?;
@@ -1012,22 +1012,23 @@ impl<M: Mac> Firewall<M> {
         while rule_changes.changed().await.is_ok() {
             match self.decide(connection, None) {
                 Some(Decision { action: Action::Block, list }) => return list,
-                _ => pace.set(self.throttle_for(connection)),
+                _ => pace.set(self.throttles_for(connection)),
             }
         }
         None
     }
 
     /// None if the connection may be as fast as it can. That's always so within the local network.
-    fn throttle_for(&self, connection: &Connection) -> Option<Arc<Throttle>> {
+    fn throttles_for(&self, connection: &Connection) -> Vec<Arc<Throttle>> {
         if connection.is_local() || !self.is_on() {
-            return None;
+            return Vec::new();
         }
-        let limit = {
+        let limits = {
             let (rules, streaming) = (self.last_good.lock().unwrap(), self.streaming_hosts.lock().unwrap());
-            rules.speed_limit_for(connection, &streaming)?
+            rules.speed_limits_for(connection, &streaming)
         };
-        Some(self.throttles.lock().unwrap().get(&limit))
+        let mut throttles = self.throttles.lock().unwrap();
+        limits.iter().map(|limit| throttles.get(limit)).collect()
     }
 
     /// None if someone has to be asked. Reads the rules each time, so an edit applies at once. A mistake in them

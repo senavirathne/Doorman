@@ -83,8 +83,9 @@ impl<D: Desktop> Pages<D> {
                 p { a.quiet href=(shown.link(&[("rules", "")])) { "All rules" } " of this profile, and how often they were used" }
                 @let streaming = self.streaming_sites().list()?;
                 (speed::quality_section(shown, &rules, &streaming, unit))
-                (speed::section(shown, &rules, &streaming, unit))
-                (pause::section(shown, &rules, entries.iter().map(|entry| entry.app.clone()).collect(), query))
+                @let apps: Vec<&App> = entries.iter().map(|entry| &entry.app).filter(|app| matches!(app, App::At(_))).collect();
+                (speed::section(shown, &rules, &streaming, &apps, unit))
+                (pause::section(shown, &rules, &apps, query))
                 (limit::section(shown, &rules, if shown.is_in_use { &activity.limits } else { &[] }, now))
                 @if profiles.len() > 1 { (self.automatic_use(shown, &profiles)) }
                 (mode_switch(Mode::Advanced, false))

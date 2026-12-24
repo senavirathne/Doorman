@@ -9,7 +9,7 @@ use super::overview::{
 };
 use super::speed::QUALITIES;
 use super::{EVERYTHING, brief, example, mode_switch, opposite, problem_note, quit_link, state};
-use crate::{Action, App, Connection, End, Mode, Rule, Speed, size};
+use crate::{Action, App, Connection, Destination, End, Host, Mode, Rule, Speed, size};
 
 impl Overview<'_> {
     pub(super) fn menu(&self, problem: Option<&str>) -> Html {
@@ -88,8 +88,9 @@ impl Overview<'_> {
                 }
                 @if sites.is_empty() && addresses.is_empty() { p { "No connections lately." } }
                 div data-list {
+                    (self.place(&app, "All connections", &whole(EVERYTHING), false))
                     @for site in sites { (self.site(&app, site)) }
-                    @for place in addresses { (self.connection(&app, place, false)) }
+                    @for place in addresses { (self.place(&app, &place.to.to_string(), place, false)) }
                 }
             }
         }
@@ -112,7 +113,11 @@ impl Overview<'_> {
                     span title=(site.name) { (site.name) }
                     (self.facts(&note, entry.bytes(), entry.speed()))
                 }
-                div data-list { @for place in hosts.iter().take(HOSTS_SHOWN) { (self.connection(app, place, count == 1)) } }
+                div data-list {
+                    @let whole = whole(Destination { host: Host::Site(site.clone()), port: None });
+                    (self.place(app, &format!("All of {}", site.name), &whole, false))
+                    @for place in hosts.iter().take(HOSTS_SHOWN) { (self.place(app, &place.to.to_string(), place, count == 1)) }
+                }
                 @if count > HOSTS_SHOWN { p { "And " (count - HOSTS_SHOWN) " more hosts" } }
             }
         }
@@ -126,8 +131,11 @@ impl Overview<'_> {
         html! { @if !facts.is_empty() { small.busy[is_high(speed)] { (facts.join(" · ")) } } }
     }
 
-    fn connection(&self, app: &App, place: &PlaceEntry, is_open: bool) -> Html {
+    /// A host, a whole site or everything, with what someone can do about it: allow or block it, or change its speed.
+    fn place(&self, app: &App, name: &str, place: &PlaceEntry, is_open: bool) -> Html {
         let PlaceEntry { to, bytes, speed: now, is_trying } = place;
+        let is_everything = *to == EVERYTHING;
+        let label = if is_everything { format!("{name} of {}", app.name()) } else { name.to_string() };
         let is_blocked = state(self.rules, self.listed, app, to) == Some(Action::Block);
         let (action, verb) = if is_blocked { (Action::Allow, "Allow") } else { (Action::Block, "Block") };
         let rule = |app: &App, until| Rule { action, app: app.clone(), destination: to.clone(), until }.to_string();
@@ -150,9 +158,9 @@ impl Overview<'_> {
         let slow = |speed: &str| shell_words::join(["slow", &app.to_string(), &to.to_string()]) + " " + speed;
         html! {
             details.place open[is_open] data-key=(to) {
-                summary aria-label=(to) {
+                summary aria-label=(label) {
                     @if *is_trying { (blinking_dot()) } @else { span.dot.blocked-dot[is_blocked] {} }
-                    (to)
+                    (name)
                     (self.facts(&note, *bytes, if note.is_empty() { *now } else { 0 }))
                 }
                 div.choices {
@@ -162,7 +170,7 @@ impl Overview<'_> {
                         a href=(link("rule", &rule(app, Some(End::At(self.now.in_an_hour()))))) { "For an hour" }
                         a href=(link("rule", &rule(app, Some(End::Quit)))) { "Until it quits" }
                         a href=(link("rule", &rule(app, Some(End::Restart)))) { "Until restart" }
-                        @if !is_paused { a href=(link("rule", &rule(&App::Any, None))) { "For every app" } }
+                        @if !is_paused && !is_everything { a href=(link("rule", &rule(&App::Any, None))) { "For every app" } }
                     }
                     @if !is_blocked {
                         small { "Speed, in " (unit) }
@@ -183,6 +191,11 @@ impl Overview<'_> {
             }
         }
     }
+}
+
+/// Everything of an app or of a site. The line above it has the numbers.
+fn whole(to: Destination) -> PlaceEntry {
+    PlaceEntry { to, bytes: 0, speed: 0, is_trying: false }
 }
 
 fn link(key: &str, value: &str) -> String {

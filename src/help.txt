@@ -17,9 +17,10 @@ In the profile in use, or in another one with --profile <name>.
   doorman block <app> [<destination>] [until <end>]
                                             stop an app from connecting
   doorman remove <app> [<destination>]      remove a rule
-  doorman slow <app> <destination> to <speed>
-                                            limit the speed, so that videos use less data
-  doorman slow <app> <destination> never    remove the speed limit
+  doorman slow <app> [<destination>] to <speed>
+                                            limit the speed of all its connections together, or of those to
+                                            a site. "*" instead of an app is for every app.
+  doorman slow <app> [<destination>] never  remove the speed limit
   doorman pause <app> <destination> above <speed> over <n> s for <time>
                                             block a site for a while once its download is faster than this on
                                             average over 1 to 600 seconds, such as a large file. With

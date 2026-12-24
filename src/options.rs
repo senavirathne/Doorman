@@ -236,9 +236,12 @@ impl Command {
             ["allow" | "block", ..] => Self::Add(parse_rule(&words)?.ok_or_else(|| usage(&words))?),
             ["slow", "streaming", "never"] => Self::SlowStreaming(None),
             ["slow", "streaming", "to", ref speed @ ..] => Self::SlowStreaming(Some(read(&speed.join(" "), SPEED)?)),
-            ["slow", app, ref places @ .., "never"] if !places.is_empty() => {
-                Self::FullSpeed(read(app, APP)?, read_places(places)?)
+            ["slow", app, "never"] => Self::FullSpeed(read(app, APP)?, vec![Destination::EVERYTHING]),
+            ["slow", app, "to", ref speed @ ..] => {
+                let (app, speed) = (read(app, APP)?, read(&speed.join(" "), SPEED)?);
+                Self::Slow(vec![SpeedLimit { app, destination: Destination::EVERYTHING, speed }])
             }
+            ["slow", app, ref places @ .., "never"] => Self::FullSpeed(read(app, APP)?, read_places(places)?),
             ["slow", app, ref rest @ ..] => {
                 let (places, speed) = split_at(rest, "to").ok_or_else(|| usage(&words))?;
                 let (app, speed) = (read::<App>(app, APP)?, read(&speed.join(" "), SPEED)?);

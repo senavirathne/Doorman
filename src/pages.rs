@@ -632,6 +632,14 @@ fn place_name(destination: &Destination) -> String {
     if *destination == EVERYTHING { "any site".to_string() } else { destination.label() }
 }
 
+/// The choices of a pop-up menu for an app. The chosen one is there too if Doorman hasn't seen it lately.
+fn app_options(apps: &[&App], chosen: Option<&App>) -> Html {
+    let missing = chosen.filter(|chosen| !apps.contains(chosen));
+    html! {
+        @for app in missing.iter().chain(apps) { option value=(app) selected[chosen == Some(*app)] { (app.name()) } }
+    }
+}
+
 fn problem_note(problem: &str) -> Html {
     html! { p.problem role="alert" { (problem) } }
 }

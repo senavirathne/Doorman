@@ -9,7 +9,7 @@ use doorman::{
     question_for_ai, summarize,
 };
 
-use fake_desktop::{FakeDesktop, choice, link, open, state, tag, texts};
+use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
 
 #[test]
 fn a_switch_blocks_an_app_in_a_block_list() {
@@ -760,7 +760,7 @@ fn any_other_site_can_have_a_speed() {
     let menu = mac.open("doorman://window/?menu&app=/usr/bin/curl&to=example.com&speed=3.3");
     assert!(mac.current_rules().ends_with("slow /usr/bin/curl example.com to 3.3 Mbit/s\n"), "{}", mac.current_rules());
     assert!(menu.contains("value=\"3.3\""), "{menu}");
-    assert!(!mac.click(&menu, "2.5").contains("value=\"3.3\""));
+    assert!(!mac.click(&from(&menu, "example.com"), "2.5").contains("value=\"3.3\""));
     assert!(mac.open("doorman://window/?menu&app=/usr/bin/curl&to=example.com&speed=0").contains("“0” isn’t a speed"));
 }
 
@@ -1408,13 +1408,43 @@ fn the_menu_switches_apps_and_connections_at_once() {
     assert_eq!((state(&menu, "curl"), mac.current_rules().as_str()), ("false", "allow * *\nblock /usr/bin/curl *\n"));
     let menu = mac.click(&menu, "curl");
     assert_eq!(mac.current_rules(), "allow * *\n");
-    mac.click(&menu, "1.1");
-    let menu = mac.click(&menu, "For an hour");
+    let host = |menu: &str| from(&from(menu, "All connections of curl"), "example.com");
+    mac.click(&host(&menu), "1.1");
+    let menu = mac.click(&host(&menu), "For an hour");
     let rules = "allow * *\nslow /usr/bin/curl example.com to 1.1 Mbit/s\nblock /usr/bin/curl example.com until 2026-12-22 17:00\n";
     assert_eq!(mac.current_rules(), rules);
     assert!(texts(&menu).contains(&"blocked until 17:00".to_string()), "{menu}");
     let last = "block curl (/usr/bin/curl) at example.com until 17:00";
     assert_eq!((mac.questions.borrow().len(), mac.questions.borrow()[3].as_str()), (4, last), "one for each click");
+}
+
+/// Whatever belongs to it shares the speed.
+#[test]
+fn a_whole_app_or_site_can_be_slower() {
+    let recent = ["allow /usr/bin/curl www.example.com:443", "allow /usr/bin/curl cdn.example.com:443"];
+    let mac = FakeDesktop::new("whole", "allow * *\n", &recent);
+    let whole_app = |menu: &str| from(menu, "All connections of curl");
+    let whole_site = |menu: &str| from(menu, "All of example.com");
+    let menu = mac.open("doorman://window/?menu");
+    let menu = mac.click(&whole_app(&menu), "2.5");
+    assert_eq!(mac.current_rules(), "allow * *\nslow /usr/bin/curl * to 2.5 Mbit/s\n");
+    assert!(texts(&whole_app(&menu)).contains(&"at most 2.5 Mbit/s".to_string()), "{menu}");
+    mac.click(&whole_site(&menu), "1.1");
+    let rules = "allow * *\nslow /usr/bin/curl * to 2.5 Mbit/s\nslow /usr/bin/curl site:example.com to 1.1 Mbit/s\n";
+    assert_eq!(mac.current_rules(), rules);
+    let menu = mac.click(&whole_site(&mac.open("doorman://window/?menu")), "For an hour");
+    assert!(mac.current_rules().ends_with("\nblock /usr/bin/curl site:example.com until 2026-12-22 17:00\n"), "{menu}");
+
+    fs::write(mac.folder.join("doorman.rules"), "allow * *\n").unwrap();
+    let page = mac.open("doorman://window/");
+    assert!(page.contains("aria-label=\"App to slow down\"") && page.contains("<option value=\"/usr/bin/curl\">curl"));
+    let page = mac.open("doorman://window/?profile=Default&slow=&app=%2Fusr%2Fbin%2Fcurl&speed=3");
+    assert_eq!(mac.current_rules(), "allow * *\nslow /usr/bin/curl * to 3 Mbit/s\n");
+    assert_eq!(mac.questions.borrow().last().unwrap(), "slow down curl (/usr/bin/curl) everywhere to 3 Mbit/s");
+    assert!(texts(&page).windows(2).any(|pair| pair == ["curl", "all connections"]), "{page}");
+    mac.click(&page, "Remove the limit for curl");
+    assert_eq!(mac.current_rules(), "allow * *\n");
+    assert!(mac.open("doorman://window/?profile=Default&slow=&app=&speed=3").contains("Choose an app."));
 }
 
 /// Someone chooses the apps. Whatever a program has changed is there to be taken back.

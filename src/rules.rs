@@ -100,16 +100,22 @@ impl Rules {
         self.0.iter().filter_map(|line| if let Line::Speed(limit) = line { Some(limit) } else { None })
     }
 
-    /// The most specific speed limit that covers the connection. It says nothing about whether that is allowed. The
-    /// hosts of streaming sites have the speed for them, unless there is another limit for exactly that host.
-    pub fn speed_limit_for(&self, connection: &Connection, streaming: &[Host]) -> Option<SpeedLimit> {
+    /// The speed limits that hold for the connection: the most specific one for its host, and the most specific one for
+    /// all connections of its app, which counts this one too. They say nothing about whether the connection is allowed.
+    /// The hosts of streaming sites have the speed for them, unless there is another limit for exactly that host.
+    pub fn speed_limits_for(&self, connection: &Connection, streaming: &[Host]) -> Vec<SpeedLimit> {
         let of_streaming = self.streaming_speed().into_iter().flat_map(|speed| {
             let everywhere = |host: &Host| Destination { host: host.clone(), port: None };
             streaming.iter().map(move |host| SpeedLimit { app: App::Any, destination: everywhere(host), speed })
         });
         let covers = |limit: &SpeedLimit| limit.app.includes(&connection.app) && limit.destination.includes(connection);
         let limits = of_streaming.chain(self.speed_limits().cloned()).filter(covers);
-        limits.max_by_key(|limit| specificity(&limit.app, &limit.destination)) // the last one of equals
+        let is_for_all = |limit: &SpeedLimit| limit.destination == Destination::EVERYTHING;
+        let (for_all, for_host): (Vec<_>, Vec<_>) = limits.partition(is_for_all);
+        let most_specific = |limits: Vec<SpeedLimit>| {
+            limits.into_iter().max_by_key(|limit| specificity(&limit.app, &limit.destination)) // the last one of equals
+        };
+        [for_host, for_all].into_iter().filter_map(most_specific).collect()
     }
 
     /// How fast the videos of streaming sites may be.

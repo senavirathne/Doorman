@@ -38,16 +38,31 @@ fn a_limit_is_a_line_in_the_file() {
     assert_eq!(rules.to_string(), "allow * *\nslow /Applications/My Sync.app * to 2 Mbit/s\n");
 }
 
+fn speeds(limits: Vec<SpeedLimit>) -> Vec<String> {
+    limits.iter().map(|limit| limit.speed.to_string()).collect()
+}
+
 #[test]
 fn the_most_specific_limit_counts() {
     let text = "slow * *.fbcdn.net to 1 Mbit/s\nslow * video*.fbcdn.net to 2 Mbit/s\nslow /usr/bin/curl *.fbcdn.net to 3 Mbit/s\n";
     let rules: Rules = text.parse().unwrap();
-    let speed =
-        |app: &str, host: &str| rules.speed_limit_for(&connection(app, host), &[]).map(|limit| limit.speed.to_string());
-    assert_eq!(speed("/usr/bin/nc", "scontent.xx.fbcdn.net").as_deref(), Some("1 Mbit/s"));
-    assert_eq!(speed("/usr/bin/nc", "video.xx.fbcdn.net").as_deref(), Some("2 Mbit/s"));
-    assert_eq!(speed("/usr/bin/curl", "scontent.xx.fbcdn.net").as_deref(), Some("3 Mbit/s"));
-    assert_eq!(speed("/usr/bin/curl", "example.com"), None);
+    let speed = |app: &str, host: &str| speeds(rules.speed_limits_for(&connection(app, host), &[]));
+    assert_eq!(speed("/usr/bin/nc", "scontent.xx.fbcdn.net"), ["1 Mbit/s"]);
+    assert_eq!(speed("/usr/bin/nc", "video.xx.fbcdn.net"), ["2 Mbit/s"]);
+    assert_eq!(speed("/usr/bin/curl", "scontent.xx.fbcdn.net"), ["3 Mbit/s"]);
+    assert!(speed("/usr/bin/curl", "example.com").is_empty());
+}
+
+/// Also those to a site with a limit of its own, which holds as well.
+#[test]
+fn the_limit_of_an_app_counts_all_its_connections() {
+    let text = "slow * *.fbcdn.net to 1 Mbit/s\nslow /usr/bin/curl * to 2 Mbit/s\nslow * * to 5 Mbit/s\n";
+    let rules: Rules = text.parse().unwrap();
+    let speed = |app: &str, host: &str| speeds(rules.speed_limits_for(&connection(app, host), &[]));
+    assert_eq!(speed("/usr/bin/curl", "a.fbcdn.net"), ["1 Mbit/s", "2 Mbit/s"]);
+    assert_eq!(speed("/usr/bin/curl", "example.com"), ["2 Mbit/s"], "it isn't one of the others any more");
+    assert_eq!(speed("/usr/bin/nc", "a.fbcdn.net"), ["1 Mbit/s", "5 Mbit/s"]);
+    assert_eq!(speed("/usr/bin/nc", "example.com"), ["5 Mbit/s"]);
 }
 
 /// One speed for the videos of all streaming sites.
@@ -58,17 +73,16 @@ fn streaming_sites_have_a_speed_of_their_own() {
     assert_eq!((rules.to_string().as_str(), rules.speed_limits().count()), (file, 2));
     assert_eq!(rules.streaming_speed().unwrap().to_string(), "1.1 Mbit/s");
     let streaming = ["*.googlevideo.com", "video*.fbcdn.net"].map(|host| host.parse::<Host>().unwrap());
-    let speed = |rules: &Rules, host: &str| {
-        rules.speed_limit_for(&connection("/usr/bin/curl", host), &streaming).unwrap().speed.to_string()
-    };
-    assert_eq!(speed(&rules, "r1.googlevideo.com"), "1.1 Mbit/s", "it says more than the limit for everything");
-    assert_eq!(speed(&rules, "video.xx.fbcdn.net"), "2 Mbit/s", "someone has set that one for this host");
-    assert_eq!(speed(&rules, "example.com"), "5 Mbit/s");
+    let speed =
+        |rules: &Rules, host: &str| speeds(rules.speed_limits_for(&connection("/usr/bin/curl", host), &streaming));
+    assert_eq!(speed(&rules, "r1.googlevideo.com"), ["1.1 Mbit/s", "5 Mbit/s"]);
+    assert_eq!(speed(&rules, "video.xx.fbcdn.net"), ["2 Mbit/s", "5 Mbit/s"], "someone has set that one for this host");
+    assert_eq!(speed(&rules, "example.com"), ["5 Mbit/s"]);
 
     rules.set_streaming_speed(Some("2.5 Mbit/s".parse().unwrap()));
-    assert_eq!(speed(&rules, "r1.googlevideo.com"), "2.5 Mbit/s");
+    assert_eq!(speed(&rules, "r1.googlevideo.com"), ["2.5 Mbit/s", "5 Mbit/s"]);
     rules.set_streaming_speed(None);
-    assert_eq!(speed(&rules, "r1.googlevideo.com"), "5 Mbit/s");
+    assert_eq!(speed(&rules, "r1.googlevideo.com"), ["5 Mbit/s"]);
     assert_eq!(rules.to_string(), "allow * *\nslow * video*.fbcdn.net to 2 Mbit/s\nslow * * to 5 Mbit/s\n");
     assert!("slow streaming to fast".parse::<Rules>().is_err());
 }

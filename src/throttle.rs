@@ -19,14 +19,11 @@ impl Throttle {
         Self { bytes_per_second: speed.bits_per_second() as f64 / 8.0, free: Mutex::new(Instant::now()) }
     }
 
-    /// Waits for as long as so many bytes take, after those before them.
-    async fn pass(&self, bytes: usize) {
-        let free = {
-            let mut free = self.free.lock().unwrap();
-            *free = (*free).max(Instant::now()) + Duration::from_secs_f64(bytes as f64 / self.bytes_per_second);
-            *free
-        };
-        sleep_until(free).await;
+    /// When so many bytes have had their time, after those before them.
+    fn pass(&self, bytes: usize) -> Instant {
+        let mut free = self.free.lock().unwrap();
+        *free = (*free).max(Instant::now()) + Duration::from_secs_f64(bytes as f64 / self.bytes_per_second);
+        *free
     }
 
     /// What a tenth of a second has room for, so that the data flows evenly.
@@ -51,24 +48,24 @@ impl Throttles {
     }
 }
 
-/// How fast a connection may be. That can change while it is open.
+/// How fast a connection may be: no faster than each of its limits. That can change while it is open.
 #[derive(Default)]
-pub(crate) struct Pace(Mutex<Option<Arc<Throttle>>>);
+pub(crate) struct Pace(Mutex<Vec<Arc<Throttle>>>);
 
 impl Pace {
-    pub(crate) fn set(&self, throttle: Option<Arc<Throttle>>) {
-        *self.0.lock().unwrap() = throttle;
+    pub(crate) fn set(&self, throttles: Vec<Arc<Throttle>>) {
+        *self.0.lock().unwrap() = throttles;
     }
 
     pub(crate) async fn pass(&self, bytes: usize) {
-        let throttle = self.0.lock().unwrap().clone();
-        if let Some(throttle) = throttle {
-            throttle.pass(bytes).await;
+        let free = self.0.lock().unwrap().iter().map(|throttle| throttle.pass(bytes)).max();
+        if let Some(free) = free {
+            sleep_until(free).await;
         }
     }
 
     /// How many bytes to pass at once.
     pub(crate) fn portion(&self) -> usize {
-        self.0.lock().unwrap().as_ref().map_or(usize::MAX, |throttle| throttle.portion())
+        self.0.lock().unwrap().iter().map(|throttle| throttle.portion()).min().unwrap_or(usize::MAX)
     }
 }

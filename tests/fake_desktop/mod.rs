@@ -234,6 +234,12 @@ pub fn link(page: &str, label: &str) -> Option<String> {
     Some(rest.split_once('"')?.0.replace("&amp;", "&"))
 }
 
+/// The page from the element with this label on, for what is there more than once.
+pub fn from(page: &str, label: &str) -> String {
+    let rest = page.split_once(&format!("aria-label=\"{label}\"")).unwrap_or_else(|| panic!("no {label} in {page}")).1;
+    format!("<main {rest}")
+}
+
 /// Whether the switch with this label is "true", "false" or "mixed".
 pub fn state<'a>(page: &'a str, label: &str) -> &'a str {
     let (_, rest) =

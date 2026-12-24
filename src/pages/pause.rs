@@ -1,10 +1,8 @@
 //! The part of a profile's page about large downloads, which get a site blocked for a while.
 
-use std::collections::BTreeSet;
-
 use maud::{Html, html};
 
-use super::{Query, address_of, place_name};
+use super::{Query, address_of, app_options, place_name};
 use crate::{App, AppPath, Host, Pause, PauseTime, Profile, Rules, size};
 
 const TIMES: [&str; 6] = ["10 min", "30 min", "1 h", "2 h", "8 h", "24 h"];
@@ -40,12 +38,9 @@ pub(super) fn command(query: &Query) -> Result<Vec<String>, String> {
 }
 
 /// The query can suggest what to fill in.
-pub(super) fn section(profile: &Profile, rules: &Rules, mut apps: BTreeSet<App>, query: &Query) -> Html {
+pub(super) fn section(profile: &Profile, rules: &Rules, apps: &[&App], query: &Query) -> Html {
     let suggested = |key: &str| query.text(key).filter(|text| query.has("suggest") && !text.is_empty());
     let suggested_app = suggested("app").and_then(|app| app.parse::<App>().ok());
-    apps.extend(suggested_app.clone());
-    let mut apps: Vec<App> = apps.into_iter().filter(|app| matches!(app, App::At(_))).collect();
-    apps.sort_by_key(|app| app.name().to_lowercase());
     html! {
         h2.section id="downloads" { "Large downloads" }
         p { "Doorman can stop a download that is larger than you want. It blocks the site for a while, and small files still get through." }
@@ -60,7 +55,7 @@ pub(super) fn section(profile: &Profile, rules: &Rules, mut apps: BTreeSet<App>,
             }
             select name="app" aria-label="App that downloads" {
                 option value="*" { "in every app" }
-                @for app in &apps { option value=(app) selected[suggested_app.as_ref() == Some(app)] { (app.name()) } }
+                (app_options(apps, suggested_app.as_ref()))
             }
             input type="text" name="to" placeholder="from any site, or youtube.com" aria-label="Site" value=[suggested("to")];
             select name="time" aria-label="Time without the site" {

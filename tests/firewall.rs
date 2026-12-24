@@ -760,6 +760,21 @@ async fn a_speed_limit_is_for_a_site() {
     assert!(start.elapsed() < Duration::from_millis(300), "other sites are as fast as ever");
 }
 
+/// Also to a site that could be faster.
+#[tokio::test]
+async fn all_connections_of_an_app_share_its_speed() {
+    let rules = "allow * *\nslow /usr/bin/curl * to 1.6 Mbit/s\nslow * *.video.com to 50 Mbit/s\n";
+    let setup = Setup::new(rules, Some(echo_server().await), &[]).await;
+    let page = |host: &str| [format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n").into_bytes(), vec![7; 50_000]].concat();
+    let (page_a, page_b) = (page("a.video.com"), page("example.com"));
+    let start = Instant::now();
+    let (one, two) = (setup.connect().await, setup.connect().await);
+    let (one, two) = tokio::join!(exchange(one, &page_a), exchange(two, &page_b));
+    assert!(one.unwrap() == page_a && two.unwrap() == page_b, "nothing gets lost");
+    let elapsed = start.elapsed().as_secs_f64();
+    assert!((0.9..1.6).contains(&elapsed), "200 KB at 200 KB/s took {elapsed} s");
+}
+
 #[tokio::test]
 async fn a_change_of_the_speed_applies_to_open_connections() {
     let rules = "allow * *\n";

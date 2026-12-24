@@ -203,21 +203,35 @@ Good to know:
 
 ### Limits for one site or app
 
-On a profile's page, a single site or any other domain can have a speed of its own. That comes before the one for all streaming sites. In Terminal, a limit can also be for one app:
+Any site or app can have a speed of its own, which all its connections share. There are three ways:
+
+- On a profile's page, under **Speed of a site or an app**.
+- In the menu, open an app and then **All connections**, or one of its sites and then **All of …**.
+- In Terminal. The first of these is for an app, the second for a site in every app, and the third for its videos only:
+
+```bash
+doorman slow /Applications/Dropbox.app to 2 Mbit/s
+```
+
+```bash
+doorman slow "*" site:facebook.com to 2 Mbit/s
+```
 
 ```bash
 doorman slow "*" YouTube to 2.5 Mbit/s
 ```
 
-```bash
-doorman slow /Applications/Dropbox.app "*" to 2 Mbit/s
-```
-
 This ends a limit:
 
 ```bash
-doorman slow "*" YouTube never
+doorman slow /Applications/Dropbox.app never
 ```
+
+Good to know:
+
+- An app's limit counts everything that the app loads, also from a site with a limit of its own.
+- A limit for a single site comes before the one for all streaming sites.
+- Calls and games mostly use UDP, which doesn't pass Doorman. So no limit slows them down.
 
 ## Large downloads
 
@@ -466,7 +480,7 @@ Everything that you can click has a command:
 | Profiles, their kind, limits, times and networks | `doorman profiles`, `doorman kind`, `doorman limit`, `doorman schedule`, `doorman add-network` |
 | Off, and Quit | `doorman off`, `doorman on`, `doorman quit`, `doorman start` |
 | Streaming sites | `doorman slow streaming to 1.1 Mbit/s`, `doorman streaming-sites`, `doorman add-streaming-site` |
-| Speed limits | `doorman slow "*" example.com to 1.1 Mbit/s` |
+| Speed limits | `doorman slow "*" example.com to 1.1 Mbit/s`, or `doorman slow /Applications/Dropbox.app to 2 Mbit/s` |
 | Apps for an AI, and what it has changed | `doorman ai-apps`, `doorman add-ai-app`, `doorman ai-changes`, `doorman undo` |
 | Settings | `doorman set speeds MB/s` |
 | Pauses for large downloads | `doorman pause "*" "*" above 5 Mbit/s over 30 s for 1 h` |
