@@ -413,9 +413,9 @@ sudo doorman block "$caller"
 check "an app that is off can't call" refute call 203.0.113.7
 check "it hears that at once" shows "Connection refused" cat call.txt
 sudo doorman remove "$caller"
-sudo doorman limit Default "$caller" 100 KB a day
+sudo doorman limit Travel "$caller" 100 KB a day
 check "a call ends at the app's limit" refute call 203.0.113.7
-sudo doorman limit Default "$caller" none
+sudo doorman limit Travel "$caller" none
 check "without the limit, it can call again" within 20 call 203.0.113.7
 check "the month can be clicked" within 10 page "This month" press
 check "it has a chart" within 10 page "Data use over time"
