@@ -232,7 +232,7 @@ input[type="time"] { padding: 2px 6px; border: 1px solid var(--off); border-radi
 .rules th:nth-child(6) { width: 12%; }
 .networks { margin-top: 14px; }
 .settings input[type="text"] { width: 220px; }
-input.quantity { width: 72px; }
+input.quantity, .settings input.quantity { width: 72px; }
 select { font: inherit; }
 .usage { display: flex; align-items: center; gap: 10px; }
 meter { width: 160px; }

@@ -271,7 +271,8 @@ impl<D: Desktop> Pages<D> {
         } else if query.has("fast") && query.text("to") == Some("streaming") {
             self.change_rules(&profile, speed::for_streaming(None))?;
         } else if let (true, Some(app), Some(to)) = (query.has("fast"), query.get::<App>("app"), query.text("to")) {
-            self.change_rules(&profile, words(&[&"slow", &app, &to, &"never"]))?;
+            let places = to.split(' ').map(str::to_string);
+            self.change_rules(&profile, [words(&[&"slow", &app]), places.collect(), words(&[&"never"])].concat())?;
         } else if query.has("pause") {
             self.change_rules(&profile, pause::command(query)?)?;
         } else if let (true, Some(app), Some(to)) = (query.has("unpause"), query.get::<App>("app"), query.text("to")) {

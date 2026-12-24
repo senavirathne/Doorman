@@ -244,7 +244,7 @@ impl Simple<'_> {
         let present = &self.overview.video_speed;
         let is_present = |speed: Option<Speed>| present.as_ref().is_ok_and(|present| *present == speed);
         let mut choices = vec![Choice::new("never", "Full", is_present(None))];
-        choices.extend(QUALITIES.iter().rev().map(|(speed, quality)| {
+        choices.extend(QUALITIES.iter().rev().map(|(speed, quality, _)| {
             Choice::new(speed, &format!("About {quality}"), speed.parse().is_ok_and(|speed| is_present(Some(speed))))
         }));
         self.list("quality", "Video quality", with_present(choices, "", "As in the advanced mode"))

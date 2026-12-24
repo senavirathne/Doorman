@@ -670,49 +670,72 @@ fn the_streaming_sites_have_a_page() {
 }
 
 #[test]
-fn all_streaming_sites_can_have_a_speed() {
+fn the_videos_of_all_streaming_sites_can_have_a_quality() {
     let mac = FakeDesktop::new("streaming-speed", "allow * *\n", &[]);
-    let page = mac.open("doorman://window/?streaming&speed=1.1+Mbit/s&custom=");
+    let page = mac.open("doorman://window/?streaming&quality=1.1+Mbit/s");
     assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 1.1 Mbit/s\n");
     assert_eq!(mac.purposes.borrow()[0], "Doorman will change the profile Default:\nslow streaming to 1.1 Mbit/s");
-    assert_eq!(choice(&page, "Speed"), "1.1 Mbit/s, for about 480p");
-    let page = mac.open("doorman://window/?streaming&speed=1.1+Mbit/s&custom=3.3");
-    assert!(mac.current_rules().ends_with("\nslow streaming to 3.3 Mbit/s\n"));
-    assert_eq!(choice(&page, "Speed"), "3.3 Mbit/s");
-    let page = mac.open("doorman://window/?streaming&speed=never&custom=");
-    assert_eq!((mac.current_rules().as_str(), choice(&page, "Speed")), ("allow * *\n", "No limit"));
+    assert_eq!(choice(&page, "Video quality"), "About 480p, up to 0.5 GB an hour");
+    fs::write(mac.folder.join("doorman.rules"), "allow * *\nslow streaming to 3.3 Mbit/s\n").unwrap();
+    let page = mac.open("doorman://window/?streaming");
+    assert_eq!(choice(&page, "Video quality"), "3.3 Mbit/s", "someone has chosen that in Terminal");
+    let page = mac.open("doorman://window/?streaming&quality=never");
+    assert_eq!((mac.current_rules().as_str(), choice(&page, "Video quality")), ("allow * *\n", "Full"));
 }
 
+/// Videos have a quality, and any other site a speed.
 #[test]
-fn a_streaming_site_can_be_slower() {
-    let mac = FakeDesktop::new("slow", "allow * *\n", &[]);
+fn a_streaming_site_can_have_a_quality_of_its_own() {
+    let mac = FakeDesktop::new("quality", "allow * *\n", &[]);
     let save = "doorman://window/?profile=Default&slow";
-    let page = mac.open(&format!("{save}&site=YouTube&domain=&speed=1.1+Mbit/s"));
+    assert_eq!(
+        choice(&mac.open("doorman://window/"), "Video quality"),
+        "About 480p, up to 0.5 GB an hour",
+        "a good one"
+    );
+    let page = mac.open(&format!("{save}&site=YouTube&quality=1.1+Mbit/s"));
     assert_eq!(mac.current_rules(), "allow * *\nslow * *.googlevideo.com to 1.1 Mbit/s\n");
     let purpose = "Doorman will change the profile Default:\nslow * *.googlevideo.com to 1.1 Mbit/s";
     assert_eq!(mac.purposes.borrow()[0], purpose);
-    let words = texts(&page);
-    let expected = ["YouTube", "*.googlevideo.com", "1.1 Mbit/s", "at most 495.0 MB an hour"];
-    assert!(expected.iter().all(|text| words.contains(&text.to_string())), "{words:?}");
+    assert!(texts(&page).join("|").contains("|YouTube|About 480p|up to 0.5 GB an hour|"), "{:?}", texts(&page));
 
-    mac.open(&format!("{save}&site=Instagram&domain=&speed=0.7+Mbit/s"));
-    let page = mac.open(&format!("{save}&site=YouTube&domain=*.example.com&speed=5+Mbit/s"));
-    let expected = [
-        "allow * *",
-        "slow * *.googlevideo.com to 1.1 Mbit/s",
-        "slow * *.cdninstagram.com to 0.7 Mbit/s",
-        "slow * instagram*.fbcdn.net to 0.7 Mbit/s",
-        "slow * *.example.com to 5 Mbit/s",
-    ];
-    assert_eq!(mac.current_rules().lines().collect::<Vec<_>>(), expected, "a domain comes before the choice of a site");
-    let page = mac.click(&page, "Remove the limit for YouTube");
-    assert!(!mac.current_rules().contains("googlevideo") && !texts(&page).contains(&"*.googlevideo.com".to_string()));
-    let page = mac.open(&format!("{save}&site=&domain=&speed=1.1+Mbit/s"));
+    let page = mac.open(&format!("{save}&site=Instagram&quality=0.7+Mbit/s"));
+    let both = "slow * *.cdninstagram.com to 0.7 Mbit/s\nslow * instagram*.fbcdn.net to 0.7 Mbit/s\n";
+    assert!(mac.current_rules().ends_with(both), "{}", mac.current_rules());
+    assert_eq!(texts(&page).join("|").matches("|Instagram|About 360p|").count(), 1, "one line for the site: {page}");
+    let page = mac.click(&page, "Remove the quality of Instagram");
+    assert!(!mac.current_rules().contains("instagram") && mac.current_rules().contains("googlevideo"), "{page}");
+    let page = mac.open(&format!("{save}&site=&quality=1.1+Mbit/s"));
     assert!(mac.current_rules().contains("\nslow streaming to 1.1 Mbit/s\n"), "{}", mac.current_rules());
-    let page = mac.click(&page, "Remove the limit for All streaming sites");
+    let page = mac.click(&page, "Remove the quality of All streaming sites");
     assert!(!mac.current_rules().contains("streaming"), "{page}");
-    let page = mac.open(&format!("{save}&site=YouTube&domain=https://example.com/&speed=5+Mbit/s"));
-    assert!(page.contains("“https://example.com/” isn’t a domain such as example.com or *.example.com."), "{page}");
+}
+
+#[test]
+fn any_other_site_can_have_a_speed() {
+    let mac = FakeDesktop::new("other-speed", "allow * *\n", &["allow /usr/bin/curl example.com:443"]);
+    let save = "doorman://window/?profile=Default&slow";
+    mac.open(&format!("{save}&to=https://example.com/a&speed=3.3"));
+    let page = mac.open(&format!("{save}&to=facebook.com&speed=2"));
+    let expected = "allow * *\nslow * *.example.com to 3.3 Mbit/s\nslow * site:facebook.com to 2 Mbit/s\n";
+    assert_eq!(mac.current_rules(), expected);
+    let words = texts(&page).join("|");
+    assert!(words.contains("|*.example.com|3.3 Mbit/s|") && words.contains("|Facebook|2 Mbit/s|"), "{words}");
+    mac.click(&page, "Remove the limit for Facebook");
+    assert!(!mac.current_rules().contains("facebook"));
+    for (fields, problem) in [
+        ("&to=two+words&speed=2", "“two words” isn’t a site such as example.com."),
+        ("&to=&speed=2", "Say which site."),
+        ("&to=example.com&speed=fast", "“fast” isn’t a speed such as 2.5."),
+    ] {
+        assert!(mac.open(&format!("{save}{fields}")).contains(problem), "{problem}");
+    }
+
+    let menu = mac.open("doorman://window/?menu&app=/usr/bin/curl&to=example.com&speed=3.3");
+    assert!(mac.current_rules().ends_with("slow /usr/bin/curl example.com to 3.3 Mbit/s\n"), "{}", mac.current_rules());
+    assert!(menu.contains("value=\"3.3\""), "{menu}");
+    assert!(!mac.click(&menu, "2.5").contains("value=\"3.3\""));
+    assert!(mac.open("doorman://window/?menu&app=/usr/bin/curl&to=example.com&speed=0").contains("“0” isn’t a speed"));
 }
 
 #[test]
@@ -751,12 +774,12 @@ fn speeds_can_be_in_bytes() {
     let connections = mac.open("doorman://window/?connections&days=1&faster=1.4");
     assert!(has(&connections, &["1.5 MB/s", "value=\"1.4\"", "</form></div></details>"]), "{connections}");
     let profile = mac.click(&connections, "Limit curl at b.example");
-    let expected = ["0.5 MB/s", "0.09 MB/s, for about 360p", " MB/s</label>"];
+    let expected = ["0.5 MB/s", " MB/s</label>"];
     assert!(has(&profile, &expected), "{profile}");
-    mac.open("doorman://window/?profile=Default&slow&site=YouTube&domain=&custom=0.125");
+    mac.open("doorman://window/?profile=Default&slow&to=c.example&speed=0.125");
     mac.open("doorman://window/?menu&app=/usr/bin/curl&to=b.example&speed=0.5");
     let rules = mac.current_rules();
-    assert!(has(&rules, &["googlevideo.com to 1 Mbit/s", "b.example to 4 Mbit/s"]), "{rules}");
+    assert!(has(&rules, &["c.example to 1 Mbit/s", "b.example to 4 Mbit/s"]), "{rules}");
 }
 
 #[test]
@@ -890,27 +913,6 @@ fn the_menu_lets_a_large_download_through_for_a_while() {
         ["Allow this large download", "For an hour", "Until it quits", "Until restart"]
     );
     assert!(choices("b.example").contains(&"Always".to_string()));
-}
-
-#[test]
-fn any_speed_can_be_a_limit() {
-    let mac = FakeDesktop::new("custom-speed", "allow * *\n", &["allow /usr/bin/curl example.com:443"]);
-    let save = "doorman://window/?profile=Default&slow&site=YouTube&domain=&speed=5+Mbit/s";
-    mac.open(&format!("{save}&custom=3.3"));
-    assert_eq!(
-        mac.current_rules(),
-        "allow * *\nslow * *.googlevideo.com to 3.3 Mbit/s\n",
-        "it comes before the choice"
-    );
-    mac.open(&format!("{save}&custom="));
-    assert!(mac.current_rules().contains("to 5 Mbit/s"));
-    assert!(mac.open(&format!("{save}&custom=fast")).contains("“fast” isn’t a speed such as 2.5."));
-
-    let menu = mac.open("doorman://window/?menu&app=/usr/bin/curl&to=example.com&speed=3.3");
-    assert!(mac.current_rules().ends_with("slow /usr/bin/curl example.com to 3.3 Mbit/s\n"), "{}", mac.current_rules());
-    assert!(menu.contains("value=\"3.3\""), "{menu}");
-    assert!(!mac.click(&menu, "2.5").contains("value=\"3.3\""));
-    assert!(mac.open("doorman://window/?menu&app=/usr/bin/curl&to=example.com&speed=0").contains("“0” isn’t a speed"));
 }
 
 /// Such as with a limit that someone has read off the connections.

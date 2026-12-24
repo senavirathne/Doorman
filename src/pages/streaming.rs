@@ -35,13 +35,9 @@ impl<D: Desktop> Pages<D> {
 
     /// Without a change to make, this does nothing.
     pub(super) fn change_streaming_sites(&self, query: &Query) -> Result<(), String> {
-        if query.has("speed") {
+        if query.has("quality") {
             let profile = self.profiles.current().map_err(|error| error.to_string())?;
-            let speed = match query.text("custom").filter(|number| !number.trim().is_empty()) {
-                None if query.text("speed") == Some("never") => None,
-                custom => Some(speed::chosen_speed(custom, query.get("speed"), self.settings().speed_unit)?),
-            };
-            return self.change_rules(&profile, speed::for_streaming(speed));
+            return self.change_rules(&profile, speed::for_streaming(query.get("quality")));
         }
         if query.has("reset") {
             return self.change_profiles("go back to its own list of streaming sites", &[&"reset-streaming-sites"]);
@@ -89,11 +85,11 @@ impl<D: Desktop> Pages<D> {
                 h1 { "Streaming sites" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 p { "These sites choose the quality of a video by the speed they get. Slow them down, and they use less data, while their pages stay fast. This is also the video quality in the simple mode." }
-                h2.section { "Speed in the profile " (profile) }
+                h2.section { "Video quality in the profile " (profile) }
                 form.settings {
                     input type="hidden" name="streaming" value="";
-                    (speed::choices(Some("No limit"), speed, self.settings().speed_unit))
-                    button.button { "Save this speed" }
+                    (speed::qualities(Some("Full"), speed, self.settings().speed_unit))
+                    button.button { "Save this quality" }
                 }
                 h2.section { "Add an address" }
                 @if !suggested.is_empty() {

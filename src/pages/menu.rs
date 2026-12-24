@@ -133,7 +133,7 @@ impl Overview<'_> {
         let rule = |app: &App, until| Rule { action, app: app.clone(), destination: to.clone(), until }.to_string();
         let limit = self.rules.speed_limits().find(|limit| limit.app == *app && limit.destination == *to);
         let speed = limit.map(|limit| limit.speed);
-        let is_choice = |speed: &Speed| QUALITIES.iter().any(|(choice, _)| choice.parse() == Ok(*speed));
+        let is_choice = |speed: &Speed| QUALITIES.iter().any(|(choice, ..)| choice.parse() == Ok(*speed));
         let unit = self.settings.speed_unit;
         let other_speed = speed.filter(|speed| !is_choice(speed)).map(|speed| unit.number(speed));
         let connection = example(app, to);
@@ -168,7 +168,7 @@ impl Overview<'_> {
                         small { "Speed, in " (unit) }
                         div {
                             a aria-pressed=(speed.is_none()) href=(link("slow", &slow("never"))) { "Full" }
-                            @for (choice, _) in QUALITIES {
+                            @for (choice, ..) in QUALITIES {
                                 a aria-pressed=(choice.parse::<Speed>().ok() == speed) href=(link("slow", &slow(&format!("to {choice}")))) { (choice.parse().map(|speed| unit.limit(speed)).unwrap_or_default().trim_end_matches(&format!(" {unit}"))) }
                             }
                             form {
