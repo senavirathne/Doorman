@@ -37,11 +37,9 @@ impl<D: Desktop> Pages<D> {
         let profiles = self.profiles.list()?;
         let in_use = profiles.iter().find(|profile| profile.is_in_use);
         let found = Found { lines: &lines, countries, selection, in_use };
-        // The log of many days takes a while, and an export happens once.
-        let is_live = selection.days == 1 && selection.view != View::Map && export.is_none();
         Ok(html! {
             (navigation(&profiles, &Page::Connections))
-            main.finder data-live=[is_live.then(|| selection.address(None))] {
+            main.finder {
                 h1 { "Connections" }
                 @if is_off { (problem_note("Doorman is off, so it can’t show them.")) }
                 @match &is_exported {
@@ -175,7 +173,7 @@ impl Selection {
     }
 
     /// For a form that changes only the fields whose names begin with this.
-    fn fields_but(&self, start: &str) -> Html {
+    pub(super) fn fields_but(&self, start: &str) -> Html {
         html! {
             @for (key, value) in self.fields() {
                 @if !key.starts_with(start) { input type="hidden" name=(key) value=(value); }

@@ -55,7 +55,7 @@ impl<D: Desktop> Pages<D> {
         let heavy = heavy.transpose()?.unwrap_or_default();
         Ok(html! {
             (navigation(&profiles, &Page::Data))
-            main data-live=[is_live.then(|| format!("?data={}", span.key()))] {
+            main {
                 h1 { (span.title()) }
                 @if is_off || self.profiles.is_off() { (problem_note("Doorman is off, so it can’t count.")) }
                 div.kinds role="radiogroup" {

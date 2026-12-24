@@ -24,17 +24,21 @@ impl<D: Desktop> Pages<D> {
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 p { "This shows how often each rule was used in the last " (DAYS_OF_LOG) " days. You may not need the others any more." }
                 table.rules {
-                    tr { th { "App" } th { "Where to" } th { "What" } th.number { "Times" } th.number { "Last" } th {} }
-                    @for (rule, count, last) in rule_uses(&rules, &log) {
-                        tr {
-                            td { strong { (rule.app.name()) } @if let App::At(path) = &rule.app { small { (path) } } }
-                            td { @if rule.destination == EVERYTHING { "every address" } @else { (rule.destination) } }
-                            td { (rule.action) @if let Some(until) = rule.until { small { "until " (brief(until, now)) } } }
-                            td.number { @if count == 0 { "never" } @else { (count) } }
-                            td.number { @if let Some(last) = last { (last.day) } }
-                            td.number {
-                                a.quiet aria-label={ "Remove " (rule) }
-                                    href=(shown.link(&[("rules", ""), ("unrule", &rule.to_string())])) { "Remove" }
+                    thead {
+                        tr { th { "App" } th { "Where to" } th { "What" } th.number { "Times" } th.number { "Last" } th {} }
+                    }
+                    tbody data-list="sorted" {
+                        @for (rule, count, last) in rule_uses(&rules, &log) {
+                            tr data-key=(rule) {
+                                td { strong { (rule.app.name()) } @if let App::At(path) = &rule.app { small { (path) } } }
+                                td { @if rule.destination == EVERYTHING { "every address" } @else { (rule.destination) } }
+                                td { (rule.action) @if let Some(until) = rule.until { small { "until " (brief(until, now)) } } }
+                                td.number { @if count == 0 { "never" } @else { (count) } }
+                                td.number { @if let Some(last) = last { (last.day) } }
+                                td.number {
+                                    a.quiet aria-label={ "Remove " (rule) }
+                                        href=(shown.link(&[("rules", ""), ("unrule", &rule.to_string())])) { "Remove" }
+                                }
                             }
                         }
                     }

@@ -73,11 +73,11 @@ impl<D: Desktop> Pages<D> {
                     a.button href=(shown.link(&[("pick", "")])) { "Add an app…" }
                 }
                 @if apps.is_empty() { p.empty { "Apps appear here when they connect." } }
-                ul { @for entry in apps { (list.entry(entry)) } }
+                ul data-list="sorted" { @for entry in apps { (list.entry(entry)) } }
                 @if !macos.is_empty() {
                     details open[macos.iter().any(|entry| list.was_clicked(entry))] {
                         summary { "Parts of macOS (" (macos.len()) ")" }
-                        ul { @for entry in macos { (list.entry(entry)) } }
+                        ul data-list="sorted" { @for entry in macos { (list.entry(entry)) } }
                     }
                 }
                 p { a.quiet href=(shown.link(&[("rules", "")])) { "All rules" } " of this profile, and how often they were used" }
@@ -174,7 +174,7 @@ impl List<'_> {
         let Entry { app, destinations } = entry;
         let name = app.name();
         html! {
-            li id=[self.was_clicked(entry).then_some("clicked")] {
+            li data-key=(app) id=[self.was_clicked(entry).then_some("clicked")] {
                 @if *app != App::Any {
                     (self.switch(app, &EVERYTHING, name))
                     span.app { strong { (name) } @if let App::At(path) = app { small { (path) } } }
@@ -199,9 +199,9 @@ impl List<'_> {
                 @if !destinations.is_empty() {
                     details open[*app == App::Any || self.was_clicked(entry)] {
                         summary { (destinations.len()) @if destinations.len() == 1 { " site" } @else { " sites" } }
-                        ul {
+                        ul data-list="sorted" {
                             @for destination in destinations {
-                                li {
+                                li data-key=(destination) {
                                     (self.switch(app, destination, &format!("{name} to {destination}")))
                                     (destination)
                                     @if self.is_listed(app, destination) { span.until { "on a blocklist" } }

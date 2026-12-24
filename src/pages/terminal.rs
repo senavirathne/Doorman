@@ -62,11 +62,11 @@ impl<D: Desktop> Pages<D> {
                 h2.section { "Without asking you" }
                 p { "An AI may block or slow down these apps at once. It can never allow anything, and you can take back each change." }
                 p { "Every other program can do that too. So leave out what protects you, such as a virus scanner." }
-                ul { @for app in &chosen { (entry(app, true)) } }
+                ul data-list="sorted" { @for app in &chosen { (entry(app, true)) } }
                 @if !others.is_empty() {
                     details.section open[chosen.is_empty() || query.has("ai-app")] {
                         summary { @if chosen.is_empty() { "Choose from your apps" } @else { "Other apps" } }
-                        ul { @for app in &others { (entry(app, false)) } }
+                        ul data-list="sorted" { @for app in &others { (entry(app, false)) } }
                     }
                 }
                 div.buttons { a.button href="?terminal&pick" { "Another app…" } }
@@ -88,9 +88,9 @@ impl<D: Desktop> Pages<D> {
             @if !changes.is_empty() {
                 section id=(id) {
                     h2.section { (title) }
-                    ul.card {
+                    ul.card data-list="sorted" {
                         @for change in changes.iter().rev() {
-                            li {
+                            li data-key=(change.line) {
                                 span.app { strong { (change.text()) } small { (origin(change, now)) } }
                                 a.quiet aria-label={ "Take back: " (change.text()) } href=(undo(&change.line.to_string())) { "Take back" }
                             }
@@ -116,7 +116,7 @@ fn entry(app: &AppPath, is_chosen: bool) -> Html {
     let set = if is_chosen { "off" } else { "on" };
     let query = Serializer::new(String::new()).append_pair("ai-app", app.as_str()).append_pair("set", set).finish();
     html! {
-        li {
+        li data-key=(app) {
             img src=(icon("app", app.as_str())) alt="" width="24" height="24" loading="lazy";
             span.app { (app.name()) }
             a.switch role="checkbox" aria-checked=(is_chosen) aria-label={ "An AI may restrict " (app.name()) } href={ "?terminal&" (query) } {}

@@ -89,9 +89,9 @@ impl<D: Desktop> Pages<D> {
                 }
                 @if !suggested.is_empty() {
                     h2.section { "These use a lot of data too" }
-                    ul {
+                    ul data-list="sorted" {
                         @for HeavyAddress { site, host, bytes, .. } in &suggested {
-                            li {
+                            li data-key=(host) {
                                 span.app { strong { (host) } small { (site) ", " (size(*bytes)) " this month" } }
                                 a.quiet aria-label={ "Add " (host) } href=(link(site, &[("add", &host.to_string())])) { "Add" }
                             }
@@ -99,7 +99,7 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 h2.section { "Sites" }
-                ul { @for addresses in &sites { (entry(addresses, switched == Some(addresses[0].site.to_string().as_str()))) } }
+                ul data-list="sorted" { @for addresses in &sites { (entry(addresses, switched == Some(addresses[0].site.to_string().as_str()))) } }
                 @if has_changes { div.buttons { a.quiet href="?streaming&reset" { "Back to Doorman’s own list" } } }
                 h2.section { "Another site" }
                 p { "Is a site missing? Play a video there, and look under Connections for what uses the most data." }
@@ -121,7 +121,7 @@ fn entry(addresses: &[StreamingAddress], is_open: bool) -> Html {
     let site = &addresses[0].site;
     let on = addresses.iter().filter(|address| address.is_on).count();
     html! {
-        li {
+        li data-key=(site) {
             (switch(&site.to_string(), site, None, on > 0))
             span.app { strong { (site) } }
             details open[is_open] {
@@ -129,10 +129,10 @@ fn entry(addresses: &[StreamingAddress], is_open: bool) -> Html {
                     @if on > 0 && on < addresses.len() { (on) " of " }
                     (addresses.len()) @if addresses.len() == 1 { " address" } @else { " addresses" }
                 }
-                ul {
+                ul data-list="sorted" {
                     @for StreamingAddress { host, is_on, is_added, .. } in addresses {
                         @let address = host.to_string();
-                        li {
+                        li data-key=(address) {
                             (switch(&address, site, Some(&address), *is_on))
                             span.app { (address) }
                             @if *is_added {

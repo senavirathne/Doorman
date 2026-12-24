@@ -31,6 +31,7 @@ const TITLES: [(Column, &str); 8] = [
 impl Found<'_> {
     pub(super) fn table(&self) -> Html {
         html! {
+            @if self.selection.filter.is_regex { form #columns hidden { (self.selection.fields_but("in-")) } }
             table.connections {
                 thead {
                     tr { @for (column, title) in TITLES { (self.selection.title(column, title)) } }

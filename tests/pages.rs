@@ -23,6 +23,57 @@ fn a_switch_blocks_an_app_in_a_block_list() {
     assert_eq!(mac.questions.borrow()[0], "block curl (/usr/bin/curl) everywhere");
 }
 
+/// The fields for single columns are in the table, and their form is before it. A browser ignores a field without a form.
+#[test]
+fn a_search_in_one_column_keeps_the_others_and_the_rest() {
+    let mac = FakeDesktop::new("columns", "allow * *\n", &[]);
+    let page = mac.open("doorman://window/?connections&days=7&regex=yes&search=curl&in-site=example");
+    let form = page.split_once("<form id=\"columns\"").and_then(|(_, rest)| rest.split_once("</form>")).unwrap().0;
+    for (name, value) in [("connections", ""), ("days", "7"), ("regex", "yes"), ("search", "curl")] {
+        assert!(form.contains(&format!("name=\"{name}\" value=\"{value}\"")), "{name}: {form}");
+    }
+    assert!(!form.contains("in-"), "the fields in the table have these: {form}");
+    assert_eq!(page.matches(" form=\"columns\"").count(), 8, "one for each column");
+    assert!(page.contains("name=\"in-site\" value=\"example\""), "{page}");
+    assert!(!mac.open("doorman://window/?connections").contains("id=\"columns\""), "only with patterns");
+}
+
+/// An open window loads its page again and again. That must not repeat what someone has done.
+#[test]
+fn every_page_says_how_to_load_it_again() {
+    let mac = FakeDesktop::new("again", "allow * *\n", &["allow /usr/bin/curl example.com:443"]);
+    mac.open("doorman://window/?add=Travel&kind=allow-list");
+    mac.open("doorman://window/?add=Work&kind=ask");
+    for (address, again) in [
+        ("", "?"),
+        ("?new", "?new"),
+        ("?off&use", "?off"),
+        ("?profile=Travel&use", "?profile=Travel"),
+        ("?profile=Default&app=%2Fusr%2Fbin%2Fcurl&to=*&set=block", "?profile=Default&app=%2Fusr%2Fbin%2Fcurl"),
+        ("?profile=Default&app=%2Fusr%2Fbin%2Fcurl&limit#limits", "?profile=Default&app=%2Fusr%2Fbin%2Fcurl&limit="),
+        ("?profile=Default&suggest&app=&to=a.com#downloads", "?profile=Default&app=&suggest=&to=a.com"),
+        ("?profile=Default&amount=1&unit=GB&period=day&app=*&site=", "?profile=Default&app=*"),
+        ("?profile=Default&rules&unrule=block+%2Fusr%2Fbin%2Fcurl+*", "?profile=Default&rules="),
+        ("?profile=Work&remove", "?"),
+        ("?data=month", "?data=month"),
+        ("?connections&days=7&search=curl&do=copy", "?connections=&days=7&search=curl"),
+        ("?blocklists&add-list=Gambling", "?blocklists"),
+        ("?streaming&reset", "?streaming"),
+        ("?terminal&copy", "?terminal"),
+        ("?settings&speeds=MB%2Fs", "?settings"),
+        ("?menu&app=%2Fusr%2Fbin%2Fcurl&to=*&set=block", "?menu"),
+    ] {
+        let page = mac.open(&format!("doorman://window/{address}"));
+        let live = page.split_once(" data-live=\"").and_then(|(_, rest)| rest.split_once('"')).map(|(live, _)| live);
+        assert_eq!(live.map(|live| live.replace("&amp;", "&")).as_deref(), Some(again), "{address}: {page}");
+        let questions = mac.questions.borrow().len();
+        let same = mac.open(&format!("doorman://window/{again}"));
+        assert_eq!(mac.questions.borrow().len(), questions, "{again} asks for something");
+        let heading = |page: &str| page.split_once("<h1>").map(|(_, rest)| rest.split('<').next().unwrap().to_string());
+        assert_eq!(heading(&same), heading(&page), "{address}");
+    }
+}
+
 #[test]
 fn a_switch_allows_an_app_in_an_allow_list() {
     let mac = FakeDesktop::new("allow", "block * *\n", &["block /Applications/Mail.app example.com:443"]);
@@ -211,7 +262,7 @@ fn the_data_page_starts_with_the_app_that_used_the_most() {
 fn the_data_page_has_the_current_session() {
     let mac = FakeDesktop::new("session", "allow * *\n", &DATA);
     let session = mac.click(&mac.open("doorman://window/?data"), "Current session");
-    assert!(session.contains("<h1>Current session</h1>") && session.contains("data-live"), "{session}");
+    assert!(session.contains("<h1>Current session</h1>"), "{session}");
     assert!(texts(&session).contains(&"7.0 MB since 09:12, 8.8 Mbit/s now".to_string()), "{session}");
     let dropbox = "|Dropbox|7.0 MB|Others|7.0 MB|Change what Dropbox may do|Limit its data…|";
     assert!(texts(&session).join("|").contains(&format!("{dropbox}curl|5 KB|")), "{session}");
@@ -451,7 +502,6 @@ fn the_connections_page_has_the_speed_of_downloads() {
         mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
     }
     let page = mac.open("doorman://window/?connections");
-    assert!(page.contains(" data-live="), "{page}");
     let speeds_of = |page: &str| -> Vec<Vec<String>> {
         let speeds = |row: &&str| texts(&format!("<main{row}")).into_iter().filter(|text| text.contains("Mbit/s"));
         rows(page).iter().map(|row| speeds(row).collect()).collect()
@@ -465,9 +515,9 @@ fn the_connections_page_has_the_speed_of_downloads() {
     assert_eq!(speeds_of(&mac.open("doorman://window/?connections&days=1&faster=")).len(), 3);
 
     let page = mac.click(&page, "7 days");
-    assert!(page.contains("4.8 Mbit/s") && !page.contains("data-live"), "a long log takes a while");
-    let copied = mac.click(&page, "Copy for an AI");
-    assert!(mac.copied.borrow().contains("Mbit/s while downloading") && !copied.contains("data-live"));
+    assert!(page.contains("4.8 Mbit/s"), "{page}");
+    mac.click(&page, "Copy for an AI");
+    assert!(mac.copied.borrow().contains("Mbit/s while downloading"));
 }
 
 #[test]
@@ -1188,7 +1238,7 @@ fn a_click_looks_for_new_versions() {
     let address = "https://example.com/ads.txt";
     let page = mac.open(&format!("doorman://window/?blocklists&add-list={address}"));
     let page = mac.click(&page, "Look for new versions now");
-    assert!(mac.has_updated.get() && page.contains("data-live=\"?blocklists\""), "{page}");
+    assert!(mac.has_updated.get(), "{page}");
     mac.blocklists = about_lists(&[format!("{address} | 0 | - | - | - | waits | -")]);
     assert!(
         texts(&mac.open("doorman://window/?blocklists")).contains(&"Doorman is asking for the latest version.".into())

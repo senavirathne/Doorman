@@ -40,19 +40,26 @@ async function follow(address) {
 function display(text) {
     const page = new DOMParser().parseFromString(text, "text/html")
     if (page.body.dataset.mode !== document.body.dataset.mode) return location.replace("?")  // it has another design
-    update(main, page.querySelector("main"))
-    // A list shows what applies, also if a choice didn't work.
-    for (const list of main.querySelectorAll("select")) list.value = list.querySelector("[selected]").value
+    document.body.dataset.live = page.body.dataset.live
+    for (const part of document.querySelectorAll("nav, main")) update(part, page.querySelector(part.localName) ?? part)
+    // A list that applies at once shows what applies, also if a choice didn't work.
+    for (const list of main.querySelectorAll(".at-once select")) list.value = list.querySelector("[selected]").value
 }
 
-// The numbers go on counting while someone looks at them. A long log takes a while, so it gets more rest.
+// The page follows what happens elsewhere while someone looks at it. A long log takes a while, so it gets more rest.
 let restUntil = 0
+function rest() {  // time to read what a click has done, or why it hasn't
+    if (main.querySelector("[role=alert], [role=status]")) restUntil = performance.now() + 8000
+}
 async function count() {
     const start = performance.now()
-    if (!document.hidden && start > restUntil) await show(main.dataset.live)
+    if (!document.hidden && start > restUntil) await show(document.body.dataset.live)
     setTimeout(count, Math.max(1000, 10 * (performance.now() - start)))
 }
-if (main.dataset.live) setTimeout(count, 1000)
+if (document.body.dataset.live) {
+    rest()
+    setTimeout(count, 1000)
+}
 
 // The other mode has another design. It can change in the menu, or by a command.
 if (document.body.dataset.mode) setInterval(async () => {
@@ -65,7 +72,7 @@ if (document.body.dataset.mode) setInterval(async () => {
 if (main.matches(".menu, .simple")) {
     const change = async address => {
         await follow(address)  // this can take a while, because someone has to approve it
-        if (main.querySelector("[role=alert]")) restUntil = performance.now() + 8000  // time to read what went wrong
+        rest()
     }
     addEventListener("click", event => {
         if (!event.target.closest(".profile summary")) main.querySelector(".profile")?.removeAttribute("open")
@@ -114,25 +121,61 @@ addEventListener("keydown", event => {
     next.click()
 })
 
-// A form without a button applies once someone chooses something, or leaves one of its fields.
-main.addEventListener("change", ({ target }) => { if (target.form?.matches(".at-once")) target.form.requestSubmit() })
+// What someone types to find something applies at once, and everything is there again as soon as the field is empty.
+const isForFinding = field => field.matches("input[type=search], .at-once input[type=number]")
+let typing
+function find(form) {
+    clearTimeout(typing)
+    follow("?" + new URLSearchParams(new FormData(form)))
+}
+main.addEventListener("input", ({ target }) => {
+    if (!isForFinding(target)) return
+    clearTimeout(typing)
+    typing = setTimeout(find, target.value ? 200 : 0, target.form)
+})
+main.addEventListener("submit", event => {
+    if (![...event.target.elements].some(isForFinding)) return
+    event.preventDefault()
+    find(event.target)
+})
+
+// So does what someone chooses from a list without a button.
+main.addEventListener("change", ({ target }) => { if (target.matches(".at-once select")) target.form.requestSubmit() })
 
 // Changes only what differs. A click or what someone types would get lost with an element that is replaced.
 function update(old, wanted) {
-    if (old.isEqualNode(wanted)) return
+    if (old.isEqualNode(wanted) || old.className === "tip") return  // the pointer decides what the tip says
     if (old.nodeName !== wanted.nodeName || !old.attributes) return old.replaceWith(wanted)  // texts have none
-    if (old.getAttribute("value") !== wanted.getAttribute("value")) old.value = wanted.value  // instead of what someone typed
+    const isNew = old.getAttribute("value") !== wanted.getAttribute("value")
+    if (isNew && old !== document.activeElement) old.value = wanted.value  // instead of what someone typed before
+    const chosen = old.localName === "select" && old.value
     const isMine = ({ name }) => name !== "open"  // whoever looks at it opens and closes it
     for (const { name } of [...old.attributes].filter(isMine)) if (!wanted.hasAttribute(name)) old.removeAttribute(name)
     for (const { name, value } of [...wanted.attributes].filter(isMine)) old.setAttribute(name, value)
     if ("list" in wanted.dataset) return updateList(old, wanted)
-    const parts = [...wanted.childNodes]
-    while (old.childNodes.length > parts.length) old.lastChild.remove()
+    updateParts(old, [...wanted.childNodes])
+    if (chosen) old.value = chosen  // its place can be another one now
+}
+
+// What tells an element from those next to it.
+function kind(node) {
+    if (!node.attributes) return node.nodeName
+    const fields = node.localName === "form" ? Array.from(node.elements, field => field.name) : []
+    const heading = /^h[1-6]$/.test(node.localName) ? node.textContent : ""
+    return [node.localName, node.id, node.getAttribute("class"), ...fields, heading].join("|")
+}
+
+// What someone sees stays the same element, even if something new has come before it, or something is gone.
+function updateParts(old, parts) {
+    const kinds = parts.map(kind)
+    let present = old.firstChild
+    const next = () => { const part = present; present = part.nextSibling; return part }
     parts.forEach((part, index) => {
-        const present = old.childNodes[index]
-        if (present) update(present, part)
-        else old.append(part)
+        while (present && !kinds.includes(kind(present), index)) next().remove()
+        if (present && kind(present) === kinds[index]) update(next(), part)
+        else old.insertBefore(part, present)
     })
+    while (present) next().remove()
 }
 
 // Entries stay where they are while someone looks, so that nothing moves under the pointer. In a sorted list, that is
