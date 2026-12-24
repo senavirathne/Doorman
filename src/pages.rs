@@ -46,11 +46,12 @@ pub trait Desktop {
     /// None if the firewall is off.
     fn activity(&self) -> Option<Activity>;
 
-    /// Runs the `doorman` command. The purpose is for whoever enters the password, and an error for the user.
-    fn run_as_administrator(&self, purpose: &str, arguments: &[&str]) -> Result<(), String>;
+    /// Has the firewall change something, given the words of a command. Someone has to approve it first, which can take a
+    /// while. Says whether they have.
+    fn change(&self, words: &[String]) -> Result<bool, String>;
 
-    /// Changes what the simple mode and the menu can change, without a password.
-    fn change(&self, words: &[String]) -> Result<(), String>;
+    /// Starts the firewall after it has quit. macOS asks for the password first.
+    fn start(&self) -> Result<(), String>;
 
     /// Has the user pick an app. None if they cancel.
     fn choose_app(&self) -> Option<AppPath>;
@@ -204,7 +205,7 @@ impl<D: Desktop> Pages<D> {
         }
         if query.has("off") {
             if query.has("use") {
-                self.change_profiles("turn itself off, so that every app can connect", &[&"off"])?;
+                self.request(&[&"off"])?;
             }
             return Ok(Page::Off);
         }
@@ -233,7 +234,7 @@ impl<D: Desktop> Pages<D> {
         if let Some(name) = query.text("add") {
             let name: ProfileName = name.parse().map_err(|_| format!("“{name}” can’t be the name of a profile."))?;
             let kind: Kind = query.get("kind").ok_or("Choose what kind of profile it is.")?;
-            self.change_profiles(&format!("add the profile {name}"), &[&"add-profile", &name, &kind])?;
+            self.request(&[&"add-profile", &name, &kind])?;
             return Ok(Page::Profile(Some(name)));
         }
         let Some(profile) = query.get::<ProfileName>("profile") else { return Ok(Page::Profile(None)) };
@@ -241,30 +242,27 @@ impl<D: Desktop> Pages<D> {
             return Ok(Page::Profile(Some(profile)));
         }
         if query.has("use") {
-            self.change_profiles(&format!("use the profile {profile}"), &[&"profile", &profile])?;
+            self.request(&[&"profile", &profile])?;
         } else if query.has("remove") {
-            self.change_profiles(&format!("remove the profile {profile}"), &[&"remove-profile", &profile])?;
+            self.request(&[&"remove-profile", &profile])?;
             return Ok(Page::Profile(None));
-        } else if let Some(kind) = query.get("kind") {
-            let purpose = format!("make the profile {profile} this kind: {}", title(kind));
-            self.change_profiles(&purpose, &[&"kind", &profile, &kind])?;
+        } else if let Some(kind) = query.get::<Kind>("kind") {
+            self.request(&[&"kind", &profile, &kind])?;
         } else if query.has("schedule") {
             let days = DAYS.map(|(key, _)| query.has(key).then_some(key)).into_iter().flatten().collect::<Vec<_>>();
             let hours = format!("{}-{}", query.text("from").unwrap_or_default(), query.text("to").unwrap_or_default());
             if days.is_empty() {
                 return Err("Choose at least one day.".to_string());
             }
-            let purpose = format!("use the profile {profile} by itself:\n{} {hours}", days.join(" "));
             let words = days.iter().map(|day| day as &dyn Display);
             let command: Vec<&dyn Display> = [&"schedule" as &dyn Display, &profile]
                 .into_iter()
                 .chain(words)
                 .chain([&hours as &dyn Display])
                 .collect();
-            self.change_profiles(&purpose, &command)?;
+            self.request(&command)?;
         } else if query.has("unschedule") {
-            let purpose = format!("no longer use the profile {profile} by itself");
-            self.change_profiles(&purpose, &[&"schedule", &profile, &"never"])?;
+            self.request(&[&"schedule", &profile, &"never"])?;
         } else if query.has("slow") {
             let streaming = self.streaming_sites().list().map_err(|error| error.to_string())?;
             self.change_rules(&profile, speed::command(query, self.settings().speed_unit, &streaming)?)?;
@@ -279,24 +277,20 @@ impl<D: Desktop> Pages<D> {
             self.change_rules(&profile, words(&[&"pause", &app, &to, &"never"]))?;
         } else if query.has("amount") {
             let (site, limit) = (address_of(query.text("site").unwrap_or_default())?, limit::command(query)?);
-            let purpose = format!("limit {} to {}", limited(&profile, &site), limit.join(" "));
             let mut parts: Vec<&dyn Display> = vec![&"limit", &profile];
             parts.extend((site != EVERYTHING).then_some(&site as &dyn Display));
             parts.extend(limit.iter().map(|word| word as &dyn Display));
-            self.change_profiles(&purpose, &parts)?;
+            self.request(&parts)?;
         } else if let Some(site) = query.text("unlimit") {
             let site = address_of(site)?;
-            let purpose = format!("remove the limit of {}", limited(&profile, &site));
             match site == EVERYTHING {
-                true => self.change_profiles(&purpose, &[&"limit", &profile, &"none"])?,
-                false => self.change_profiles(&purpose, &[&"limit", &profile, &site, &"none"])?,
+                true => self.request(&[&"limit", &profile, &"none"])?,
+                false => self.request(&[&"limit", &profile, &site, &"none"])?,
             }
         } else if let (Some(network), Some(router)) = (query.text("network"), query.get::<Router>("router")) {
-            let purpose = format!("use the profile {profile} on the network {network}");
-            self.change_profiles(&purpose, &[&"add-network", &profile, &network, &router])?;
+            self.request(&[&"add-network", &profile, &network, &router])?;
         } else if let Some(network) = query.text("unnetwork") {
-            let purpose = format!("no longer use the profile {profile} on the network {network}");
-            self.change_profiles(&purpose, &[&"remove-network", &profile, &network])?;
+            self.request(&[&"remove-network", &profile, &network])?;
         } else if query.has("pick") {
             if let Some(app) = self.desktop.choose_app() {
                 self.put_on_list(&profile, &App::At(app))?;
@@ -315,18 +309,13 @@ impl<D: Desktop> Pages<D> {
         Ok(if query.has("rules") { Page::Rules(profile) } else { Page::Profile(Some(profile)) })
     }
 
-    /// Closes Doorman completely, or starts its firewall after that. macOS asks for the password first.
+    /// Closes Doorman completely, or starts its firewall after that.
     fn quit_or_start(&self, query: &Query) -> Result<(), String> {
         if query.has("start") {
-            self.change_profiles("start its firewall", &[&"start"])?;
+            self.desktop.start()?;
         }
-        if query.has("quit") {
-            let purpose = "quit. Then every app can connect, until you open Doorman again or restart this Mac";
-            self.change_profiles(purpose, &[&"quit"])?;
-            // Unless someone has cancelled that.
-            if self.desktop.activity().is_none() {
-                self.desktop.quit();
-            }
+        if query.has("quit") && self.desktop.change(&words(&[&"quit"]))? {
+            self.desktop.quit();
         }
         Ok(())
     }
@@ -364,21 +353,28 @@ impl<D: Desktop> Pages<D> {
         self.set(profile, app, &EVERYTHING, Some(opposite(state(&others, &Listed::default(), app, &EVERYTHING))))
     }
 
-    fn change_rules(&self, profile: &ProfileName, words: Vec<String>) -> Result<(), String> {
-        let file = self.profiles.rules(profile).map_err(|error| error.to_string())?;
-        let purpose = format!("Doorman will change the profile {profile}:\n{}", words.join(" "));
-        self.run(&purpose, &file.path().to_string_lossy(), &words)
+    /// Changes the rules of a profile, given the words of a command for them.
+    fn change_rules(&self, profile: &ProfileName, command: Vec<String>) -> Result<(), String> {
+        let is_in_use = self.profiles.current().is_ok_and(|current| current == *profile);
+        let start = if is_in_use { Vec::new() } else { words(&[&"--profile", profile]) };
+        self.request_all(&[[start, command].concat()])
     }
 
-    fn change_profiles(&self, purpose: &str, parts: &[&dyn Display]) -> Result<(), String> {
-        let words = words(parts);
-        self.run(&format!("Doorman will {purpose}."), &self.profiles.file_in_use().to_string_lossy(), &words)
+    fn request(&self, parts: &[&dyn Display]) -> Result<(), String> {
+        self.request_all(&[words(parts)])
     }
 
-    fn run(&self, purpose: &str, rules: &str, words: &[String]) -> Result<(), String> {
-        let words = words.iter().map(String::as_str);
-        let arguments: Vec<&str> = ["--rules", rules].into_iter().chain(words).collect();
-        self.desktop.run_as_administrator(purpose, &arguments)
+    /// Someone approves all of these commands at once. If they don't, the page just shows that nothing has changed.
+    fn request_all(&self, commands: &[Vec<String>]) -> Result<(), String> {
+        match commands {
+            [] => return Ok(()),
+            [command] => self.desktop.change(command),
+            commands => {
+                let steps = commands.iter().map(shell_words::join);
+                self.desktop.change(&["do".to_string()].into_iter().chain(steps).collect::<Vec<_>>())
+            }
+        }
+        .map(drop)
     }
 
     fn rules(&self, profile: &ProfileName) -> io::Result<Rules> {
@@ -634,15 +630,6 @@ fn address_of(text: &str) -> Result<Destination, String> {
 /// What people call a destination.
 fn place_name(destination: &Destination) -> String {
     if *destination == EVERYTHING { "any site".to_string() } else { destination.label() }
-}
-
-/// What a data limit is about.
-fn limited(profile: &ProfileName, site: &Destination) -> String {
-    if *site == EVERYTHING {
-        format!("the profile {profile}")
-    } else {
-        format!("{} in the profile {profile}", place_name(site))
-    }
 }
 
 fn problem_note(problem: &str) -> Html {

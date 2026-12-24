@@ -59,7 +59,7 @@ fn every_page_can_change_the_mode() {
     assert!(!mac.open("doorman://window/?connections").contains("<nav"), "the window follows");
 }
 
-/// Without the administrator's password, as in the menu.
+/// Someone approves it with a fingerprint or the password, as in the menu.
 #[test]
 fn a_switch_blocks_an_app() {
     let mac = mac("app", "allow * *\n");
@@ -69,8 +69,11 @@ fn a_switch_blocks_an_app() {
         assert_eq!(mac.current_rules(), "allow * *\nblock /Applications/Dropbox.app *\n");
         let page = mac.click(&page, "Dropbox");
         assert_eq!((state(&page, "Dropbox"), mac.current_rules().as_str()), ("true", "allow * *\n"));
+        assert_eq!(mac.questions.take(), ["block Dropbox everywhere", "remove the rule for Dropbox everywhere"]);
     }
-    assert!(mac.purposes.borrow().is_empty());
+    mac.cancels.set(true);
+    let page = mac.click(&mac.open("doorman://window/"), "Dropbox");
+    assert!(state(&page, "Dropbox") == "true" && !page.contains("role=\"alert\""), "nothing has changed: {page}");
 }
 
 /// The app does what the pin says, and the page only shows it.
@@ -223,9 +226,14 @@ fn videos_can_be_smaller_on_every_site() {
     let page = mac.open("doorman://window/?quality=0.7+Mbit/s");
     assert_eq!(choice(&page, "Video quality"), "About 360p", "it applies to every site again");
     assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 0.7 Mbit/s\n");
+    let asked = mac.questions.take();
+    let expected = "\
+make these 2 changes:
+1. give every app at *.googlevideo.com its full speed again
+2. slow down the videos of all streaming sites to 0.7 Mbit/s";
+    assert_eq!((asked.len(), asked[2].as_str()), (3, expected), "one question for each choice");
     assert_eq!(choice(&mac.open("doorman://window/?quality=never"), "Video quality"), "Full");
     assert_eq!(mac.current_rules(), "allow * *\n");
-    assert!(mac.purposes.borrow().is_empty());
 }
 
 /// It had a line for each host instead of one for all streaming sites.
@@ -257,7 +265,7 @@ fn the_data_can_have_a_limit() {
     }
     mac.open("doorman://window/?amount=none&time=a+day");
     assert_eq!(mac.current_rules(), "allow * *\n");
-    assert!(mac.purposes.borrow().is_empty());
+    assert_eq!(mac.questions.borrow().last().unwrap(), "remove the limit of the profile “Default”");
 
     for (limit, amount, time) in [
         ("300 MB a day", "300 MB", "Each day"),
@@ -311,7 +319,9 @@ fn ads_can_be_off() {
     assert_eq!((state(&page, "Block ads and trackers"), in_use()), ("true", usual));
     mac.click(&page, "Block ads and trackers");
     assert_eq!(in_use(), 0);
-    assert!(mac.purposes.borrow().is_empty());
+    let list = "“Ads, trackers and malware”";
+    let expected = [format!("block what is on the list {list}"), format!("no longer block what is on the list {list}")];
+    assert_eq!(*mac.questions.borrow(), expected);
 
     mac.click(&mac.open("doorman://window/"), "Block ads and trackers");
     mac.blocklists = vec!["Ads, trackers and malware\t91974\t-\t-\t-\t-\t-".parse().unwrap()];
@@ -335,8 +345,9 @@ fn doorman_can_be_off() {
         assert!(!page.contains("Data limit") && !page.contains("Dropbox"), "{page}");
         let page = mac.open(&format!("{address}use=Default"));
         assert!(choice(&page, "Profile") == "Default" && link(&page, "Dropbox").is_some());
+        let off = "turn itself off, so that every app can connect";
+        assert_eq!(mac.questions.take(), [off, "use the profile “Default”"]);
     }
-    assert!(mac.purposes.borrow().is_empty(), "it needs no password here");
 }
 
 #[test]
@@ -406,5 +417,5 @@ fn what_an_ai_has_changed_is_on_the_first_page() {
     assert_eq!(mac.current_rules(), format!("allow * *\n{others}"));
     let page = mac.click(&page, "Take all back");
     assert!(mac.current_rules() == "allow * *\n" && !page.contains("Changed by an AI"), "{page}");
-    assert!(mac.purposes.borrow().is_empty());
+    assert!(mac.questions.borrow().is_empty(), "that only goes back to what someone has approved");
 }

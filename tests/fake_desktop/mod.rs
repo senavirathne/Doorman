@@ -4,20 +4,21 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use doorman::{
     Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Desktop, Limit, LoggedConnection,
-    Moment, Pages, Profiles, Router, Rules, Subject,
+    Moment, Options, Pages, Profiles, Question, Router, Rules, Subject, read_list,
 };
 
-/// A stand-in for the Mac. It changes files in a folder of its own, and never asks for a password.
+/// A stand-in for the Mac. It changes files in a folder of its own, and notes what someone would have to approve.
 pub struct FakeDesktop {
     pub folder: PathBuf,
     pub activity: Option<Activity>,
     pub choice: Option<AppPath>,
-    pub purposes: RefCell<Vec<String>>,
+    /// The text of each question.
+    pub questions: RefCell<Vec<String>>,
     /// Lines of the log, each with the days that it takes to go back to it.
     pub log: Vec<(u16, LoggedConnection)>,
     pub copied: RefCell<String>,
@@ -36,7 +37,7 @@ pub struct FakeDesktop {
     /// Whether the firewall runs.
     pub runs: Cell<bool>,
     pub has_quit: Cell<bool>,
-    /// Whether the user cancels when macOS asks for the password.
+    /// Whether the user cancels each question.
     pub cancels: Cell<bool>,
 }
 
@@ -45,24 +46,29 @@ impl Desktop for &FakeDesktop {
         self.activity.clone().filter(|_| self.runs.get())
     }
 
-    fn run_as_administrator(&self, purpose: &str, arguments: &[&str]) -> Result<(), String> {
-        self.purposes.borrow_mut().push(purpose.to_string());
-        if self.cancels.get() {
-            return Ok(());
+    fn change(&self, words: &[String]) -> Result<bool, String> {
+        let step = Options::parse(words).map_err(|error| error.to_string())?.step;
+        let list = |file: &Path| read_list(&fs::read_to_string(file)?, file);
+        // Going back to what someone has approved needs no approval.
+        if words[0] != "undo" {
+            self.questions.borrow_mut().push(Question::new(&step, &list, "", self.now())?.text);
+            if self.cancels.get() {
+                return Ok(false);
+            }
         }
-        if let [.., command @ ("quit" | "start")] = arguments {
-            self.runs.set(*command == "start");
-            return Ok(());
+        if words == ["quit"] {
+            self.runs.set(false);
+            return Ok(true);
         }
-        let output = Command::new(env!("CARGO_BIN_EXE_doorman")).args(arguments).output().unwrap();
-        if output.status.success() { Ok(()) } else { Err(String::from_utf8(output.stderr).unwrap()) }
-    }
-
-    fn change(&self, words: &[String]) -> Result<(), String> {
         let rules = self.folder.join("doorman.rules");
         let output =
             Command::new(env!("CARGO_BIN_EXE_doorman")).arg("--rules").arg(rules).args(words).output().unwrap();
-        if output.status.success() { Ok(()) } else { Err(String::from_utf8(output.stderr).unwrap()) }
+        if output.status.success() { Ok(true) } else { Err(String::from_utf8(output.stderr).unwrap()) }
+    }
+
+    fn start(&self) -> Result<(), String> {
+        self.runs.set(true);
+        Ok(())
     }
 
     fn quit(&self) {
@@ -147,7 +153,7 @@ impl FakeDesktop {
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("doorman.rules"), rules).unwrap();
         let activity = Some(activity.join("\n").parse().unwrap());
-        let (choice, purposes, log) = (None, RefCell::default(), Vec::new());
+        let (choice, questions, log) = (None, RefCell::default(), Vec::new());
         let (copied, saved, history, routers) = (RefCell::default(), RefCell::default(), Vec::new(), Vec::new());
         let (blocklists, listed, clipboard, file) = (Vec::new(), Blocklist::default(), None, None);
         // Everything from 1.1.0.0 to 2.2.255.255 is in Sri Lanka.
@@ -156,7 +162,7 @@ impl FakeDesktop {
             folder,
             activity,
             choice,
-            purposes,
+            questions,
             log,
             copied,
             saved,

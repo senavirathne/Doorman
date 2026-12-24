@@ -22,11 +22,9 @@ impl<D: Desktop> Pages<D> {
         let picked = if query.has("pick") { self.desktop.choose_app() } else { None };
         if let Some(app) = picked.or_else(|| query.get("ai-app")) {
             if query.text("set") == Some("off") {
-                let purpose = format!("no longer let programs restrict {} without a password", app.name());
-                return self.change_profiles(&purpose, &[&"remove-ai-app", &app]);
+                return self.request(&[&"remove-ai-app", &app]);
             }
-            let purpose = format!("let every program, and so an AI, restrict {} without a password", app.name());
-            return self.change_profiles(&purpose, &[&"add-ai-app", &app]);
+            return self.request(&[&"add-ai-app", &app]);
         }
         Ok(())
     }

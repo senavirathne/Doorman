@@ -40,7 +40,7 @@ impl<D: Desktop> Pages<D> {
             return self.change_rules(&profile, speed::for_streaming(query.get("quality")));
         }
         if query.has("reset") {
-            return self.change_profiles("go back to its own list of streaming sites", &[&"reset-streaming-sites"]);
+            return self.request(&[&"reset-streaming-sites"]);
         }
         let address = |key| {
             let mistake = |text| format!("“{text}” isn’t an address such as *.example.com.");
@@ -49,24 +49,20 @@ impl<D: Desktop> Pages<D> {
         let Some(site) = query.text("site") else { return Ok(()) };
         let site: SiteName = site.parse().map_err(|_| "Say which site it belongs to.")?;
         if let Some(host) = address("add")? {
-            let purpose = format!("slow down the videos of {site} from {host}");
-            return self.change_profiles(&purpose, &[&"add-streaming-site", &site, &host]);
+            return self.request(&[&"add-streaming-site", &site, &host]);
         }
         if let Some(host) = address("delete")? {
-            let purpose = format!("delete the address {host} of {site}");
-            return self.change_profiles(&purpose, &[&"delete-streaming-site", &site, &host]);
+            return self.request(&[&"delete-streaming-site", &site, &host]);
         }
         let host = address("address")?;
-        let from = host.as_ref().map_or(String::new(), |host| format!(" from {host}"));
-        let (purpose, verb) = match query.text("set") {
-            Some("on") => ("slow down", "add-streaming-site"),
-            Some("off") => ("no longer slow down", "remove-streaming-site"),
+        let verb = match query.text("set") {
+            Some("on") => "add-streaming-site",
+            Some("off") => "remove-streaming-site",
             _ => return Ok(()),
         };
-        let purpose = format!("{purpose} the videos of {site}{from}");
         match host {
-            Some(host) => self.change_profiles(&purpose, &[&verb, &site, &host]),
-            None => self.change_profiles(&purpose, &[&verb, &site]),
+            Some(host) => self.request(&[&verb, &site, &host]),
+            None => self.request(&[&verb, &site]),
         }
     }
 

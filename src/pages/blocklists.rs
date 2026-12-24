@@ -59,7 +59,7 @@ impl<D: Desktop> Pages<D> {
             return self.save_draft(name, query);
         }
         if let Some(source) = query.get::<ListSource>("delete") {
-            self.change_profiles(&format!("delete the list {source}"), &[&"delete-blocklist", &source])?;
+            self.request(&[&"delete-blocklist", &source])?;
         }
         if query.has("update") {
             self.desktop.update_blocklists();
@@ -68,14 +68,11 @@ impl<D: Desktop> Pages<D> {
             self.desktop.copy(&format_for_ai());
             return Ok(Page::Blocklists(Some("Copied. Paste it into a chat with an AI, and ask for a block list.")));
         }
-        for (key, verb, purpose) in [
-            ("add-list", "add-blocklist", "block what is on this list"),
-            ("remove-list", "remove-blocklist", "no longer block what is on this list"),
-        ] {
+        for (key, verb) in [("add-list", "add-blocklist"), ("remove-list", "remove-blocklist")] {
             if let Some(source) = query.text(key) {
                 let mistake = |_| format!("“{source}” isn’t the address of a list. That starts with https://.");
                 let source: ListSource = source.parse().map_err(mistake)?;
-                self.change_profiles(&format!("{purpose}:\n{source}"), &[&verb, &source])?;
+                self.request(&[&verb, &source])?;
             }
         }
         Ok(Page::Blocklists(None))
@@ -101,8 +98,7 @@ impl<D: Desktop> Pages<D> {
         let folder = self.desktop.folder();
         let file = folder.join(format!("{name}.txt"));
         fs::create_dir_all(folder).and_then(|()| fs::write(&file, list.to_string())).map_err(|e| e.to_string())?;
-        let purpose = format!("block what is on the list {name}");
-        let result = self.change_profiles(&purpose, &[&"import-blocklist", &name, &file.display()]);
+        let result = self.request(&[&"import-blocklist", &name, &file.display()]);
         let _ = fs::remove_file(file);
         result?;
         let is_saved = own.read(&name).is_ok(); // unless someone cancelled that

@@ -20,7 +20,7 @@ fn a_switch_blocks_an_app_in_a_block_list() {
     assert_eq!((state(&page, "curl"), mac.current_rules().as_str()), ("false", "allow * *\nblock /usr/bin/curl *\n"));
     let page = mac.click(&page, "curl");
     assert_eq!((state(&page, "curl"), mac.current_rules().as_str()), ("true", "allow * *\n"));
-    assert_eq!(mac.purposes.borrow()[0], "Doorman will change the profile Default:\nblock /usr/bin/curl *");
+    assert_eq!(mac.questions.borrow()[0], "block curl (/usr/bin/curl) everywhere");
 }
 
 #[test]
@@ -96,7 +96,9 @@ fn no_profile_means_that_doorman_is_off() {
     let menu = mac.click(&mac.open("doorman://window/?menu"), "Off");
     let note = "Doorman is off, so every app can connect. Choose a profile to turn it on.".to_string();
     assert!(texts(&menu).contains(&note) && !menu.contains("role=\"checkbox\""), "{menu}");
-    assert!(menu.contains("aria-label=\"Profile: Off\"") && mac.purposes.borrow().is_empty());
+    assert!(menu.contains("aria-label=\"Profile: Off\""));
+    let off = "turn itself off, so that every app can connect";
+    assert_eq!(mac.questions.take(), [off], "a click in the menu needs an approval too");
 
     let page = mac.open("doorman://window/");
     assert!(page.contains("<h1>Off</h1>") && link(&page, "Turn Doorman off").is_none(), "{page}");
@@ -106,9 +108,7 @@ fn no_profile_means_that_doorman_is_off() {
     let page = mac.click(&page, "Off");
     let page = mac.click(&page, "Turn Doorman off");
     assert!(page.contains("<h1>Off</h1>") && link(&page, "Use Default again").is_some(), "{page}");
-    let purposes =
-        ["Doorman will use the profile Default.", "Doorman will turn itself off, so that every app can connect."];
-    assert_eq!(*mac.purposes.borrow(), purposes);
+    assert_eq!(*mac.questions.borrow(), ["use the profile “Default”", off]);
 
     let page = mac.click(&page, "Default");
     assert!(texts(&page).contains(&note), "{page}");
@@ -120,10 +120,10 @@ fn no_profile_means_that_doorman_is_off() {
 #[test]
 fn doorman_can_quit_and_start_again() {
     let mac = FakeDesktop::new("quit", "allow * *\n", &DATA);
-    let quit = "Doorman will quit. Then every app can connect, until you open Doorman again or restart this Mac.";
+    let quit = "quit, so that every app can connect";
     mac.cancels.set(true);
     mac.click(&mac.open("doorman://window/?off"), "Quit Doorman…");
-    assert!(!mac.has_quit.get() && mac.purposes.take() == [quit], "someone has cancelled that");
+    assert!(!mac.has_quit.get() && mac.questions.take() == [quit], "someone has cancelled that");
     mac.cancels.set(false);
     for mode in ["advanced", "simple"] {
         mac.open(&format!("doorman://window/?mode={mode}"));
@@ -139,7 +139,7 @@ fn doorman_can_quit_and_start_again() {
             );
             let page = mac.click(&page, "Start Doorman…");
             assert!(link(&page, "Start Doorman…").is_none() && !page.contains("role=\"alert\""), "{page}");
-            assert_eq!(mac.purposes.take(), [quit, "Doorman will start its firewall."]);
+            assert_eq!(mac.questions.take(), [quit], "there is no firewall yet that could ask");
         }
     }
 }
@@ -321,7 +321,7 @@ fn the_data_page_leads_to_an_apps_switch() {
     assert!(page.contains("<h1>Default</h1>") && page.contains("210.3 MB today"), "{page}");
     assert_eq!(state(&page, "Google Chrome"), "true");
     assert_eq!(state(&page, "Dropbox"), "true", "it has no connection or rule, but it used data this month");
-    assert!(mac.purposes.borrow().is_empty());
+    assert!(mac.questions.borrow().is_empty());
 }
 
 /// With a script, a blocked upload, a browser, and one from last week.
@@ -584,7 +584,7 @@ fn a_profile_can_have_its_times() {
     assert!(mac.open(save).contains("Choose at least one day"));
     mac.click(&page, "Remove these times");
     assert!(!mac.rules("Work").contains("use"));
-    assert_eq!(mac.purposes.borrow()[1], "Doorman will use the profile Work by itself:\nmon tue 09:00-17:00.");
+    assert_eq!(mac.questions.borrow()[1], "use the profile “Work” by itself, at mon tue 09:00-17:00");
 }
 
 #[test]
@@ -595,7 +595,7 @@ fn a_profile_can_have_a_data_limit() {
     let limit = mac.current_limit().unwrap();
     assert_eq!((limit.bytes, limit.period, limit.until), (1_500_000_000, Period::Month, None));
     assert!(limit.from.is_some(), "it counts from now on: {}", mac.current_rules());
-    assert_eq!(mac.purposes.borrow()[0], "Doorman will limit the profile Default to 1.5 GB a month.");
+    assert_eq!(mac.questions.borrow()[0], "limit the profile “Default” to 1.5 GB a month");
     let words = texts(&page).join("|");
     assert!(words.contains("|Everything|400.0 MB used today|1.5 GB a month|"), "{words}");
     assert!(mac.open(&format!("{save}=much")).contains("“much” isn’t an amount."));
@@ -610,7 +610,7 @@ fn a_data_limit_can_end() {
     let mac = FakeDesktop::new("limit-end", "allow * *\n", &[usage]);
     let save = "doorman://window/?profile=Default&limit&unit=GB&amount=1&period";
     let page = mac.open(&format!("{save}=total&number=24&span=h"));
-    assert_eq!(mac.purposes.borrow()[0], "Doorman will limit the profile Default to 1 GB for 24 h.");
+    assert_eq!(mac.questions.borrow()[0], "limit the profile “Default” to 1 GB for 24 h");
     let limit = mac.current_limit().unwrap();
     assert_eq!((limit.bytes, limit.period), (1_000_000_000, Period::Total));
     assert_eq!(limit.from.unwrap().in_minutes(24 * 60), limit.until.unwrap());
@@ -638,7 +638,7 @@ fn a_data_limit_can_be_for_one_site() {
     let mut mac = FakeDesktop::new("site-limit", "allow * *\nlimit 500 MB a day\n", &[&usage(120_000_000)]);
     let save = "doorman://window/?profile=Default&limit&unit=GB&amount=1&period=total&number=24&span=h&site";
     let page = mac.open(&format!("{save}=https://www.youtube.com/watch?v%3D1"));
-    assert_eq!(mac.purposes.borrow()[0], "Doorman will limit YouTube in the profile Default to 1 GB for 24 h.");
+    assert_eq!(mac.questions.borrow()[0], "limit YouTube in the profile “Default” to 1 GB for 24 h");
     let rules = mac.current_rules();
     assert!(rules.starts_with("allow * *\nlimit 500 MB a day\nlimit site:youtube.com 1 GB from "), "{rules}");
     let words = texts(&page).join("|");
@@ -674,8 +674,8 @@ fn the_streaming_sites_have_a_page() {
     assert!(texts(&page).contains(&"1 of 2 addresses".into()), "{page}");
     let page = mac.click(&page, "YouTube");
     assert_eq!((state(&page, "YouTube"), state(&page, "*.googlevideo.com")), ("false", "false"));
-    let purpose = "Doorman will no longer slow down the videos of YouTube.";
-    assert_eq!(mac.purposes.borrow().last().unwrap(), purpose);
+    let purpose = "no longer slow down the videos of “YouTube”";
+    assert_eq!(mac.questions.borrow().last().unwrap(), purpose);
 
     let page = mac.open("doorman://window/?streaming&add=https://live.peotv.example/watch&site=Peo+TV");
     assert_eq!(state(&page, "*.live.peotv.example"), "true");
@@ -700,7 +700,7 @@ fn the_videos_of_all_streaming_sites_can_have_a_quality() {
     let mac = FakeDesktop::new("streaming-speed", "allow * *\n", &[]);
     let page = mac.open("doorman://window/?streaming&quality=1.1+Mbit/s");
     assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 1.1 Mbit/s\n");
-    assert_eq!(mac.purposes.borrow()[0], "Doorman will change the profile Default:\nslow streaming to 1.1 Mbit/s");
+    assert_eq!(mac.questions.borrow()[0], "slow down the videos of all streaming sites to 1.1 Mbit/s");
     assert_eq!(choice(&page, "Video quality"), "About 480p, up to 0.5 GB an hour");
     fs::write(mac.folder.join("doorman.rules"), "allow * *\nslow streaming to 3.3 Mbit/s\n").unwrap();
     let page = mac.open("doorman://window/?streaming");
@@ -721,8 +721,8 @@ fn a_streaming_site_can_have_a_quality_of_its_own() {
     );
     let page = mac.open(&format!("{save}&site=YouTube&quality=1.1+Mbit/s"));
     assert_eq!(mac.current_rules(), "allow * *\nslow * *.googlevideo.com to 1.1 Mbit/s\n");
-    let purpose = "Doorman will change the profile Default:\nslow * *.googlevideo.com to 1.1 Mbit/s";
-    assert_eq!(mac.purposes.borrow()[0], purpose);
+    let purpose = "slow down every app at *.googlevideo.com to 1.1 Mbit/s";
+    assert_eq!(mac.questions.borrow()[0], purpose);
     assert!(texts(&page).join("|").contains("|YouTube|About 480p|up to 0.5 GB an hour|"), "{:?}", texts(&page));
 
     let page = mac.open(&format!("{save}&site=Instagram&quality=0.7+Mbit/s"));
@@ -772,15 +772,12 @@ fn the_window_limits_the_log() {
     assert_eq!((state(&page, "30 days"), state(&page, "100 MB"), state(&page, "7 days")), ("true", "true", "false"));
     let page = mac.click(&page, "7 days");
     assert_eq!((state(&page, "7 days"), state(&page, "100 MB")), ("true", "true"));
-    assert_eq!(mac.purposes.borrow()[0], "Doorman will delete connections from the log after 7 days.");
+    assert_eq!(mac.questions.borrow()[0], "delete connections from its log after 7 days");
     let page = mac.click(&page, "20 MB");
     assert_eq!((state(&page, "7 days"), state(&page, "20 MB")), ("true", "true"));
     let page = mac.open("doorman://window/?settings&keep-log=12+days"); // as someone can do in Terminal
     assert_eq!((state(&page, "12 days"), state(&page, "7 days"), state(&page, "14 days")), ("true", "false", "false"));
-    assert_eq!(
-        mac.purposes.borrow()[1],
-        "Doorman will delete the oldest connections once the log is larger than 20 MB."
-    );
+    assert_eq!(mac.questions.borrow()[1], "delete the oldest connections once its log is larger than 20 MB");
 }
 
 #[test]
@@ -792,7 +789,7 @@ fn speeds_can_be_in_bytes() {
     assert_eq!((state(&page, "Mbit/s"), state(&page, "MB/s")), ("true", "false"));
     let page = mac.click(&page, "MB/s");
     assert_eq!((state(&page, "Mbit/s"), state(&page, "MB/s")), ("false", "true"));
-    assert!(mac.purposes.borrow().is_empty(), "it needs no password");
+    assert!(mac.questions.borrow().is_empty(), "it needs no password");
 
     let has = |page: &str, words: &[&str]| words.iter().all(|word| page.contains(word));
     assert!(has(&mac.open("doorman://window/?data"), &["210.3 MB today, 1.1 MB/s now", ">1.1 MB/s<"]));
@@ -949,7 +946,7 @@ fn large_downloads_can_be_stopped() {
     mac.log = vec![(1, line.replace('|', "\t").parse().unwrap())];
     let connections = mac.open("doorman://window/?connections&days=1&faster=5");
     let page = mac.click(&connections, "Limit My Chat at media.example.net");
-    assert!(mac.purposes.borrow().is_empty(), "nothing has changed yet");
+    assert!(mac.questions.borrow().is_empty(), "nothing has changed yet");
     let form = page.split_once("name=\"pause\"").unwrap().1.split_once("</form>").unwrap().0;
     for part in [
         "<option value=\"/Applications/My Chat.app\" selected>My Chat</option>",
@@ -966,7 +963,9 @@ fn large_downloads_can_be_stopped() {
         mac.open(&format!("{save}&app=/Applications/My+Chat.app&to=https://media.example.net/&size=120&time=30+min"));
     let pause = "pause /Applications/My Chat.app *.media.example.net above 1.34 Mbit/s over 120 s for 30 min";
     assert_eq!(mac.current_rules(), format!("allow * *\n{pause}\n"));
-    assert_eq!(mac.purposes.borrow()[0], format!("Doorman will change the profile Default:\n{pause}"));
+    let question =
+        "block *.media.example.net for 30 min whenever My Chat downloads more than 20.1 MB in 120 s from there";
+    assert_eq!(mac.questions.borrow()[0], question);
     let words = texts(&page).join(" ");
     assert!(words.contains("My Chat *.media.example.net over 20 MB then blocked for 30 min"), "{words}");
     mac.click(&page, "Remove the pause for My Chat");
@@ -1035,7 +1034,7 @@ fn a_purpose_and_each_of_its_addresses_is_a_switch() {
     let page = mac.click(&page, "Gambling");
     let states = |page: &str| ["Gambling", first.name, second.name, other.name].map(|name| state(page, name) == "true");
     assert_eq!(states(&page), [true, true, true, false]);
-    assert_eq!(mac.purposes.borrow()[0], "Doorman will block what is on this list:\nGambling.");
+    assert_eq!(mac.questions.borrow()[0], "block what is on the list “Gambling”");
 
     mac.blocklists = about_lists(&[
         "Gambling | 436601 | - | - | - | - | -".to_string(),
@@ -1169,10 +1168,10 @@ fn the_answer_of_an_ai_becomes_a_list() {
     assert!(words.contains(&"It covers 2 of the 4 connections of the last 30 days.".to_string()), "{words:?}");
     assert!(preview.contains("value=\"My ads\"") && preview.contains("Line 6"), "{preview}");
     assert!(words.iter().any(|text| text.contains("To block the whole site, write bank.example.")), "{words:?}");
-    assert!(mac.purposes.borrow().is_empty(), "nothing has changed yet");
+    assert!(mac.questions.borrow().is_empty(), "nothing has changed yet");
 
     let page = open(&pages, "doorman://window/?blocklists&save=My+ads&line-5=on&line-7=on");
-    assert_eq!(*mac.purposes.borrow(), ["Doorman will block what is on the list My ads."]);
+    assert_eq!(*mac.questions.borrow(), ["block the 2 entries of the list “My ads”: ads.com and *.telemetry.example"]);
     let file = mac.folder.join("doorman.lists/My ads.txt");
     let list = "# Name: My ads\nads.com                # ads\n*.telemetry.example    # reports about you\n";
     assert_eq!(fs::read_to_string(&file).unwrap(), list);
@@ -1212,7 +1211,7 @@ fn every_list_that_someone_added_can_be_deleted_from_the_page() {
     assert!(!page.contains(address), "{page}");
     let page = mac.click(&page, "Delete Damaged");
     assert!(tag(&page, "Damaged").is_none() && fs::read_dir(&own).unwrap().count() == 0, "{page}");
-    assert_eq!(mac.purposes.borrow().last().unwrap(), "Doorman will delete the list Damaged.");
+    assert_eq!(mac.questions.borrow().last().unwrap(), "delete the list “Damaged”, so that it blocks nothing any more");
     assert!(!page.contains("aria-label=\"Delete "), "its own suggestions stay, but they are off");
 }
 
@@ -1413,7 +1412,9 @@ fn the_menu_switches_apps_and_connections_at_once() {
     let menu = mac.click(&menu, "For an hour");
     let rules = "allow * *\nslow /usr/bin/curl example.com to 1.1 Mbit/s\nblock /usr/bin/curl example.com until 2026-12-22 17:00\n";
     assert_eq!(mac.current_rules(), rules);
-    assert!(texts(&menu).contains(&"blocked until 17:00".to_string()) && mac.purposes.borrow().is_empty(), "{menu}");
+    assert!(texts(&menu).contains(&"blocked until 17:00".to_string()), "{menu}");
+    let last = "block curl (/usr/bin/curl) at example.com until 17:00";
+    assert_eq!((mac.questions.borrow().len(), mac.questions.borrow()[3].as_str()), (4, last), "one for each click");
 }
 
 /// Someone chooses the apps. Whatever a program has changed is there to be taken back.
@@ -1428,8 +1429,8 @@ fn people_choose_what_an_ai_may_restrict() {
     let page = mac.click(&page, chrome);
     assert_eq!(state(&page, chrome), "true");
     assert!(page.contains("<details class=\"section\" open"), "one can choose others too: {page}");
-    let purpose = "Doorman will let every program, and so an AI, restrict Google Chrome without a password.";
-    assert_eq!(mac.purposes.borrow()[0], purpose);
+    let purpose = "let every program, and so an AI, block or slow down Google Chrome without asking you";
+    assert_eq!(mac.questions.borrow()[0], purpose);
     mac.choice = Some("/Applications/WhatsApp.app".parse().unwrap());
     let page = mac.click(&page, "Another app…");
     assert_eq!(state(&page, "An AI may restrict WhatsApp"), "true");
@@ -1447,10 +1448,10 @@ fn people_choose_what_an_ai_may_restrict() {
     for text in ["Google Chrome is blocked at ads.example.com", "By claude, 14:01, in the profile Default"] {
         assert!(texts(&page).contains(&text.to_string()), "{text}: {page}");
     }
-    let asked = mac.purposes.borrow().len();
+    let asked = mac.questions.borrow().len();
     let page = mac.click(&page, "Take back: Google Chrome is blocked at ads.example.com");
     assert!(!mac.current_rules().contains("ads.example.com") && mac.current_rules().lines().count() == 3);
     let page = mac.click(&page, "Take all back");
     assert_eq!((mac.current_rules().as_str(), page.contains("Take all back")), ("allow * *\n", false));
-    assert_eq!(mac.purposes.borrow().len(), asked, "that needs no password");
+    assert_eq!(mac.questions.borrow().len(), asked, "that needs no password");
 }

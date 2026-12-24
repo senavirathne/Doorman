@@ -1,4 +1,4 @@
-//! What the menu and the simple mode change at once, without a password.
+//! What the menu and the simple mode change with a click.
 
 use std::collections::BTreeSet;
 use std::io;
@@ -15,7 +15,7 @@ impl<D: Desktop> Pages<D> {
     pub(super) fn change_at_once(&self, query: &Query) -> Result<(), String> {
         self.quit_or_start(query)?;
         query.text("menu-data").map_or(Ok(()), |data| self.change_setting("menu-data", data))?;
-        self.commands(query)?.iter().try_for_each(|command| self.desktop.change(command))
+        self.request_all(&self.commands(query)?)
     }
 
     fn commands(&self, query: &Query) -> Result<Vec<Command>, String> {

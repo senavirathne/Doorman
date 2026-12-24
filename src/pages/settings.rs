@@ -22,13 +22,9 @@ impl<D: Desktop> Pages<D> {
     /// The log is for the whole Mac, so only an administrator changes this.
     pub(super) fn limit_log(&self, limit: &str) -> Result<(), String> {
         let limit: KeepLog = limit.parse().map_err(|_| format!("“{limit}” isn’t a time or a size."))?;
-        let purpose = match limit {
-            KeepLog::Days(_) => format!("delete connections from the log after {limit}"),
-            KeepLog::Bytes(_) => format!("delete the oldest connections once the log is larger than {limit}"),
-        };
         let text = limit.to_string();
         let (number, unit) = text.split_once(' ').unwrap_or_default();
-        self.change_profiles(&purpose, &[&"keep-log", &number, &unit])
+        self.request(&[&"keep-log", &number, &unit])
     }
 
     pub(super) fn settings_page(&self, problem: Option<String>) -> io::Result<Html> {
