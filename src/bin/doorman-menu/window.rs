@@ -7,7 +7,7 @@ use std::{fs, ptr, thread};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use doorman::{
     ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Connection, Countries, DayUse, Desktop, LogLimit,
-    LoggedConnection, Moment, PageAnswer, Pages, Profiles, RULES, Router, Site, Subject, image_type,
+    LoggedConnection, Moment, NotChanged, PageAnswer, Pages, Profiles, RULES, Router, Site, Subject, image_type,
 };
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, ProtocolObject, Sel};
@@ -23,6 +23,7 @@ use objc2_foundation::{
 use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask, WKWebView, WKWebViewConfiguration};
 
 use super::administrator;
+use super::waiting::wait_for;
 
 /// The window for profiles. A web view shows its pages. They come from this program, not from the internet.
 pub struct Window {
@@ -98,6 +99,12 @@ fn action_of(address: &str) -> Option<Sel> {
         "pin" => Some(sel!(pinMenu:)),
         _ => None,
     }
+}
+
+/// Has the app's delegate do something.
+fn send(action: Sel, main_thread: MainThreadMarker) {
+    // SAFETY: the delegate has all methods that this is called with.
+    unsafe { NSApplication::sharedApplication(main_thread).sendAction_to_from(action, None, None) };
 }
 
 /// An app's icon, as a PNG.
@@ -178,9 +185,7 @@ define_class!(
                 self.answer(task, "text/plain", b"");
                 // Afterwards, because the action can end the web view that waits for this answer.
                 return DispatchQueue::main().exec_async(move || {
-                    let main_thread = MainThreadMarker::new().expect("the main queue runs on the main thread");
-                    // SAFETY: the app's delegate has these methods.
-                    unsafe { NSApplication::sharedApplication(main_thread).sendAction_to_from(action, None, None) };
+                    send(action, MainThreadMarker::new().expect("the main queue runs on the main thread"));
                 });
             }
             if let Some(host) = icon_of(&address, "site").and_then(|site| site.parse().ok()) {
@@ -256,12 +261,20 @@ impl Desktop for Mac {
         Activity::read(ACTIVITY_SOCKET).ok()
     }
 
-    fn run_as_administrator(&self, purpose: &str, arguments: &[&str]) -> Result<(), String> {
-        administrator::run(purpose, arguments, self.0)
+    fn change(&self, words: &[String]) -> Result<bool, String> {
+        let words = words.to_vec();
+        send(sel!(keepMenuOpen:), self.0); // although people click in macOS's question
+        let result = wait_for(move || doorman::change(ACTIVITY_SOCKET, &words), self.0);
+        send(sel!(letMenuClose:), self.0);
+        match result {
+            Ok(_) => Ok(true),
+            Err(NotChanged::Cancelled) => Ok(false),
+            Err(problem) => Err(problem.to_string()),
+        }
     }
 
-    fn change(&self, words: &[String]) -> Result<(), String> {
-        doorman::change(ACTIVITY_SOCKET, words)
+    fn start(&self) -> Result<(), String> {
+        administrator::run("Doorman is trying to start its firewall.", &["start"], self.0)
     }
 
     fn choose_app(&self) -> Option<AppPath> {

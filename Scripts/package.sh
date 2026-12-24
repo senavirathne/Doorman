@@ -30,7 +30,16 @@ Scripts/licenses.py >"$licenses/Libraries.txt"
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$licenses/Rust.html"
 cp -R "$licenses" "$app/Contents/Resources/"
 
-# Without a signature, macOS shows no notifications. The hardened runtime keeps other programs from running code in the
-# app, which may change rules without a password.
-codesign --force --options runtime --sign - "$app"
+# Asks for the fingerprint or the password. It's an app, so that macOS shows Doorman's name and icon in the question.
+approval="$folder/Doorman Approval.app"
+mkdir -p "$approval"/Contents/{MacOS,Resources}
+cp App/Approval.plist "$approval/Contents/Info.plist"
+cp App/Doorman.icns "$approval/Contents/Resources/"
+cp "$programs/doorman-approval" "$approval/Contents/MacOS/"
 cp "$programs/doorman" Resources/* Scripts/{install,uninstall}.sh "$folder/"
+
+# Without a signature, macOS shows no notifications. The hardened runtime keeps other programs from running code in these,
+# and so from approving something, or from asking in Doorman's name.
+for program in "$app" "$approval" "$folder/doorman"; do
+    codesign --force --options runtime --sign - "$program"
+done

@@ -4,6 +4,7 @@
 mod address_changes;
 mod administrator;
 mod alert;
+mod approval;
 mod blocklists;
 mod curl;
 mod launchd;
@@ -29,7 +30,7 @@ use std::sync::Arc;
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, Hostname, ListAddress, Mac, Moment,
-    Origin, Profiles, Router, RulesFile, Signer, WayOut, refuse_quic,
+    NotChanged, Origin, Profiles, Question, Router, RulesFile, Signer, WayOut, refuse_quic,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
@@ -53,6 +54,14 @@ impl Mac for ThisMac {
 
     fn ask_about_signer(&self, app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action> {
         alert::ask_about_signer(app, expected, found)
+    }
+
+    fn approve(&self, user: Option<u32>, question: &Question, is_over: &dyn Fn() -> bool) -> Result<(), NotChanged> {
+        approval::approve(user, question, is_over)
+    }
+
+    fn quit(&self) -> io::Result<()> {
+        launchd::quit()
     }
 
     fn tell(&self, title: &str, text: &str) {

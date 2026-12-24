@@ -17,10 +17,13 @@ use doorman::{
     OwnLists, Profiles, Purpose, Question, Router, RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut,
     summarize,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
+
+/// Who was asked, and what.
+type Asked = (Option<u32>, Question);
 
 /// Every connection comes from curl and wants to reach `server`.
 #[derive(Clone)]
@@ -41,7 +44,7 @@ struct FakeMac {
     /// Who sends each message to the firewall's socket, if it is Doorman's app.
     senders: Arc<Mutex<VecDeque<[u32; 8]>>>,
     /// What someone had to approve, and which user was asked.
-    questions: Arc<Mutex<Vec<(Option<u32>, Question)>>>,
+    questions: Arc<Mutex<Vec<Asked>>>,
     says_no: Arc<AtomicBool>,
     /// Whether nobody has answered yet.
     thinks: Arc<AtomicBool>,
@@ -53,9 +56,12 @@ struct FakeMac {
 }
 
 impl Mac for FakeMac {
-    fn approve(&self, user: Option<u32>, question: &Question) -> Result<(), NotChanged> {
+    fn approve(&self, user: Option<u32>, question: &Question, is_over: &dyn Fn() -> bool) -> Result<(), NotChanged> {
         self.questions.lock().unwrap().push((user, question.clone()));
         while self.thinks.load(Ordering::Relaxed) {
+            if is_over() {
+                return Err(NotChanged::Problem("Nobody waits for the answer any more.".to_string()));
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
         if self.says_no.load(Ordering::Relaxed) { Err(NotChanged::Cancelled) } else { Ok(()) }
@@ -1986,6 +1992,26 @@ async fn doorman_asks_one_question_at_a_time() {
     assert_eq!((first, setup.rules().as_str()), (Ok(String::new()), "allow * *\nblock /usr/bin/curl *\n"));
 }
 
+/// Such as when someone stops the command, or an AI has waited long enough. Nobody should approve it after that.
+#[tokio::test]
+async fn a_question_goes_away_with_the_program_that_asks() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    setup.mac.thinks.store(true, Ordering::Relaxed);
+    let mut program = BufReader::new(UnixStream::connect(&setup.socket).await.unwrap());
+    program.write_all(b"change word=block&word=/usr/bin/curl\n").await.unwrap();
+    let mut code = String::new();
+    program.read_line(&mut code).await.unwrap();
+    program.write_all(code.trim_start_matches("repeat ").as_bytes()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(setup.questions(), ["block curl (/usr/bin/curl) everywhere\n\nAsked by claude, Terminal"]);
+    drop(program);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    setup.mac.thinks.store(false, Ordering::Relaxed);
+    assert_eq!(setup.rules(), "allow * *\n");
+    assert_eq!(setup.change("block /usr/bin/nc.example").await, Ok(String::new()), "nobody has said no");
+    assert_eq!(setup.rules(), "allow * *\nblock /usr/bin/nc.example *\n");
+}
+
 /// The file could change between the question and the import, and Doorman reads as root.
 #[tokio::test]
 async fn an_imported_list_is_the_one_that_was_approved() {
@@ -2013,6 +2039,8 @@ async fn doorman_quits_once_someone_has_approved_it() {
     let setup = Setup::new("allow * *\n", None, &[]).await;
     assert!(setup.restrict("quit").await.is_err() && !setup.mac.has_quit.load(Ordering::Relaxed));
     let setup = Setup::new("allow * *\n", None, &[]).await;
+    assert_eq!(setup.change("start").await, Ok(String::new()));
+    assert!(setup.questions().is_empty(), "it runs already");
     assert_eq!(setup.change("quit").await, Ok(String::new()));
     assert!(setup.mac.has_quit.load(Ordering::Relaxed));
 }

@@ -17,6 +17,7 @@ firewall=com.local.doorman
 menu=com.local.doorman.menu
 programs=/Library/PrivilegedHelperTools  # only root can write here
 app=/Applications/Doorman.app
+approval="$programs/Doorman Approval.app"
 rules=/etc/doorman.rules
 user=$(stat -f %u /dev/console)  # whoever is logged in
 
@@ -36,12 +37,14 @@ mkdir -p "$programs" /usr/local/bin
 install -o root -g wheel -m 755 "$here/doorman" "$programs/"
 rm -rf "$app" "$programs/doorman-menu"  # earlier versions had the menu there
 cp -R "$here/Doorman.app" "$app"
-chown -R root:wheel "$app"
-chmod -R go-w "$app"  # the firewall trusts the app only if nobody else can change it
+rm -rf "$approval"
+cp -R "$here/Doorman Approval.app" "$approval"
+chown -R root:wheel "$app" "$approval"
+chmod -R go-w "$app" "$approval"  # nobody else may change what asks for the password, or what the firewall trusts
 install -o root -g wheel -m 644 "$here/$firewall.plist" /Library/LaunchDaemons/
 install -o root -g wheel -m 644 "$here/$menu.plist" /Library/LaunchAgents/
 [ -e "$rules" ] || install -o root -g wheel -m 644 "$here/doorman.rules" "$rules"
-xattr -cr "$programs/doorman" "$app" "/Library/LaunchDaemons/$firewall.plist" "/Library/LaunchAgents/$menu.plist"
+xattr -cr "$programs/doorman" "$app" "$approval" "/Library/LaunchDaemons/$firewall.plist" "/Library/LaunchAgents/$menu.plist"
 ln -sf "$programs/doorman" /usr/local/bin/doorman
 "$programs/doorman" rules >/dev/null  # stops here if the rules have a mistake
 

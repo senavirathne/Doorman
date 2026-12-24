@@ -6,7 +6,8 @@ use std::mem;
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -66,9 +67,9 @@ pub trait Mac: Send + Sync + 'static {
     /// Shows an alert and waits for the answer. None if nobody answers, or once a rule has settled the question.
     fn ask(&self, connection: &Connection, origin: &Origin, is_settled: &dyn Fn() -> bool) -> Option<Answer>;
 
-    /// Asks an administrator at this Mac to approve a change, with a fingerprint or the password. Without a user, that is
-    /// whoever is at the screen.
-    fn approve(&self, user: Option<u32>, question: &Question) -> Result<(), NotChanged>;
+    /// Asks an administrator at this Mac to approve a change, with a fingerprint or the password, until that is over.
+    /// Without a user, that is whoever is at the screen.
+    fn approve(&self, user: Option<u32>, question: &Question, is_over: &dyn Fn() -> bool) -> Result<(), NotChanged>;
 
     /// Stops this program, and closes the door in the menu bar.
     fn quit(&self) -> io::Result<()>;
@@ -406,7 +407,15 @@ impl<M: Mac> Firewall<M> {
         let is_own_app = is_same && repeated.trim_end() == code;
         let by = if is_own_app { String::new() } else { self.mac.started_by(client.get_ref().as_fd()) };
         let user = client.get_ref().peer_cred()?.uid();
-        let result = self.change(request, user, &by).await;
+        let has_left = Arc::new(AtomicBool::new(false));
+        let mut change = pin!(self.change(request, user, &by, &has_left));
+        let result = tokio::select! {
+            result = &mut change => result,
+            _ = client.read_u8() => {
+                has_left.store(true, Ordering::Relaxed); // so the question goes away
+                change.await
+            }
+        };
         let answer = match &result {
             Ok((text, _)) => format!("done\n{text}"),
             Err(NotChanged::Cancelled) => "cancelled\n".to_string(),
@@ -424,11 +433,19 @@ impl<M: Mac> Firewall<M> {
 
     /// Returns what there is to say, and whether Doorman has to quit now. Without other programs behind it, it's a person who
     /// asks for this in Doorman's own app.
-    async fn change(self: &Arc<Self>, request: &Request, user: u32, by: &str) -> Result<(String, bool), NotChanged> {
+    async fn change(
+        self: &Arc<Self>,
+        request: &Request,
+        user: u32,
+        by: &str,
+        has_left: &Arc<AtomicBool>,
+    ) -> Result<(String, bool), NotChanged> {
         let step = request.step().map_err(NotChanged::Problem)?;
-        if let Command::Undo(which) = &step.command {
+        match &step.command {
+            Command::Start => return Ok((String::new(), false)), // it runs
             // It only goes back to what someone has approved.
-            return self.undo(which).map(|text| (text, false)).map_err(NotChanged::Problem);
+            Command::Undo(which) => return self.undo(which).map(|text| (text, false)).map_err(NotChanged::Problem),
+            _ => {}
         }
         if !by.is_empty() && self.restrict(step.clone(), by).is_ok() {
             let text = "Done without the password. “doorman undo” takes it back.\n";
@@ -442,7 +459,8 @@ impl<M: Mac> Firewall<M> {
         if !by.is_empty() && self.last_no.lock().unwrap().is_some_and(|last| last.elapsed() < REST_AFTER_NO) {
             return Err(NotChanged::Problem("Someone has just said no. Ask them what they want instead.".into()));
         }
-        self.approve(Some(user), &question).await?;
+        let has_left = has_left.clone();
+        self.approve(Some(user), &question, move || has_left.load(Ordering::Relaxed)).await?;
         if step.command == Command::Quit {
             return Ok((String::new(), true));
         }
@@ -452,9 +470,14 @@ impl<M: Mac> Firewall<M> {
         Ok((text?, false))
     }
 
-    async fn approve(self: &Arc<Self>, user: Option<u32>, question: &Question) -> Result<(), NotChanged> {
+    async fn approve(
+        self: &Arc<Self>,
+        user: Option<u32>,
+        question: &Question,
+        is_over: impl Fn() -> bool + Send + 'static,
+    ) -> Result<(), NotChanged> {
         let (firewall, asked) = (self.clone(), question.clone());
-        let answer = spawn_blocking(move || firewall.mac.approve(user, &asked)).await;
+        let answer = spawn_blocking(move || firewall.mac.approve(user, &asked, &is_over)).await;
         let answer = answer.unwrap_or_else(|error| Err(NotChanged::Problem(error.to_string())));
         match &answer {
             Ok(()) => self.mac.log(&format!("someone has approved to {}", question.text)),
@@ -1062,7 +1085,7 @@ impl<M: Mac> Firewall<M> {
         let mut answer = spawn_blocking(ask).await.ok().flatten();
         if answer == Some(Action::Allow) {
             let _turn = self.one_approval_at_a_time.lock().await;
-            if self.approve(None, &Question::about_signer(app, found)).await.is_err() {
+            if self.approve(None, &Question::about_signer(app, found), || false).await.is_err() {
                 answer = None;
             }
         }
@@ -1094,7 +1117,7 @@ impl<M: Mac> Firewall<M> {
         };
         let _turn = self.one_approval_at_a_time.lock().await;
         let question = Question::about_rule(&rule, now);
-        if self.approve(None, &question).await.is_err() {
+        if self.approve(None, &question, || false).await.is_err() {
             return Action::Block;
         }
         if let Err(error) = self.file.change(|rules| rules.add(rule)) {

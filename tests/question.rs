@@ -136,3 +136,19 @@ Asked by \\u{2066}good\\u{2069}";
     assert_eq!(odd.text, expected);
     assert_eq!(text("profile 'Zürich – Café 🚆'"), "use the profile “Zürich – Café 🚆”");
 }
+
+/// The program that shows it reads one line.
+#[test]
+fn it_travels_on_one_line() {
+    let changes = |count: usize| {
+        (0..count).map(|number| format!("block /usr/bin/curl {number}.example.com until 18:0{}", number % 10))
+    };
+    for count in [2, 60] {
+        let words: Vec<String> = ["do".to_string()].into_iter().chain(changes(count)).collect();
+        let question = asked_by(&words.iter().map(String::as_str).collect::<Vec<_>>(), "/opt/claude & Söhne").unwrap();
+        assert_eq!(question.list.is_some(), count == 60);
+        let line = question.encode();
+        assert!(!line.contains('\n') && question.text.contains('\n'), "{line}");
+        assert_eq!(Question::decode(&line), question);
+    }
+}

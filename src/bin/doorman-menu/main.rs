@@ -12,6 +12,8 @@ mod news;
 #[cfg(target_os = "macos")]
 mod pinned;
 #[cfg(target_os = "macos")]
+mod waiting;
+#[cfg(target_os = "macos")]
 mod window;
 
 fn main() {

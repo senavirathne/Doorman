@@ -15,18 +15,21 @@ const DOOR: &str = "com.local.doorman.menu";
 /// After 20 seconds, launchd ends a program that doesn't stop by itself.
 const PATIENCE: Duration = Duration::from_secs(25);
 
-/// Stops the firewall, which puts the network back, and closes the door. They stay installed, so both are back when the
+/// Closes the door and stops the firewall, which puts the network back. They stay installed, so both are back when the
 /// Mac restarts.
 pub fn quit() -> io::Result<()> {
     require_root()?;
+    let user = fs::metadata("/dev/console")?.uid(); // whoever is logged in
+    let door = format!("gui/{user}/{DOOR}");
+    if is_loaded(&door) {
+        let _ = launchctl(&["bootout", &door]); // if someone has opened it by hand, launchd doesn't have it
+    }
+    // Last, because it can be the firewall that does this.
     if is_loaded(FIREWALL) {
         let _ = launchctl(&["bootout", FIREWALL]); // it complains if that takes a moment
         wait_until(|| !is_loaded(FIREWALL), "the firewall doesn't stop")?;
     }
-    let user = fs::metadata("/dev/console")?.uid(); // whoever is logged in
-    let door = format!("gui/{user}/{DOOR}");
-    // Last, because the door can be what has asked for this. If someone has opened it by hand, launchd doesn't have it.
-    if is_loaded(&door) { launchctl(&["bootout", &door]) } else { Ok(()) }
+    Ok(())
 }
 
 /// Starts the firewall again. Returns once it answers.
@@ -42,6 +45,11 @@ pub fn start() -> io::Result<()> {
 fn require_root() -> io::Result<()> {
     // SAFETY: this only returns a number.
     if unsafe { libc::geteuid() } == 0 { Ok(()) } else { Err(io::ErrorKind::PermissionDenied.into()) }
+}
+
+/// Whether the user is logged in at the screen.
+pub fn has_session(user: u32) -> bool {
+    is_loaded(&format!("gui/{user}"))
 }
 
 fn is_loaded(service: &str) -> bool {

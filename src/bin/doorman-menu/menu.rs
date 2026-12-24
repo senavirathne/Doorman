@@ -28,6 +28,9 @@ use super::window::{Window, configuration, load};
 /// Wide enough for a name, a switch and the options of a connection.
 const SIZE: NSSize = NSSize::new(380.0, 500.0);
 
+/// How the menu behaves, except while someone has to approve something.
+const CLOSES_ON_CLICK_ELSEWHERE: NSPopoverBehavior = NSPopoverBehavior::Transient;
+
 /// What launchd calls this program.
 const SERVICE: &str = "com.local.doorman.menu";
 
@@ -179,8 +182,7 @@ define_class!(
             }
             let Some(button) = status_item.button(self.mtm()) else { return };
             load(&view.borrow(), "?menu");
-            #[allow(deprecated)] // its successor needs macOS 14
-            NSApplication::sharedApplication(self.mtm()).activateIgnoringOtherApps(true); // so that a click elsewhere closes it
+            self.activate(); // so that a click elsewhere closes it
             popover.showRelativeToRect_ofView_preferredEdge(button.bounds(), &button, NSRectEdge::MinY);
         }
 
@@ -204,6 +206,20 @@ define_class!(
             pinned.replace(Some(Pinned::new(&menu, place, self.mtm())));
         }
 
+        #[unsafe(method(keepMenuOpen:))]
+        fn keep_menu_open(&self, _: Option<&AnyObject>) {
+            self.ivars().popover.setBehavior(NSPopoverBehavior::ApplicationDefined);
+        }
+
+        #[unsafe(method(letMenuClose:))]
+        fn let_menu_close(&self, _: Option<&AnyObject>) {
+            let popover = &self.ivars().popover;
+            popover.setBehavior(CLOSES_ON_CLICK_ELSEWHERE);
+            if popover.isShown() {
+                self.activate(); // macOS's question had the focus
+            }
+        }
+
         #[unsafe(method(openWindow:))]
         fn open_window(&self, _: Option<&AnyObject>) {
             self.show_window("");
@@ -220,7 +236,7 @@ impl Controller {
         let popover = NSPopover::new(main_thread);
         popover.setContentViewController(Some(&content));
         popover.setContentSize(SIZE);
-        popover.setBehavior(NSPopoverBehavior::Transient); // a click elsewhere closes it
+        popover.setBehavior(CLOSES_ON_CLICK_ELSEWHERE);
         let menu = Menu {
             status_item,
             popover,
@@ -255,6 +271,12 @@ impl Controller {
                 }
             });
         }
+    }
+
+    /// Makes this the app in front.
+    fn activate(&self) {
+        #[allow(deprecated)] // its successor needs macOS 14
+        NSApplication::sharedApplication(self.mtm()).activateIgnoringOtherApps(true);
     }
 
     fn show_window(&self, address: &str) {

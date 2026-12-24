@@ -43,7 +43,7 @@ jobs:
           rustup target add aarch64-apple-darwin
           build() {  # build <version> <target>
               cargo build --release --target "$2"
-              for program in target/"$2"/release/doorman{,-menu}; do
+              for program in target/"$2"/release/doorman{,-menu,-approval}; do
                   lipo -info "$program"
                   vtool -show-build "$program" | grep "minos 13.0"
               done

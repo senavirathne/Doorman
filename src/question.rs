@@ -4,6 +4,8 @@
 use std::io;
 use std::path::Path;
 
+use form_urlencoded::Serializer;
+
 use crate::ai::SHELLS;
 use crate::{
     Action, App, AppPath, Command, Destination, End, Host, KeepLog, Kind, Moment, OwnList, Pause, ProfileName, Rule,
@@ -69,6 +71,28 @@ impl Question {
 }
 
 impl Question {
+    /// On one line, for the program that shows it.
+    pub fn encode(&self) -> String {
+        let mut pairs = Serializer::new(String::new());
+        pairs.append_pair("text", &self.text);
+        if let Some(list) = &self.list {
+            pairs.append_pair("list", list);
+        }
+        pairs.finish()
+    }
+
+    pub fn decode(line: &str) -> Self {
+        let mut question = Self { text: String::new(), list: None };
+        for (key, value) in form_urlencoded::parse(line.as_bytes()).into_owned() {
+            match key.as_str() {
+                "text" => question.text = value,
+                "list" => question.list = Some(value),
+                _ => {}
+            }
+        }
+        question
+    }
+
     /// Where macOS asks for the password of an administrator instead, and shows no list.
     pub fn for_password(&self) -> Result<String, String> {
         match self {
