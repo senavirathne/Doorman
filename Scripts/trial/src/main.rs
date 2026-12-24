@@ -24,12 +24,21 @@ async fn main() {
     let length = text.lines().find(|line| line.to_lowercase().starts_with("content-length")).unwrap_or("?");
     println!("a large file: {length}, {} bytes with the header", large.len());
     let start = std::time::Instant::now();
-    let pages = (0..20).map(|_| tokio::spawn(page("example.com", "/")));
+    let pages = (0..50).map(|_| tokio::spawn(page("example.com", "/")));
     let mut good = 0;
-    for page in pages.collect::<Vec<_>>() {
-        good += usize::from(page.await.unwrap().is_ok_and(|page| page.len() == answer.len()));
+    for (index, page) in pages.collect::<Vec<_>>().into_iter().enumerate() {
+        match page.await.unwrap() {
+            Ok(page) if String::from_utf8_lossy(&page).trim_end().ends_with("</html>") => good += 1,
+            Ok(page) => println!("{index}: {} bytes, {:?}", page.len(), String::from_utf8_lossy(&page)),
+            Err(error) => println!("{index}: {error:?}"),
+        }
     }
-    println!("{good} of 20 at the same time, in {:?}", start.elapsed());
+    println!("{good} of 50 at the same time, in {:?}", start.elapsed());
+    let files = (0..5).map(|_| tokio::spawn(page("static.rust-lang.org", "/dist/channel-rust-1.90.0.toml")));
+    for file in files.collect::<Vec<_>>() {
+        println!("a large file at the same time: {:?}", file.await.unwrap().map(|file| file.len()));
+    }
+    println!("a certificate for another name: {:?}", tls::connect("github.com", 443, "www.apple.com").await.map(drop));
     for host in ["expired.badssl.com", "wrong.host.badssl.com", "self-signed.badssl.com", "nobody.invalid"] {
         println!("{host}: {:?}", tls::connect(host, 443, host).await.map(drop));
     }
