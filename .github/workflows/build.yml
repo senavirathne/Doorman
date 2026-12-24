@@ -5,6 +5,9 @@ on:
     branches: ["**"]
     paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Another commit than the latest, such as the one of a release
 
 permissions:
   contents: read
@@ -20,6 +23,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Lint
         run: |
@@ -37,6 +42,8 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Build
         run: |
@@ -86,6 +93,7 @@ jobs:
     with:
       chip: Intel
       mac: ${{ matrix.mac }}
+      commit: ${{ inputs.commit || github.sha }}
 
   no-mac:
     needs: test
@@ -105,6 +113,7 @@ jobs:
       - name: Start the tests for Apple silicon
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit || github.sha }}
         run: |
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/apple-silicon.yml/dispatches" \
-              -f ref="$GITHUB_REF_NAME" -f "inputs[run]=$GITHUB_RUN_ID" -f "inputs[commit]=$GITHUB_SHA"
+              -f ref="$GITHUB_REF_NAME" -f "inputs[run]=$GITHUB_RUN_ID" -f "inputs[commit]=$COMMIT"

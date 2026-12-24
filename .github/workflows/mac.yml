@@ -69,7 +69,7 @@ jobs:
 
       # A VLESS server that others have written, for the test of the proxies.
       - name: Get Xray
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && hashFiles('tests/proxies.py') != '' }}
         run: |
           [ "$(uname -m)" = arm64 ] && file=Xray-macos-arm64-v8a.zip || file=Xray-macos-64.zip
           curl -fsSL --retry 5 -o "$RUNNER_TEMP/xray.zip" \
