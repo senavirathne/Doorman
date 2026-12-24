@@ -14,6 +14,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::connect::first_that_works;
 use crate::proxy::{Login, Protocol, Proxy, UserId, WebSocket};
+use crate::requested_host::is_for_proxy;
 use crate::{Connection, Hostname};
 
 /// Until the proxy has connected to the target. A proxy such as Tor takes a while.
@@ -40,12 +41,12 @@ pub enum ServerStream {
 }
 
 impl Target {
-    /// Names the host if the app has, so that the proxy looks up its address. If that is only the name of those that hide
-    /// the real one, the address says more.
-    pub(crate) fn of(connection: &Connection) -> Self {
+    /// Names the host if the app has, so that the proxy looks up its address. The address says more if that is only the
+    /// name of those that hide the real one, or if the app asks a proxy of its own for the host.
+    pub(crate) fn of(connection: &Connection, first_bytes: &[u8]) -> Self {
         const HIDDEN: &str = "cloudflare-ech.com";
         let Connection { host, address, .. } = connection;
-        match host.as_ref().filter(|host| host.as_str() != HIDDEN) {
+        match host.as_ref().filter(|host| host.as_str() != HIDDEN && !is_for_proxy(first_bytes)) {
             Some(host) => Self::Host(host.clone(), address.port()),
             None => Self::Address(*address),
         }
@@ -62,34 +63,30 @@ impl fmt::Display for Target {
 }
 
 impl Proxy {
-    /// Connects to the target, and says at which address the proxy has answered. The functions look up the addresses of its
-    /// name, and connect to one of them with TLS, where the certificate has to be for a name. An error says what is wrong
-    /// with the proxy, such as `it doesn’t accept the name and password`.
+    /// Connects to the target. The functions look up the addresses of the proxy's name, and connect to one of them with TLS,
+    /// where the certificate has to be for a name. An error says what is wrong with the proxy, such as `it doesn’t accept
+    /// the name and password`.
     pub async fn connect<Tls>(
         &self,
         target: &Target,
         look_up: impl AsyncFnOnce(Hostname) -> io::Result<Vec<IpAddr>>,
         with_tls: impl Fn(SocketAddr, String) -> Tls,
-    ) -> io::Result<(ServerStream, SocketAddr)>
+    ) -> io::Result<ServerStream>
     where
         Tls: Future<Output = io::Result<DuplexStream>> + Send + 'static,
     {
         let connected = timeout(PATIENCE, async {
             let addresses = self.addresses(look_up).await?;
             let Some(name) = &self.certificate else {
-                let connect = async |address| Ok((TcpStream::connect(address).await?, address));
-                let connected = first_that_works(addresses.into_iter().map(connect)).await;
-                let (mut stream, address) = connected.map_err(|error| self.explain(error))?;
+                let connected = first_that_works(addresses.into_iter().map(TcpStream::connect)).await;
+                let mut stream = connected.map_err(|error| self.explain(error))?;
                 stream.set_nodelay(true)?;
                 greet(&mut stream, &self.protocol, target).await?;
-                return Ok((ServerStream::Tcp(stream), address));
+                return Ok(ServerStream::Tcp(stream));
             };
-            let connect = |address| {
-                let stream = with_tls(address, name.clone());
-                async move { Ok((stream.await?, address)) }
-            };
+            let connect = |address| with_tls(address, name.clone());
             let connected = first_that_works(addresses.into_iter().map(connect)).await;
-            let (mut stream, address) = connected.map_err(|error| self.explain(error))?;
+            let mut stream = connected.map_err(|error| self.explain(error))?;
             let stream = match &self.protocol {
                 Protocol::Vless { user: Some(user), web_socket } => {
                     if let Some(web_socket) = web_socket {
@@ -102,7 +99,7 @@ impl Proxy {
                     stream
                 }
             };
-            Ok((ServerStream::Pipe(stream), address))
+            Ok(ServerStream::Pipe(stream))
         });
         let late = |_| problem(format!("nothing answers at {}", self.place()));
         connected.await.map_err(late)?.map_err(|error: io::Error| match error.kind() {

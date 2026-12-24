@@ -217,7 +217,7 @@ pub struct Firewall<M> {
     stopped_ports: watch::Sender<BTreeSet<u16>>,
     proxies: Proxies,
     /// Where they have answered, which says whether they are on this Mac.
-    proxy_addresses: Mutex<HashMap<ProxyName, SocketAddr>>,
+    proxy_addresses: Mutex<HashMap<ProxyName, Vec<SocketAddr>>>,
     /// Of those that didn't work the last time.
     proxy_problems: Mutex<BTreeMap<ProxyName, String>>,
     session: Mutex<Session>,
@@ -258,14 +258,23 @@ struct Way {
 /// What the ways depend on.
 struct Ways<'a> {
     rules: &'a Rules,
-    /// The proxies in use that are on this Mac, such as Tor.
+    /// Those in use, with their addresses as far as Doorman knows them.
+    proxies: Vec<(Proxy, Vec<SocketAddr>)>,
+    /// Those of them that are on this Mac, such as Tor.
     servers: Vec<Server>,
 }
 
 impl Ways<'_> {
-    /// Whether the app is one of those proxies.
+    /// Whether the app is one of the proxies on this Mac.
     fn has(&self, app: &AppPath) -> bool {
         self.servers.iter().any(|server| server.app == *app)
+    }
+
+    fn lead_to_proxy(&self, connection: &Connection) -> bool {
+        let leads_to = |(proxy, addresses): &(Proxy, Vec<SocketAddr>)| {
+            addresses.contains(&connection.address) && proxy.is_wanted_by(connection)
+        };
+        self.proxies.iter().any(leads_to)
     }
 }
 
@@ -863,20 +872,25 @@ impl<M: Mac> Firewall<M> {
 
     fn ways<'a>(&self, rules: &'a Rules) -> Ways<'a> {
         let is_used = |name: &ProxyName| rules.proxy_rules().any(|rule| rule.proxy.as_ref() == Some(name));
-        let is_here = |address: &SocketAddr| address.ip().is_loopback() || self.mac.interface(address.ip()).is_some();
         let has_proxies = rules.proxy_rules().next().is_some();
         let proxies = if has_proxies { self.proxies.list().unwrap_or_default() } else { Vec::new() };
         let known = self.proxy_addresses.lock().unwrap();
-        let address = |(name, proxy): &(ProxyName, Proxy)| proxy.address().or_else(|| known.get(name).copied());
-        let addresses = proxies.iter().filter(|(name, _)| is_used(name)).filter_map(address);
-        let servers = addresses.filter(is_here).filter_map(|address| self.mac.server_at(address)).collect();
-        Ways { rules, servers }
+        let addresses = |(name, proxy): (ProxyName, Proxy)| {
+            let known = || known.get(&name).cloned().unwrap_or_default();
+            let addresses = proxy.address().map_or_else(known, |address| vec![address]);
+            (proxy, addresses)
+        };
+        let proxies: Vec<_> = proxies.into_iter().filter(|(name, _)| is_used(name)).map(addresses).collect();
+        let is_here = |address: &&SocketAddr| address.ip().is_loopback() || self.mac.interface(address.ip()).is_some();
+        let here = proxies.iter().flat_map(|(_, addresses)| addresses).filter(is_here);
+        let servers = here.filter_map(|address| self.mac.server_at(*address)).collect();
+        Ways { rules, proxies, servers }
     }
 
-    /// The local network needs no proxy. Nor does the program of a proxy on this Mac, whose connections would go in
-    /// circles. The processes are the app's, and those that led to it.
+    /// The local network needs no proxy. Nor does what leads to a proxy, or what the program of a proxy on this Mac opens:
+    /// it would go in circles. The processes are the app's, and those that led to it.
     fn way(&self, ways: &Ways, connection: &Connection, processes: &[i32]) -> Way {
-        if connection.is_local() || !self.is_on() {
+        if connection.is_local() || !self.is_on() || ways.lead_to_proxy(connection) {
             return Way::default();
         }
         let is_of_proxy = ways.servers.iter().any(|server| processes.contains(&server.process));
@@ -899,16 +913,19 @@ impl<M: Mac> Firewall<M> {
     }
 
     /// Whatever is wrong with the proxy, this never connects directly.
-    async fn reach_through(self: &Arc<Self>, name: &ProxyName, connection: &Connection) -> io::Result<ServerStream> {
+    async fn reach_through(
+        self: &Arc<Self>,
+        name: &ProxyName,
+        app: &AppPath,
+        target: &Target,
+    ) -> io::Result<ServerStream> {
         let result = async {
             let proxy = self.proxies.find(name)?.ok_or_else(|| io::Error::other("it isn't there any more"))?;
-            let (stream, address) = self.connect_through(&proxy, &Target::of(connection)).await?;
-            self.proxy_addresses.lock().unwrap().insert(name.clone(), address);
-            Ok::<_, io::Error>(stream)
+            self.connect_through(name, &proxy, target).await
         };
         let result = result.await;
         if let Err(error) = &result {
-            self.mac.log(&format!("{} can't use the proxy {name}: {error}", connection.app.name()));
+            self.mac.log(&format!("{} can't use the proxy {name}: {error}", app.name()));
         }
         let mut problems = self.proxy_problems.lock().unwrap();
         match &result {
@@ -922,12 +939,16 @@ impl<M: Mac> Firewall<M> {
 
     async fn connect_through(
         self: &Arc<Self>,
+        name: &ProxyName,
         proxy: &Proxy,
         target: &Target,
-    ) -> io::Result<(ServerStream, SocketAddr)> {
+    ) -> io::Result<ServerStream> {
         let look_up = async |host: Hostname| {
             let firewall = self.clone();
-            spawn_blocking(move || firewall.mac.addresses(&host)).await?
+            let addresses = spawn_blocking(move || firewall.mac.addresses(&host)).await??;
+            let places = addresses.iter().map(|address| SocketAddr::new(*address, proxy.port)).collect();
+            self.proxy_addresses.lock().unwrap().insert(name.clone(), places);
+            Ok(addresses)
         };
         let with_tls = |address, name| {
             let firewall = self.clone();
@@ -939,14 +960,15 @@ impl<M: Mac> Firewall<M> {
     /// Loads a small page of Apple's through a proxy, as macOS does to find out whether a network works.
     async fn test_proxy(self: &Arc<Self>, name: &str) -> io::Result<ProxyTest> {
         const HOST: &str = "captive.apple.com";
-        let proxy = name.parse().ok().map(|name| self.proxies.find(&name)).transpose()?.flatten();
-        let proxy = proxy.ok_or_else(|| io::Error::other(format!("there is no proxy {name}")))?;
+        let unknown = || io::Error::other(format!("there is no proxy {name}"));
+        let name: ProxyName = name.parse().map_err(|_| unknown())?;
+        let proxy = self.proxies.find(&name)?.ok_or_else(unknown)?;
         let start = Instant::now();
         let target = |port| Target::Host(HOST.parse().expect("a host's name"), port);
         let request = format!("GET /hotspot-detect.html HTTP/1.0\r\nHost: {HOST}\r\n\r\n");
         let mut page = Vec::new();
         let load = async {
-            match self.connect_through(&proxy, &target(80)).await?.0 {
+            match self.connect_through(&name, &proxy, &target(80)).await? {
                 ServerStream::Tcp(mut stream) => {
                     stream.write_all(request.as_bytes()).await?;
                     stream.take(MAX_REQUEST).read_to_end(&mut page).await
@@ -960,7 +982,7 @@ impl<M: Mac> Firewall<M> {
         let loaded = timeout(PATIENCE, load).await;
         match loaded.map_err(|_| io::Error::other(format!("{HOST} doesn’t answer through it")))? {
             Err(error) if error.kind() == ErrorKind::HostUnreachable => {
-                self.connect_through(&proxy, &target(443)).await?;
+                self.connect_through(&name, &proxy, &target(443)).await?;
                 Ok(ProxyTest { time: start.elapsed(), is_only_for_https: true })
             }
             Ok(_) if page.is_empty() => Err(proxy.explain_end()),
@@ -1228,7 +1250,9 @@ impl<M: Mac> Firewall<M> {
         let result = tokio::select! {
             result = async {
                 let server = match &way.proxy {
-                    Some(name) => self.reach_through(name, &connection).await?,
+                    Some(name) => {
+                        self.reach_through(name, &connection.app, &Target::of(&connection, &first_bytes)).await?
+                    }
                     None => ServerStream::Tcp(self.reach(&connection, app_end.ip(), &traffic).await?),
                 };
                 relay(app, server, &first_bytes, count, &pace, may_send).await

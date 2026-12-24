@@ -346,7 +346,7 @@ These choices belong to a profile, and the narrowest one counts.
 - **Your provider can still see the names of the sites.** Before an app connects, it asks your usual DNS server for the site's address, and that doesn't go through the proxy. The proxy hides the connection, not the name. To hide both, use a VPN.
 - **If the proxy doesn't work, the app can't connect.** Doorman never connects directly instead. `doorman status` says what is wrong. Only while Doorman is [off](#turn-off), every app connects directly.
 - **Calls and games of these apps stop** within two seconds, because they would go around the proxy.
-- **Some connections always go directly:** those in your own network, those of the proxy's own program, such as Tor, and what macOS needs to get online, such as DNS and the login page of a hotel.
+- **Some connections always go directly:** those in your own network, those of an app that already uses the same proxy by itself, those of the proxy's own program, such as Tor, and what macOS needs to get online, such as DNS and the login page of a hotel.
 - With `socks5://` and `http://`, others on the way to the proxy can read your password. `https://` and `vless://` hide it, and Doorman checks the proxy's certificate. There is no way to switch that off.
 - If the proxy is on this Mac, its data doesn't count a second time.
 - While a profile uses a proxy, Doorman doesn't fetch the icons of sites. It still gets new versions of blocklists directly.

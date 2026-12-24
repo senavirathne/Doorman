@@ -22,6 +22,12 @@ pub fn requested_host(bytes: &[u8]) -> Result<Option<Hostname>, Incomplete> {
     }
 }
 
+/// Whether an app talks to a proxy of its own, in plain HTTP. Then the host that it asks for isn't the server.
+pub(crate) fn is_for_proxy(bytes: &[u8]) -> bool {
+    let target = METHODS.iter().find_map(|method| bytes.strip_prefix(*method));
+    target.is_some_and(|target| !matches!(target.first(), None | Some(b'/' | b'*')))
+}
+
 /// The path of the page that a request in plain HTTP is for. What follows a question mark is left out, because
 /// it can hold passwords.
 pub fn http_path(bytes: &[u8]) -> Option<String> {

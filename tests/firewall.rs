@@ -1737,6 +1737,51 @@ async fn nothing_goes_around_a_proxy() {
     assert!(setup.icon("www.facebook.com").await.starts_with(&[0x89]), "now it may look");
 }
 
+/// Such as a browser that uses the proxy in System Settings. It names a site, but connects to that proxy.
+#[tokio::test]
+async fn an_app_can_have_a_proxy_of_its_own() {
+    let (port, asked) = socks_proxy().await;
+    let setup = Setup::new("allow * *\n", Some("203.0.113.7:8080".parse().unwrap()), &[]).await;
+    setup.change(&format!("proxy add work socks5://127.0.0.1:{port}")).await.unwrap();
+    setup.change("proxy use work *").await.unwrap();
+    for request in ["CONNECT www.example.com:443", "GET http://www.example.com/page", "GET /page"] {
+        let request = format!("{request} HTTP/1.1\r\nHost: www.example.com\r\n\r\n");
+        assert_eq!(exchange(setup.connect().await, request.as_bytes()).await.unwrap(), request.as_bytes());
+    }
+    assert_eq!(*asked.lock().unwrap(), ["[203, 0, 113, 7]", "[203, 0, 113, 7]", "www.example.com"]);
+}
+
+/// In companies, the proxy of the browser is often the same one.
+#[tokio::test]
+async fn what_leads_to_a_proxy_does_not_go_through_it() {
+    let (port, asked) = socks_proxy().await;
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let setup = Setup::new("allow * *\n", Some(address), &[]).await;
+    setup.change(&format!("proxy add work socks5://proxy.example.com:{port}")).await.unwrap();
+    setup.change("proxy use work *").await.unwrap();
+    *setup.mac.addresses.lock().unwrap() = vec![address.ip()];
+    let ways = async || {
+        let log = setup.log(1).await;
+        log.iter().map(|line| line.proxy.is_some()).collect::<Vec<_>>()
+    };
+    assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap(), b"hello");
+    assert_eq!(asked.lock().unwrap().drain(..).count(), 1, "Doorman doesn't know yet where it is");
+    let mut browser = setup.connect().await;
+    browser.write_all(&[5, 1, 0]).await.unwrap();
+    let mut answer = [0; 2];
+    browser.read_exact(&mut answer).await.unwrap();
+    assert_eq!((answer, asked.lock().unwrap().len()), ([5, 0], 0));
+    assert_eq!(ways().await, [true, false]);
+
+    // With TLS, other sites can have the same address, such as those behind Cloudflare.
+    let user = "d342d11e-d424-4583-b36e-524ab1f0afa4";
+    setup.change(&format!("proxy add work vless://{user}@{address}?sni=proxy.example.com")).await.unwrap();
+    for host in ["proxy.example.com", "www.example.com"] {
+        let _ = exchange(setup.connect().await, &page(host)).await;
+    }
+    assert_eq!(ways().await, [true, false, false, true]);
+}
+
 /// `ssh -D` connects first, and only then it accepts connections.
 #[tokio::test]
 async fn the_connection_of_a_proxy_goes_on_when_it_begins_to_serve() {

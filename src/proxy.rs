@@ -270,6 +270,12 @@ impl Proxy {
         address
     }
 
+    /// Whether a connection to one of its addresses leads to the proxy itself. With TLS, others can have the same address,
+    /// such as all the sites behind Cloudflare.
+    pub(crate) fn is_wanted_by(&self, connection: &Connection) -> bool {
+        self.certificate.as_ref().is_none_or(|name| name.parse().ok() == connection.host)
+    }
+
     /// Where it is, if it doesn't have a name.
     pub(crate) fn address(&self) -> Option<SocketAddr> {
         let is_here = self.host == "localhost";
