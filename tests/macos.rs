@@ -390,12 +390,16 @@ fn leaves_connections_within_this_mac_alone() {
 fn apps_connect_through_a_vpn() {
     for other_end in ["10.99.0.1", "10.99.0.2"] {
         let _vpn = Vpn::start(other_end);
-        let port = serve_page("10.99.0.2:0");
-        let url = format!("http://203.0.113.8:{port}");
-        assert!(loads_with_curl(&url), "without Doorman");
+        let sites = [
+            format!("203.0.113.8:{}", serve_page("10.99.0.2:0")),
+            format!("[2001:db8:3::8]:{}", serve_page("[2001:db8:2::2]:0")),
+        ];
+        assert!(sites.iter().all(|site| loads_with_curl(&format!("http://{site}"))), "without Doorman");
         let doorman = Doorman::start("");
-        assert!(loads_with_curl(&url), "with Doorman, and {other_end} at the other end");
-        doorman.expect(&format!("allow /usr/bin/curl 203.0.113.8:{port}"));
+        for site in &sites {
+            assert!(loads_with_curl(&format!("http://{site}")), "with Doorman, and {other_end} at the other end");
+            doorman.expect(&format!("allow /usr/bin/curl {site}"));
+        }
         assert!(refuses_quic("192.0.2.1:443"), "this is how Doorman checks its rules");
     }
 }
