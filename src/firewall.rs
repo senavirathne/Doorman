@@ -899,7 +899,7 @@ impl<M: Mac> Firewall<M> {
     }
 
     /// Whatever is wrong with the proxy, this never connects directly.
-    async fn reach_through(&self, name: &ProxyName, connection: &Connection) -> io::Result<ServerStream> {
+    async fn reach_through(self: &Arc<Self>, name: &ProxyName, connection: &Connection) -> io::Result<ServerStream> {
         let result = async {
             let proxy = self.proxies.find(name)?.ok_or_else(|| io::Error::other("it isn't there any more"))?;
             let (stream, address) = self.connect_through(&proxy, &Target::of(connection)).await?;
@@ -920,12 +920,24 @@ impl<M: Mac> Firewall<M> {
         result
     }
 
-    async fn connect_through(&self, proxy: &Proxy, target: &Target) -> io::Result<(ServerStream, SocketAddr)> {
-        proxy.connect(target, |address, name| self.mac.connect_tls(address, name)).await
+    async fn connect_through(
+        self: &Arc<Self>,
+        proxy: &Proxy,
+        target: &Target,
+    ) -> io::Result<(ServerStream, SocketAddr)> {
+        let look_up = async |host: Hostname| {
+            let firewall = self.clone();
+            spawn_blocking(move || firewall.mac.addresses(&host)).await?
+        };
+        let with_tls = |address, name| {
+            let firewall = self.clone();
+            async move { firewall.mac.connect_tls(address, name).await }
+        };
+        proxy.connect(target, look_up, with_tls).await
     }
 
     /// Loads a small page of Apple's through a proxy, as macOS does to find out whether a network works.
-    async fn test_proxy(&self, name: &str) -> io::Result<ProxyTest> {
+    async fn test_proxy(self: &Arc<Self>, name: &str) -> io::Result<ProxyTest> {
         const HOST: &str = "captive.apple.com";
         let proxy = name.parse().ok().map(|name| self.proxies.find(&name)).transpose()?.flatten();
         let proxy = proxy.ok_or_else(|| io::Error::other(format!("there is no proxy {name}")))?;

@@ -42,10 +42,11 @@ pub(crate) async fn connect(first: Route, others: impl Future<Output = Vec<Route
         Ok(Err(error)) => Some(error),
         Err(_) => None, // it goes on trying
     };
+    let others = async { first_that_works(others.await.into_iter().map(Route::connect)).await };
     let server = timeout(PATIENCE, async {
         tokio::select! {
             Ok(server) = &mut direct, if failure.is_none() => Some(server),
-            Some(server) = first_that_answers(others) => Some(server),
+            Ok(server) = others => Some(server),
             else => None,
         }
     });
@@ -53,20 +54,27 @@ pub(crate) async fn connect(first: Route, others: impl Future<Output = Vec<Route
     server.ok_or_else(|| failure.unwrap_or_else(|| ErrorKind::TimedOut.into()))
 }
 
-async fn first_that_answers(routes: impl Future<Output = Vec<Route>>) -> Option<TcpStream> {
-    let mut attempts = JoinSet::new();
-    for route in routes.await {
-        attempts.spawn(route.connect());
-        if let Ok(Some(Ok(Ok(server)))) = timeout(HEAD_START, attempts.join_next()).await {
-            return Some(server);
+/// Begins one attempt after the other, and returns what works first. An error is the one of the last that has failed.
+pub(crate) async fn first_that_works<T, Attempt>(attempts: impl IntoIterator<Item = Attempt>) -> io::Result<T>
+where
+    T: Send + 'static,
+    Attempt: Future<Output = io::Result<T>> + Send + 'static,
+{
+    let (mut attempts, mut running) = (attempts.into_iter(), JoinSet::new());
+    let mut failure = io::Error::from(ErrorKind::NotFound);
+    loop {
+        let next = attempts.next();
+        let patience = if next.is_some() { HEAD_START } else { Duration::MAX };
+        if let Some(attempt) = next {
+            running.spawn(attempt);
+        }
+        match timeout(patience, running.join_next()).await {
+            Ok(Some(Ok(Ok(result)))) => return Ok(result),
+            Ok(Some(Ok(Err(error)))) => failure = error,
+            Ok(None) => return Err(failure),
+            _ => {} // it goes on trying
         }
     }
-    while let Some(attempt) = attempts.join_next().await {
-        if let Ok(Ok(server)) = attempt {
-            return Some(server);
-        }
-    }
-    None
 }
 
 /// The own address that this computer uses for a server. This sends nothing.

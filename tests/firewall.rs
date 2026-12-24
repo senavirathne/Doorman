@@ -742,13 +742,17 @@ impl SilentServer {
 }
 
 /// At the same port of another address of this computer. macOS has only one for IPv4.
-async fn echo_server_beside(port: u16) -> SocketAddr {
+async fn listen_beside(port: u16) -> TcpListener {
     for address in [IpAddr::V6(Ipv6Addr::LOCALHOST), IpAddr::from([127, 0, 0, 2])] {
         if let Ok(listener) = TcpListener::bind((address, port)).await {
-            return echo(listener);
+            return listener;
         }
     }
     panic!("this computer has no other address");
+}
+
+async fn echo_server_beside(port: u16) -> SocketAddr {
+    echo(listen_beside(port).await)
 }
 
 async fn unused_address() -> SocketAddr {
@@ -1545,7 +1549,10 @@ async fn calls_and_games_of_a_blocked_app_stop() {
 
 /// A SOCKS5 proxy that connects to nowhere: it notes what it was asked for, and sends everything back.
 async fn socks_proxy() -> (u16, Arc<Mutex<Vec<String>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    socks(TcpListener::bind("127.0.0.1:0").await.unwrap())
+}
+
+fn socks(listener: TcpListener) -> (u16, Arc<Mutex<Vec<String>>>) {
     let (port, asked) = (listener.local_addr().unwrap().port(), Arc::<Mutex<Vec<String>>>::default());
     let notes = asked.clone();
     tokio::spawn(async move {
@@ -1667,13 +1674,32 @@ async fn a_proxy_on_this_mac_connects_directly() {
     assert_eq!(used().await, [("/opt/tor".to_string(), 10), ("/opt/torrent".to_string(), 10)]);
 
     // Its name only says where it is once it has answered.
-    setup.mac.servers.lock().unwrap().insert(port, Server { process: 7, app: "/usr/bin/ssh".parse().unwrap() });
-    let hosts = fs::read_to_string("/etc/hosts").unwrap();
-    let names = hosts.lines().filter(|line| line.starts_with("127.")).flat_map(|line| line.split_whitespace().skip(1));
-    let Some(name) = names.into_iter().find(|name| *name != "localhost") else { return };
-    setup.change(&format!("proxy add work socks5://{name}:{port}")).await.unwrap();
-    assert_eq!(connect("/usr/bin/curl", &[10]).await, 1, "{name}");
-    assert_eq!(connect("/usr/bin/ssh", &[7]).await, 0, "{name}");
+    *setup.mac.addresses.lock().unwrap() = vec![Ipv4Addr::LOCALHOST.into()];
+    setup.change(&format!("proxy add work socks5://my-mac.local:{port}")).await.unwrap();
+    assert_eq!(connect("/usr/bin/curl", &[10]).await, 1);
+    assert_eq!(connect("/opt/tor", &[7]).await, 0);
+}
+
+/// As for every other host, Doorman doesn't wait for an address that doesn't answer.
+#[tokio::test]
+async fn a_proxy_can_have_several_addresses() {
+    let silent = SilentServer::new();
+    let listener = listen_beside(silent.address.port()).await;
+    let addresses = vec![silent.address.ip(), listener.local_addr().unwrap().ip()];
+    let (port, asked) = socks(listener);
+    let setup = Setup::new("allow * *\n", Some(unused_address().await), &[]).await;
+    *setup.mac.addresses.lock().unwrap() = addresses;
+    setup.change(&format!("proxy add work socks5://proxy.example.com:{port}")).await.unwrap();
+    setup.change("proxy use work *").await.unwrap();
+    let start = Instant::now();
+    assert_eq!(exchange(setup.connect().await, &page("a.example")).await.unwrap(), page("a.example"));
+    assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    assert_eq!(*asked.lock().unwrap(), ["a.example"]);
+
+    setup.mac.addresses.lock().unwrap().clear();
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
+    let problem = "the proxy work: nobody knows the address of proxy.example.com";
+    assert_eq!(setup.activity().await.problems, [problem]);
 }
 
 /// Its open connections, its calls, and Doorman's look for the icons of the sites.

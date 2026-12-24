@@ -4,7 +4,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
-use doorman::{Connection, Proxies, Proxy, ProxyName, ProxyPlace, ProxyRule, Rules, ServerStream, Target};
+use doorman::{Connection, Hostname, Proxies, Proxy, ProxyName, ProxyPlace, ProxyRule, Rules, ServerStream, Target};
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, copy_bidirectional, duplex};
 use tokio::net::{TcpListener, TcpStream};
@@ -346,7 +346,9 @@ async fn passes(address: &str, target: &str) -> Result<(), String> {
         received.unwrap();
         assert!(back == data, "nothing gets lost or changed");
     }
-    let (stream, address) = proxy(address).connect(&to(target), no_tls).await.map_err(|error| error.to_string())?;
+    let look_up = async |host: Hostname| panic!("it is at an address, not at {host}");
+    let connected = proxy(address).connect(&to(target), look_up, no_tls).await;
+    let (stream, address) = connected.map_err(|error| error.to_string())?;
     assert!(address.ip().is_loopback());
     match stream {
         ServerStream::Tcp(stream) => talk(stream).await,
