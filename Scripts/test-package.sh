@@ -340,30 +340,39 @@ check "it counts there" within 10 page "Sites of curl"
 sleep 2
 screencapture -x session.png
 download="https://github.com/senavirathne/Doorman/releases/download/v0.2.0/Doorman.tar.gz"
-check "a file of 3.95 MB downloads" fetch --location "$download"
-speed_of_curl() { doorman log --speed-over "$1" | sed -nE 's/^.usr.bin.curl,.*,([0-9.]+),(yes|no)$/\1/p' | sort -n | tail -1; }
-is_average() {  # 3.95 MB are 31.6 Mbit
-    awk -v five="$(speed_of_curl 5)" -v minute="$(speed_of_curl 60)" \
-        'BEGIN { print five " Mbit/s over 5 s, " minute " over a minute"; exit !(five > 5 && five < 8 && minute > 0.5 && minute < 0.8) }'
+check "a file of 3.95 MB downloads in 8 seconds" fetch --location --limit-rate 500k "$download"
+is_average() {  # 500 KB a second are 4.1 Mbit
+    doorman log | sed -nE 's/^.usr.bin.curl,.*,([0-9]+),[0-9]+,[0-9]+,([0-9.]+),(yes|no)$/\2 Mbit\/s, open for \1 s/p' | sort -n | tail -1 |
+        awk '{ print; exit !($1 > 3 && $1 < 6 && $5 > 5 && $5 < 15) }'
 }
-check "the log has its average speed" within 5 is_average  # Doorman measures once a second
-check "the log can leave out what is slower" shows "^/usr/bin/curl,.*github" doorman log --faster-than 5 Mbit/s
+check "the log has its speed, and how long it was open" within 5 is_average  # Doorman measures once a second
+check "the log can leave out what is slower" shows "^/usr/bin/curl,.*github" doorman log --faster-than 3 Mbit/s
 check "nothing is faster than it was" refute grep /usr/bin/curl <(doorman log --faster-than 8 Mbit/s)
 check "the log says what started a program" \
     grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,,www.iana.org," <(doorman log)
 check "the window has a page for it" page Connections press
 sleep 2
-check "it can be searched" within 10 page "Search programs and destinations" focus
+check "it can be searched" within 10 page "Search for an app or a site" focus
 osascript -e 'tell application "System Events" to keystroke "curl"' -e 'tell application "System Events" to key code 36'
 sleep 2
 check "it shows the speed, and leads to a limit" within 20 page "Limit curl at www.iana.org"
-check "the time for the average can be chosen" page "30 s" press
-sleep 1
 check "a column sorts the lines" within 10 page "Sort by data" press
 sleep 2
-check "they can be in groups" within 10 page "Site" press
-sleep 2
+choose() {  # choose <pop-up menu> <the beginning of a choice>
+    within 10 page "$1" focus && osascript -e "tell application \"System Events\" to keystroke \"$2\""
+}
+check "they can be in groups" choose "Group by" Site
 check "there is a group for a site" within 20 page "iana.org*"
+check "they can be icons, as in Finder" within 10 page Icons press
+check "a site is a folder there" within 20 page iana.org
+sleep 1
+screencapture -x icons.png
+check "it opens" page iana.org press
+check "then there is a way back" within 10 page All
+check "they can be in columns" within 10 page Columns press
+check "with the details of a connection" within 10 page curl press
+sleep 1
+screencapture -x columns.png
 check "the command has groups too" shows "^iana.org,[0-9]+,[0-9]+,[0-9]+," doorman log --group-by site --regex "iana[.]org$"
 check "speeds can be in bytes" doorman set speeds MB/s
 sleep 2
@@ -375,6 +384,9 @@ check "it has a map" within 10 page Map press
 sleep 1
 screencapture -x map.png
 check "it leads back to the list" within 10 page List press
+check "it can show only what was blocked" choose Show "Only blocked"
+check "then other connections are gone" within 10 refute page "Limit curl at www.iana.org"
+check "and everything again" choose Show Everything
 check "the log names countries" grep -Eq "^/usr/bin/curl,.*,allow,,www.iana.org,[0-9a-f.:]+,[A-Z][A-Za-z ]+,443," <(doorman log)
 check "it can be copied for an AI" within 10 page "Copy for an AI" press
 is_copied() { pbpaste | grep -q "Which connections are unusual" && pbpaste | grep -q "^/usr/bin/curl,"; }
@@ -538,7 +550,7 @@ print_pictures() {  # print_pictures <height> <width> <top> <left> <name...>
 width=$(sips -g pixelWidth menu.png | awk '/pixelWidth/ {print $2}')
 print_menu() { print_pictures 420 960 0 $((width - 960)) "$@"; }
 print_menu menu switched permission notification
-print_pictures 620 800 110 $(((width - 800) / 2)) window data month session speed connections map blocklists pasted import \
+print_pictures 620 800 110 $(((width - 800) / 2)) window data month session speed icons columns connections map blocklists pasted import \
     settings rules limit signer
 
 # Another process, WebKit's, makes Safari's connections.
@@ -655,8 +667,12 @@ sudo doorman limit Default none
 doorman set mode advanced
 streaming_file=/etc/doorman.streaming-sites
 check "the window has a page for streaming sites" within 20 page "Streaming sites" press
-check "it suggests an address that isn't on its list" within 10 page "Add *.static.rust-lang.org" press
-check "a click adds that" within 10 grep -qx "[*].static.rust-lang.org rust-lang.org" $streaming_file
+check "another address can be added" within 10 page "Another address" focus
+osascript -e 'tell application "System Events" to keystroke "*.static.rust-lang.org"'
+check "with a name" within 10 page "Its site" focus
+osascript -e 'tell application "System Events" to keystroke "Rust"'
+check "a click adds it" page "Add this address" press
+check "it is on the list then" within 10 grep -qx "[*].static.rust-lang.org Rust" $streaming_file
 sleep 2
 screencapture -x streaming.png
 print_pictures 620 800 110 $(((width - 800) / 2)) streaming
