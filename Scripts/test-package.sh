@@ -1,11 +1,11 @@
 #!/bin/bash
-# Tests a packaged Doorman folder on a CI Mac: installs it, answers its alerts as a user would, and
-# removes it again. It needs sudo without a password and a logged-in user, and it changes the Mac's
-# settings. Every check runs, even after one fails.
+# Tests what people download, the installer and the folder, on a CI Mac: installs it, answers its alerts as a
+# user would, and removes it again. It needs sudo without a password and a logged-in user, and it changes the
+# Mac's settings. Every check runs, even after one fails.
 #
-#   Scripts/test-package.sh Doorman
+#   Scripts/test-package.sh Doorman Doorman.pkg
 
-package="$1"
+package="$1" installer="$2"
 rules=/etc/doorman.rules
 failures=0
 
@@ -125,7 +125,7 @@ finish() {
     cut -c1-300 doorman.log
 
     check "it identified every app" identifies_every_app
-    check "it uninstalls" bash "$package/uninstall.sh"
+    check "it uninstalls" sudo doorman uninstall
     check "the program is gone" test ! -e /usr/local/bin/doorman
     check "the icon is gone" refute pgrep -x Doorman
     check "the rules stay" test -e "$rules"
@@ -145,8 +145,10 @@ lipo /bin/ls -thin $other_chip -output "$other/doorman"
 check "the installer says which file this Mac needs" \
     grep -Fq "Yours needs the file $(echo Doorman-*.tar.gz)." <(bash "$other/install.sh")
 
-xattr -r -w com.apple.quarantine "0081;00000000;Safari;" "$package"  # as a browser does
-check "it installs" bash "$package/install.sh"
+xattr -r -w com.apple.quarantine "0081;00000000;Safari;" "$package" "$installer"  # as a browser does
+install() { sudo installer -pkg "$installer" -target /; }
+check "it installs" install
+check "it has the code for each kind of Mac" shows "x86_64 arm64|arm64 x86_64" lipo -info /usr/local/bin/doorman
 check "launchd starts it" within 10 redirects
 has_licenses() {  # has_licenses <folder>
     cmp "$1/Doorman.txt" LICENSE && grep -q "^objc2 " "$1/Libraries.txt" && grep -q "Rust Standard Library" "$1/Rust.html"
@@ -959,8 +961,33 @@ kill "$menu_process"
 is_restarted() { pgrep -x Doorman | grep -qvx "$menu_process"; }
 check "launchd brings the icon back" within 20 is_restarted
 
+# macOS can install a package, but not remove it. So Doorman does that itself.
+doorman uninstall everything >answer.txt 2>&1 &
+check "macOS asks before Doorman goes" \
+    within 10 asks "Doorman is trying to uninstall itself, with all your rules, profiles and lists"
+screencapture -x uninstall.png
+check "nothing goes before that" redirects
+enter_password
+leftovers() {
+    sudo find /Applications /Library/{PrivilegedHelperTools,LaunchDaemons,LaunchAgents} /usr/local/bin ~/Library \
+        /private/{etc,var/db,var/run} -maxdepth 4 -iname "*doorman*" 2>/dev/null
+}
+is_gone() { refute runs && refute pgrep -x Doorman && refute redirects && [ -z "$(leftovers)" ]; }
+check "then nothing of it is left" within 30 is_gone
+leftovers
+check "apps connect directly" fetch https://www.iana.org
+
+# Many people only drag the app to the Trash.
+check "it installs again" install
+check "it runs again" within 10 redirects
+sudo mv /Applications/Doorman.app "$HOME/Doorman in the Trash.app"
+check "without its app, it offers to remove the rest" within 20 \
+    asks "uninstall the rest of itself, because its app is no longer in the Applications folder"
+enter_password
+check "the rest goes then" within 30 refute test -e /Library/PrivilegedHelperTools/doorman
+check "the rules stay for the next time" test -e "$rules"
+
 # What everyone does who has version 0.3. The name of the imported list stands for one of Doorman's own since then.
-bash "$package/uninstall.sh"
 sudo rm -rf /etc/doorman.*
 mkdir before
 /usr/bin/curl --silent --show-error --fail --location --max-time 60 \
@@ -975,7 +1002,7 @@ sudo doorman import-blocklist Gambling gambling.txt
 fetch https://www.iana.org
 check "it counts data" within 10 shows "[KM]B today .* /usr/bin/curl$" doorman data
 check "it has the public list" within 60 shows "StevenBlack/hosts/master/hosts: [0-9]{5,} entries" doorman blocklists
-check "an update installs over it" bash "$package/install.sh"
+check "an update installs over it" install
 check "it runs then" within 10 redirects
 check "its icon appears" within 10 pgrep -x Doorman
 check "the rules are still there" grep -qx "block /usr/bin/nc old.example" "$rules"

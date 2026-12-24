@@ -229,6 +229,9 @@ impl<D: Desktop> Pages<D> {
                 query.text(name).map_or(Ok(()), |value| self.change_setting(name, value))?;
             }
             query.text("keep-log").map_or(Ok(()), |limit| self.limit_log(limit))?;
+            if query.has("uninstall") {
+                self.uninstall(query.has("everything"))?;
+            }
             return Ok(Page::Settings);
         }
         if let Some(name) = query.text("add") {
@@ -315,6 +318,15 @@ impl<D: Desktop> Pages<D> {
             self.desktop.start()?;
         }
         if query.has("quit") && self.desktop.change(&words(&[&"quit"]))? {
+            self.desktop.quit();
+        }
+        Ok(())
+    }
+
+    /// Removes Doorman from this Mac, and this app with it.
+    fn uninstall(&self, everything: bool) -> Result<(), String> {
+        let command = if everything { words(&[&"uninstall", &"everything"]) } else { words(&[&"uninstall"]) };
+        if self.desktop.change(&command)? {
             self.desktop.quit();
         }
         Ok(())
@@ -424,6 +436,7 @@ impl<D: Desktop> Pages<D> {
                 h2.section { "Quit" }
                 p { "This also removes the door from the menu bar. Open Doorman or restart this Mac to get it back." }
                 div.buttons { (quit_link(false, "Quit Doorman…")) }
+                p { "To remove Doorman from your Mac, go to " a.quiet href="?settings" { "Settings" } "." }
                 (mode_switch(Mode::Advanced, false))
             }
         })

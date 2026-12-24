@@ -33,7 +33,7 @@ use crate::{
     Destination, Download, End, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit,
     LoggedConnection, Moment, News, NotChanged, OwnLists, Paused, Profiles, Question, RecentConnection, Router, Rule,
     Rules, RulesFile, Signer, Site, Step, StreamingSites, Undo, WayOut, http_path, http_request, icon_in_header,
-    image_type, requested_host,
+    image_type, requested_host, uninstalled_text,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -74,6 +74,12 @@ pub trait Mac: Send + Sync + 'static {
     /// Stops this program, and closes the door in the menu bar.
     fn quit(&self) -> io::Result<()>;
 
+    /// Removes Doorman from this Mac, which also stops this program.
+    fn uninstall(&self, everything: bool) -> io::Result<()>;
+
+    /// Whether someone at the screen has moved Doorman's app away, such as to the Trash.
+    fn is_app_gone(&self) -> bool;
+
     /// Asks whether an app may go on using its rules although somebody else has signed it now. None if nobody
     /// answers.
     fn ask_about_signer(&self, app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action>;
@@ -109,6 +115,13 @@ pub trait Mac: Send + Sync + 'static {
 
     /// Asks a server for a blocklist, unless it still has the version that Doorman knows.
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download>;
+}
+
+/// What the firewall does after its answer to a change.
+enum Afterwards {
+    GoOn,
+    Quit,
+    Uninstall { everything: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -428,35 +441,37 @@ impl<M: Mac> Firewall<M> {
         };
         client.write_all(answer.as_bytes()).await?;
         client.shutdown().await?;
-        if let Ok((_, true)) = result
-            && let Err(error) = self.mac.quit()
-        {
-            self.mac.log(&format!("can't quit: {error}"));
-        }
-        Ok(())
+        let end = match result {
+            Ok((_, Afterwards::Quit)) => self.mac.quit(),
+            Ok((_, Afterwards::Uninstall { everything })) => self.mac.uninstall(everything),
+            _ => Ok(()),
+        };
+        end.inspect_err(|error| self.mac.log(&format!("can't end: {error}")))
     }
 
-    /// Returns what there is to say, and whether Doorman has to quit now. If no program asks for it, that is a person in
-    /// Doorman's own app.
+    /// Returns what there is to say, and what to do once the answer is on its way. If no program asks for it, that is a
+    /// person in Doorman's own app.
     async fn change(
         self: &Arc<Self>,
         request: &Request,
         user: u32,
         by: Option<&str>,
         has_left: &Arc<AtomicBool>,
-    ) -> Result<(String, bool), NotChanged> {
+    ) -> Result<(String, Afterwards), NotChanged> {
         let step = request.step().map_err(NotChanged::Problem)?;
         match &step.command {
-            Command::Start => return Ok((String::new(), false)), // it runs
+            Command::Start => return Ok((String::new(), Afterwards::GoOn)), // it runs
             // It only goes back to what someone has approved.
-            Command::Undo(which) => return self.undo(which).map(|text| (text, false)).map_err(NotChanged::Problem),
+            Command::Undo(which) => {
+                return self.undo(which).map(|text| (text, Afterwards::GoOn)).map_err(NotChanged::Problem);
+            }
             _ => {}
         }
         if let Some(by) = by
             && self.restrict(step.clone(), by).is_ok()
         {
             let text = "Done without asking. “doorman undo” takes it back.\n";
-            return Ok((text.to_string(), false));
+            return Ok((text.to_string(), Afterwards::GoOn));
         }
         let question = Question::new(&step, &|file| request.list(file), by.unwrap_or_default(), self.mac.now());
         let question = question.map_err(NotChanged::Problem)?;
@@ -472,13 +487,17 @@ impl<M: Mac> Firewall<M> {
             *self.last_no.lock().unwrap() = Some(Instant::now());
         }
         answer?;
-        if step.command == Command::Quit {
-            return Ok((String::new(), true));
+        match step.command {
+            Command::Quit => return Ok((String::new(), Afterwards::Quit)),
+            Command::Uninstall { everything } => {
+                return Ok((uninstalled_text(everything).to_string(), Afterwards::Uninstall { everything }));
+            }
+            _ => {}
         }
         let text = self.make(step, request).map_err(|error| NotChanged::Problem(error.to_string()));
         self.follow_switch();
         self.rule_changes.send_replace(());
-        Ok((text?, false))
+        Ok((text?, Afterwards::GoOn))
     }
 
     async fn approve(
@@ -663,6 +682,26 @@ impl<M: Mac> Firewall<M> {
                 }
             }
             sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    /// People remove an app by dragging it to the Trash. Then this offers to remove the rest too, because the firewall
+    /// would go on, and nothing would show it. Never returns.
+    pub async fn follow_app(self: Arc<Self>) {
+        const LOOKS: usize = 3; // while Finder replaces an app, it's gone for a moment
+        let mut looks: usize = 0;
+        loop {
+            sleep(Duration::from_secs(1)).await;
+            looks = if self.mac.is_app_gone() { looks + 1 } else { 0 };
+            if looks != LOOKS {
+                continue; // it has asked already, or not yet
+            }
+            let _turn = self.one_approval_at_a_time.lock().await;
+            if self.approve(None, &Question::about_missing_app(), || false).await.is_ok()
+                && let Err(error) = self.mac.uninstall(false)
+            {
+                self.mac.log(&format!("can't uninstall: {error}"));
+            }
         }
     }
 

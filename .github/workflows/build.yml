@@ -53,6 +53,9 @@ jobs:
           }
           build Intel x86_64-apple-darwin
           build Apple-silicon aarch64-apple-darwin
+          rm -rf Doorman
+          Scripts/package.sh Doorman x86_64-apple-darwin aarch64-apple-darwin
+          Scripts/installer.sh Doorman Doorman.pkg  # one for all Macs
 
       - uses: actions/upload-artifact@v7
         with:
@@ -62,6 +65,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           path: Doorman-Apple-silicon.tar.gz
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: Doorman.pkg
           archive: false
 
   # macOS 26 is the last one for Intel Macs.

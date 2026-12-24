@@ -96,6 +96,12 @@ impl Question {
             list: None,
         }
     }
+
+    /// For someone who has dragged the app to the Trash.
+    pub(crate) fn about_missing_app() -> Self {
+        let text = "uninstall the rest of itself, because its app is no longer in the Applications folder";
+        Self { text: text.to_string(), list: None }
+    }
 }
 
 /// A question on its way to the program that shows it, and the answer on its way back.
@@ -290,6 +296,12 @@ impl Change {
             Command::Off => Self::plain("turn itself off, so that every app can connect"),
             Command::On => Self::plain("turn itself on again"),
             Command::Quit => Self::plain("quit, so that every app can connect"),
+            Command::Uninstall { everything: false } => {
+                Self::plain("uninstall itself, and keep your rules for the next time")
+            }
+            Command::Uninstall { everything: true } => {
+                Self::plain("uninstall itself, with all your rules, profiles and lists")
+            }
             Command::Undo(_) => Self::plain("take back what an AI has changed"),
             Command::Start => Self::plain("start its firewall"),
             Command::Limit(profile, site, Some(limit)) => {

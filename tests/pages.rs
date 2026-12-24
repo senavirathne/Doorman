@@ -144,6 +144,25 @@ fn doorman_can_quit_and_start_again() {
     }
 }
 
+/// The installer of macOS can't remove anything, so Doorman does it itself.
+#[test]
+fn doorman_can_be_uninstalled_in_the_settings() {
+    let mac = FakeDesktop::new("uninstall", "allow * *\n", &[]);
+    let page = mac.click(&mac.open("doorman://window/?off"), "Settings");
+    assert!(page.contains("name=\"uninstall\"") && page.contains("name=\"everything\""), "{page}");
+    mac.cancels.set(true);
+    mac.open("doorman://window/?settings&uninstall");
+    let keep = "uninstall itself, and keep your rules for the next time";
+    assert!(!mac.has_quit.get() && mac.questions.take() == [keep], "someone has cancelled that");
+    mac.cancels.set(false);
+    for (address, question) in
+        [("", keep), ("&everything=on", "uninstall itself, with all your rules, profiles and lists")]
+    {
+        mac.open(&format!("doorman://window/?settings&uninstall{address}"));
+        assert!(mac.has_quit.take() && mac.questions.take() == [question]);
+    }
+}
+
 #[test]
 fn changes_the_kind_of_a_profile() {
     let mac = FakeDesktop::new("kind", "allow * *\nblock /usr/bin/curl *\n", &[]);

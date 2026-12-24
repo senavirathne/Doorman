@@ -14,9 +14,11 @@ mod packet_filter;
 mod pages;
 mod processes;
 mod signature;
+mod uninstall;
 
 pub use administrator::ask_administrator;
 pub use launchd::{quit, start};
+pub use uninstall::uninstall;
 
 use std::ffi::{CString, c_int, c_void};
 use std::fs::{self, File, Permissions};
@@ -62,6 +64,14 @@ impl Mac for ThisMac {
 
     fn quit(&self) -> io::Result<()> {
         launchd::quit()
+    }
+
+    fn uninstall(&self, everything: bool) -> io::Result<()> {
+        uninstall::uninstall_later(everything)
+    }
+
+    fn is_app_gone(&self) -> bool {
+        uninstall::is_app_gone()
     }
 
     fn tell(&self, title: &str, text: &str) {
@@ -157,6 +167,7 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
         () = firewall.clone().guard(tcp_v6) => {}
         () = firewall.clone().answer_requests(requests) => {}
         () = firewall.clone().watch() => {}
+        () = firewall.clone().follow_app() => {}
         () = firewall.clone().keep_blocklists() => {}
         result = refuse_quic(quic_v4) => result?,
         result = refuse_quic(quic_v6) => result?,

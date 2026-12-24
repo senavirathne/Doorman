@@ -141,6 +141,8 @@ fn reads_the_commands_for_profiles() {
     assert_eq!(command(&["profile", "Travel light"]), Command::UseProfile(travel()));
     assert_eq!((command(&["off"]), command(&["on"])), (Command::Off, Command::On));
     assert_eq!((command(&["quit"]), command(&["start"])), (Command::Quit, Command::Start));
+    assert_eq!(command(&["uninstall"]), Command::Uninstall { everything: false });
+    assert_eq!(command(&["uninstall", "everything"]), Command::Uninstall { everything: true });
     assert_eq!(command(&["add-profile", "Travel light", "allow-list"]), Command::AddProfile(travel(), Kind::AllowList));
     assert_eq!(command(&["remove-profile", "Travel light"]), Command::RemoveProfile(travel()));
     assert_eq!(command(&["kind", "Travel light", "ask"]), Command::ChangeKind(travel(), Kind::Ask));

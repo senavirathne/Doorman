@@ -21,3 +21,4 @@ PROFILES
   doorman off                                             let everything through, until "doorman on"
 
   doorman help all                                        all commands, also for an AI
+  doorman uninstall                                       remove Doorman from this Mac

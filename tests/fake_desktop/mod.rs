@@ -56,7 +56,7 @@ impl Desktop for &FakeDesktop {
                 return Ok(false);
             }
         }
-        if words == ["quit"] {
+        if words[0] == "quit" || words[0] == "uninstall" {
             self.runs.set(false);
             return Ok(true);
         }

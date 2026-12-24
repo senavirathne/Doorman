@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{LazyLock, OnceLock};
 use std::{fs, ptr, thread};
@@ -7,7 +7,8 @@ use std::{fs, ptr, thread};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use doorman::{
     ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Connection, Countries, DayUse, Desktop, LogLimit,
-    LoggedConnection, Moment, NotChanged, PageAnswer, Pages, Profiles, RULES, Router, Site, Subject, image_type,
+    LoggedConnection, Moment, NotChanged, Options, PageAnswer, Pages, Profiles, Question, RULES, Router, Site, Subject,
+    image_type, read_list,
 };
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, ProtocolObject, Sel};
@@ -256,25 +257,38 @@ static COUNTRIES_TABLE: OnceLock<Countries> = OnceLock::new();
 
 struct Mac(MainThreadMarker);
 
+impl Mac {
+    /// The firewall is off, or doesn't listen to this user. So macOS asks for the password of an administrator, as the
+    /// command does.
+    fn change_without_firewall(&self, words: &[String]) -> Result<bool, String> {
+        let step = Options::parse(words).map_err(|error| error.to_string())?.step.real();
+        let list = |file: &Path| read_list(&fs::read_to_string(file)?, file);
+        let question = Question::new(&step, &list, "", Moment::now())?;
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        administrator::run(&question.for_password()?, &words, self.0)
+    }
+}
+
 impl Desktop for Mac {
     fn activity(&self) -> Option<Activity> {
         Activity::read(ACTIVITY_SOCKET).ok()
     }
 
     fn change(&self, words: &[String]) -> Result<bool, String> {
-        let words = words.to_vec();
+        let request = words.to_vec();
         send(sel!(keepMenuOpen:), self.0); // although people click in macOS's question
-        let result = wait_for(move || doorman::change(ACTIVITY_SOCKET, &words), self.0);
+        let result = wait_for(move || doorman::change(ACTIVITY_SOCKET, &request), self.0);
         send(sel!(letMenuClose:), self.0);
         match result {
             Ok(_) => Ok(true),
             Err(NotChanged::Cancelled) => Ok(false),
+            Err(NotChanged::Unheard(_)) => self.change_without_firewall(words),
             Err(problem) => Err(problem.to_string()),
         }
     }
 
     fn start(&self) -> Result<(), String> {
-        administrator::run("Doorman is trying to start its firewall.", &["start"], self.0)
+        administrator::run("Doorman is trying to start its firewall.", &["start"], self.0).map(drop)
     }
 
     fn choose_app(&self) -> Option<AppPath> {

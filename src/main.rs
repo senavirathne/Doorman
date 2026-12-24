@@ -19,7 +19,7 @@ use doorman::{
     OwnList, OwnLists, ProfileName, Profiles, Question, RULES, Router, RulesFile, SHORT_HELP, Settings, Status, Step,
     StreamingSites, ai_changes_text, blocklists_text, by_country, change, countries_csv, coverage_text, csv,
     data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, question_for_ai,
-    read_list, rule_uses, rule_uses_text, streaming_sites_text, user_folder,
+    read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text, user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -77,6 +77,10 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         Command::AllHelp => show(HELP),
         Command::Run => run_firewall(file(profile)?),
         Command::Quit => quit(),
+        Command::Uninstall { everything } => {
+            uninstall(everything)?;
+            show(uninstalled_text(everything))
+        }
         Command::Start => start(),
         Command::Status => show_status(&profiles, &lists),
         Command::Rules => show(&file(profile)?.load()?.to_string()),
@@ -206,7 +210,7 @@ fn explain_if_off(error: io::Error) -> io::Error {
 }
 
 #[cfg(target_os = "macos")]
-use macos::{ask_administrator, quit, run as run_firewall, start};
+use macos::{ask_administrator, quit, run as run_firewall, start, uninstall};
 
 #[cfg(not(target_os = "macos"))]
 fn run_firewall(_: RulesFile) -> io::Result<()> {
@@ -215,6 +219,11 @@ fn run_firewall(_: RulesFile) -> io::Result<()> {
 
 #[cfg(not(target_os = "macos"))]
 fn quit() -> io::Result<()> {
+    Err(ErrorKind::Unsupported.into())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn uninstall(_: bool) -> io::Result<()> {
     Err(ErrorKind::Unsupported.into())
 }
 

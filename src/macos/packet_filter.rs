@@ -93,10 +93,15 @@ impl PacketFilter {
 
 impl Drop for PacketFilter {
     fn drop(&mut self) {
-        if let Err(error) = pfctl(&["-a", ANCHOR, "-F", "all"], "") {
+        if let Err(error) = forget_rules() {
             log(&error.to_string());
         }
     }
+}
+
+/// Without them, apps connect directly.
+pub fn forget_rules() -> io::Result<()> {
+    pfctl(&["-a", ANCHOR, "-F", "all"], "").map(drop)
 }
 
 /// Doorman answers QUIC at once, so silence means that a packet left this Mac.

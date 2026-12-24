@@ -15,7 +15,7 @@ use doorman::{
     Difference, Download, Firewall, Host, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
     ListSource, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, NotChanged, Origin,
     OwnLists, Profiles, Purpose, Question, Router, RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut,
-    summarize,
+    summarize, uninstalled_text,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
@@ -49,6 +49,9 @@ struct FakeMac {
     /// Whether nobody has answered yet.
     thinks: Arc<AtomicBool>,
     has_quit: Arc<AtomicBool>,
+    is_app_gone: Arc<AtomicBool>,
+    /// Whether the rules had to go too.
+    uninstalled: Arc<Mutex<Option<bool>>>,
     /// The programs that lead to each request, if they are others than usual.
     started_by: Arc<Mutex<Option<String>>>,
     /// Of every host.
@@ -71,6 +74,15 @@ impl Mac for FakeMac {
 
     fn quit(&self) -> io::Result<()> {
         self.has_quit.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn is_app_gone(&self) -> bool {
+        self.is_app_gone.load(Ordering::Relaxed)
+    }
+
+    fn uninstall(&self, everything: bool) -> io::Result<()> {
+        *self.uninstalled.lock().unwrap() = Some(everything);
         Ok(())
     }
 
@@ -210,6 +222,8 @@ impl Setup {
             says_no: Arc::default(),
             thinks: Arc::default(),
             has_quit: Arc::default(),
+            is_app_gone: Arc::default(),
+            uninstalled: Arc::default(),
             started_by: Arc::default(),
             addresses: Arc::default(),
             interfaces: Arc::default(),
@@ -226,6 +240,7 @@ impl Setup {
         let firewall = Arc::new(Firewall::new(mac.clone(), RulesFile::new(&rules), &usage));
         tokio::spawn(firewall.clone().answer_requests(activity_listener));
         tokio::spawn(firewall.clone().watch());
+        tokio::spawn(firewall.clone().follow_app());
         tokio::spawn(firewall.clone().keep_blocklists());
         tokio::spawn(firewall.clone().guard(listener));
         Self { mac, rules, socket, usage, address, firewall }
@@ -2102,6 +2117,40 @@ async fn doorman_quits_once_someone_has_approved_it() {
     assert!(setup.questions().is_empty(), "it runs already");
     assert_eq!(setup.change("quit").await, Ok(String::new()));
     assert!(setup.mac.has_quit.load(Ordering::Relaxed));
+}
+
+#[tokio::test]
+async fn doorman_uninstalls_itself_once_someone_has_approved_it() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    assert!(setup.restrict("uninstall").await.is_err() && setup.mac.uninstalled.lock().unwrap().is_none());
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    let uninstalled = || *setup.mac.uninstalled.lock().unwrap();
+    assert_eq!(setup.change("uninstall").await.unwrap(), uninstalled_text(false));
+    assert_eq!((uninstalled(), setup.mac.has_quit.load(Ordering::Relaxed)), (Some(false), false));
+    setup.change("uninstall everything").await.unwrap();
+    assert_eq!(uninstalled(), Some(true));
+}
+
+/// That is how people remove an app. Without the question, the firewall would go on, and nothing would show it.
+#[tokio::test]
+async fn doorman_offers_to_remove_the_rest_when_its_app_is_in_the_trash() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    let uninstalled = || *setup.mac.uninstalled.lock().unwrap();
+    let question = "uninstall the rest of itself, because its app is no longer in the Applications folder";
+    let wait = async || tokio::time::sleep(Duration::from_millis(4_500)).await;
+    setup.mac.says_no.store(true, Ordering::Relaxed);
+    setup.mac.is_app_gone.store(true, Ordering::Relaxed);
+    wait().await;
+    assert_eq!((setup.questions(), uninstalled()), (vec![question.to_string()], None));
+    wait().await;
+    assert!(setup.questions().is_empty(), "it asks only once");
+
+    setup.mac.is_app_gone.store(false, Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    setup.mac.says_no.store(false, Ordering::Relaxed);
+    setup.mac.is_app_gone.store(true, Ordering::Relaxed);
+    wait().await;
+    assert_eq!((setup.questions(), uninstalled()), (vec![question.to_string()], Some(false)));
 }
 
 /// Someone who sits down at the Mac, or a program that can click, could answer an alert. That alone makes no rule.

@@ -74,6 +74,14 @@ impl<D: Desktop> Pages<D> {
                     "Doorman deletes what is older, or what is too much."
                     @if let Some(bytes) = self.desktop.log_size() { " The log has " (size(bytes)) " now." }
                 }
+                h2.section { "Uninstall" }
+                p { "This removes Doorman from your Mac, with its log and its numbers. Every app can connect then." }
+                form.settings {
+                    input type="hidden" name="settings" value="";
+                    input type="hidden" name="uninstall" value="";
+                    label { input type="checkbox" name="everything" value="on"; "Delete my rules, profiles and lists too" }
+                    button.button { "Uninstall Doorman…" }
+                }
                 (mode_switch(Mode::Advanced, false))
             }
         })

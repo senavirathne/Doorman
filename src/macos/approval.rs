@@ -23,7 +23,7 @@ use super::launchd;
 const PROGRAM: &str = "/Library/PrivilegedHelperTools/Doorman Approval.app/Contents/MacOS/doorman-approval";
 /// Whoever is root can switch the question off, as the tests do because nobody is there to answer:
 /// `sudo security authorizationdb write com.local.doorman.change allow`
-const RIGHT: &CStr = c"com.local.doorman.change";
+pub const RIGHT: &CStr = c"com.local.doorman.change";
 /// A bit less than the two minutes that AIs often wait for a command, so that they hear what has happened.
 const TIME_TO_ANSWER: Duration = Duration::from_secs(110);
 /// For many changes, on top of that.
@@ -35,8 +35,7 @@ pub fn approve(user: Option<u32>, question: &Question, is_over: &dyn Fn() -> boo
     if user == Some(0) || is_always_allowed() {
         return Ok(());
     }
-    let user = user.or_else(at_the_screen).filter(|&user| user != 0 && launchd::has_session(user));
-    let Some(user) = user else {
+    let Some(user) = user.map_or_else(at_the_screen, with_session) else {
         return problem("Nobody can approve this at the screen now. In Terminal, put sudo in front of the command.");
     };
     let time = TIME_TO_ANSWER + question.list.as_ref().map_or(Duration::ZERO, |_| TIME_TO_READ);
@@ -73,8 +72,14 @@ fn reply(user: u32, ask: &Ask, time: Duration, is_over: &dyn Fn() -> bool) -> io
     Ok(has_ended.then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
 }
 
-fn at_the_screen() -> Option<u32> {
-    fs::metadata("/dev/console").map(|console| console.uid()).ok()
+/// Whoever is logged in there.
+pub fn at_the_screen() -> Option<u32> {
+    fs::metadata("/dev/console").ok().and_then(|console| with_session(console.uid()))
+}
+
+/// Before someone logs in, the screen belongs to root.
+fn with_session(user: u32) -> Option<u32> {
+    (user != 0 && launchd::has_session(user)).then_some(user)
 }
 
 /// Whether the right for it has macOS's rule that always allows.

@@ -1,17 +1,21 @@
 #!/bin/bash
 # Puts the built programs and all they need into a folder, for people to download.
 #
-#   target=aarch64-apple-darwin  # or x86_64-apple-darwin
-#   cargo build --release --target $target && Scripts/package.sh Doorman $target
+#   cargo build --release --target aarch64-apple-darwin --target x86_64-apple-darwin
+#   Scripts/package.sh Doorman aarch64-apple-darwin x86_64-apple-darwin  # or only one of them
 set -eo pipefail
 
-folder="$1"
-programs="target/$2/release"
+folder="$1" targets=("${@:2}")
+put() {  # put <program> <file>: with the code for each of the targets
+    local target programs=()
+    for target in "${targets[@]}"; do programs+=("target/$target/release/$1"); done
+    if ((${#programs[@]} == 1)); then cp "${programs[0]}" "$2"; else lipo -create "${programs[@]}" -output "$2"; fi
+}
 app="$folder/Doorman.app"
 mkdir -p "$app"/Contents/{MacOS,Resources}
 cp App/Info.plist "$app/Contents/"
 cp App/Doorman.icns "$app/Contents/Resources/"
-cp "$programs/doorman-menu" "$app/Contents/MacOS/Doorman"  # macOS shows this name
+put doorman-menu "$app/Contents/MacOS/Doorman"  # macOS shows this name
 
 # Where addresses are, from https://github.com/sapics/ip-location-db, in the public domain
 lists=https://github.com/sapics/ip-location-db/releases/download
@@ -35,8 +39,9 @@ approval="$folder/Doorman Approval.app"
 mkdir -p "$approval"/Contents/{MacOS,Resources}
 cp App/Approval.plist "$approval/Contents/Info.plist"
 cp App/Doorman.icns "$approval/Contents/Resources/"
-cp "$programs/doorman-approval" "$approval/Contents/MacOS/"
-cp "$programs/doorman" Resources/* Scripts/{install,uninstall}.sh "$folder/"
+put doorman-approval "$approval/Contents/MacOS/doorman-approval"
+put doorman "$folder/doorman"
+cp Resources/* Scripts/install.sh "$folder/"
 
 # Without a signature, macOS shows no notifications. The hardened runtime keeps other programs from running code in these,
 # and so from approving something, or from asking in Doorman's name.

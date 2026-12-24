@@ -1,6 +1,7 @@
 #!/bin/bash
 # Installs Doorman. launchd starts the firewall with the Mac, as root, and the icon in the menu bar when a
 # user logs in. It restarts both if they stop. Running this again replaces the programs and keeps the rules.
+# Doorman.pkg runs this too. "doorman uninstall" is the way back.
 set -eo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

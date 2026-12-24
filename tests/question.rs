@@ -51,6 +51,8 @@ fn it_says_each_change_in_plain_words() {
         ("off", "turn itself off, so that every app can connect"),
         ("on", "turn itself on again"),
         ("quit", "quit, so that every app can connect"),
+        ("uninstall", "uninstall itself, and keep your rules for the next time"),
+        ("uninstall everything", "uninstall itself, with all your rules, profiles and lists"),
         ("do 'undo all'", "take back what an AI has changed"),
         ("limit Travel 1 GB for 24 h", "limit the profile “Travel” to 1 GB for 24 h"),
         ("limit Travel YouTube 500 MB a day", "limit YouTube in the profile “Travel” to 500 MB a day"),

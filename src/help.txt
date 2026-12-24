@@ -35,6 +35,8 @@ PROFILES
   doorman quit                              stop the firewall and close the door in the menu bar.
                                             Both are back when this Mac restarts.
   doorman start                             start the firewall again
+  doorman uninstall                         remove Doorman from this Mac. The rules stay for the next time.
+  doorman uninstall everything              remove the rules, profiles and lists too
   doorman add-profile <name> <kind>         add a profile
   doorman remove-profile <name>             remove a profile
   doorman kind <name> <kind>                change what happens to apps without a rule

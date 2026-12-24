@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What macOS's Installer shows for Doorman.pkg. Scripts/installer.sh makes it, and fills in the version and the size. -->
+<installer-gui-script minSpecVersion="2">
+    <title>Doorman</title>
+    <welcome file="Welcome.html" mime-type="text/html"/>
+    <conclusion file="Conclusion.html" mime-type="text/html"/>
+    <options customize="never" hostArchitectures="arm64,x86_64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="13.0"/>
+        </allowed-os-versions>
+    </volume-check>
+    <choices-outline>
+        <line choice="doorman"/>
+    </choices-outline>
+    <choice id="doorman" title="Doorman">
+        <pkg-ref id="com.local.doorman"/>
+    </choice>
+    <pkg-ref id="com.local.doorman" version="VERSION" installKBytes="KILOBYTES">Doorman.pkg</pkg-ref>
+</installer-gui-script>

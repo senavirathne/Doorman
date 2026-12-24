@@ -158,6 +158,15 @@ pub fn streaming_sites_text(list: &[StreamingAddress]) -> String {
 }
 
 /// All lists that someone can use, with a star at those in use. The known ones say whether they are in use.
+/// What the command says when Doorman removes itself.
+pub fn uninstalled_text(everything: bool) -> &'static str {
+    if everything {
+        "Doorman is gone, with all its rules. Your apps connect directly again.\n"
+    } else {
+        "Doorman is gone, and your apps connect directly again. Your rules stay in /etc for the next time.\n"
+    }
+}
+
 pub fn blocklists_text(known: &[(ListSource, bool)], own: &[ListName], status: &[BlocklistStatus]) -> String {
     let is_in_use = |source: &ListSource| known.iter().any(|(other, is_in_use)| *is_in_use && other == source);
     let status_of = |source: &ListSource| status.iter().find(|status| status.source == *source);

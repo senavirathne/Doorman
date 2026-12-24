@@ -63,6 +63,10 @@ pub enum Command {
     On,
     /// Stop the firewall, and close the door in the menu bar.
     Quit,
+    /// Remove Doorman from this Mac. The rules, profiles and lists stay for the next time, unless everything should go.
+    Uninstall {
+        everything: bool,
+    },
     /// Start the firewall again.
     Start,
     RemoveProfile(ProfileName),
@@ -271,6 +275,8 @@ impl Command {
             ["off"] => Self::Off,
             ["on"] => Self::On,
             ["quit"] => Self::Quit,
+            ["uninstall"] => Self::Uninstall { everything: false },
+            ["uninstall", "everything"] => Self::Uninstall { everything: true },
             ["start"] => Self::Start,
             ["add-profile", name, kind] => Self::AddProfile(read(name, PROFILE)?, read(kind, KIND)?),
             ["remove-profile", name] => Self::RemoveProfile(read(name, PROFILE)?),
@@ -339,7 +345,17 @@ impl Command {
 
     /// Whether it can't be one of several.
     fn is_for_itself(&self) -> bool {
-        matches!(self, Self::Help | Self::AllHelp | Self::Run | Self::Do(_) | Self::Set(_) | Self::Quit | Self::Start)
+        matches!(
+            self,
+            Self::Help
+                | Self::AllHelp
+                | Self::Run
+                | Self::Do(_)
+                | Self::Set(_)
+                | Self::Quit
+                | Self::Uninstall { .. }
+                | Self::Start
+        )
     }
 
     /// Whether it needs an administrator.
