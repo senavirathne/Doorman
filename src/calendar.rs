@@ -4,7 +4,7 @@ use std::str::FromStr;
 use crate::Invalid;
 
 /// A day on this Mac's calendar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Day {
     pub year: u16,
     pub month: u8,

@@ -161,7 +161,7 @@ const LIST_NAME: &str = "a name for a list";
 const DAYS: &str = "a number of days";
 const DAYS_OR_FILTER: &str = "a number of days or a filter such as --by-domain";
 const COLUMN: &str = "a column: program, site, country, times, duration, data, speed or last";
-const GROUP: &str = "a kind of group: app, site or country";
+const GROUP: &str = "a kind of group: app, site, country, date or decision";
 const KEEP_LOG: &str = "a time or a size such as 14 days or 100 MB, up to 30 days and 10 GB";
 const SPEED_OVER: &str = "a number of seconds that Doorman averages over: 5, 10, 30 or 60";
 const COUNTRY: &str = "a country’s two letters such as LK";
@@ -369,7 +369,10 @@ impl LogRequest {
                     filter.columns.push((column, value()?.to_string()));
                 }
                 "--sort" => filter.order = read(value()?, COLUMN)?,
-                "--group-by" => form = LogForm::Groups(read(value()?, GROUP)?),
+                "--group-by" => {
+                    let by = read(value()?, GROUP)?;
+                    (form, filter.by_day) = (LogForm::Groups(by), by == GroupBy::Date);
+                }
                 "--country" => filter.country = Some(read(value()?, COUNTRY)?),
                 "--no-browsers" => filter.without_browsers = true,
                 "--no-blocked" => filter.without_blocked = true,

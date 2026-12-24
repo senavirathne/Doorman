@@ -359,7 +359,7 @@ fn the_connections_page_says_who_connects_where_and_why() {
     assert!(rows[0].contains("Safari") && rows[0].contains("bank.example"), "the latest comes first");
     assert!(rows[1].contains("x.ads.com") && rows[1].contains("Blocked"));
     assert!(rows[1].contains("not signed") && !rows[2].contains("not signed"), "{}", rows[1]);
-    for part in ["curl", "started by router.sh", "http://192.168.8.1/api/status", "90 B", "1 KB"] {
+    for part in ["curl", "started by router.sh", "http://192.168.8.1/api/status", ">↓ 1 KB<small>↑ 90 B</small>"] {
         assert!(rows[2].contains(part), "{part} in {}", rows[2]);
     }
 }
@@ -431,24 +431,32 @@ fn the_connections_can_be_sorted_and_grouped() {
     let page = mac.click(&page, "Sort by country");
     assert_eq!(order(&page)[0], "static.xx.fbcdn.net", "from A to Z: {page}");
 
-    let page = mac.click(&page, "Site");
-    let groups: Vec<&str> = page.split("<details").skip(1).collect();
+    assert_eq!(choice(&page, "Group by"), "None");
+    let grouped = |by: &str| mac.open(&format!("doorman://window/?connections&days=1&group={by}"));
+    let page = grouped("site");
+    assert_eq!(choice(&page, "Group by"), "Site");
+    let groups: Vec<&str> = page.split("<details class=\"group\"").skip(1).collect();
     assert_eq!(groups.len(), 2, "{page}");
+    assert!(groups.iter().all(|group| group.split_once('>').unwrap().0.ends_with(" open")), "as in Finder: {page}");
     let facebook = groups.iter().find(|group| group.contains("Facebook")).unwrap();
     assert!(
         facebook.contains("www.facebook.com")
             && facebook.contains("static.xx.fbcdn.net")
             && facebook.contains("icon?site=")
     );
-    let page = mac.click(&page, "App");
-    let web = page.split("<details").find(|group| group.contains("<strong>Web</strong>")).unwrap();
+    let page = grouped("app");
+    let web = page.split("<details class=\"group\"").find(|group| group.contains("<strong>Web</strong>")).unwrap();
     assert!(web.contains("icon?app=") && web.contains("8 KB") && web.contains("2 countries"), "{page}");
-    assert!(!mac.click(&page, "Nothing").contains("<details"));
+    assert!(texts(&grouped("date")).contains(&"22 December 2026".into()));
+    assert!(texts(&grouped("decision")).contains(&"Allowed".into()));
+    assert!(!grouped("").contains("class=\"group\""));
 
-    let page =
-        mac.click(&mac.open("doorman://window/?connections&days=1&search=^static"), "Search with a regular expression");
+    let page = mac.click(
+        &mac.open("doorman://window/?connections&days=1&search=^static"),
+        "Search with patterns (regular expressions)",
+    );
     assert_eq!(order(&page), ["static.xx.fbcdn.net"]);
-    assert!(page.contains("placeholder=\"Regular expression, such as ^(ads|track)\""), "{page}");
+    assert!(page.contains("placeholder=\"Pattern, such as ^(ads|track)\""), "{page}");
     assert!(
         page.contains("name=\"in-program\"") && page.contains("name=\"in-last\""),
         "each column has a field: {page}"
@@ -457,7 +465,7 @@ fn the_connections_can_be_sorted_and_grouped() {
     assert_eq!(order(&page), ["static.xx.fbcdn.net"]);
     assert!(page.contains("name=\"in-site\" value=\"!facebook\""), "{page}");
     assert_eq!(order(&mac.click(&page, "Sort by data")), ["static.xx.fbcdn.net"], "a click elsewhere keeps them");
-    let page = mac.click(&page, "Search with a regular expression");
+    let page = mac.click(&page, "Search with patterns (regular expressions)");
     assert!(order(&page).len() == 3 && !page.contains("in-site"), "the switch turns them off: {page}");
     let page = mac.open("doorman://window/?connections&days=1&regex=yes&search=ads(");
     assert!(page.contains("“ads(” isn’t a regular expression") && order(&page).is_empty(), "{page}");
@@ -482,9 +490,9 @@ fn the_connections_can_be_narrowed_down() {
     let count = |page: &str| rows(page).len();
     let page = mac.click(&mac.open("doorman://window/?connections"), "7 days");
     assert_eq!(count(&page), 4);
-    let without = mac.click(&page, "Leave out web browsers");
+    let without = mac.click(&page, "Hide web browsers");
     assert!(count(&without) == 3 && !without.contains("bank.example"), "{without}");
-    assert_eq!(count(&mac.click(&without, "Leave out web browsers")), 4);
+    assert_eq!(count(&mac.click(&without, "Hide web browsers")), 4);
     for (search, expected) in [("CURL", 2), ("router.sh", 1), ("ads.com", 1), ("192.168", 1), ("nothing", 0)] {
         assert_eq!(
             count(&mac.open(&format!("doorman://window/?connections&days=7&search={search}"))),
@@ -687,7 +695,7 @@ fn speeds_can_be_in_bytes() {
     assert!(has(&mac.open("doorman://window/?data"), &["210.3 MB today, 1.1 MB/s now", ">1.1 MB/s<"]));
     assert!(has(&mac.open("doorman://window/?menu"), &["1.1 MB/s</span> · 210.3 MB today"]));
     let connections = mac.open("doorman://window/?connections&days=1&faster=1.4");
-    assert!(has(&connections, &["1.5 MB/s", "faster than 1.4 MB/s", "value=\"1.4\""]), "{connections}");
+    assert!(has(&connections, &["1.5 MB/s", "value=\"1.4\"", "</form></div></details>"]), "{connections}");
     let profile = mac.click(&connections, "Limit curl at b.example");
     let expected = ["0.5 MB/s", "0.09 MB/s, for about 360p", "name=\"above\"", "value=\"1.4\"", " MB/s</label>"];
     assert!(has(&profile, &expected), "{profile}");
@@ -1195,10 +1203,10 @@ fn an_export_can_leave_out_what_repeats() {
     assert!(!shown[5].contains("started by"), "the app started its helper itself: {}", shown[5]);
     assert!(shown[2].contains("9.9.9.0/24:4000") && shown[1].contains("9.9.9.9:4000"), "only one address: {combined}");
 
-    let allowed = mac.click(&combined, "Leave out what is blocked");
+    let allowed = mac.click(&combined, "Hide what is blocked");
     assert!(rows(&allowed).len() == 4 && !allowed.contains("x.tracker.com"), "{allowed}");
     assert!(!allowed.contains("x.ads.com"), "a rule blocks it now: {allowed}");
-    let new = mac.click(&allowed, "Leave out what you exported before");
+    let new = mac.click(&allowed, "Hide what you exported before");
     assert_eq!(rows(&new).len(), 4, "there was no export yet");
     let copied = mac.click(&new, "Copy for an AI");
     assert_eq!(rows(&copied).len(), 4, "still there: {copied}");

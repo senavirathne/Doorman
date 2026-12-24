@@ -33,7 +33,7 @@ pub struct Window {
 
 impl Window {
     pub fn new(main_thread: MainThreadMarker) -> Self {
-        let frame = NSRect::new(NSPoint::ZERO, NSSize::new(780.0, 580.0));
+        let frame = NSRect::new(NSPoint::ZERO, NSSize::new(960.0, 640.0));
         // SAFETY: this is the main thread.
         let web_view =
             unsafe { WKWebView::initWithFrame_configuration(main_thread.alloc(), frame, &configuration(main_thread)) };

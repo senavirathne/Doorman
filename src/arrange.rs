@@ -7,7 +7,8 @@ use std::str::FromStr;
 
 use crate::report::{cell, megabits, speed, speed_title};
 use crate::{
-    AveragedOver, Countries, Country, DownloadSpeed, Downloaded, Filter, Invalid, Moment, OpenTimes, Site, Summary,
+    Action, AveragedOver, Countries, Country, DownloadSpeed, Downloaded, Filter, Invalid, Moment, OpenTimes, Site,
+    Summary,
 };
 
 /// What comes first: names from A to Z, the largest numbers and the latest connections, or the other way round.
@@ -36,6 +37,10 @@ pub enum GroupBy {
     App,
     Site,
     Country,
+    /// `Filter::by_day` keeps the days apart.
+    Date,
+    /// Whether Doorman allowed it.
+    Decision,
 }
 
 /// Lines that belong together, and their sums.
@@ -74,7 +79,7 @@ impl Column {
 }
 
 impl GroupBy {
-    pub(crate) const ALL: [Self; 3] = [Self::App, Self::Site, Self::Country];
+    pub(crate) const ALL: [Self; 5] = [Self::App, Self::Site, Self::Country, Self::Date, Self::Decision];
 }
 
 impl Order {
@@ -167,6 +172,11 @@ fn name(line: &Summary, by: GroupBy, countries: &Countries) -> String {
             None => "Without a name".to_string(),
         },
         GroupBy::Country => line.country(countries).map_or("Local network or unknown", Country::name).to_string(),
+        GroupBy::Date => format!("{} {} {}", line.last.day.day, line.last.day.month_name(), line.last.day.year),
+        GroupBy::Decision => match line.latest.action {
+            Action::Allow => "Allowed".to_string(),
+            Action::Block => "Blocked".to_string(),
+        },
     }
 }
 
@@ -236,6 +246,8 @@ impl fmt::Display for GroupBy {
             Self::App => "app",
             Self::Site => "site",
             Self::Country => "country",
+            Self::Date => "date",
+            Self::Decision => "decision",
         })
     }
 }

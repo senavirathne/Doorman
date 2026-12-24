@@ -109,6 +109,7 @@ fn lines_can_be_in_groups() {
     assert_eq!(groups("app", "times")[0], "Microsoft Edge: 3 3");
     assert_eq!(groups("site", "data"), ["Facebook: 2 2", "example.com: 2 3", "Without a name: 1 1"]);
     assert_eq!(groups("country", "program"), ["Local network or unknown: 1 1", "United States: 4 5"]);
+    assert_eq!(groups("decision", "last"), ["Allowed: 5 6"]);
     assert!("color".parse::<GroupBy>().is_err());
 
     let filter = Filter { order: "data".parse().unwrap(), ..Filter::default() };
@@ -122,6 +123,31 @@ example.com,3,3,201,4001,0.80,2026-12-22 09:40:00
 Without a name,1,1,20,20,0.00,2026-12-22 09:50:00
 ";
     assert_eq!(table, expected);
+}
+
+/// A group for a day has only what happened on that day.
+#[test]
+fn each_day_can_be_a_group() {
+    let line = |day: &str, action: &str, received: u64| -> LoggedConnection {
+        format!("2026-12-{day} 09:00:00|1|{action}|/usr/bin/curl|-|example.com|142.0.0.3:443|-|0|{received}")
+            .replace('|', "\t")
+            .parse()
+            .unwrap()
+    };
+    let log = [line("21", "allow", 500), line("22", "allow", 70), line("22", "allow", 5), line("22", "block", 0)];
+    let nowhere = Exported::new(std::env::temp_dir().join("doorman-no-exports"));
+    let groups = |by: GroupBy| -> Vec<(String, usize, u64, u64)> {
+        let filter = Filter { by_day: by == GroupBy::Date, ..Filter::default() };
+        let lines = filter.summarize(&log, &countries(), &nowhere, |_| Vec::new());
+        let groups = group(lines, by, &countries(), &filter);
+        groups.into_iter().map(|group| (group.name, group.lines.len(), group.count, group.received)).collect()
+    };
+    let expected = [("22 December 2026", 2, 3, 75), ("21 December 2026", 1, 1, 500)];
+    assert_eq!(groups(GroupBy::Date), expected.map(|(name, lines, count, bytes)| (name.into(), lines, count, bytes)));
+    let expected = [("Allowed", 1, 3, 575), ("Blocked", 1, 1, 0)];
+    let mut decisions = groups(GroupBy::Decision);
+    decisions.sort();
+    assert_eq!(decisions, expected.map(|(name, lines, count, bytes)| (name.into(), lines, count, bytes)));
 }
 
 /// It looks at what the column shows.

@@ -76,6 +76,7 @@ impl<D: Desktop> Pages<D> {
                                 href=(Selection { days, ..selection.clone() }.address(None)) { (title) }
                         }
                     }
+                    @if !selection.is_map { (selection.group_choice()) }
                     div.kinds role="radiogroup" aria-label="View" {
                         @for (is_map, title) in [(false, "List"), (true, "Map")] {
                             a role="radio" aria-checked=(is_map == selection.is_map)
@@ -84,33 +85,15 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 form.search {
-                    @for (key, value) in selection.fields() {
-                        @if key != "search" { input type="hidden" name=(key) value=(value); }
-                    }
-                    @let placeholder = if selection.filter.is_regex { "Regular expression, such as ^(ads|track)" } else { "Search programs and destinations" };
-                    input type="search" name="search" value=(selection.filter.search) placeholder=(placeholder) aria-label="Search programs and destinations";
+                    (selection.fields_but("search"))
+                    @let placeholder = if selection.filter.is_regex { "Pattern, such as ^(ads|track)" } else { "Search for an app or a site" };
+                    input type="search" name="search" value=(selection.filter.search) placeholder=(placeholder) aria-label="Search for an app or a site";
                 }
-                @if selection.filter.is_regex {
-                    p { "It looks at each program, what started it, its host and its address. With a ! in front, you see what doesn’t match, such as !google|apple. The fields below the titles search one column each." }
-                }
-                div.options {
-                    @for (label, is_on, other) in selection.options() {
-                        label.option {
-                            a.switch role="checkbox" aria-checked=(is_on) aria-label=(label) href=(other.address(None)) {}
-                            (label)
-                        }
-                    }
-                }
+                (selection.filters())
                 @if let Some(country) = selection.filter.country {
                     p {
                         "Only connections to " (country.name()) ". "
                         a.quiet href=(selection.with(Filter { country: None, ..selection.filter.clone() }).address(None)) { "Show all countries" }
-                    }
-                }
-                @if let Some(speed) = selection.filter.faster_than {
-                    p {
-                        "Only what was faster than " (selection.filter.speed_unit.limit(speed)) ". "
-                        a.quiet href=(selection.with(Filter { faster_than: None, ..selection.filter.clone() }).address(None)) { "Show all speeds" }
                     }
                 }
                 @if selection.is_map {
@@ -120,44 +103,16 @@ impl<D: Desktop> Pages<D> {
                 } @else {
                 header {
                     p {
-                        (summaries.len()) @if summaries.len() == 1 { " line" } @else { " lines" } ", "
-                        (size(question.len() as u64)) " of text. They say which sites your programs contacted, so look through them before you share them."
-                        @if question.len() > 100_000 { " For an AI, narrow them down first, or save them as a file and attach it." }
+                        "An AI can tell you what looks unusual. The list says which sites you visited, so read it before you share it."
+                        @if question.len() > 100_000 {
+                            " It is long (" (size(question.len() as u64)) "). Filter it first, or save it as a file and attach that."
+                        }
                     }
                     a.button href=(selection.address(Some("copy"))) { "Copy for an AI" }
                     a.button href=(selection.address(Some("save"))) { "Save as a file…" }
                 }
-                div.controls.arrange {
-                    span { "Group by" }
-                    div.kinds role="radiogroup" aria-label="Group by" {
-                        @for (group, title) in [
-                            (None, "Nothing"), (Some(GroupBy::App), "App"), (Some(GroupBy::Site), "Site"),
-                            (Some(GroupBy::Country), "Country"),
-                        ] {
-                            a role="radio" aria-checked=(group == selection.group)
-                                href=(Selection { group, ..selection.clone() }.address(None)) { (title) }
-                        }
-                    }
-                }
-                div.controls.speed-over {
-                    form.faster.at-once {
-                        @for (key, value) in selection.fields() {
-                            @if key != "faster" { input type="hidden" name=(key) value=(value); }
-                        }
-                        label {
-                            "Only above "
-                            input type="number" name="faster" min="0.01" max="100000" step="any"
-                                value=[selection.filter.faster_than.map(|speed| selection.filter.speed_unit.number(speed))];
-                            " " (selection.filter.speed_unit)
-                        }
-                    }
-                }
                 @if selection.filter.is_regex {
-                    form #columns .at-once hidden {
-                        @for (key, value) in selection.fields() {
-                            @if !key.starts_with("in-") { input type="hidden" name=(key) value=(value); }
-                        }
-                    }
+                    form #columns .at-once hidden { (selection.fields_but("in-")) }
                 }
                 table.connections {
                     thead {
@@ -175,9 +130,10 @@ impl<D: Desktop> Pages<D> {
                 }
                 @if let Some(by) = selection.group {
                     @let groups = group(summaries.clone(), by, countries, &selection.filter);
+                    @let lines_before = |index: usize| groups[..index].iter().map(|group| group.lines.len().min(LINES_OF_GROUP)).sum::<usize>();
                     div.groups data-list="sorted" {
-                        @for group in groups.iter().take(GROUPS) {
-                            details data-key=(group.name) {
+                        @for (index, group) in groups.iter().take(GROUPS).enumerate() {
+                            details.group data-key=(group.name) open[lines_before(index) < LIMIT] {
                                 (group_summary(group, by, selection))
                                 table.connections { (rows(&group.lines, LINES_OF_GROUP)) }
                                 @if group.lines.len() > LINES_OF_GROUP { p { "And " (group.lines.len() - LINES_OF_GROUP) " more. Search to find them." } }
@@ -207,7 +163,7 @@ pub(super) struct Selection {
 
 impl Selection {
     pub(super) fn of(query: &Query, unit: SpeedUnit) -> Self {
-        let is_regex = query.text("regex") == Some("yes");
+        let (is_regex, group) = (query.text("regex") == Some("yes"), query.get("group"));
         let pattern = |column: Column| Some((column, query.text(field(column))?.trim().to_string()));
         let columns = Column::ALL.into_iter().filter_map(pattern).filter(|(_, pattern)| !pattern.is_empty()).collect();
         let filter = Filter {
@@ -223,17 +179,78 @@ impl Selection {
             without_blocked: query.text("blocked") == Some("no"),
             without_exported: query.text("exported") == Some("no"),
             by_domain: query.text("by") == Some("domain"),
+            by_day: group == Some(GroupBy::Date),
         };
-        Self {
-            days: query.get("days").unwrap_or(1),
-            filter,
-            group: query.get("group"),
-            is_map: query.text("view") == Some("map"),
-        }
+        Self { days: query.get("days").unwrap_or(1), filter, group, is_map: query.text("view") == Some("map") }
     }
 
     fn with(&self, filter: Filter) -> Self {
         Self { filter, ..self.clone() }
+    }
+
+    /// For a form that changes only the fields whose names begin with this.
+    fn fields_but(&self, start: &str) -> Html {
+        html! {
+            @for (key, value) in self.fields() {
+                @if !key.starts_with(start) { input type="hidden" name=(key) value=(value); }
+            }
+        }
+    }
+
+    fn group_choice(&self) -> Html {
+        let choices = [
+            (None, "None"),
+            (Some(GroupBy::App), "App"),
+            (Some(GroupBy::Site), "Site"),
+            (Some(GroupBy::Country), "Country"),
+            (Some(GroupBy::Date), "Date"),
+            (Some(GroupBy::Decision), "Allowed or blocked"),
+        ];
+        html! {
+            form.at-once {
+                (self.fields_but("group"))
+                label {
+                    "Group by "
+                    select name="group" aria-label="Group by" {
+                        @for (group, title) in choices {
+                            option value=(group.map(|group| group.to_string()).unwrap_or_default()) selected[group == self.group] { (title) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Open while one of them leaves something out.
+    fn filters(&self) -> Html {
+        let Filter { faster_than, speed_unit, is_regex, .. } = &self.filter;
+        let options = self.options();
+        let is_in_use = faster_than.is_some() || options.iter().any(|(_, is_on, _)| *is_on);
+        html! {
+            details.filters open[is_in_use] {
+                summary { "Filters" }
+                div.options {
+                    @for (label, is_on, other) in options {
+                        label.option {
+                            a.switch role="checkbox" aria-checked=(is_on) aria-label=(label) href=(other.address(None)) {}
+                            (label)
+                        }
+                    }
+                    form.at-once {
+                        (self.fields_but("faster"))
+                        label {
+                            "Only faster than "
+                            input.quantity type="number" name="faster" min="0.01" max="100000" step="any"
+                                value=[faster_than.map(|speed| speed_unit.number(speed))];
+                            " " (speed_unit)
+                        }
+                    }
+                }
+                @if *is_regex {
+                    p { "Such as ^(ads|track) for what begins with one of these, or !google for everything without it. The fields in the table search one column each." }
+                }
+            }
+        }
     }
 
     /// The field for a regular expression about what a column shows. It belongs to the form before the table.
@@ -267,17 +284,17 @@ impl Selection {
         let option = |label, is_on: bool, other| (label, is_on, self.with(other));
         [
             option(
-                "Leave out web browsers",
+                "Hide web browsers",
                 filter.without_browsers,
                 Filter { without_browsers: !filter.without_browsers, ..filter.clone() },
             ),
             option(
-                "Leave out what is blocked",
+                "Hide what is blocked",
                 filter.without_blocked,
                 Filter { without_blocked: !filter.without_blocked, ..filter.clone() },
             ),
             option(
-                "Leave out what you exported before",
+                "Hide what you exported before",
                 filter.without_exported,
                 Filter { without_exported: !filter.without_exported, ..filter.clone() },
             ),
@@ -287,7 +304,7 @@ impl Selection {
                 Filter { by_domain: !filter.by_domain, ..filter.clone() },
             ),
             option(
-                "Search with a regular expression",
+                "Search with patterns (regular expressions)",
                 filter.is_regex,
                 Filter { is_regex: !filter.is_regex, ..filter.clone() },
             ),
@@ -356,7 +373,7 @@ fn group_summary(group: &Group, by: GroupBy, selection: &Selection) -> Html {
     let icon = match by {
         GroupBy::App => latest.map(|latest| ("app", latest.program.bundle().to_string())),
         GroupBy::Site => latest.and_then(|latest| Some(("site", Site::of(latest.host.as_ref()?).home.to_string()))),
-        GroupBy::Country => None,
+        GroupBy::Country | GroupBy::Date | GroupBy::Decision => None,
     };
     let icon = icon.map(|(kind, value)| Serializer::new(String::new()).append_pair(kind, &value).finish());
     html! {
@@ -368,6 +385,7 @@ fn group_summary(group: &Group, by: GroupBy, selection: &Selection) -> Html {
             }
             span {
                 @match countries.len() {
+                    _ if by == GroupBy::Country => {}
                     0 => {}
                     1 => { (countries.first().copied().unwrap_or_default()) }
                     several => { (several) " countries" }
@@ -391,8 +409,8 @@ fn time_open(times: &OpenTimes, is_open: bool) -> Html {
 
 fn data(sent: u64, received: u64) -> Html {
     html! {
-        @if sent > 0 { "↑ " (size(sent)) }
-        @if received > 0 { small { "↓ " (size(received)) } }
+        @if received > 0 { "↓ " (size(received)) }
+        @if sent > 0 { small { "↑ " (size(sent)) } }
     }
 }
 

@@ -130,7 +130,7 @@ WHAT THE WORDS MEAN
                  --new              without what an export or an earlier --new had
                  --sort <column>    by program, site, country, times, duration, data, speed or last. With a
                                     minus before it, the other way round, such as -last
-                 --group-by <what>  one line for each app, site or country, with the sums
+                 --group-by <what>  one line for each app, site, country, date or decision, with the sums
                  --for-ai           with a question for an AI about unusual connections
                  --by-country       how many connections each country had, instead of the log
 

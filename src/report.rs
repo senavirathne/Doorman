@@ -58,6 +58,8 @@ pub struct Filter {
     pub without_exported: bool,
     /// Has one line for each app and domain.
     pub by_domain: bool,
+    /// Has lines of their own for each day.
+    pub by_day: bool,
     pub order: Order,
 }
 
@@ -143,7 +145,7 @@ impl Filter {
         are_blocked: impl FnOnce(&[Connection]) -> Vec<bool>,
     ) -> Vec<Summary> {
         let (Ok(search), Ok(searches)) = (self.search(), self.searches()) else { return Vec::new() };
-        let mut summaries = summarize(log);
+        let mut summaries = lines(log, self.by_day);
         summaries.retain(|summary| self.includes(&summary.latest, &search, countries));
         if self.without_exported {
             exported.leave_out(&mut summaries);
@@ -156,7 +158,7 @@ impl Filter {
                 !is_blocked && summary.latest.action == Action::Allow
             });
         }
-        let mut summaries = if self.by_domain { by_domain(summaries) } else { summaries };
+        let mut summaries = if self.by_domain { by_domain(summaries, self.by_day) } else { summaries };
         if let Some(limit) = self.faster_than {
             let bits = |line: &Summary| speed(line.downloaded, line.top_speed, self.speed_over) * 8;
             summaries.retain(|line| bits(line) > limit.bits_per_second());
@@ -193,31 +195,37 @@ pub fn rule_uses<'a>(rules: &'a Rules, log: &[LoggedConnection]) -> Vec<(&'a Rul
 
 /// The latest comes first.
 pub fn summarize(log: &[LoggedConnection]) -> Vec<Summary> {
+    lines(log, false)
+}
+
+fn lines(log: &[LoggedConnection], by_day: bool) -> Vec<Summary> {
     let mut places = HashMap::new();
     let mut summaries: Vec<Summary> = Vec::new();
     for connection in log {
         let LoggedConnection { start, action, program, started_by, host, address, sent, received, .. } = connection;
         // A host can have many addresses.
         let place = host.clone().map_or(Host::Address(address.ip()), Host::Name);
-        let index = places.entry((action, program, started_by, place.clone(), address.port())).or_insert_with(|| {
-            let (first, last) = (*start, *start);
-            summaries.push(Summary {
-                latest: connection.clone(),
-                place,
-                ports: BTreeSet::from([address.port()]),
-                count: 0,
-                first,
-                last,
-                open_times: OpenTimes::default(),
-                sent: 0,
-                received: 0,
-                downloaded: Downloaded::default(),
-                top_speed: DownloadSpeed::default(),
-                speed: DownloadSpeed::default(),
-                is_open: false,
+        let day = by_day.then_some(start.day);
+        let index =
+            places.entry((day, action, program, started_by, place.clone(), address.port())).or_insert_with(|| {
+                let (first, last) = (*start, *start);
+                summaries.push(Summary {
+                    latest: connection.clone(),
+                    place,
+                    ports: BTreeSet::from([address.port()]),
+                    count: 0,
+                    first,
+                    last,
+                    open_times: OpenTimes::default(),
+                    sent: 0,
+                    received: 0,
+                    downloaded: Downloaded::default(),
+                    top_speed: DownloadSpeed::default(),
+                    speed: DownloadSpeed::default(),
+                    is_open: false,
+                });
+                summaries.len() - 1
             });
-            summaries.len() - 1
-        });
         let summary = &mut summaries[*index];
         if *start >= summary.last {
             (summary.latest, summary.last) = (connection.clone(), *start);
@@ -263,13 +271,14 @@ pub fn by_country<'a>(summaries: &'a [Summary], countries: &Countries) -> Vec<Co
 }
 
 /// Puts each app's hosts of one domain on one line, whichever of its helpers connected.
-fn by_domain(summaries: Vec<Summary>) -> Vec<Summary> {
+fn by_domain(summaries: Vec<Summary>, by_day: bool) -> Vec<Summary> {
     let mut places = HashMap::new();
     let mut lines: Vec<Summary> = Vec::new();
     for mut summary in summaries {
         let (app, started_by) = summary.origin();
         (summary.latest.program, summary.latest.started_by) = (app.clone(), started_by.clone());
-        let key = (summary.latest.action, app, started_by, surroundings(&summary.place));
+        let day = by_day.then_some(summary.last.day);
+        let key = (surroundings(&summary.place), day, summary.latest.action, app, started_by);
         match places.get(&key) {
             None => {
                 places.insert(key, lines.len());
@@ -278,7 +287,7 @@ fn by_domain(summaries: Vec<Summary>) -> Vec<Summary> {
             Some(&index) => {
                 let line = &mut lines[index];
                 if line.place != summary.place {
-                    line.place = key.3;
+                    line.place = key.0;
                 }
                 line.ports.extend(summary.ports);
                 line.count += summary.count;

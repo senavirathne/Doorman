@@ -103,13 +103,13 @@ th { padding: 4px 8px 4px 0; color: var(--soft); font-size: 11px; font-weight: 5
 td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: top; }
 .connections, .groups { min-width: 640px; }
 .connections .quiet { display: block; font-size: 11px; }
-.connections :is(th, td):nth-child(1) { width: 18%; }
-.connections :is(th, td):nth-child(2) { width: 25%; }
-.connections :is(th, td):nth-child(3) { width: 12%; }
+.connections :is(th, td):nth-child(1) { width: 16%; }
+.connections :is(th, td):nth-child(2) { width: 23%; }
+.connections :is(th, td):nth-child(3) { width: 13%; }
 .connections :is(th, td):nth-child(4) { width: 6%; }
-.connections :is(th, td):nth-child(5) { width: 10%; }
-.connections :is(th, td):nth-child(6) { width: 11%; }
-.connections :is(th, td):nth-child(7) { width: 11%; }
+.connections :is(th, td):nth-child(5) { width: 11%; }
+.connections :is(th, td):nth-child(6) { width: 12%; }
+.connections :is(th, td):nth-child(7) { width: 12%; }
 .connections :is(th, td):nth-child(8) { width: 7%; }
 .connections :is(th, td) { box-sizing: border-box; }
 .connections th a { color: inherit; }
@@ -117,15 +117,16 @@ td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); overflow-wrap: a
 .searches th:last-child { padding-right: 0; }
 .searches input[type="search"] { padding: 2px 5px; font-size: 11px; -webkit-appearance: none; appearance: none; }
 .connections th[aria-sort] { color: var(--text); font-weight: 600; }
-.groups details { border-top: 1px solid var(--line); }
-.groups summary { display: grid; grid-template-columns: 43% 12% 6% 10% 11% 11% 7%; padding: 6px 0; color: inherit; font-size: 13px; list-style: none; }
-.groups summary::-webkit-details-marker { display: none; }
-.groups summary:hover { background: var(--side); }
-.groups summary img { float: left; margin: 0 8px 0 0; border-radius: 4px; }
+.group { margin: 0; }
+.group summary { display: grid; grid-template-columns: 39% 13% 6% 11% 12% 12% 7%; align-items: center; margin: 0 -8px; padding: 5px 8px; border-radius: 6px; color: inherit; background: var(--side); font-size: 13px; list-style: none; }
+.group summary::-webkit-details-marker { display: none; }
+.group summary > :first-child { display: flex; align-items: center; gap: 8px; }
+.group summary > :first-child::before { content: ""; flex: none; width: 5px; height: 5px; margin: 0 1px 0 2px; border: solid var(--soft); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }
+.group[open] summary > :first-child::before { transform: rotate(45deg); }
+.group summary img { border-radius: 4px; }
+.group tr:first-child td { border-top: 0; }
 .groups summary .number { padding-left: 8px; }
 .groups .connections { margin: 0 0 12px; }
-.arrange { justify-content: flex-start; align-items: center; margin-top: 14px; color: var(--soft); }
-.arrange .kinds { margin-top: 0; color: var(--text); }
 td strong { font-weight: 500; }
 .number { padding-right: 0; padding-left: 8px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .blocked { display: inline-block; padding: 0 6px; border-radius: 6px; color: #fff; background: #c93a2e; font-size: 11px; }
@@ -173,17 +174,17 @@ input[type="time"] { padding: 2px 6px; border: 1px solid var(--off); border-radi
 .rules th:nth-child(6) { width: 12%; }
 .networks { margin-top: 14px; }
 .settings input[type="text"] { width: 220px; }
-.settings input.quantity { width: 72px; }
+input.quantity { width: 72px; }
 select { font: inherit; }
 .usage { display: flex; align-items: center; gap: 10px; }
 meter { width: 160px; }
 
-.controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
-.speed-over { justify-content: flex-end; align-items: center; margin-top: 14px; color: var(--soft); }
-.faster { margin: 0 auto 0 0; }
-.faster label { margin: 0 !important; font-weight: 400 !important; }
-.faster input { width: 56px; color: var(--text); }
-.speed-over .kinds { margin-top: 0; color: var(--text); }
+.controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 0 14px; }
+.controls form { margin: 0 0 4px auto; }
+.controls form label { margin: 0; color: var(--soft); font-weight: 400; }
+.filters { margin-top: 12px !important; }
+.filters form { margin: 0; }
+.filters form label { margin: 0; font-weight: 400; }
 .map svg { display: block; width: 100%; }
 .map path { fill: var(--land); stroke: var(--page); stroke-width: 1; }
 .map a:hover path, .map a:focus-visible path { stroke: var(--text); }

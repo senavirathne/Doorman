@@ -86,6 +86,9 @@ fn reads_the_filters_of_the_log() {
     let form = LogForm::Groups(GroupBy::Site);
     let by_site = LogRequest { days: 7, filter: Filter::default(), form };
     assert_eq!(command(&["log", "7", "--group-by", "site"]), Command::Log(by_site));
+    let filter = Filter { by_day: true, ..Filter::default() };
+    let by_date = LogRequest { days: 7, filter, form: LogForm::Groups(GroupBy::Date) };
+    assert_eq!(command(&["log", "7", "--group-by", "date"]), Command::Log(by_date));
     let (speed_over, faster_than) = (Some("60".parse().unwrap()), Some("5 Mbit/s".parse().unwrap()));
     let filter = Filter { speed_over, faster_than, ..Filter::default() };
     for speed in [&["5", "Mbit/s"][..], &["5"], &["5 Mbit/s"]] {
@@ -304,7 +307,7 @@ fn says_what_is_wrong() {
         ),
         (&["log", "--regex-in", "size", "1"], "“size” isn’t a column: program, site, country, times, duration, data"),
         (&["log", "--regex-in", "site"], "--regex-in needs a value."),
-        (&["log", "--group-by", "color"], "“color” isn’t a kind of group: app, site or country."),
+        (&["log", "--group-by", "color"], "“color” isn’t a kind of group: app, site, country, date or decision."),
         (&["log", "--faster-than", "fast"], "“fast” isn’t a speed such as 1.1 Mbit/s."),
         (&["log", "--speed-over", "7"], "“7” isn’t a number of seconds that Doorman averages over: 5, 10, 30 or 60."),
         (&["--rules"], "--rules needs a value."),
