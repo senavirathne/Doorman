@@ -75,7 +75,7 @@ impl<D: Desktop> Pages<D> {
                     @if let Some(bytes) = self.desktop.log_size() { " The log has " (size(bytes)) " now." }
                 }
                 h2.section { "Uninstall" }
-                p { "This removes Doorman from your Mac, with its log and its numbers. Every app can connect then." }
+                p { "This removes Doorman from your Mac, with its log and the data use. Every app can connect then." }
                 form.settings {
                     input type="hidden" name="settings" value="";
                     input type="hidden" name="uninstall" value="";

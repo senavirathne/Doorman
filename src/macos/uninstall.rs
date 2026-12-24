@@ -1,11 +1,10 @@
 //! Removes Doorman from this Mac.
 
-use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::{env, iter};
+use std::{env, fs};
 
 use super::{approval, launchd, packet_filter};
 
@@ -38,14 +37,22 @@ const PARTS_OF_USERS: [&str; 5] = [
 /// Stops Doorman and deletes it. The rules, profiles and lists stay for the next time, unless everything should go.
 pub fn uninstall(everything: bool) -> io::Result<()> {
     launchd::quit()?;
-    packet_filter::forget_rules()?; // Doorman does this itself, unless it was killed
-    let of_users = files_in("/Users")?.into_iter().flat_map(|home| PARTS_OF_USERS.map(|part| home.join(part)));
-    let is_rules = |file: &PathBuf| file.file_name().is_some_and(|name| name.to_string_lossy().starts_with("doorman."));
-    let rules = if everything { files_in("/etc")? } else { Vec::new() }.into_iter().filter(is_rules);
-    let parts = of_users.chain(rules).chain(PARTS.map(PathBuf::from));
-    // All of them, also after one that can't be deleted.
-    let results: Vec<io::Result<()>> = parts.map(|part| delete(&part)).chain(iter::once(forget_right())).collect();
+    let mut parts = if everything { rules()? } else { Vec::new() };
+    for home in files_in("/Users")? {
+        parts.extend(PARTS_OF_USERS.map(|part| home.join(part)));
+    }
+    parts.extend(PARTS.map(PathBuf::from));
+    // All of it, also after something that can't be removed. The firewall forgets its rules itself, unless it was killed.
+    let mut results = vec![packet_filter::forget_rules(), forget_right()];
+    results.extend(parts.iter().map(|part| delete(part)));
     results.into_iter().collect()
+}
+
+/// With the profiles and lists, whose names begin in the same way.
+fn rules() -> io::Result<Vec<PathBuf>> {
+    let mut files = files_in("/etc")?;
+    files.retain(|file| file.file_name().is_some_and(|name| name.to_string_lossy().starts_with("doorman.")));
+    Ok(files)
 }
 
 /// For the firewall. Another process does it, because launchd ends this one and its group on the way.
