@@ -463,8 +463,15 @@ osascript -e 'tell application "System Events" to keystroke "a" using command do
 check "without the term, everything is back" within 5 page "openssl*"
 osascript -e 'tell application "System Events" to keystroke "curl"'
 within 5 refute page "openssl*" >/dev/null
+place=$(osascript -e 'tell application "System Events" to get position of window "Doorman" of process "Doorman"')
+move_window() {  # move_window <x>, <y>
+    osascript -e "tell application \"System Events\" to set position of window \"Doorman\" of process \"Doorman\" to {$1}"
+    sleep 1  # until the page knows where it is
+}
+move_window "-400, 60"  # away from the notifications of macOS, which are above it and would take the click
 check "the field has a button that removes the term" within 5 page cancel click
 check "that shows everything again too" within 5 page "openssl*"
+move_window "$place"
 osascript -e 'tell application "System Events" to keystroke "curl"' -e 'tell application "System Events" to key code 36'
 firewall=$(pgrep -f "doorman run")
 sudo kill -STOP "$firewall"; sleep 7; sudo kill -CONT "$firewall"  # the app waits 5 seconds for an answer
