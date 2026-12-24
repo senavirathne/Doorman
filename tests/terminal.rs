@@ -48,6 +48,18 @@ The latest connections, the newest first:
   allow /usr/bin/curl 192.168.8.1:80 (started by router.sh, cron)
 ";
     assert_eq!(status.to_string(), expected);
+    let again = ACTIVITY.replace("\nblock ", "\nnew block ")
+        + "new block /usr/bin/curl a.com:80\nnew block /usr/bin/curl a.com:443\n";
+    let activity = again.parse::<Activity>().unwrap();
+    let trying = "
+These keep trying, although Doorman blocks them. This would allow them:
+  doorman allow '/Applications/Google Chrome.app' ad.doubleclick.net
+  doorman allow /usr/bin/curl a.com
+
+The latest connections";
+    let text = Status { activity: Some(&activity), ..status }.to_string();
+    assert!(text.contains(trying), "{text}");
+
     let off = Status { activity: None, ..status }.to_string();
     assert!(off.starts_with("Doorman is off, so every app can connect."), "{off}");
     let not_in_use = Profile { is_in_use: false, ..profile.clone() };

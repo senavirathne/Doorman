@@ -13,6 +13,8 @@ pub struct Settings {
     pub speed_unit: SpeedUnit,
     pub menu_data: MenuData,
     pub mode: Mode,
+    /// Whether the menu stays open, in a window of its own.
+    pub is_pinned: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +22,7 @@ pub enum Setting {
     Speeds(SpeedUnit),
     MenuData(MenuData),
     Mode(Mode),
+    Pin(bool),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,6 +54,7 @@ pub enum MenuData {
 }
 
 const FILE: &str = "settings";
+const ON_OR_OFF: [&str; 2] = ["on", "off"];
 
 impl Settings {
     /// Those in the user's folder. What is missing there, or a mistake, is as it was at first.
@@ -72,6 +76,7 @@ impl Settings {
             Setting::Speeds(unit) => self.speed_unit = unit,
             Setting::MenuData(data) => self.menu_data = data,
             Setting::Mode(mode) => self.mode = mode,
+            Setting::Pin(is_pinned) => self.is_pinned = is_pinned,
         }
     }
 }
@@ -83,7 +88,8 @@ impl Setting {
             "speeds" => read(value, &SpeedUnit::ALL).map(Self::Speeds),
             "menu-data" => read(value, &MenuData::ALL).map(Self::MenuData),
             "mode" => read(value, &Mode::ALL).map(Self::Mode),
-            _ => Err(format!("“{name}” isn’t a setting. These are: speeds, menu-data, mode.")),
+            "pin" => read(value, &ON_OR_OFF).map(|value| Self::Pin(value == ON_OR_OFF[0])),
+            _ => Err(format!("“{name}” isn’t a setting. These are: speeds, menu-data, mode, pin.")),
         }
     }
 }
@@ -170,7 +176,9 @@ impl MenuData {
 
 impl Display for Settings {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        writeln!(formatter, "speeds {}\nmenu-data {}\nmode {}", self.speed_unit, self.menu_data, self.mode)
+        let Self { speed_unit, menu_data, mode, is_pinned } = self;
+        let pin = if *is_pinned { ON_OR_OFF[0] } else { ON_OR_OFF[1] };
+        writeln!(formatter, "speeds {speed_unit}\nmenu-data {menu_data}\nmode {mode}\npin {pin}")
     }
 }
 

@@ -102,7 +102,7 @@ fn action_of(address: &str) -> Option<Sel> {
 }
 
 /// Has the app's delegate do something.
-fn send(action: Sel, main_thread: MainThreadMarker) {
+pub fn send(action: Sel, main_thread: MainThreadMarker) {
     // SAFETY: the delegate has all methods that this is called with.
     unsafe { NSApplication::sharedApplication(main_thread).sendAction_to_from(action, None, None) };
 }

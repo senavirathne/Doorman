@@ -1,7 +1,10 @@
 use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSBackingStoreType, NSPanel, NSWindowCollectionBehavior, NSWindowStyleMask};
-use objc2_foundation::{NSRect, NSSize, ns_string};
+use objc2_app_kit::{
+    NSBackingStoreType, NSPanel, NSScreen, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask,
+};
+use objc2_foundation::{NSPoint, NSRect, NSSize, ns_string};
 use objc2_web_kit::WKWebView;
 
 /// The menu in a window of its own, so that someone can watch it while they work. It stays above other windows, on
@@ -9,8 +12,13 @@ use objc2_web_kit::WKWebView;
 pub struct Pinned(Retained<NSPanel>);
 
 impl Pinned {
-    /// Takes the menu's view, with everything that is open in it, and stays where that was on the screen.
-    pub fn new(view: &WKWebView, place: NSRect, main_thread: MainThreadMarker) -> Self {
+    /// Takes the menu's view, with everything that is open in it. The delegate hears when someone closes it.
+    pub fn new(
+        view: &WKWebView,
+        place: NSRect,
+        delegate: &ProtocolObject<dyn NSWindowDelegate>,
+        main_thread: MainThreadMarker,
+    ) -> Self {
         let style = NSWindowStyleMask::Titled
             | NSWindowStyleMask::Closable
             | NSWindowStyleMask::Resizable
@@ -28,14 +36,25 @@ impl Pinned {
         );
         panel.setContentMinSize(NSSize::new(340.0, 160.0));
         panel.setContentView(Some(view));
+        panel.setDelegate(Some(delegate));
         panel.orderFrontRegardless();
         Self(panel)
     }
 
-    /// Says whether it was still open. Someone can also close it with its own button.
-    pub fn close(self) -> bool {
-        let was_open = self.0.isVisible();
-        self.0.close();
-        was_open
+    pub fn is_open(&self) -> bool {
+        self.0.isVisible()
     }
+
+    pub fn close(self) {
+        self.0.close();
+    }
+}
+
+/// Where the menu goes that nobody has opened: below the right end of the menu bar.
+pub fn corner(size: NSSize, main_thread: MainThreadMarker) -> NSRect {
+    const MARGIN: f64 = 20.0;
+    let screen = NSScreen::mainScreen(main_thread).map(|screen| screen.visibleFrame()).unwrap_or(NSRect::ZERO);
+    let right = screen.origin.x + screen.size.width - size.width - MARGIN;
+    let top = screen.origin.y + screen.size.height - size.height - 2.0 * MARGIN; // with room for the title
+    NSRect::new(NSPoint::new(right, top), size)
 }

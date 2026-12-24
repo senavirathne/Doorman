@@ -1,13 +1,14 @@
 //! What the `doorman` command shows, for people and for AIs.
 
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::report::cell;
 use crate::{
-    Activity, AiChange, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Difference, Host, LimitUse,
-    LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, Router, Rule, SpeedUnit,
-    StreamingAddress, short_names, size,
+    Action, Activity, AiChange, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Destination, Difference,
+    Host, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, RecentConnection,
+    Router, Rule, SpeedUnit, StreamingAddress, short_names, size,
 };
 
 /// What is in use, and what has just happened.
@@ -58,6 +59,17 @@ impl fmt::Display for Status<'_> {
             questions
                 .iter()
                 .try_for_each(|rule| writeln!(formatter, "  doorman {}", shell_words::join(rule.words())))?;
+        }
+        let trying = recent.iter().filter(|recent| recent.is_trying());
+        let allowed = trying.map(|RecentConnection { rule, .. }| Rule {
+            action: Action::Allow,
+            destination: Destination { port: None, ..rule.destination.clone() },
+            ..rule.clone()
+        });
+        let allowed: BTreeSet<Vec<String>> = allowed.map(|rule| rule.words()).collect();
+        if !allowed.is_empty() {
+            writeln!(formatter, "\nThese keep trying, although Doorman blocks them. This would allow them:")?;
+            allowed.iter().try_for_each(|words| writeln!(formatter, "  doorman {}", shell_words::join(words)))?;
         }
         writeln!(formatter, "\nThe latest connections, the newest first:")?;
         recent.iter().take(30).try_for_each(|connection| {

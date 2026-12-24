@@ -1,16 +1,18 @@
 use std::cell::{OnceCell, RefCell};
-use std::env;
 use std::sync::Arc;
+use std::time::Duration;
+use std::{env, mem, thread};
 
 use block2::DynBlock;
 use dispatch2::{DispatchQueue, MainThreadBound};
+use doorman::{Setting, Settings, user_folder};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEvent, NSEventMask, NSImage, NSMenu,
     NSMenuItem, NSPopover, NSPopoverBehavior, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
-    NSViewController,
+    NSViewController, NSWindowDelegate,
 };
 use objc2_foundation::{
     NSNotification, NSObjectNSThreadPerformAdditions, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
@@ -22,14 +24,17 @@ use objc2_user_notifications::{
 use objc2_web_kit::WKWebView;
 
 use super::news;
-use super::pinned::Pinned;
-use super::window::{Window, configuration, load};
+use super::pinned::{Pinned, corner};
+use super::window::{Window, configuration, load, send};
 
 /// Wide enough for a name, a switch and the options of a connection.
 const SIZE: NSSize = NSSize::new(380.0, 500.0);
 
 /// How the menu behaves, except while someone has to approve something.
 const CLOSES_ON_CLICK_ELSEWHERE: NSPopoverBehavior = NSPopoverBehavior::Transient;
+
+/// How often it reads whether the menu should be pinned.
+const TIME_BETWEEN_LOOKS: Duration = Duration::from_secs(2);
 
 /// What launchd calls this program.
 const SERVICE: &str = "com.local.doorman.menu";
@@ -42,6 +47,7 @@ pub fn run() {
     let controller = Controller::new(main_thread);
     app.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
     app.setMainMenu(Some(&shortcuts(main_thread)));
+    watch_pin();
     if news::listen(controller.door(main_thread)) {
         let center = UNUserNotificationCenter::currentNotificationCenter();
         center.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
@@ -136,6 +142,14 @@ define_class!(
         }
     }
 
+    unsafe impl NSWindowDelegate for Controller {
+        /// Someone has closed the pinned menu with its own button.
+        #[unsafe(method(windowWillClose:))]
+        fn will_close(&self, _: &NSNotification) {
+            save_pin(false);
+        }
+    }
+
     unsafe impl UNUserNotificationCenterDelegate for Controller {
         /// Shows notifications also while Doorman is the app in front. Otherwise macOS keeps them back.
         #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
@@ -173,12 +187,12 @@ define_class!(
         /// Someone has clicked the door.
         #[unsafe(method(toggleMenu:))]
         fn toggle_menu(&self, _: Option<&AnyObject>) {
-            let Menu { status_item, popover, view, pinned, .. } = self.ivars();
+            let Menu { status_item, popover, view, .. } = self.ivars();
             if popover.isShown() {
                 return popover.close();
             }
-            if pinned.take().is_some_and(Pinned::close) {
-                return;
+            if self.is_pinned() {
+                return self.pin(false);
             }
             let Some(button) = status_item.button(self.mtm()) else { return };
             load(&view.borrow(), "?menu");
@@ -186,24 +200,19 @@ define_class!(
             popover.showRelativeToRect_ofView_preferredEdge(button.bounds(), &button, NSRectEdge::MinY);
         }
 
-        /// Someone has clicked the pin. The menu moves to a window of its own, or that one closes.
+        /// Someone has clicked the pin.
         #[unsafe(method(pinMenu:))]
         fn pin_menu(&self, _: Option<&AnyObject>) {
-            let Menu { popover, view, pinned, .. } = self.ivars();
-            if pinned.take().is_some_and(Pinned::close) {
-                return;
+            self.pin(!self.is_pinned());
+        }
+
+        /// Someone has changed the setting, such as with `doorman set pin on`.
+        #[unsafe(method(followPin:))]
+        fn follow_pin(&self, _: Option<&AnyObject>) {
+            let is_wanted = Settings::load(&user_folder()).is_pinned;
+            if is_wanted != self.is_pinned() {
+                self.pin(is_wanted);
             }
-            let menu = view.borrow().clone();
-            let (Some(window), Some(content)) = (menu.window(), popover.contentViewController()) else { return };
-            let place = window.convertRectToScreen(menu.convertRect_toView(menu.bounds(), None));
-            popover.setAnimates(false); // it would fade away without its view
-            popover.close();
-            popover.setAnimates(true);
-            // The popover gets its next view first, because it takes the old one out of any window.
-            let next = MenuView::new(self.mtm()).into_super();
-            content.setView(&next);
-            view.replace(next);
-            pinned.replace(Some(Pinned::new(&menu, place, self.mtm())));
         }
 
         #[unsafe(method(keepMenuOpen:))]
@@ -228,6 +237,36 @@ define_class!(
 );
 
 impl Controller {
+    fn is_pinned(&self) -> bool {
+        self.ivars().pinned.borrow().as_ref().is_some_and(Pinned::is_open)
+    }
+
+    /// Moves the menu to a window of its own, or closes that one.
+    fn pin(&self, is_wanted: bool) {
+        let Menu { popover, view, pinned, .. } = self.ivars();
+        if let Some(pinned) = pinned.take() {
+            pinned.close();
+        }
+        save_pin(is_wanted);
+        let Some(content) = popover.contentViewController().filter(|_| is_wanted) else { return };
+        let menu = view.borrow().clone();
+        let place = match menu.window().filter(|_| popover.isShown()) {
+            Some(window) => window.convertRectToScreen(menu.convertRect_toView(menu.bounds(), None)),
+            None => {
+                load(&menu, "?menu");
+                corner(SIZE, self.mtm())
+            }
+        };
+        popover.setAnimates(false); // it would fade away without its view
+        popover.close();
+        popover.setAnimates(true);
+        // The popover gets its next view first, because it takes the old one out of any window.
+        let next = MenuView::new(self.mtm()).into_super();
+        content.setView(&next);
+        view.replace(next);
+        pinned.replace(Some(Pinned::new(&menu, place, ProtocolObject::from_ref(self), self.mtm())));
+    }
+
     fn new(main_thread: MainThreadMarker) -> Retained<Self> {
         let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         let view = MenuView::new(main_thread).into_super();
@@ -283,6 +322,28 @@ impl Controller {
         self.ivars().popover.close();
         self.ivars().window.get_or_init(|| Window::new(self.mtm())).show(address);
     }
+}
+
+fn save_pin(is_pinned: bool) {
+    let mut settings = Settings::load(&user_folder());
+    settings.set(Setting::Pin(is_pinned));
+    let _ = settings.save(&user_folder()); // then only the command doesn't know it
+}
+
+/// Tells the menu when someone changes the setting for the pin. Also at the start, so that a pinned menu comes back.
+fn watch_pin() {
+    thread::spawn(|| {
+        let mut last = false;
+        loop {
+            let is_pinned = Settings::load(&user_folder()).is_pinned;
+            if mem::replace(&mut last, is_pinned) != is_pinned {
+                DispatchQueue::main().exec_async(|| {
+                    send(sel!(followPin:), MainThreadMarker::new().expect("the main queue runs on the main thread"));
+                });
+            }
+            thread::sleep(TIME_BETWEEN_LOOKS);
+        }
+    });
 }
 
 /// The door is dim while Doorman is off, so that nobody forgets it.
