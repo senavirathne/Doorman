@@ -1,0 +1,29 @@
+name: Trial
+
+# Runs some of the firewall's tests on Macs that are free at once.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        required: true
+      tests:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  firewall:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.commit }}
+      - run: |
+          cargo test --config 'target."cfg(unix)".runner = "sudo"' --test macos -- --ignored --test-threads 1 --nocapture \
+              ${{ inputs.tests }}
