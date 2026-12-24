@@ -6,7 +6,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::str::FromStr;
 
-use crate::{AiChange, AppPath, End, Invalid, LimitUse, Moment, ProfileName, Rule, size};
+use crate::{AiChange, AppPath, End, Host, Invalid, LimitUse, Moment, ProfileName, Rule, size};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
@@ -69,11 +69,18 @@ impl Paused {
 
 impl LimitEnded {
     pub fn title(&self) -> String {
-        format!("The data limit of {} has ended", self.0.limit.amount())
+        let LimitUse { site, limit, .. } = &self.0;
+        let place = if *site == Host::Any { String::new() } else { format!(" for {}", site.label()) };
+        format!("The data limit of {}{place} has ended", limit.amount())
     }
 
     pub fn text(&self) -> String {
-        format!("Apps have used {} of it. Now there is no limit any more.", size(self.0.used))
+        let used = size(self.0.used);
+        if self.0.site == Host::Any {
+            format!("Apps have used {used} of it. Now there is no limit any more.")
+        } else {
+            format!("It has used {used} of it. Now it has no limit any more.")
+        }
     }
 }
 

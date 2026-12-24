@@ -85,7 +85,7 @@ impl<D: Desktop> Pages<D> {
                 (speed::quality_section(shown, &rules, &streaming, unit))
                 (speed::section(shown, &rules, &streaming, unit))
                 (pause::section(shown, &rules, entries.iter().map(|entry| entry.app.clone()).collect(), query))
-                (limit::section(shown, activity.limit.as_ref().filter(|_| shown.is_in_use), now))
+                (limit::section(shown, &rules, if shown.is_in_use { &activity.limits } else { &[] }, now))
                 @if profiles.len() > 1 { (self.automatic_use(shown, &profiles)) }
                 (mode_switch(Mode::Advanced, false))
             }

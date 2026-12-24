@@ -278,15 +278,19 @@ impl<D: Desktop> Pages<D> {
         } else if let (true, Some(app), Some(to)) = (query.has("unpause"), query.get::<App>("app"), query.text("to")) {
             self.change_rules(&profile, words(&[&"pause", &app, &to, &"never"]))?;
         } else if query.has("amount") {
-            let limit = limit::command(query)?;
-            let purpose = format!("limit the profile {profile} to {}", limit.join(" "));
-            let parts: Vec<&dyn Display> = limit.iter().map(|word| word as &dyn Display).collect();
-            self.change_profiles(&purpose, &[&[&"limit" as &dyn Display, &profile][..], &parts].concat())?;
-        } else if query.has("unlimit") {
-            self.change_profiles(
-                &format!("remove the limit of the profile {profile}"),
-                &[&"limit", &profile, &"none"],
-            )?;
+            let (site, limit) = (address_of(query.text("site").unwrap_or_default())?, limit::command(query)?);
+            let purpose = format!("limit {} to {}", limited(&profile, &site), limit.join(" "));
+            let mut parts: Vec<&dyn Display> = vec![&"limit", &profile];
+            parts.extend((site != EVERYTHING).then_some(&site as &dyn Display));
+            parts.extend(limit.iter().map(|word| word as &dyn Display));
+            self.change_profiles(&purpose, &parts)?;
+        } else if let Some(site) = query.text("unlimit") {
+            let site = address_of(site)?;
+            let purpose = format!("remove the limit of {}", limited(&profile, &site));
+            match site == EVERYTHING {
+                true => self.change_profiles(&purpose, &[&"limit", &profile, &"none"])?,
+                false => self.change_profiles(&purpose, &[&"limit", &profile, &site, &"none"])?,
+            }
         } else if let (Some(network), Some(router)) = (query.text("network"), query.get::<Router>("router")) {
             let purpose = format!("use the profile {profile} on the network {network}");
             self.change_profiles(&purpose, &[&"add-network", &profile, &network, &router])?;
@@ -629,10 +633,15 @@ fn address_of(text: &str) -> Result<Destination, String> {
 
 /// What people call a destination.
 fn place_name(destination: &Destination) -> String {
-    match &destination.host {
-        Host::Any => "any site".to_string(),
-        Host::Site(site) => site.name.clone(),
-        _ => destination.to_string(),
+    if *destination == EVERYTHING { "any site".to_string() } else { destination.label() }
+}
+
+/// What a data limit is about.
+fn limited(profile: &ProfileName, site: &Destination) -> String {
+    if *site == EVERYTHING {
+        format!("the profile {profile}")
+    } else {
+        format!("{} in the profile {profile}", place_name(site))
     }
 }
 

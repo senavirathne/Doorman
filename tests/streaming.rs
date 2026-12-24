@@ -156,6 +156,7 @@ fn reads_a_site_as_people_type_it() {
         ("youtube", "site:youtube.com"),
         ("https://www.youtube.com/watch?v=1", "site:youtube.com"),
         ("m.facebook.com", "site:facebook.com"),
+        ("site:facebook.com", "site:facebook.com"),
         ("static.xx.fbcdn.net", "*.static.xx.fbcdn.net"),
         ("*.facebook.com", "*.facebook.com"),
         ("example.com", "*.example.com"),

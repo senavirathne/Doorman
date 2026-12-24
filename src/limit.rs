@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::calendar::minutes_of;
-use crate::{Day, End, Invalid, Moment, ProfileName, size};
+use crate::{Day, Destination, End, Host, Invalid, Moment, ProfileName, size};
 
 const UNITS: [(&str, f64); 4] = [("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("KB", 1e3)];
 
@@ -61,8 +61,10 @@ enum NewEnd {
     At(Moment),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LimitUse {
+    /// What the limit is about. Any site stands for all data.
+    pub site: Host,
     /// In bytes, since the limit counts.
     pub used: u64,
     pub limit: Limit,
@@ -88,27 +90,41 @@ impl LimitUse {
 
     /// The title and the text for the person at the Mac. None below the limit.
     pub(crate) fn notice(&self, profile: &ProfileName, now: Moment) -> Option<(String, String)> {
-        let Self { used, limit } = self;
-        match self.stage() {
-            Stage::Below => None,
-            Stage::Near => Some((
-                format!(
-                    "Doorman: The profile {profile} has used {} of {} {}",
-                    size(*used),
-                    size(limit.bytes),
-                    limit.span(now)
-                ),
-                "At the limit, apps can’t connect to the internet any more.".to_string(),
-            )),
-            Stage::Reached => Some((
-                format!("Doorman: The profile {profile} has reached its limit of {}", limit.amount()),
-                format!(
-                    "Apps can’t connect to the internet until {}. To go on now, raise the limit or use another profile.",
-                    limit.next(now)
-                ),
-            )),
-        }
+        let Self { site, used, limit } = self;
+        let is_for_everything = *site == Host::Any;
+        let who = if is_for_everything { format!("The profile {profile}") } else { site.label() };
+        let until = limit.next(now);
+        Some(match self.stage() {
+            Stage::Below => return None,
+            Stage::Near => (
+                format!("Doorman: {who} has used {} of {} {}", size(*used), size(limit.bytes), limit.span(now)),
+                if is_for_everything {
+                    "At the limit, apps can’t connect to the internet any more.".to_string()
+                } else {
+                    "At the limit, Doorman blocks it.".to_string()
+                },
+            ),
+            Stage::Reached => (
+                format!("Doorman: {who} has reached its limit of {}", limit.amount()),
+                if is_for_everything {
+                    format!(
+                        "Apps can’t connect to the internet until {until}. To go on now, raise the limit or use another profile."
+                    )
+                } else {
+                    format!("Doorman blocks it until {until}. To go on now, raise the limit.")
+                },
+            ),
+        })
     }
+}
+
+/// Reads a limit, or what is used of one, that can have its site in front. Without a site, it is about all data.
+pub(crate) fn with_site<T: FromStr<Err = Invalid>>(text: &str) -> Result<(Host, T), Invalid> {
+    if let Ok(limit) = text.parse() {
+        return Ok((Host::Any, limit));
+    }
+    let (site, limit) = text.split_once(' ').ok_or(Invalid)?;
+    Ok((site.parse::<Destination>()?.host, limit.parse()?))
 }
 
 impl Limit {
@@ -287,17 +303,33 @@ impl fmt::Display for Period {
     }
 }
 
-impl FromStr for LimitUse {
+/// Without the site.
+struct Used(u64, Limit);
+
+impl FromStr for Used {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
         let (used, limit) = text.split_once(' ').ok_or(Invalid)?;
-        Ok(Self { used: used.parse().map_err(|_| Invalid)?, limit: limit.parse()? })
+        Ok(Self(used.parse().map_err(|_| Invalid)?, limit.parse()?))
+    }
+}
+
+impl FromStr for LimitUse {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let (site, Used(used, limit)) = with_site(text)?;
+        Ok(Self { site, used, limit })
     }
 }
 
 impl fmt::Display for LimitUse {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{} {}", self.used, self.limit)
+        let Self { site, used, limit } = self;
+        if *site != Host::Any {
+            write!(formatter, "{site} ")?;
+        }
+        write!(formatter, "{used} {limit}")
     }
 }

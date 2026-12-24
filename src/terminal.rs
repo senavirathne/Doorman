@@ -5,9 +5,9 @@ use std::fmt;
 
 use crate::report::cell;
 use crate::{
-    Activity, AiChange, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Difference, LimitUse, LineCoverage,
-    ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, Router, Rule, SpeedUnit, StreamingAddress,
-    short_names, size,
+    Activity, AiChange, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Difference, Host, LimitUse,
+    LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, Router, Rule, SpeedUnit,
+    StreamingAddress, short_names, size,
 };
 
 /// What is in use, and what has just happened.
@@ -27,7 +27,7 @@ impl fmt::Display for Status<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let profile = self.profile.to_string();
         let profile = profile.trim_start_matches(['*', ' ']);
-        let Some(Activity { questions, recent, data, limit, .. }) = self.activity else {
+        let Some(Activity { questions, recent, data, limits, .. }) = self.activity else {
             return writeln!(
                 formatter,
                 "Doorman is off, so every app can connect. “doorman start” starts it with the profile {profile}."
@@ -42,9 +42,10 @@ impl fmt::Display for Status<'_> {
         writeln!(formatter, "Doorman is on, with the profile {profile}.")?;
         let (today, speed) = (data.iter().map(|data| data.today).sum(), data.iter().map(|data| data.speed).sum());
         writeln!(formatter, "Data: {} today, {} now", size(today), self.speed_unit.text_or_zero(speed))?;
-        if let Some(LimitUse { used, limit }) = limit {
+        for LimitUse { site, used, limit } in limits {
             let now = Moment::now();
-            writeln!(formatter, "Limit: {} of {} used {}", size(*used), size(limit.bytes), limit.span(now))?;
+            let place = if *site == Host::Any { String::new() } else { format!(" for {}", site.label()) };
+            writeln!(formatter, "Limit{place}: {} of {} used {}", size(*used), size(limit.bytes), limit.span(now))?;
             limit.until.map_or(Ok(()), |end| writeln!(formatter, "It ends at {}", end.brief(now)))?;
         }
         writeln!(formatter, "Blocklists: {}", list_or(self.blocklists, "none"))?;

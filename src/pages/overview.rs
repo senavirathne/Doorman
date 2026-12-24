@@ -33,7 +33,7 @@ pub(super) struct Overview<'a> {
     pub(super) now: Moment,
     /// Why nothing applies now.
     pub(super) off: Option<Off>,
-    pub(super) limit: Option<LimitUse>,
+    pub(super) limits: Vec<LimitUse>,
     /// All apps together, in the time that the user has chosen.
     pub(super) bytes: u64,
     pub(super) speed: u64,
@@ -167,7 +167,7 @@ impl<D: Desktop> Pages<D> {
             settings,
             now: self.desktop.now(),
             off,
-            limit: activity.limit.filter(|_| has_profile),
+            limits: if has_profile { activity.limits.clone() } else { Vec::new() },
             bytes: activity.data.iter().map(|app| data.of(app)).sum(),
             speed: activity.data.iter().map(|app| app.speed).sum(),
             apps,
@@ -248,17 +248,20 @@ pub(super) fn by_site(places: Vec<PlaceEntry>) -> (Vec<SiteEntry>, Vec<PlaceEntr
     (busy, addresses)
 }
 
-/// How much of the limit is used.
+/// How much of a limit is used.
 pub(super) fn usage(usage: &LimitUse, now: Moment) -> Html {
-    let LimitUse { used, limit } = usage;
+    let LimitUse { site, used, limit } = usage;
     let is_reached = used >= &limit.bytes;
     html! {
         div.limit {
             span.bar.reached[is_reached] { i style={ "width:" (percent(*used, limit.bytes).min(100)) "%" } {} }
             small {
-                @if is_reached {
+                @if is_reached && *site == Host::Any {
                     "The limit of " (size(limit.bytes)) " is reached, so apps can’t connect until " (limit.next(now)) "."
+                } @else if is_reached {
+                    (site.label()) " has reached its limit of " (size(limit.bytes)) ". Doorman blocks it until " (limit.next(now)) "."
                 } @else {
+                    @if *site != Host::Any { (site.label()) ": " }
                     (size(*used)) " of " (size(limit.bytes)) " "
                     @match (limit.period, limit.until) {
                         (Period::Total, Some(end)) => { "until " (end.brief(now)) }

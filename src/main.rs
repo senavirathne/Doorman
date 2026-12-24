@@ -157,9 +157,9 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         Command::RemoveProfile(name) => profiles.remove(&name),
         Command::ChangeKind(name, kind) => profiles.rules(&name)?.change(|rules| rules.set_kind(kind)),
         Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
-        Command::Limit(name, limit) => {
+        Command::Limit(name, site, limit) => {
             let limit = limit.map(|limit| limit.starting(Moment::now()));
-            profiles.rules(&name)?.change(|rules| rules.set_limit(limit))
+            profiles.rules(&name)?.change(|rules| rules.set_limit(&site, limit))
         }
         Command::AddNetwork(name, network, router) => {
             let router = router.map_or_else(current_router, Ok)?;

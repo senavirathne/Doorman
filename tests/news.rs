@@ -32,6 +32,11 @@ fn says_that_a_limit_has_ended() {
     assert_eq!(ended.title(), "The data limit of 1 GB has ended");
     assert_eq!(ended.text(), "Apps have used 640.0 MB of it. Now there is no limit any more.");
     assert_eq!(News::LimitEnded(ended).to_string(), line);
+    let of_site = line.replace("limit-ended ", "limit-ended site:youtube.com ");
+    let Ok(News::LimitEnded(ended)) = of_site.parse() else { panic!("{of_site}") };
+    assert_eq!(News::LimitEnded(ended.clone()).to_string(), of_site);
+    assert_eq!(ended.title(), "The data limit of 1 GB for YouTube has ended");
+    assert_eq!(ended.text(), "It has used 640.0 MB of it. Now it has no limit any more.");
 }
 
 #[test]

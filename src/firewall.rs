@@ -157,7 +157,8 @@ pub struct Firewall<M> {
     log: Mutex<ConnectionLog>,
     profiles: Profiles,
     automatic: Mutex<Automatic>,
-    limit_stage: Mutex<Stage>,
+    /// How far each limit is. Any site stands for all data.
+    limit_stages: Mutex<HashMap<Host, Stage>>,
     lists_in_use: ListsInUse,
     blocklists: Blocklists,
     signers: Mutex<KnownSigners>,
@@ -245,7 +246,7 @@ impl<M: Mac> Firewall<M> {
             log,
             profiles,
             automatic,
-            limit_stage: Mutex::default(),
+            limit_stages: Mutex::default(),
             lists_in_use,
             blocklists,
             signers,
@@ -412,9 +413,9 @@ impl<M: Mac> Firewall<M> {
             Command::UseProfile(name) => self.profiles.switch_to(&name),
             Command::Off => self.profiles.switch_off(),
             Command::Undo(which) => self.ai_changes.lock().unwrap().undo(&which).map(drop),
-            Command::Limit(name, limit) => {
+            Command::Limit(name, site, limit) => {
                 let limit = limit.map(|limit| limit.starting(self.mac.now()));
-                self.profiles.rules(&name).and_then(|file| file.change(|rules| rules.set_limit(limit)))
+                self.profiles.rules(&name).and_then(|file| file.change(|rules| rules.set_limit(&site, limit)))
             }
             Command::AddBlocklist(list) if list.purpose().is_some() => self.lists_in_use.add(&list),
             Command::RemoveBlocklist(list) if list.purpose().is_some() => self.lists_in_use.remove(&list).map(drop),
@@ -518,9 +519,9 @@ impl<M: Mac> Firewall<M> {
                     (meter.list(), meter.places())
                 };
                 let session = self.session.lock().unwrap().start;
-                let limit = self.file.load().ok().and_then(|rules| self.use_of(rules.limit()?));
+                let limits = self.file.load().map(|rules| self.use_of_limits(&rules)).unwrap_or_default();
                 let questions = self.open_questions();
-                (Vec::new(), Activity { questions, recent, data, places, session, limit }.to_string())
+                (Vec::new(), Activity { questions, recent, data, places, session, limits }.to_string())
             }
         };
         for (day, file) in files {
@@ -575,9 +576,9 @@ impl<M: Mac> Firewall<M> {
             let _ = self.ai_changes.lock().unwrap().forget_gone(); // it tries again in a second
             // A mistake in the file changes nothing.
             if let Ok(rules) = self.file.load() {
-                let rules = self.without_ended_limit(self.without_ended(rules));
+                let rules = self.without_ended_limits(self.without_ended(rules));
                 let rules = if self.is_on() { self.with_pauses(rules) } else { rules };
-                let in_force = Some((self.watch_limit(rules.limit()), rules));
+                let in_force = Some((self.watch_limits(&rules), rules));
                 if last != in_force {
                     last = in_force;
                     self.rule_changes.send_replace(());
@@ -634,7 +635,7 @@ impl<M: Mac> Firewall<M> {
             let mut meter = self.meter.lock().unwrap();
             // A mistake in the file changes nothing.
             if let Ok(rules) = self.file.load() {
-                meter.follow_limit(&profile, rules.limit());
+                meter.follow_limits(&profile, &rules);
             }
             meter.tick(self.mac.now().day, &profile)
         });
@@ -660,20 +661,23 @@ impl<M: Mac> Firewall<M> {
         rules
     }
 
-    /// Removes the limit once its time is over, from the file too.
-    fn without_ended_limit(&self, mut rules: Rules) -> Rules {
-        let Some(limit) = rules.limit().filter(|limit| limit.has_ended(self.mac.now())) else { return rules };
-        rules.set_limit(None);
-        let usage = self.use_of(limit);
-        let removed = self.file.change(|rules| {
-            if rules.limit() == Some(limit) {
-                rules.set_limit(None); // rather than another one that someone has just set
+    /// Removes the limits whose time is over, from the file too.
+    fn without_ended_limits(&self, mut rules: Rules) -> Rules {
+        for usage in self.use_of_limits(&rules) {
+            let LimitUse { site, limit, .. } = &usage;
+            if !limit.has_ended(self.mac.now()) {
+                continue;
             }
-        });
-        match (removed, usage) {
-            (Ok(()), Some(usage)) => drop(self.news.send(News::LimitEnded(LimitEnded(usage)))),
-            (Ok(()), None) => {}
-            (Err(error), _) => self.mac.log(&format!("can't remove a limit that has ended: {error}")),
+            rules.set_limit(site, None);
+            let removed = self.file.change(|rules| {
+                if rules.limits().any(|other| other == (site, limit)) {
+                    rules.set_limit(site, None); // rather than another one that someone has just set
+                }
+            });
+            match removed {
+                Ok(()) => drop(self.news.send(News::LimitEnded(LimitEnded(usage)))),
+                Err(error) => self.mac.log(&format!("can't remove a limit that has ended: {error}")),
+            }
         }
         rules
     }
@@ -704,23 +708,37 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
-    /// Tells the person at the Mac when the limit comes near, and when it is reached.
-    fn watch_limit(&self, limit: Option<Limit>) -> Stage {
-        let usage = limit.and_then(|limit| self.use_of(limit));
-        let stage = usage.as_ref().map(LimitUse::stage).unwrap_or_default();
-        let last = mem::replace(&mut *self.limit_stage.lock().unwrap(), stage);
-        if stage > last
-            && let Ok(profile) = self.profiles.current()
-            && let Some((title, text)) = usage.and_then(|usage| usage.notice(&profile, self.mac.now()))
-        {
-            self.mac.tell(&title, &text);
+    /// Tells the person at the Mac when a limit comes near, and when it is reached. Returns those that are.
+    fn watch_limits(&self, rules: &Rules) -> Vec<Host> {
+        let limits = self.use_of_limits(rules);
+        let stages = limits.iter().map(|usage| (usage.site.clone(), usage.stage())).collect();
+        let last = mem::replace(&mut *self.limit_stages.lock().unwrap(), stages);
+        for usage in &limits {
+            if usage.stage() > last.get(&usage.site).copied().unwrap_or_default()
+                && let Ok(profile) = self.profiles.current()
+                && let Some((title, text)) = usage.notice(&profile, self.mac.now())
+            {
+                self.mac.tell(&title, &text);
+            }
         }
-        stage
+        limits.into_iter().filter(|usage| usage.stage() == Stage::Reached).map(|usage| usage.site).collect()
     }
 
-    fn use_of(&self, limit: Limit) -> Option<LimitUse> {
-        let profile = self.profiles.current().ok()?;
-        Some(LimitUse { used: self.meter.lock().unwrap().used_by(&profile, &limit), limit })
+    fn use_of_limits(&self, rules: &Rules) -> Vec<LimitUse> {
+        let Ok(profile) = self.profiles.current() else { return Vec::new() };
+        let meter = self.meter.lock().unwrap();
+        let use_of = |(site, limit): (&Host, &Limit)| {
+            let used = meter.used_by(&profile, site, limit);
+            LimitUse { site: site.clone(), used, limit: *limit }
+        };
+        rules.limits().map(use_of).collect()
+    }
+
+    /// Whether a limit that covers this connection is reached. The local network has none.
+    fn is_over_limit(&self, connection: &Connection) -> bool {
+        let host = Destination::of(connection).host;
+        let covers = |(site, stage): (&Host, &Stage)| *stage == Stage::Reached && site.covers(&host);
+        !connection.is_local() && self.limit_stages.lock().unwrap().iter().any(covers)
     }
 
     /// Writes down what isn't in a file yet, before the firewall stops.
@@ -901,11 +919,11 @@ impl<M: Mac> Firewall<M> {
     }
 
     fn is_only_missing_on_the_list(&self, connection: &Connection) -> bool {
-        let is_limited = *self.limit_stage.lock().unwrap() == Stage::Reached;
         let is_for_everything =
             |rule: &Rule| rule.app == App::Any && rule.destination == Destination { host: Host::Any, port: None };
         let rule = self.last_good.lock().unwrap().deciding_rule(connection).cloned();
-        !is_limited && rule.is_some_and(|rule| rule.action == Action::Block && is_for_everything(&rule))
+        !self.is_over_limit(connection)
+            && rule.is_some_and(|rule| rule.action == Action::Block && is_for_everything(&rule))
     }
 
     fn report(&self, action: Action, connection: &Connection, started_by: &str) {
@@ -950,7 +968,7 @@ impl<M: Mac> Firewall<M> {
         if !self.is_on() {
             return Some(Action::Allow.into());
         }
-        if *self.limit_stage.lock().unwrap() == Stage::Reached && !connection.is_local() {
+        if self.is_over_limit(connection) {
             return Some(Action::Block.into());
         }
         let mut rules = self.last_good.lock().unwrap();

@@ -2,6 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::str::FromStr;
 
+use crate::limit::with_site;
 use crate::rule::specificity;
 use crate::{
     Action, App, Connection, Destination, Host, Kind, Limit, Network, Pause, Rule, Schedule, Speed, SpeedLimit, Subject,
@@ -18,8 +19,8 @@ enum Line {
     Times(Schedule),
     /// Where Doorman uses these rules by itself.
     Network(Network),
-    /// How much data may be used under these rules.
-    Limit(Limit),
+    /// How much data may be used under these rules, with this site or in all.
+    Limit(Host, Limit),
     Speed(SpeedLimit),
     /// For the videos of all streaming sites together.
     Streaming(Speed),
@@ -80,14 +81,19 @@ impl Rules {
         self.0.extend(schedule.map(Line::Times));
     }
 
-    /// How much data may be used under these rules.
-    pub fn limit(&self) -> Option<Limit> {
-        self.0.iter().find_map(|line| if let Line::Limit(limit) = line { Some(*limit) } else { None })
+    /// How much data may be used under these rules, with each site. The one for any site is about all data.
+    pub fn limits(&self) -> impl Iterator<Item = (&Host, &Limit)> {
+        self.0.iter().filter_map(|line| if let Line::Limit(site, limit) = line { Some((site, limit)) } else { None })
     }
 
-    pub fn set_limit(&mut self, limit: Option<Limit>) {
-        self.0.retain(|line| !matches!(line, Line::Limit(_)));
-        self.0.extend(limit.map(Line::Limit));
+    /// How much data may be used in all.
+    pub fn limit(&self) -> Option<Limit> {
+        self.limits().find(|(site, _)| **site == Host::Any).map(|(_, limit)| *limit)
+    }
+
+    pub fn set_limit(&mut self, site: &Host, limit: Option<Limit>) {
+        self.0.retain(|line| !matches!(line, Line::Limit(other, _) if other == site));
+        self.0.extend(limit.map(|limit| Line::Limit(site.clone(), limit)));
     }
 
     pub fn speed_limits(&self) -> impl Iterator<Item = &SpeedLimit> {
@@ -234,7 +240,7 @@ impl FromStr for Rules {
                     Some(("network", network)) => network.parse().map(Line::Network),
                     _ => occasion.parse().map(Line::Times),
                 },
-                Some(("limit", limit)) => limit.parse().map(Line::Limit),
+                Some(("limit", limit)) => with_site(limit).map(|(site, limit)| Line::Limit(site, limit)),
                 Some(("slow", limit)) => match limit.strip_prefix("streaming to ") {
                     Some(speed) => speed.parse().map(Line::Streaming),
                     None => limit.parse().map(Line::Speed),
@@ -254,7 +260,8 @@ impl fmt::Display for Rules {
             Line::Rule(rule) => writeln!(formatter, "{rule}"),
             Line::Times(schedule) => writeln!(formatter, "use {schedule}"),
             Line::Network(network) => writeln!(formatter, "use network {network}"),
-            Line::Limit(limit) => writeln!(formatter, "limit {limit}"),
+            Line::Limit(Host::Any, limit) => writeln!(formatter, "limit {limit}"),
+            Line::Limit(site, limit) => writeln!(formatter, "limit {site} {limit}"),
             Line::Speed(limit) => writeln!(formatter, "slow {limit}"),
             Line::Streaming(speed) => writeln!(formatter, "slow streaming to {speed}"),
             Line::Pause(pause) => writeln!(formatter, "pause {pause}"),

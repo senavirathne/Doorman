@@ -1,6 +1,6 @@
 //! How much data a profile may use, from when on, and until when.
 
-use doorman::{Activity, Limit, LimitUse, Moment, NewLimit, Period, Rules};
+use doorman::{Activity, Destination, Host, Limit, LimitUse, Moment, NewLimit, Period, Rules};
 
 fn moment(text: &str) -> Moment {
     text.parse().unwrap()
@@ -43,9 +43,9 @@ fn a_limit_is_a_line_in_the_file() {
     let file = "allow * *\nlimit 5 GB a month\n";
     let mut rules: Rules = file.parse().unwrap();
     assert_eq!((rules.limit(), rules.to_string().as_str()), (Some("5 GB a month".parse().unwrap()), file));
-    rules.set_limit(Some(limit));
+    rules.set_limit(&Host::Any, Some(limit));
     assert_eq!(rules.to_string(), "allow * *\nlimit 500 MB a day\n");
-    rules.set_limit(None);
+    rules.set_limit(&Host::Any, None);
     assert_eq!(rules.to_string(), "allow * *\n");
 }
 
@@ -87,12 +87,39 @@ fn a_new_limit_counts_from_now_on() {
     }
 }
 
+/// Next to the one for everything.
 #[test]
-fn activity_says_how_much_of_the_limit_is_used() {
-    for limit in ["500 MB a day", "1 GB from 2026-12-23 14:05 until 2026-12-24 14:05"] {
-        let text = format!("limit 400000000 {limit}\n");
-        let activity: Activity = text.parse().unwrap();
-        assert_eq!(activity.limit, Some(LimitUse { used: 400_000_000, limit: limit.parse().unwrap() }));
-        assert_eq!(activity.to_string(), text);
+fn a_limit_can_be_for_one_site() {
+    let file = "\
+allow * *
+limit 5 GB a month
+limit site:youtube.com 500 MB a day
+limit *.example.com 1 GB from 2026-12-23 14:05 until 2026-12-24 14:05
+";
+    let mut rules: Rules = file.parse().unwrap();
+    assert_eq!((rules.to_string().as_str(), rules.limits().count()), (file, 3));
+    assert_eq!(rules.limit(), Some("5 GB a month".parse().unwrap()), "that is the one for everything");
+    let youtube = "site:youtube.com".parse::<Destination>().unwrap().host;
+    rules.set_limit(&youtube, Some("2 GB a month".parse().unwrap()));
+    let sites: Vec<String> = rules.limits().map(|(site, limit)| format!("{site}: {limit}")).collect();
+    assert_eq!(sites[2], "site:youtube.com: 2 GB a month", "it takes the place of the other one: {sites:?}");
+    rules.set_limit(&youtube, None);
+    rules.set_limit(&Host::Any, None);
+    assert_eq!(rules.to_string(), "allow * *\nlimit *.example.com 1 GB from 2026-12-23 14:05 until 2026-12-24 14:05\n");
+    for wrong in ["site:youtube.com", "site:youtube.com 500 MB", "youtube.com a day", "two words 500 MB a day"] {
+        assert!(format!("limit {wrong}").parse::<Rules>().is_err(), "{wrong:?}");
     }
+}
+
+#[test]
+fn activity_says_how_much_of_the_limits_is_used() {
+    let text = "\
+limit 400000000 500 MB a day
+limit site:youtube.com 120000000 1 GB from 2026-12-23 14:05 until 2026-12-24 14:05
+";
+    let activity: Activity = text.parse().unwrap();
+    let limit = "500 MB a day".parse().unwrap();
+    assert_eq!(activity.limit(), Some(&LimitUse { site: Host::Any, used: 400_000_000, limit }));
+    assert_eq!((activity.limits.len(), activity.limits[1].used), (2, 120_000_000));
+    assert_eq!(activity.to_string(), text);
 }

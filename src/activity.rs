@@ -10,7 +10,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::{Action, DataUse, Invalid, LimitUse, Moment, PlaceUse, Rule};
+use crate::{Action, DataUse, Host, Invalid, LimitUse, Moment, PlaceUse, Rule};
 
 /// Where the menu bar app finds the firewall.
 pub const ACTIVITY_SOCKET: &str = "/var/run/doorman.sock";
@@ -31,8 +31,8 @@ pub struct Activity {
     pub places: Vec<PlaceUse>,
     /// When this Mac connected to its network, or to the last one. None if it wasn't on one yet.
     pub session: Option<Moment>,
-    /// Of the profile in use, if it has one.
-    pub limit: Option<LimitUse>,
+    /// Of the profile in use, for all data or for single sites.
+    pub limits: Vec<LimitUse>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +53,11 @@ impl RecentConnection {
 }
 
 impl Activity {
+    /// The one for all data.
+    pub fn limit(&self) -> Option<&LimitUse> {
+        self.limits.iter().find(|usage| usage.site == Host::Any)
+    }
+
     /// Asks a running firewall.
     pub fn read(socket: impl AsRef<Path>) -> io::Result<Self> {
         let text = ask(socket.as_ref(), "activity")?;
@@ -121,7 +126,7 @@ impl FromStr for Activity {
                 Some(("used", data)) => activity.data.push(data.parse()?),
                 Some(("at", place)) => activity.places.push(place.parse()?),
                 Some(("session", start)) => activity.session = Some(start.parse()?),
-                Some(("limit", limit)) => activity.limit = Some(limit.parse()?),
+                Some(("limit", limit)) => activity.limits.push(limit.parse()?),
                 _ => activity.recent.push(line.parse()?),
             }
         }
@@ -136,7 +141,7 @@ impl fmt::Display for Activity {
         self.data.iter().try_for_each(|data| writeln!(formatter, "used {data}"))?;
         self.places.iter().try_for_each(|place| writeln!(formatter, "at {place}"))?;
         self.session.iter().try_for_each(|start| writeln!(formatter, "session {start}"))?;
-        self.limit.iter().try_for_each(|limit| writeln!(formatter, "limit {limit}"))
+        self.limits.iter().try_for_each(|limit| writeln!(formatter, "limit {limit}"))
     }
 }
 

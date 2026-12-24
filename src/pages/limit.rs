@@ -1,9 +1,9 @@
-//! The part of a profile's page about its data limit.
+//! The part of a profile's page about its data limits.
 
 use maud::{Html, html};
 
 use super::Query;
-use crate::{LimitUse, Moment, NewLimit, Period, Profile, size};
+use crate::{Host, Limit, LimitUse, Moment, NewLimit, Profile, Rules, size};
 
 /// Does what someone has filled in. The first words are the amount, and the others say for how long.
 pub(super) fn command(query: &Query) -> Result<Vec<String>, String> {
@@ -30,49 +30,48 @@ pub(super) fn command(query: &Query) -> Result<Vec<String>, String> {
     }
 }
 
-pub(super) fn section(profile: &Profile, usage: Option<&LimitUse>, now: Moment) -> Html {
-    let limit = profile.limit.filter(|limit| !limit.has_ended(now));
-    let amount = limit.map(|limit| limit.size());
-    let (number, unit) = amount.as_deref().and_then(|amount| amount.split_once(' ')).unzip();
-    let duration = limit.and_then(|limit| limit.duration());
-    let (time, span) = duration.as_deref().and_then(|time| time.split_once(' ')).unzip();
-    let period = limit.map(|limit| limit.period);
+/// Those that this Mac uses now say how much of them is used.
+pub(super) fn section(profile: &Profile, rules: &Rules, used: &[LimitUse], now: Moment) -> Html {
+    let limits = rules.limits().filter(|(_, limit)| !limit.has_ended(now));
+    let use_of = |site: &Host| used.iter().find(|usage| usage.site == *site);
     html! {
-        h2.section { "Data limit" }
-        p { "It counts from the moment you save it, on top of what you have already used. At the limit, apps can’t connect to the internet any more. Doorman warns you before." }
+        h2.section { "Data limits" }
+        p { "A limit counts from the moment you save it. Doorman warns you before it is reached, and then no app can connect any more. A limit for a site only stops this site." }
+        ul.networks { @for (site, limit) in limits { (entry(profile, site, limit, use_of(site), now)) } }
         form.settings {
             input type="hidden" name="profile" value=(profile.name);
-            input.quantity type="text" name="amount" required inputmode="decimal" placeholder="500" aria-label="Amount" value=[number];
-            select name="unit" aria-label="Unit" {
-                @for name in ["MB", "GB"] { option selected[unit == Some(name)] { (name) } }
-            }
+            input.quantity type="text" name="amount" required inputmode="decimal" placeholder="500" aria-label="Amount";
+            select name="unit" aria-label="Unit" { @for name in ["MB", "GB"] { option { (name) } } }
             select name="period" aria-label="Time" {
-                @for (name, title, choice) in [("total", "in total", Period::Total), ("day", "a day", Period::Day), ("month", "a month", Period::Month)] {
-                    option value=(name) selected[period == Some(choice)] { (title) }
-                }
+                @for (name, title) in [("total", "in total"), ("day", "a day"), ("month", "a month")] { option value=(name) { (title) } }
             }
             label {
                 "It ends after "
-                input.quantity type="text" name="number" inputmode="numeric" placeholder="24" aria-label="Time until it ends" value=[time];
+                input.quantity type="text" name="number" inputmode="numeric" placeholder="24" aria-label="Time until it ends";
             }
             select name="span" aria-label="Unit of the time" {
-                @for (name, title) in [("h", "hours"), ("days", "days"), ("min", "minutes")] {
-                    option value=(name) selected[span == Some(name)] { (title) }
-                }
+                @for (name, title) in [("h", "hours"), ("days", "days"), ("min", "minutes")] { option value=(name) { (title) } }
             }
+            input type="text" name="site" placeholder="for everything, or youtube.com" aria-label="Only for this site";
             button.button { "Save this limit" }
-            @if limit.is_some() { a.quiet href=(profile.link(&[("unlimit", "")])) { "Remove this limit" } }
         }
-        @if let Some(usage) = usage.filter(|_| limit.is_some()) { (in_use(usage, now)) }
     }
 }
 
-fn in_use(LimitUse { used, limit }: &LimitUse, now: Moment) -> Html {
+fn entry(profile: &Profile, site: &Host, limit: &Limit, usage: Option<&LimitUse>, now: Moment) -> Html {
+    let (name, address) = match site {
+        Host::Any => ("Everything".to_string(), String::new()),
+        site => (site.label(), site.to_string()),
+    };
+    let used = usage.map(|usage| format!("{} used {}", size(usage.used), usage.limit.span(now)));
+    let end = limit.until.map(|end| format!("until {}", end.brief(now)));
+    let note = [used, end].into_iter().flatten().collect::<Vec<_>>().join(", ");
     html! {
-        p.usage {
-            meter value=(used) max=(limit.bytes) high=(limit.bytes / 5 * 4) {}
-            (size(*used)) " of " (size(limit.bytes)) " used " (limit.span(now))
-            @if let Some(end) = limit.until { ", until " (end.brief(now)) }
+        li {
+            span.app { strong { (name) } small { (note) } }
+            @if let Some(LimitUse { used, limit, .. }) = usage { meter value=(used) max=(limit.bytes) high=(limit.bytes / 5 * 4) {} }
+            span.amount { (limit.amount()) }
+            a.quiet aria-label={ "Remove the limit for " (name) } href=(profile.link(&[("unlimit", &address)])) { "Remove" }
         }
     }
 }

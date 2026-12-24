@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use doorman::{
     Action, Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment, Options,
-    Setting, SiteName, SpeedUnit, Step, Undo,
+    Setting, SiteName, SpeedUnit, Step, Undo, typed_site,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -149,9 +149,16 @@ fn reads_the_commands_for_profiles() {
     assert_eq!(command(&["schedule", "Travel light", "never"]), Command::Schedule(travel(), None));
     for limit in ["1.5 GB a month", "1 GB for 24 h", "500 MB a day until 2027-01-05 12:00", "2 GB until midnight"] {
         let words = [&["limit", "Travel light"][..], &limit.split(' ').collect::<Vec<_>>()].concat();
-        assert_eq!(command(&words), Command::Limit(travel(), Some(limit.parse().unwrap())));
+        assert_eq!(command(&words), Command::Limit(travel(), Host::Any, Some(limit.parse().unwrap())));
     }
-    assert_eq!(command(&["limit", "Travel light", "none"]), Command::Limit(travel(), None));
+    assert_eq!(command(&["limit", "Travel light", "none"]), Command::Limit(travel(), Host::Any, None));
+    let site = |text: &str| typed_site(text).unwrap();
+    for (typed, host) in [("YouTube", "youtube.com"), ("https://example.com/a", "example.com")] {
+        let words = ["limit", "Travel light", typed, "500", "MB", "a", "day"];
+        assert_eq!(command(&words), Command::Limit(travel(), site(host), Some("500 MB a day".parse().unwrap())));
+    }
+    let never = command(&["limit", "Travel light", "youtube.com", "none"]);
+    assert_eq!(never, Command::Limit(travel(), site("youtube.com"), None));
     let hotel = || "Hotel Zur Post".to_string();
     assert_eq!(
         command(&["add-network", "Travel light", "Hotel Zur Post"]),
@@ -291,6 +298,7 @@ fn says_what_is_wrong() {
         (&["log", "week"], "“week” isn’t a number of days or a filter such as --by-domain."),
         (&["schedule", "Travel", "now"], "“now” isn’t a schedule such as mon-fri 09:00-17:00."),
         (&["limit", "Travel", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 1 GB for 24 h or 500 MB a day."),
+        (&["limit", "Travel", "a.com", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 1 GB for 24 h or 500 MB a day."),
         (&["slow", "*", "example.com", "to", "1.1", "MB"], "“1.1 MB” isn’t a speed such as 1.1 Mbit/s."),
         (
             &["add-blocklist", "http://example.com/ads.txt"],

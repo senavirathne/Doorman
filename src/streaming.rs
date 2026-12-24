@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::{Host, Hostname, Invalid, Site, SiteName, blocklists, site};
+use crate::{Destination, Host, Hostname, Invalid, Site, SiteName, blocklists, site};
 
 /// Doorman's own list. Where pictures come from the same address, such as on Instagram, they are slower too.
 const KNOWN: [(&str, &[&str]); 18] = [
@@ -243,6 +243,9 @@ pub fn typed_site(text: &str) -> Result<Host, Invalid> {
     let text = text.trim();
     if let Some(site) = Site::named(text) {
         return Ok(Host::Site(site));
+    }
+    if let Ok(Destination { host: host @ Host::Site(_), port: None }) = text.parse() {
+        return Ok(host); // as rules have it
     }
     let address = typed_address(text)?;
     let known = match &address {

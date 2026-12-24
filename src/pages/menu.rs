@@ -13,7 +13,7 @@ use crate::{Action, App, Connection, End, Mode, Rule, Speed, size};
 
 impl Overview<'_> {
     pub(super) fn menu(&self, problem: Option<&str>) -> Html {
-        let Overview { profiles, settings, now, off, limit, bytes, speed, apps, macos, .. } = self;
+        let Overview { profiles, settings, now, off, limits, bytes, speed, apps, macos, .. } = self;
         let (data, unit) = (settings.menu_data, settings.speed_unit);
         let in_use = profiles.iter().find(|profile| profile.is_in_use).map(|profile| profile.name.to_string());
         let in_use = in_use.as_deref().unwrap_or("Off");
@@ -38,7 +38,7 @@ impl Overview<'_> {
                 }
                 @if let Some(off) = off { (off.note(true)) }
                 @if let Some(problem) = problem { (problem_note(problem)) }
-                @if let Some(limit) = limit { (usage(limit, *now)) }
+                @for limit in limits { (usage(limit, *now)) }
                 @if off.is_none() && apps.is_empty() && macos.is_empty() { p { "No app has connected yet." } }
                 div.apps data-list { @for entry in apps { (self.app(entry)) } }
                 @if !macos.is_empty() {

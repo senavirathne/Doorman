@@ -13,8 +13,8 @@ use super::{
     Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, quit_link, state,
 };
 use crate::{
-    Action, App, BlocklistStatus, Destination, Limit, ListSource, ListsInUse, MenuData, Mode, Period, Profile, Purpose,
-    Speed, size,
+    Action, App, BlocklistStatus, Destination, Host, Limit, ListSource, ListsInUse, MenuData, Mode, Period, Profile,
+    Purpose, Speed, size,
 };
 
 const AMOUNTS: [&str; 9] = ["100 MB", "250 MB", "500 MB", "1 GB", "2 GB", "5 GB", "10 GB", "20 GB", "50 GB"];
@@ -126,10 +126,10 @@ impl Simple<'_> {
         html! {
             @if let Some(off) = self.overview.off { (off.note(self.is_menu)) }
             @if let Some(problem) = &self.problem { (problem_note(problem)) }
-            @if let Some(use_of_limit) = &self.overview.limit {
+            @for use_of_limit in &self.overview.limits {
                 div.limit-use {
                     (usage(use_of_limit, self.overview.now))
-                    @if let Some(limit) = self.limit() {
+                    @if let Some(limit) = self.limit().filter(|_| use_of_limit.site == Host::Any) {
                         a.quiet href=(self.address(&[("amount", &limit.size()), ("time", &limit.time())])) { (limit.size()) " more" }
                     }
                 }

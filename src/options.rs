@@ -9,6 +9,7 @@ use crate::streaming::hosts_of;
 use crate::{
     Action, App, AppPath, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment,
     NewLimit, Pause, ProfileName, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit, Undo, typed_address,
+    typed_site,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -63,7 +64,8 @@ pub enum Command {
     RemoveProfile(ProfileName),
     ChangeKind(ProfileName, Kind),
     Schedule(ProfileName, Option<Schedule>),
-    Limit(ProfileName, Option<NewLimit>),
+    /// For all data, or for one site.
+    Limit(ProfileName, Host, Option<NewLimit>),
     /// Use the profile on the network with this name and router. Without a router, that is the network that this
     /// Mac is on.
     AddNetwork(ProfileName, String, Option<Router>),
@@ -267,9 +269,15 @@ impl Command {
             ["add-profile", name, kind] => Self::AddProfile(read(name, PROFILE)?, read(kind, KIND)?),
             ["remove-profile", name] => Self::RemoveProfile(read(name, PROFILE)?),
             ["kind", name, kind] => Self::ChangeKind(read(name, PROFILE)?, read(kind, KIND)?),
-            ["limit", name, "none"] => Self::Limit(read(name, PROFILE)?, None),
+            ["limit", name, "none"] => Self::Limit(read(name, PROFILE)?, Host::Any, None),
+            ["limit", name, site, "none"] => Self::Limit(read(name, PROFILE)?, read_site(site)?, None),
             ["limit", name, ref limit @ ..] if !limit.is_empty() => {
-                Self::Limit(read(name, PROFILE)?, Some(read(&limit.join(" "), LIMIT)?))
+                let is_amount = limit[0].parse::<f64>().is_ok();
+                let (site, limit) = match limit {
+                    [site, limit @ ..] if !is_amount && !limit.is_empty() => (read_site(site)?, limit),
+                    limit => (Host::Any, limit),
+                };
+                Self::Limit(read(name, PROFILE)?, site, Some(read(&limit.join(" "), LIMIT)?))
             }
             ["schedule", name, "never"] => Self::Schedule(read(name, PROFILE)?, None),
             ["schedule", name, ref times @ ..] if !times.is_empty() => {
@@ -351,6 +359,10 @@ impl Command {
             _ => true,
         }
     }
+}
+
+fn read_site(text: &str) -> Result<Host> {
+    typed_site(text).map_err(|_| WrongArguments(format!("“{text}” isn’t a site such as youtube.com.")))
 }
 
 const EVERYTHING: Destination = Destination::EVERYTHING;

@@ -231,10 +231,34 @@ impl Host {
             Self::Address(_) | Self::Range(_) => false,
         }
     }
+
+    /// Whether another one belongs to it, which is the name of a connection's host, or else its address.
+    pub(crate) fn covers(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Any, _) => true,
+            (Self::Address(own), Self::Address(address)) => own == address,
+            (Self::Range(range), Self::Address(address)) => range.contains(*address),
+            (own, Self::Name(name)) => own.has(name),
+            _ => false,
+        }
+    }
+
+    /// What people call it, such as `YouTube`.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Site(site) => site.name.clone(),
+            host => host.to_string(),
+        }
+    }
 }
 
 impl Destination {
     pub const EVERYTHING: Self = Self { host: Host::Any, port: None };
+
+    /// What people call it, such as `YouTube`.
+    pub(crate) fn label(&self) -> String {
+        if self.port.is_none() { self.host.label() } else { self.to_string() }
+    }
 
     /// Where a connection goes: its host if known, or else its address, and its port.
     pub fn of(connection: &Connection) -> Self {

@@ -596,10 +596,10 @@ fn a_profile_can_have_a_data_limit() {
     assert_eq!((limit.bytes, limit.period, limit.until), (1_500_000_000, Period::Month, None));
     assert!(limit.from.is_some(), "it counts from now on: {}", mac.current_rules());
     assert_eq!(mac.purposes.borrow()[0], "Doorman will limit the profile Default to 1.5 GB a month.");
-    assert!(page.contains("value=\"1.5\""), "{page}");
-    assert!(texts(&page).contains(&"400.0 MB of 500.0 MB used today".to_string()), "{page}");
+    let words = texts(&page).join("|");
+    assert!(words.contains("|Everything|400.0 MB used today|1.5 GB a month|"), "{words}");
     assert!(mac.open(&format!("{save}=much")).contains("“much” isn’t an amount."));
-    mac.click(&page, "Remove this limit");
+    mac.click(&page, "Remove the limit for Everything");
     assert_eq!(mac.current_rules(), "allow * *\n");
 }
 
@@ -614,9 +614,8 @@ fn a_data_limit_can_end() {
     let limit = mac.current_limit().unwrap();
     assert_eq!((limit.bytes, limit.period), (1_000_000_000, Period::Total));
     assert_eq!(limit.from.unwrap().in_minutes(24 * 60), limit.until.unwrap());
-    let expected = "120.0 MB of 1.00 GB used since 14:05, until tomorrow 14:05";
-    assert!(texts(&page).contains(&expected.to_string()), "{page}");
-    assert!(page.contains("name=\"number\"") && page.contains("value=\"24\""), "the form has it: {page}");
+    let words = texts(&page).join("|");
+    assert!(words.contains("|Everything|120.0 MB used since 14:05, until "), "{words}");
 
     mac.open(&format!("{save}=day&number=7&span=days"));
     let limit = mac.current_limit().unwrap();
@@ -629,7 +628,34 @@ fn a_data_limit_can_end() {
 
     let old = "allow * *\nlimit 1 GB from 2026-12-20 14:05 until 2026-12-21 14:05\n";
     fs::write(mac.folder.join("doorman.rules"), old).unwrap();
-    assert!(link(&mac.open("doorman://window/"), "Remove this limit").is_none(), "that one has ended");
+    assert!(link(&mac.open("doorman://window/"), "Remove the limit for Everything").is_none(), "that one has ended");
+}
+
+/// Next to the one for everything, with the same choices.
+#[test]
+fn a_data_limit_can_be_for_one_site() {
+    let usage = |used: u64| format!("limit site:youtube.com {used} 1 GB from 2026-12-22 14:05 until 2026-12-23 14:05");
+    let mut mac = FakeDesktop::new("site-limit", "allow * *\nlimit 500 MB a day\n", &[&usage(120_000_000)]);
+    let save = "doorman://window/?profile=Default&limit&unit=GB&amount=1&period=total&number=24&span=h&site";
+    let page = mac.open(&format!("{save}=https://www.youtube.com/watch?v%3D1"));
+    assert_eq!(mac.purposes.borrow()[0], "Doorman will limit YouTube in the profile Default to 1 GB for 24 h.");
+    let rules = mac.current_rules();
+    assert!(rules.starts_with("allow * *\nlimit 500 MB a day\nlimit site:youtube.com 1 GB from "), "{rules}");
+    let words = texts(&page).join("|");
+    assert!(words.contains("|Everything|500 MB a day|Remove|YouTube|120.0 MB used since 14:05, until "), "{words}");
+    assert!(mac.open(&format!("{save}=two+words")).contains("“two words” isn’t a site such as example.com."));
+
+    for mode in ["simple", "advanced"] {
+        mac.open(&format!("doorman://window/?mode={mode}"));
+        let menu = texts(&mac.open("doorman://window/?menu"));
+        assert!(menu.contains(&"YouTube: 120.0 MB of 1.00 GB until tomorrow 14:05".into()), "{mode}: {menu:?}");
+    }
+    mac.activity = usage(1_000_000_000).parse().ok();
+    let menu = texts(&mac.open("doorman://window/?menu"));
+    let reached = "YouTube has reached its limit of 1.00 GB. Doorman blocks it until tomorrow 14:05.";
+    assert!(menu.contains(&reached.into()), "{menu:?}");
+    mac.click(&page, "Remove the limit for YouTube");
+    assert_eq!(mac.current_rules(), "allow * *\nlimit 500 MB a day\n");
 }
 
 /// The addresses of a site change over time, so people can add what is missing, and leave out what is too much.
