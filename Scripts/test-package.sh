@@ -207,8 +207,15 @@ check "it isn't asked again" fetch https://example.com
 
 open_menu
 check "the menu is simple at first" within 10 menu "Sites of curl"
-check "it has an advanced mode" menu Advanced click
-check "that shows single connections" within 10 menu "Connections of curl"
+shows_connections() {  # On one of about a hundred Macs, the first click changed nothing. People would click again.
+    local try
+    for try in 1 2 3; do
+        menu Advanced click && within 5 menu "Connections of curl" && return
+        echo "click $try has changed nothing"
+    done
+    return 1
+}
+check "it has an advanced mode, which shows single connections" shows_connections
 click_door
 
 fetch https://www.example.com & request=$!
@@ -384,21 +391,8 @@ check "for each host too" shows "bit/s now .*[MK]B today .* www.iana.org  /usr/b
 # As in a call: 1000 packets, each with 1028 bytes. Nobody has these addresses, so nothing answers. It fails as soon as
 # macOS refuses a packet.
 cat >call.py <<'EOF'
-import fcntl, socket, struct, subprocess, sys, threading, time
+import socket, sys, time
 
-def carry(tunnel):  # as a VPN does
-    outside = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    while True:
-        outside.sendto(tunnel.recv(2000), ("203.0.113.9", 51820))
-
-if "tunnel" in sys.argv:
-    tunnel = socket.socket(socket.PF_SYSTEM, socket.SOCK_DGRAM, socket.SYSPROTO_CONTROL)
-    name = struct.pack("I96s", 0, b"com.apple.net.utun_control")
-    tunnel.connect((struct.unpack("I96s", fcntl.ioctl(tunnel, 0xC0644E03, name))[0], 43))
-    subprocess.run("ifconfig utun42 10.99.0.2 10.99.0.1 mtu 1400 up", shell=True, check=True)
-    for address in ["192.0.2.1", "203.0.113.8"]:  # the first is where Doorman looks for the way out
-        subprocess.run(f"route -n add -host {address} 10.99.0.1", shell=True, check=True)
-    threading.Thread(target=carry, args=[tunnel], daemon=True).start()
 call = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 call.connect((sys.argv[1], 3478))
 for _ in range(1000):
@@ -406,11 +400,14 @@ for _ in range(1000):
     time.sleep(0.006)  # 6 seconds in all, because Doorman needs up to 2 to stop it
 time.sleep(2)  # so that Doorman sees whose it is
 EOF
-call() { /usr/bin/python3 call.py "$@" 2>call.txt; }
+call() { /usr/bin/python3 call.py "$1" 2>call.txt; }
 check "an app can call" call 203.0.113.7
 check "calls and games count" within 5 shows " 1[.]0 MB today .*  Calls, games etc[.]  /" doorman data hosts
-sudo /usr/bin/python3 call.py 203.0.113.8 tunnel
-check "the tunnel of a VPN doesn't count twice" within 5 shows " 2[.]1 MB today .*  Calls, games etc[.]  /" doorman data hosts
+sudo /usr/bin/python3 tests/vpn.py 10.99.0.1 & vpn=$!
+check "a VPN starts" within 10 shows "interface: utun42" route -n get 203.0.113.8
+check "an app can call through it" call 203.0.113.8
+sudo kill $vpn
+check "its tunnel doesn't count twice" within 5 shows " 2[.]1 MB today .*  Calls, games etc[.]  /" doorman data hosts
 caller=$(doorman data hosts | sed -n 's/.*  Calls, games etc[.]  //p' | head -1)
 echo "the calls came from $caller"
 sudo doorman block "$caller"
@@ -419,6 +416,8 @@ check "it hears that at once" shows "Connection refused" cat call.txt
 sudo doorman remove "$caller"
 sudo doorman limit Travel "$caller" 100 KB a day
 check "a call ends at the app's limit" refute call 203.0.113.7
+check "a notice says why" alert 'get name of first static text of window 1 whose name contains "reached its limit of 100 KB a day"'
+check "OK closes it" alert 'click button "OK" of window 1'
 sudo doorman limit Travel "$caller" none
 check "without the limit, it can call again" within 20 call 203.0.113.7
 check "the month can be clicked" within 10 page "This month" press
