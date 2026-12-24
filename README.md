@@ -34,6 +34,8 @@ Click the door in your menu bar, and there are your apps, with the data they use
 
 **Something is eating your data?** Doorman names the site and its speed, right below the app.
 
+**Want to watch?** Pin the menu, and it stays on top while you work. A red dot blinks wherever an app keeps trying, although it's blocked.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
