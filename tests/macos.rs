@@ -140,6 +140,30 @@ impl Drop for DeadNetwork {
     }
 }
 
+/// A SOCKS proxy in System Settings, for these networks, at an address where nothing answers.
+struct SystemProxy(Vec<String>);
+
+impl SystemProxy {
+    const SETTINGS: &str = "/usr/sbin/networksetup";
+
+    fn new() -> Self {
+        let networks = run(Self::SETTINGS, &["-listallnetworkservices"]);
+        let networks: Vec<String> = networks.lines().skip(1).map(|name| name.trim_start_matches('*').into()).collect();
+        for network in &networks {
+            run(Self::SETTINGS, &["-setsocksfirewallproxy", network, "127.0.0.1", "9"]);
+        }
+        Self(networks)
+    }
+}
+
+impl Drop for SystemProxy {
+    fn drop(&mut self) {
+        for network in &self.0 {
+            run(Self::SETTINGS, &["-setsocksfirewallproxystate", network, "off"]);
+        }
+    }
+}
+
 /// Gives a host two addresses. This has what `/etc/hosts` contained before.
 struct TwoAddresses(String);
 
@@ -430,7 +454,7 @@ fn chosen_apps_connect_through_a_proxy() {
                 file("server.key")
             );
             format!(
-                r#"{{"listen":"127.0.0.1","port":{port},"protocol":"vless","settings":{{"clients":[{{"id":"{ID}"}}],"decryption":"none"}},"streamSettings":{{"network":"{network}","security":"tls","tlsSettings":{tls},"wsSettings":{{"path":"/chat"}}}}}}"#
+                r#"{{"listen":"0.0.0.0","port":{port},"protocol":"vless","settings":{{"clients":[{{"id":"{ID}"}}],"decryption":"none"}},"streamSettings":{{"network":"{network}","security":"tls","tlsSettings":{tls},"wsSettings":{{"path":"/chat"}}}}}}"#
             )
         };
         let config = format!(
@@ -453,6 +477,12 @@ fn chosen_apps_connect_through_a_proxy() {
         }
         let data = change(&["data"]);
         assert!(data.contains("/usr/bin/curl") && !data.contains(&xray), "it counts once, for the app: {data}");
+        {
+            // It could be a program whose connections come back to Doorman.
+            let _other = SystemProxy::new();
+            change(&["proxy", "add", "ssh", &format!("vless://{ID}@{}:18444?sni=localhost", own_address())]);
+            assert!(change(&["proxy", "test", "ssh"]).starts_with("The proxy ssh works."));
+        }
         let stranger = format!("vless://{}@localhost:18444", ID.replace('d', "e"));
         change(&["proxy", "add", "ssh", &stranger]);
         let problem = doorman(&["proxy", "test", "ssh"]).output().unwrap().stderr;

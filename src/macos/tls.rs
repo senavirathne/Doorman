@@ -47,6 +47,7 @@ unsafe extern "C" {
     fn nw_error_get_error_code(error: Object) -> c_int;
     fn nw_error_get_error_domain(error: Object) -> c_int;
     fn nw_parameters_create_secure_tcp(tls: &Configure, tcp: *const Configure) -> Object;
+    fn nw_parameters_set_prefer_no_proxy(parameters: Object, prefer_no_proxy: bool);
     fn nw_release(object: Object);
     fn nw_tls_copy_sec_protocol_options(options: Object) -> Object;
 }
@@ -102,6 +103,7 @@ impl Connection {
             let endpoint = nw_endpoint_create_host(host.as_ptr(), port.as_ptr());
             let parameters =
                 nw_parameters_create_secure_tcp(&use_name, _nw_parameters_configure_protocol_default_configuration);
+            nw_parameters_set_prefer_no_proxy(parameters, true); // the one in System Settings can lead back to Doorman
             let connection = Self(nw_connection_create(endpoint, parameters));
             nw_release(endpoint);
             nw_release(parameters);
