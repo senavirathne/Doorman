@@ -10,7 +10,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::{Action, DataUse, Host, Invalid, LimitUse, Moment, PlaceUse, Rule};
+use crate::{Action, DataUse, Invalid, LimitUse, Moment, PlaceUse, Rule};
 
 /// Where the menu bar app finds the firewall.
 pub const ACTIVITY_SOCKET: &str = "/var/run/doorman.sock";
@@ -31,7 +31,7 @@ pub struct Activity {
     pub places: Vec<PlaceUse>,
     /// When this Mac connected to its network, or to the last one. None if it wasn't on one yet.
     pub session: Option<Moment>,
-    /// Of the profile in use, for all data or for single sites.
+    /// Of the profile in use, for all data or for single apps and sites.
     pub limits: Vec<LimitUse>,
 }
 
@@ -55,7 +55,7 @@ impl RecentConnection {
 impl Activity {
     /// The one for all data.
     pub fn limit(&self) -> Option<&LimitUse> {
-        self.limits.iter().find(|usage| usage.site == Host::Any)
+        self.limits.iter().find(|usage| usage.part.is_everything())
     }
 
     /// Asks a running firewall.

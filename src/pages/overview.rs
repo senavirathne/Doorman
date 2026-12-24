@@ -250,18 +250,18 @@ pub(super) fn by_site(places: Vec<PlaceEntry>) -> (Vec<SiteEntry>, Vec<PlaceEntr
 
 /// How much of a limit is used.
 pub(super) fn usage(usage: &LimitUse, now: Moment) -> Html {
-    let LimitUse { site, used, limit } = usage;
+    let LimitUse { part, used, limit } = usage;
     let is_reached = used >= &limit.bytes;
     html! {
         div.limit {
             span.bar.reached[is_reached] { i style={ "width:" (percent(*used, limit.bytes).min(100)) "%" } {} }
             small {
-                @if is_reached && *site == Host::Any {
+                @if is_reached && part.is_everything() {
                     "The limit of " (size(limit.bytes)) " is reached, so apps can’t connect until " (limit.next(now)) "."
                 } @else if is_reached {
-                    (site.label()) " has reached its limit of " (size(limit.bytes)) ". Doorman blocks it until " (limit.next(now)) "."
+                    (part.label()) " has reached its limit of " (size(limit.bytes)) ". Doorman blocks it until " (limit.next(now)) "."
                 } @else {
-                    @if *site != Host::Any { (site.label()) ": " }
+                    @if !part.is_everything() { (part.label()) ": " }
                     (size(*used)) " of " (size(limit.bytes)) " "
                     @match (limit.period, limit.until) {
                         (Period::Total, Some(end)) => { "until " (end.brief(now)) }

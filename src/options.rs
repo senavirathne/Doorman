@@ -8,8 +8,8 @@ use std::str::FromStr;
 use crate::streaming::hosts_of;
 use crate::{
     Action, App, AppPath, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment,
-    NewLimit, Pause, ProfileName, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit, Undo, typed_address,
-    typed_site,
+    NewLimit, Part, Pause, ProfileName, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit, Undo,
+    typed_address, typed_site,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -72,8 +72,8 @@ pub enum Command {
     RemoveProfile(ProfileName),
     ChangeKind(ProfileName, Kind),
     Schedule(ProfileName, Option<Schedule>),
-    /// For all data, or for one site.
-    Limit(ProfileName, Host, Option<NewLimit>),
+    /// For all data, or for that of one app or site.
+    Limit(ProfileName, Part, Option<NewLimit>),
     /// Use the profile on the network with this name and router. Without a router, that is the network that this
     /// Mac is on.
     AddNetwork(ProfileName, String, Option<Router>),
@@ -162,6 +162,7 @@ const PROFILE: &str = "a name for a profile";
 const KIND: &str = "a kind of profile: allow-list, block-list or ask";
 const SCHEDULE: &str = "a schedule such as mon-fri 09:00-17:00";
 const LIMIT: &str = "a limit such as 1 GB for 24 h or 500 MB a day";
+const APP_OR_SITE: &str = "a site such as youtube.com, or the full path of an app such as /Applications/Slack.app";
 const ROUTER: &str = "the hardware address of a router such as a4:91:b1:00:11:22";
 const SITE: &str = "the name of a streaming site";
 const APP_PATH: &str = "the path of an app such as /Applications/WhatsApp.app";
@@ -281,15 +282,11 @@ impl Command {
             ["add-profile", name, kind] => Self::AddProfile(read(name, PROFILE)?, read(kind, KIND)?),
             ["remove-profile", name] => Self::RemoveProfile(read(name, PROFILE)?),
             ["kind", name, kind] => Self::ChangeKind(read(name, PROFILE)?, read(kind, KIND)?),
-            ["limit", name, "none"] => Self::Limit(read(name, PROFILE)?, Host::Any, None),
-            ["limit", name, site, "none"] => Self::Limit(read(name, PROFILE)?, read_site(site)?, None),
-            ["limit", name, ref limit @ ..] if !limit.is_empty() => {
-                let is_amount = limit[0].parse::<f64>().is_ok();
-                let (site, limit) = match limit {
-                    [site, limit @ ..] if !is_amount && !limit.is_empty() => (read_site(site)?, limit),
-                    limit => (Host::Any, limit),
-                };
-                Self::Limit(read(name, PROFILE)?, site, Some(read(&limit.join(" "), LIMIT)?))
+            ["limit", name, ref part @ .., "none"] => Self::Limit(read(name, PROFILE)?, read_part(part)?, None),
+            ["limit", name, ref words @ ..] if !words.is_empty() => {
+                let amount = words.iter().position(|word| word.parse::<f64>().is_ok()).unwrap_or_default();
+                let (part, limit) = words.split_at(amount);
+                Self::Limit(read(name, PROFILE)?, read_part(part)?, Some(read(&limit.join(" "), LIMIT)?))
             }
             ["schedule", name, "never"] => Self::Schedule(read(name, PROFILE)?, None),
             ["schedule", name, ref times @ ..] if !times.is_empty() => {
@@ -389,8 +386,19 @@ impl Command {
     }
 }
 
-fn read_site(text: &str) -> Result<Host> {
-    typed_site(text).map_err(|_| WrongArguments(format!("“{text}” isn’t a site such as youtube.com.")))
+/// Reads what a data limit is about: an app, a site, or a site in an app.
+fn read_part(words: &[&str]) -> Result<Part> {
+    let read_site = |text: &str| match text {
+        "*" => Ok(Host::Any),
+        _ => typed_site(text).map_err(|_| WrongArguments(format!("“{text}” isn’t {APP_OR_SITE}."))),
+    };
+    match words {
+        [] => Ok(Part::EVERYTHING),
+        [app] if app.starts_with('/') => Ok(Part { app: read(app, APP)?, site: Host::Any }),
+        [site] => Ok(Part { app: App::Any, site: read_site(site)? }),
+        [app, site] => Ok(Part { app: read(app, APP)?, site: read_site(site)? }),
+        [_, _, other, ..] => Err(WrongArguments(format!("“{other}” is too much. Name an app, a site or both."))),
+    }
 }
 
 const EVERYTHING: Destination = Destination::EVERYTHING;

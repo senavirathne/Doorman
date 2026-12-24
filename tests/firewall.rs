@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
-    Difference, Download, Firewall, Host, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
-    ListSource, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, NotChanged, Origin,
-    OwnLists, Profiles, Purpose, Question, Router, RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut,
-    summarize, uninstalled_text,
+    Difference, Download, Firewall, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName, ListSource,
+    ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, NotChanged, Origin, OwnLists, Part,
+    Profiles, Purpose, Question, Router, RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut, summarize,
+    uninstalled_text,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
@@ -25,9 +25,10 @@ use tokio::task::spawn_blocking;
 /// Who was asked, and what.
 type Asked = (Option<u32>, Question);
 
-/// Every connection comes from curl and wants to reach `server`.
+/// Every connection comes from this app, at first curl, and wants to reach `server`.
 #[derive(Clone)]
 struct FakeMac {
+    app: Arc<Mutex<&'static str>>,
     server: Option<SocketAddr>,
     answers: Arc<Mutex<VecDeque<Option<Answer>>>>,
     log: Arc<Mutex<Vec<String>>>,
@@ -88,7 +89,7 @@ impl Mac for FakeMac {
 
     fn origin(&self, _client: SocketAddr) -> io::Result<Origin> {
         let address = self.server.ok_or_else(|| io::Error::other("no such process"))?;
-        let (app, signer) = ("/usr/bin/curl".parse().unwrap(), self.signer.lock().unwrap().clone());
+        let (app, signer) = (self.app.lock().unwrap().parse().unwrap(), self.signer.lock().unwrap().clone());
         Ok(Origin { app, started_by: "/bin/zsh".into(), signer, address })
     }
 
@@ -206,6 +207,7 @@ impl Setup {
         let (log, routers, is_running, notices, blocklist, blocklists) = Default::default();
         let signer = Arc::new(Mutex::new(Signer::Apple));
         let mac = FakeMac {
+            app: Arc::new(Mutex::new("/usr/bin/curl")),
             server,
             answers,
             log,
@@ -889,7 +891,7 @@ async fn a_limit_does_not_apply_while_doorman_is_off() {
     assert_eq!(setup.rules(), rules, "nothing is too fast");
 
     fs::write(&setup.rules, "allow * *\n").unwrap();
-    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(&Host::Any, Some(limit))).unwrap();
+    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(&Part::EVERYTHING, Some(limit))).unwrap();
     setup.switch(true).await;
     exchange(setup.connect().await, &[7; 1_000]).await.unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
@@ -1425,7 +1427,7 @@ async fn a_limit_can_be_for_one_site() {
     assert!(send("www.example.com", 50_000).await && send("a.other.example", 5_000).await);
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     let used: Vec<String> =
-        setup.activity().await.limits.iter().map(|usage| format!("{} {}", usage.site, usage.used)).collect();
+        setup.activity().await.limits.iter().map(|usage| format!("{} {}", usage.part, usage.used)).collect();
     assert_eq!(used, ["site:youtube.com 17000", "*.other.example 10000"]);
     assert_eq!(*setup.mac.notices.lock().unwrap(), ["Doorman: YouTube has used 17 KB of 20 KB today"]);
 
@@ -1445,6 +1447,49 @@ async fn a_limit_can_be_for_one_site() {
     assert!(setup.reaches("www.youtube.com").await, "the next day has a limit of its own");
 }
 
+/// Its helpers count for it, and other apps go on. Each byte counts twice, because the server sends everything back.
+#[tokio::test]
+async fn a_limit_can_be_for_one_app() {
+    const CHAT: &str = "/Applications/My Chat.app/Contents/MacOS/Chat";
+    const HELPER: &str = "/Applications/My Chat.app/Contents/Helpers/Media";
+    let rules = "allow * *\n\
+        limit /Applications/My Chat.app * 20 KB a day\n\
+        limit /Applications/My Chat.app site:youtube.com 1 MB a day\n\
+        limit site:youtube.com 2 MB a day\n";
+    let setup = Setup::new(rules, Some(echo_server().await), &[]).await;
+    let send = async |setup: &Setup, app: &'static str, host: &str, bytes: usize| {
+        *setup.mac.app.lock().unwrap() = app;
+        let mut request = format!("POST / HTTP/1.1\r\nHost: {host}\r\n\r\n").into_bytes();
+        request.resize(bytes, 7);
+        exchange(setup.connect().await, &request).await.is_ok()
+    };
+    let used = async |setup: &Setup| {
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        setup.activity().await.limits.iter().map(|usage| usage.used).collect::<Vec<u64>>()
+    };
+    assert!(send(&setup, CHAT, "www.example.com", 6_000).await && send(&setup, HELPER, "www.youtube.com", 2_500).await);
+    assert!(send(&setup, "/usr/bin/curl", "www.youtube.com", 50_000).await);
+    assert_eq!(used(&setup).await, [17_000, 5_000, 105_000]);
+    assert_eq!(*setup.mac.notices.lock().unwrap(), ["Doorman: My Chat has used 17 KB of 20 KB today"]);
+
+    assert!(send(&setup, CHAT, "www.example.com", 2_000).await);
+    assert_eq!(used(&setup).await, [21_000, 5_000, 105_000]);
+    let last = setup.mac.notices.lock().unwrap().last().cloned();
+    assert_eq!(last.as_deref(), Some("Doorman: My Chat has reached its limit of 20 KB a day"));
+    for (app, host) in [(CHAT, "www.example.com"), (HELPER, "www.youtube.com"), (CHAT, "example.net")] {
+        assert!(!send(&setup, app, host, 100).await, "{app} {host}");
+    }
+    assert!(send(&setup, "/usr/bin/curl", "www.example.com", 100).await, "other apps go on");
+
+    setup.firewall.save();
+    let setup = setup.restart().await;
+    assert_eq!(used(&setup).await, [21_000, 5_000, 105_000], "it remembers what was used");
+    assert!(!send(&setup, CHAT, "www.example.com", 100).await);
+    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
+    assert_eq!(used(&setup).await, [0, 0, 0]);
+    assert!(send(&setup, CHAT, "www.example.com", 100).await, "the next day has a limit of its own");
+}
+
 /// A limit of a site ends like any other.
 #[tokio::test]
 async fn a_limit_of_a_site_can_count_from_a_moment_on_and_end() {
@@ -1452,14 +1497,14 @@ async fn a_limit_of_a_site_can_count_from_a_moment_on_and_end() {
     assert!(setup.reaches("www.example.com").await);
     setup.wait_for_usage(82, 82).await;
     let limit = "1 KB for 1 h".parse::<NewLimit>().unwrap().starting(*setup.mac.now.lock().unwrap());
-    let site = Host::Domain("example.com".parse().unwrap());
-    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(&site, Some(limit))).unwrap();
+    let part: Part = "*.example.com".parse().unwrap();
+    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(&part, Some(limit))).unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
-    assert_eq!(setup.activity().await.limits, [LimitUse { site: site.clone(), used: 0, limit }]);
+    assert_eq!(setup.activity().await.limits, [LimitUse { part: part.clone(), used: 0, limit }]);
     let mut news = setup.news().await;
     *setup.mac.now.lock().unwrap() = limit.until.unwrap();
     let ended = tokio::time::timeout(Duration::from_secs(5), news.recv()).await.unwrap().unwrap();
-    assert_eq!(ended, News::LimitEnded(LimitEnded(LimitUse { site, used: 0, limit })));
+    assert_eq!(ended, News::LimitEnded(LimitEnded(LimitUse { part, used: 0, limit })));
     assert_eq!(setup.rules(), "allow * *\n");
 }
 
@@ -1471,9 +1516,9 @@ async fn a_limit_can_count_from_a_moment_on_and_end() {
     setup.wait_for_usage(2_000, 2_000).await;
     let new: NewLimit = "1 KB for 1 h".parse().unwrap();
     let limit = new.starting(*setup.mac.now.lock().unwrap());
-    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(&Host::Any, Some(limit))).unwrap();
+    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(&Part::EVERYTHING, Some(limit))).unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
-    assert_eq!(setup.activity().await.limits, [LimitUse { site: Host::Any, used: 0, limit }]);
+    assert_eq!(setup.activity().await.limits, [LimitUse { part: Part::EVERYTHING, used: 0, limit }]);
 
     exchange(setup.connect().await, &[7; 100]).await.unwrap();
     setup.wait_for_usage(2_200, 2_200).await;
@@ -1487,7 +1532,7 @@ async fn a_limit_can_count_from_a_moment_on_and_end() {
     let mut news = setup.news().await;
     *setup.mac.now.lock().unwrap() = limit.until.unwrap();
     let ended = tokio::time::timeout(Duration::from_secs(5), news.recv()).await.unwrap().unwrap();
-    assert_eq!(ended, News::LimitEnded(LimitEnded(LimitUse { site: Host::Any, used: 1_100, limit })));
+    assert_eq!(ended, News::LimitEnded(LimitEnded(LimitUse { part: Part::EVERYTHING, used: 1_100, limit })));
     assert_eq!(setup.rules(), "allow * *\n");
     exchange(setup.connect().await, b"hello").await.unwrap();
 }
@@ -1499,7 +1544,7 @@ async fn a_limit_for_each_day_starts_with_what_comes_after_it() {
     exchange(setup.connect().await, &[7; 1_000]).await.unwrap();
     setup.wait_for_usage(2_000, 2_000).await;
     let limit = "1 KB a day".parse::<NewLimit>().unwrap().starting(*setup.mac.now.lock().unwrap());
-    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(&Host::Any, Some(limit))).unwrap();
+    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(&Part::EVERYTHING, Some(limit))).unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     exchange(setup.connect().await, &[7; 100]).await.unwrap();
     setup.wait_for_usage(2_200, 2_200).await;
@@ -1516,7 +1561,7 @@ async fn a_limit_for_each_day_starts_with_what_comes_after_it() {
 async fn what_counts_for_a_limit_survives_a_restart_and_a_mistake_in_the_rules() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
     let limit = "1 KB for 1 h".parse::<NewLimit>().unwrap().starting(*setup.mac.now.lock().unwrap());
-    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(&Host::Any, Some(limit))).unwrap();
+    RulesFile::new(&setup.rules).change(|rules| rules.set_limit(&Part::EVERYTHING, Some(limit))).unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     exchange(setup.connect().await, &[7; 100]).await.unwrap();
     setup.wait_for_usage(200, 200).await;
@@ -1525,9 +1570,9 @@ async fn what_counts_for_a_limit_survives_a_restart_and_a_mistake_in_the_rules()
         fs::write(&setup.rules, text).unwrap();
         tokio::time::sleep(Duration::from_millis(1_200)).await;
     }
-    assert_eq!(setup.activity().await.limits, [LimitUse { site: Host::Any, used: 200, limit }]);
+    assert_eq!(setup.activity().await.limits, [LimitUse { part: Part::EVERYTHING, used: 200, limit }]);
     setup.firewall.save();
-    assert_eq!(setup.restart().await.activity().await.limits, [LimitUse { site: Host::Any, used: 200, limit }]);
+    assert_eq!(setup.restart().await.activity().await.limits, [LimitUse { part: Part::EVERYTHING, used: 200, limit }]);
 }
 
 #[tokio::test]
@@ -1540,7 +1585,7 @@ async fn a_profile_counts_only_its_own_data() {
     profiles
         .rules(&travel)
         .unwrap()
-        .change(|rules| rules.set_limit(&Host::Any, Some("1 KB a month".parse().unwrap())))
+        .change(|rules| rules.set_limit(&Part::EVERYTHING, Some("1 KB a month".parse().unwrap())))
         .unwrap();
     profiles.switch_to(&travel).unwrap();
     exchange(setup.connect().await, &[7; 100]).await.unwrap();

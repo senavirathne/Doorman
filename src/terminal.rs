@@ -7,7 +7,7 @@ use std::fmt;
 use crate::report::cell;
 use crate::{
     Action, Activity, AiChange, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Destination, Difference,
-    Host, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, RecentConnection,
+    LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, RecentConnection,
     Router, Rule, SpeedUnit, StreamingAddress, short_names, size,
 };
 
@@ -43,10 +43,10 @@ impl fmt::Display for Status<'_> {
         writeln!(formatter, "Doorman is on, with the profile {profile}.")?;
         let (today, speed) = (data.iter().map(|data| data.today).sum(), data.iter().map(|data| data.speed).sum());
         writeln!(formatter, "Data: {} today, {} now", size(today), self.speed_unit.text_or_zero(speed))?;
-        for LimitUse { site, used, limit } in limits {
+        for LimitUse { part, used, limit } in limits {
             let now = Moment::now();
-            let place = if *site == Host::Any { String::new() } else { format!(" for {}", site.label()) };
-            writeln!(formatter, "Limit{place}: {} of {} used {}", size(*used), size(limit.bytes), limit.span(now))?;
+            let part = if part.is_everything() { String::new() } else { format!(" for {}", part.label()) };
+            writeln!(formatter, "Limit{part}: {} of {} used {}", size(*used), size(limit.bytes), limit.span(now))?;
             limit.until.map_or(Ok(()), |end| writeln!(formatter, "It ends at {}", end.brief(now)))?;
         }
         writeln!(formatter, "Blocklists: {}", list_or(self.blocklists, "none"))?;

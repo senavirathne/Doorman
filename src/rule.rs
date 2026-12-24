@@ -74,7 +74,7 @@ pub enum End {
 
 /// The apps a rule applies to: `*`, or everything at or inside a path such as `/Applications/Slack.app` or
 /// `/Applications/Adobe*`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum App {
     Any,
     At(AppPath),

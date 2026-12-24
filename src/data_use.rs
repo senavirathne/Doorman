@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
-    AppPath, Day, Destination, Host, Invalid, Limit, LogLimit, Moment, Period, ProfileName, Rules, activity, records,
+    App, AppPath, Day, Destination, Host, Invalid, Limit, LogLimit, Moment, Part, Period, ProfileName, Rules, activity,
+    records,
 };
 
 /// A year, and the rest of the month in which it began.
@@ -65,7 +66,7 @@ pub(crate) struct Meter {
     places: DailySums<Place>,
     profiles: Limited<ProfileName>,
     /// Those that have a limit of their own.
-    sites: Limited<SiteOfProfile>,
+    parts: Limited<PartOfProfile>,
 }
 
 /// Where an app connects to. A line has the host first, such as `www.example.com /Applications/Safari.app`.
@@ -94,10 +95,11 @@ impl Meter {
     /// Goes on from the sums in the folder.
     pub(crate) fn new(folder: PathBuf, day: Day) -> Self {
         let profiles = Limited::new(folder.join("profiles"), folder.join("since-limits"), day);
-        let sites = Limited::new(folder.join("limited-sites"), folder.join("since-site-limits"), day);
+        // These have the names from when only sites could have a limit of their own.
+        let parts = Limited::new(folder.join("limited-sites"), folder.join("since-site-limits"), day);
         let places = DailySums::new(folder.join("places"), day, LogLimit::DAYS);
         let apps = DailySums::new(folder, day, DAYS_KEPT);
-        Self { counters: BTreeMap::new(), apps, places, profiles, sites }
+        Self { counters: BTreeMap::new(), apps, places, profiles, parts }
     }
 
     /// The app's connections to the host add their bytes to this.
@@ -108,22 +110,22 @@ impl Meter {
     /// The limits of a profile can count from a moment on. Another one starts again.
     pub(crate) fn follow_limits(&mut self, profile: &ProfileName, rules: &Rules) {
         self.profiles.since_start.follow(profile, rules.limit());
-        let sites: Vec<(SiteOfProfile, Limit)> = rules
+        let parts: Vec<(PartOfProfile, Limit)> = rules
             .limits()
-            .filter(|(site, _)| **site != Host::Any)
-            .map(|(site, limit)| (SiteOfProfile { site: site.clone(), profile: profile.clone() }, *limit))
+            .filter(|(part, _)| !part.is_everything())
+            .map(|(part, limit)| (PartOfProfile { part: part.clone(), profile: profile.clone() }, *limit))
             .collect();
-        let is_gone = |site: &SiteOfProfile| site.profile == *profile && !sites.iter().any(|(other, _)| other == site);
-        self.sites.since_start.counts.retain(|site, _| !is_gone(site));
-        sites.iter().for_each(|(site, limit)| self.sites.since_start.follow(site, Some(*limit)));
-        self.sites.present = sites.into_iter().map(|(site, _)| site).collect();
+        let is_gone = |part: &PartOfProfile| part.profile == *profile && !parts.iter().any(|(other, _)| other == part);
+        self.parts.since_start.counts.retain(|part, _| !is_gone(part));
+        parts.iter().for_each(|(part, limit)| self.parts.since_start.follow(part, Some(*limit)));
+        self.parts.present = parts.into_iter().map(|(part, _)| part).collect();
     }
 
     /// Adds up the last second. The data counts for the profile in use.
     pub(crate) fn tick(&mut self, day: Day, profile: &ProfileName) -> io::Result<()> {
         self.profiles.present = vec![profile.clone()];
         let saved = self.apps.turn_to(day).and(self.places.turn_to(day));
-        let saved = saved.and(self.profiles.days.turn_to(day)).and(self.sites.days.turn_to(day));
+        let saved = saved.and(self.profiles.days.turn_to(day)).and(self.parts.days.turn_to(day));
         for (place, counter) in &mut self.counters {
             let bytes = counter.new.swap(0, Ordering::Relaxed);
             counter.seconds_before.rotate_right(1);
@@ -132,7 +134,7 @@ impl Meter {
             self.apps.add(&place.app, bytes);
             self.places.add(place, bytes);
             self.profiles.add(bytes, |_| true);
-            self.sites.add(bytes, |SiteOfProfile { site, .. }| site.covers(&place.host));
+            self.parts.add(bytes, |PartOfProfile { part, .. }| part.covers(&place.app, &place.host));
         }
         saved
     }
@@ -143,7 +145,7 @@ impl Meter {
     }
 
     pub(crate) fn save(&self) -> io::Result<()> {
-        self.apps.save().and(self.places.save()).and(self.profiles.save()).and(self.sites.save())
+        self.apps.save().and(self.places.save()).and(self.profiles.save()).and(self.parts.save())
     }
 
     /// The hosts are in the log of connections too, so they stay no longer than that.
@@ -193,18 +195,20 @@ impl Meter {
     }
 
     /// What counts for a limit of the profile.
-    pub(crate) fn used_by(&self, profile: &ProfileName, site: &Host, limit: &Limit) -> u64 {
-        match site {
-            Host::Any => self.profiles.used(profile, limit),
-            site => self.sites.used(&SiteOfProfile { site: site.clone(), profile: profile.clone() }, limit),
+    pub(crate) fn used_by(&self, profile: &ProfileName, part: &Part, limit: &Limit) -> u64 {
+        if part.is_everything() {
+            self.profiles.used(profile, limit)
+        } else {
+            self.parts.used(&PartOfProfile { part: part.clone(), profile: profile.clone() }, limit)
         }
     }
 }
 
-/// A site with a limit of its own. A line has the site first, such as `site:youtube.com Travel light`.
+/// An app or a site with a limit of its own. A line has the site first, such as `site:youtube.com Travel light`. If there
+/// is an app, it follows, with a tab after it. Its path can hold spaces, and so can the name of the profile.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct SiteOfProfile {
-    site: Host,
+struct PartOfProfile {
+    part: Part,
     profile: ProfileName,
 }
 
@@ -468,17 +472,26 @@ impl fmt::Display for Place {
     }
 }
 
-impl FromStr for SiteOfProfile {
+impl FromStr for PartOfProfile {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
-        let (site, profile) = text.split_once(' ').ok_or(Invalid)?;
-        Ok(Self { site: site.parse::<Destination>()?.host, profile: profile.parse()? })
+        let (site, rest) = text.split_once(' ').ok_or(Invalid)?;
+        let (app, profile) = match rest.split_once('\t') {
+            Some((app, profile)) => (app.parse()?, profile),
+            None => (App::Any, rest),
+        };
+        let part = Part { app, site: site.parse::<Destination>()?.host };
+        Ok(Self { part, profile: profile.parse()? })
     }
 }
 
-impl fmt::Display for SiteOfProfile {
+impl fmt::Display for PartOfProfile {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "{} {}", self.site, self.profile)
+        let Self { part: Part { app, site }, profile } = self;
+        match app {
+            App::Any => write!(formatter, "{site} {profile}"),
+            app => write!(formatter, "{site} {app}\t{profile}"),
+        }
     }
 }

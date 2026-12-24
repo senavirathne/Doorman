@@ -154,6 +154,20 @@ fn adds_uses_and_removes_profiles() {
     doorman(&["limit", "Travel", "none"]);
     let nothing = folder.doorman(&["limit", "Travel", "example.com", "none"]);
     assert_eq!(String::from_utf8(nothing.stderr).unwrap(), "doorman: Travel has no limit for example.com\n");
+    // The log has the path of the program, whose data counts for the app.
+    let helper = "/Applications/My Chat.app/Contents/Helpers/Media";
+    for app in [helper, "/Applications/Adobe*"] {
+        doorman(&["limit", "Travel", app, "1", "GB", "a", "day"]);
+    }
+    let apps: Vec<String> = doorman(&["rules", "--profile", "Travel"])
+        .lines()
+        .filter(|line| line.starts_with("limit"))
+        .map(|line| line.split_once(" * ").unwrap().0.to_string())
+        .collect();
+    assert_eq!(apps, ["limit /Applications/My Chat.app", "limit /Applications/Adobe*"]);
+    for app in [helper, "/Applications/Adobe*"] {
+        doorman(&["limit", "Travel", app, "none"]);
+    }
     doorman(&["add-network", "Travel", "Hotel Zur Post", "a4:91:b1:00:11:22"]);
     assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n  Travel (allow-list, on Hotel Zur Post)\n");
     doorman(&["remove-network", "Travel", "Hotel Zur Post"]);

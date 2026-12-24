@@ -86,7 +86,7 @@ impl<D: Desktop> Pages<D> {
                 @let apps: Vec<&App> = entries.iter().map(|entry| &entry.app).filter(|app| matches!(app, App::At(_))).collect();
                 (speed::section(shown, &rules, &streaming, &apps, unit))
                 (pause::section(shown, &rules, &apps, query))
-                (limit::section(shown, &rules, if shown.is_in_use { &activity.limits } else { &[] }, now))
+                (limit::section(shown, &rules, if shown.is_in_use { &activity.limits } else { &[] }, &apps, now, query))
                 @if profiles.len() > 1 { (self.automatic_use(shown, &profiles)) }
                 (mode_switch(Mode::Advanced, false))
             }

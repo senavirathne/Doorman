@@ -5,8 +5,8 @@ mod fake_desktop;
 use std::fs;
 
 use doorman::{
-    AiChanges, BlocklistStatus, Countries, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList, Period, Purpose, csv,
-    question_for_ai, summarize,
+    AiChanges, BlocklistStatus, Countries, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList, Period, Purpose,
+    Rules, csv, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -200,8 +200,8 @@ const DATA: [&str; 4] = [
 fn the_data_page_starts_with_the_app_that_used_the_most() {
     let mac = FakeDesktop::new("data", "allow * *\n", &DATA);
     let today = mac.click(&mac.open("doorman://window/"), "Data use");
-    let chrome = ["Google Chrome", "210.3 MB", "8.8 Mbit/s", "Others", "210.3 MB", "Change what Google Chrome may do"];
-    assert!(texts(&today).windows(8).any(|part| part[..6] == chrome && part[6..] == ["curl", "5 KB"]), "{today}");
+    let chrome = "|Google Chrome|210.3 MB|8.8 Mbit/s|Others|210.3 MB|Change what Google Chrome may do|Limit its data…|";
+    assert!(texts(&today).join("|").contains(&format!("{chrome}curl|5 KB|")), "{today}");
     assert!(!today.contains("Dropbox"), "it has used nothing today");
     assert!(texts(&today).contains(&"210.3 MB today, 8.8 Mbit/s now".to_string()), "{today}");
 }
@@ -213,8 +213,8 @@ fn the_data_page_has_the_current_session() {
     let session = mac.click(&mac.open("doorman://window/?data"), "Current session");
     assert!(session.contains("<h1>Current session</h1>") && session.contains("data-live"), "{session}");
     assert!(texts(&session).contains(&"7.0 MB since 09:12, 8.8 Mbit/s now".to_string()), "{session}");
-    let dropbox = ["Dropbox", "7.0 MB", "Others", "7.0 MB", "Change what Dropbox may do"];
-    assert!(texts(&session).windows(7).any(|part| part[..5] == dropbox && part[5..] == ["curl", "5 KB"]), "{session}");
+    let dropbox = "|Dropbox|7.0 MB|Others|7.0 MB|Change what Dropbox may do|Limit its data…|";
+    assert!(texts(&session).join("|").contains(&format!("{dropbox}curl|5 KB|")), "{session}");
     assert!(!session.contains("Chrome"), "it has used nothing since: {session}");
 
     let yesterday = FakeDesktop::new("old-session", "allow * *\n", &["session 2026-12-21 23:05:00"]);
@@ -675,6 +675,39 @@ fn a_data_limit_can_be_for_one_site() {
     assert!(menu.contains(&reached.into()), "{menu:?}");
     mac.click(&page, "Remove the limit for YouTube");
     assert_eq!(mac.current_rules(), "allow * *\nlimit 500 MB a day\n");
+}
+
+/// Someone who sees that an app uses a lot can limit it from there.
+#[test]
+fn a_data_limit_can_be_for_one_app() {
+    let mut mac = FakeDesktop::new("app-limit", "allow * *\n", &DATA);
+    let page = mac.click(&mac.open("doorman://window/?data"), "Limit the data of Google Chrome");
+    let form = page.split_once("name=\"amount\"").unwrap().1.split_once("</form>").unwrap().0;
+    let chosen = "<option value=\"/Applications/Google Chrome.app\" selected>Google Chrome</option>";
+    assert!(form.contains(chosen) && mac.questions.borrow().is_empty(), "nothing has changed yet: {form}");
+
+    let save = "doorman://window/?profile=Default&unit=GB&amount=1&period=day&number=&span=h";
+    let page = mac.open(&format!("{save}&app=/Applications/Google Chrome.app&site="));
+    let rules = mac.current_rules();
+    assert!(rules.starts_with("allow * *\nlimit /Applications/Google Chrome.app * 1 GB a day from "), "{rules}");
+    assert_eq!(mac.questions.borrow()[0], "limit Google Chrome in the profile “Default” to 1 GB a day");
+    assert!(texts(&page).join("|").contains("|Google Chrome|1 GB a day|Remove|"), "{:?}", texts(&page));
+    mac.open(&format!("{save}&app=/Applications/Google Chrome.app&site=https://www.youtube.com/"));
+    mac.open(&format!("{save}&app=*&site=youtube.com"));
+    let rules: Rules = mac.current_rules().parse().unwrap();
+    let parts: Vec<String> = rules.limits().map(|(part, _)| part.to_string()).collect();
+    let chrome = "/Applications/Google Chrome.app";
+    assert_eq!(parts, [format!("{chrome} *"), format!("{chrome} site:youtube.com"), "site:youtube.com".into()]);
+
+    mac.activity = format!("limit {chrome} * 210300000 1 GB a day\n{}", DATA.join("\n")).parse().ok();
+    for mode in ["simple", "advanced"] {
+        mac.open(&format!("doorman://window/?mode={mode}"));
+        let menu = texts(&mac.open("doorman://window/?menu"));
+        assert!(menu.contains(&"Google Chrome: 210.3 MB of 1.00 GB today".into()), "{mode}: {menu:?}");
+    }
+    let page = mac.click(&mac.open("doorman://window/"), "Remove the limit for YouTube in Google Chrome");
+    mac.click(&page, "Remove the limit for Google Chrome");
+    assert!(mac.current_rules().starts_with("allow * *\nlimit site:youtube.com 1 GB a day from "));
 }
 
 /// Otherwise nobody would know which of the two counts.

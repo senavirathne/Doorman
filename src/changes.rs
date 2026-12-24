@@ -4,8 +4,8 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 
 use crate::{
-    AiApps, AiChanges, Command, Host, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Pause,
-    Profiles, Router, Rule, RulesFile, SpeedLimit, Step, StreamingSites,
+    AiApps, AiChanges, App, Command, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Part,
+    Pause, Profiles, Router, Rule, RulesFile, SpeedLimit, Step, StreamingSites,
 };
 
 /// Everything is in files next to the rules, which the firewall reads again whenever they change.
@@ -70,12 +70,12 @@ impl Changes<'_> {
             Command::RemoveProfile(name) => profiles.remove(&name),
             Command::ChangeKind(name, kind) => profiles.rules(&name)?.change(|rules| rules.set_kind(kind)),
             Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
-            Command::Limit(name, site, limit) => {
+            Command::Limit(name, part, limit) => {
                 let limit = limit.map(|limit| limit.starting(self.now));
-                let was_there = profiles.rules(&name)?.change(|rules| rules.set_limit(&site, limit))?;
-                expect(was_there || limit.is_some(), || match &site {
-                    Host::Any => format!("{name} has no limit"),
-                    site => format!("{name} has no limit for {}", site.label()),
+                let was_there = profiles.rules(&name)?.change(|rules| rules.set_limit(&part, limit))?;
+                expect(was_there || limit.is_some(), || {
+                    let part = if part.is_everything() { String::new() } else { format!(" for {}", part.label()) };
+                    format!("{name} has no limit{part}")
                 })
             }
             Command::AddNetwork(name, network, router) => {
@@ -153,6 +153,14 @@ impl Step {
                 Command::Pause(pauses.into_iter().map(real).collect())
             }
             Command::Unpause(app, places) => Command::Unpause(app.real(), places),
+            Command::Limit(profile, part, limit) => {
+                // The data of its helpers counts for the whole app.
+                let app = match part.app.real() {
+                    App::At(app) => App::At(app.bundle()),
+                    app => app,
+                };
+                Command::Limit(profile, Part { app, ..part }, limit)
+            }
             Command::AddAiApp(app) => Command::AddAiApp(app.real()),
             Command::Do(steps) => Command::Do(steps.into_iter().map(Self::real).collect()),
             command => command,

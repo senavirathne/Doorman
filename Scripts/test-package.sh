@@ -478,6 +478,15 @@ check "nothing can connect to the internet then" is_refused https://www.iana.org
 sudo doorman limit Travel none
 sudo doorman profile Default
 check "without the limit it works again" within 10 fetch https://www.iana.org
+sudo doorman limit Default /usr/bin/curl 1 KB a day
+fetch https://www.iana.org  # because it counts from now on
+check "a limit can be for one app" alert 'get name of first static text of window 1 whose name contains "curl has reached its limit of 1 KB a day"'
+check "that can be closed too" alert 'click button "OK" of window 1'
+check "this app can't connect then" is_refused https://www.iana.org
+check "others can" python3 -c 'import urllib.request; urllib.request.urlopen("http://example.com", timeout=10)'
+check "the command says so" shows "^Limit for curl: [0-9.]+ KB of 1 KB used today" doorman status
+sudo doorman limit Default /usr/bin/curl none
+check "without its limit, it connects again" within 10 fetch https://www.iana.org
 sudo doorman limit Default 1 GB for 1 min
 within 90 notification "The data limit of 1 GB has ended" >ended.txt & ended=$!
 hosts=https://raw.githubusercontent.com/blocklistproject/Lists/master/gambling.txt

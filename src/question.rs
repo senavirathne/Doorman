@@ -9,7 +9,7 @@ use form_urlencoded::Serializer;
 use crate::ai::SHELLS;
 use crate::firewall::random_code;
 use crate::{
-    Action, App, AppPath, Command, Destination, End, Host, KeepLog, Kind, Moment, NotChanged, OwnList, Pause,
+    Action, App, AppPath, Command, Destination, End, Host, KeepLog, Kind, Moment, NotChanged, OwnList, Part, Pause,
     ProfileName, Rule, Signer, SpeedLimit, Step, short_names, size,
 };
 
@@ -228,9 +228,14 @@ impl Change {
     }
 
     fn of_command(command: &Command, list: &dyn Fn(&Path) -> io::Result<OwnList>, now: Moment) -> io::Result<Self> {
-        let limited = |profile: &ProfileName, site: &Host| match site {
-            Host::Any => format!("the profile {profile}", profile = quoted(profile)),
-            site => format!("{} in the profile {profile}", site.label(), profile = quoted(profile)),
+        let limited = |profile: &ProfileName, Part { app, site }: &Part| {
+            let profile = format!("the profile {}", quoted(profile));
+            match (app, site) {
+                (App::Any, Host::Any) => profile,
+                (App::Any, site) => format!("{} in {profile}", site.label()),
+                (app, Host::Any) => format!("{} in {profile}", name(app)),
+                (app, site) => format!("{} in {} in {profile}", site.label(), name(app)),
+            }
         };
         Ok(match command {
             Command::Add(Rule { action, app, destination, until }) => {
@@ -304,11 +309,11 @@ impl Change {
             }
             Command::Undo(_) => Self::plain("take back what an AI has changed"),
             Command::Start => Self::plain("start its firewall"),
-            Command::Limit(profile, site, Some(limit)) => {
-                Self::plain(format!("limit {} to {limit}", limited(profile, site)))
+            Command::Limit(profile, part, Some(limit)) => {
+                Self::plain(format!("limit {} to {limit}", limited(profile, part)))
             }
-            Command::Limit(profile, site, None) => {
-                Self::plain(format!("remove the limit of {}", limited(profile, site)))
+            Command::Limit(profile, part, None) => {
+                Self::plain(format!("remove the limit of {}", limited(profile, part)))
             }
             Command::Schedule(name, Some(times)) => {
                 Self::plain(format!("use the profile {name} by itself, at {times}", name = quoted(name)))

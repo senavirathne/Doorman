@@ -15,6 +15,8 @@ used 1100000 12300000 210300000 1254000000 /Applications/Google Chrome.app
 used 0 0 5000 5000 /usr/bin/curl
 limit 210305000 500 MB a day
 limit site:youtube.com 120000000 1 GB a month
+limit /Applications/Google Chrome.app * 210300000 1 GB a day
+limit /Applications/Google Chrome.app site:youtube.com 90000000 500 MB a day
 ";
 
 #[test]
@@ -37,6 +39,8 @@ Doorman is on, with the profile Default (block-list, 500 MB a day).
 Data: 210.3 MB today, 8.8 Mbit/s now
 Limit: 210.3 MB of 500.0 MB used today
 Limit for YouTube: 120.0 MB of 1.00 GB used this month
+Limit for Google Chrome: 210.3 MB of 1.00 GB used today
+Limit for YouTube in Google Chrome: 90.0 MB of 500.0 MB used today
 Blocklists: My ads, https://example.com/ads.txt
 Network: a4:91:b1:00:11:22
 

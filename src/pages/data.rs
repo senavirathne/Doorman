@@ -7,7 +7,7 @@ use std::io;
 use maud::{Html, html};
 
 use super::overview::{HOSTS_SHOWN, PlaceEntry, SiteEntry, by_site, icon, is_high, places};
-use super::{Desktop, Page, Pages, mode_switch, navigation, pause, percent, problem_note};
+use super::{Desktop, Page, Pages, limit, mode_switch, navigation, pause, percent, problem_note};
 use crate::{Activity, AppPath, DataUse, Day, DayUse, HeavyAddress, MenuData, Mode, Profile, SpeedUnit, size};
 
 const DAYS_OF_HISTORY: u16 = 366;
@@ -78,7 +78,12 @@ impl<D: Desktop> Pages<D> {
                                 details {
                                     summary aria-label={ "Sites of " (name) } { span.app { (name) } (numbers.of(row, most)) }
                                     (numbers.sites(&activity, row, time))
-                                    a.quiet href=[link] { "Change what " (name) " may do" }
+                                    div.buttons {
+                                        a.quiet href=[link] { "Change what " (name) " may do" }
+                                        @if let Some(profile) = in_use {
+                                            a.quiet aria-label={ "Limit the data of " (name) } href=(limit::link(profile, &row.app)) { "Limit its data…" }
+                                        }
+                                    }
                                 }
                             } @else {
                                 a.app href=[link] { (name) }

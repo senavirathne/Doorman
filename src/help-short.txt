@@ -14,6 +14,7 @@ USE LESS DATA
   doorman slow streaming to 1.1 Mbit/s                    smaller videos on every streaming site
   doorman slow /Applications/Dropbox.app to 2 Mbit/s      a slower app
   doorman limit Default 1 GB for 24 h                     stop everything after 1 GB
+  doorman limit Default YouTube 500 MB a day              stop one site, or an app by its path
 
 PROFILES
   doorman profiles                                        show them

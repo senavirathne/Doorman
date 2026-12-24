@@ -168,7 +168,10 @@ A limit counts from the moment you set it, so it comes on top of what you have a
 
 - **1 GB for 24 h** is like a package of mobile data. When the time is over, the limit ends by itself, and Doorman tells you what you used. The end can also be a time, such as `until 18:00` or `until midnight`.
 - **500 MB a day** or **5 GB a month** begins again each day or month. It can end as well: `500 MB a day for 7 days`.
-- **For one site,** such as YouTube, a limit stops only this site. Without a site, it is for everything.
+- **For one site,** such as YouTube, a limit stops only this site, with all its pages. You can paste any of its web addresses. Everything below `example.com` counts, and for 46 sites that Doorman knows, their other domains do too, such as those that YouTube's videos come from.
+- **For one app** (from version 0.8 on), such as Dropbox, it stops only this app. Under **Data use**, open the app and click **Limit its data…**. An app and a site together also work, such as YouTube in one browser.
+
+Without an app or a site, a limit is for everything.
 
 Doorman warns you at four fifths. At the limit, apps can't connect to the internet any more, only to your own network. A limit belongs to a profile, and what you use under another profile doesn't count.
 
@@ -178,6 +181,10 @@ doorman limit Travel 1 GB for 24 h
 
 ```bash
 doorman limit Travel YouTube 500 MB a day
+```
+
+```bash
+doorman limit Travel /Applications/Dropbox.app 1 GB a day
 ```
 
 Set the same limit again to begin at zero, such as after you have bought more. `none` removes it.
@@ -264,6 +271,7 @@ Good to know:
 | a block on top | Only the block counts. Once you allow it again, its speed and its data limit still apply. |
 | settings for a site in one app, and for the same site in every app | In that app, only its own settings count. |
 | settings for an app, and for a site | The site's rule decides whether the app may connect to it. Of two speeds, the lower one counts. |
+| data limits for an app, for a site and for everything | All of them count. Each one stops what it is for. |
 
 `example.com`, `www.example.com` and `https://www.example.com/page` are the same site in the window. If you want different settings for the same site, such as at home and with mobile data, use a [profile](#profiles) for each.
 

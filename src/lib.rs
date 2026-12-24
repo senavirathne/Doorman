@@ -66,7 +66,7 @@ pub use download_speed::{AveragedOver, Downloaded};
 pub use exported::{Exported, user_folder};
 pub use firewall::{Answer, Firewall, Mac, Origin, Scope};
 pub use icons::{icon_in_header, image_type};
-pub use limit::{Limit, LimitUse, NewLimit, Period};
+pub use limit::{Limit, LimitUse, NewLimit, Part, Period};
 pub use log_limit::{KeepLog, LogLimit};
 pub use names::{AppPath, Hostname, Invalid, ListName, ProfileName, SiteName};
 pub use networks::{Network, Router, WayOut, routers, way_out};

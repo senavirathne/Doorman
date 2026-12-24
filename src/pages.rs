@@ -279,17 +279,9 @@ impl<D: Desktop> Pages<D> {
         } else if let (true, Some(app), Some(to)) = (query.has("unpause"), query.get::<App>("app"), query.text("to")) {
             self.change_rules(&profile, words(&[&"pause", &app, &to, &"never"]))?;
         } else if query.has("amount") {
-            let (site, limit) = (address_of(query.text("site").unwrap_or_default())?, limit::command(query)?);
-            let mut parts: Vec<&dyn Display> = vec![&"limit", &profile];
-            parts.extend((site != EVERYTHING).then_some(&site as &dyn Display));
-            parts.extend(limit.iter().map(|word| word as &dyn Display));
-            self.request(&parts)?;
-        } else if let Some(site) = query.text("unlimit") {
-            let site = address_of(site)?;
-            match site == EVERYTHING {
-                true => self.request(&[&"limit", &profile, &"none"])?,
-                false => self.request(&[&"limit", &profile, &site, &"none"])?,
-            }
+            self.request_all(&[limit::command(&profile, query)?])?;
+        } else if let Some(part) = query.get("unlimit") {
+            self.request_all(&[limit::removal(&profile, &part)])?;
         } else if let (Some(network), Some(router)) = (query.text("network"), query.get::<Router>("router")) {
             self.request(&[&"add-network", &profile, &network, &router])?;
         } else if let Some(network) = query.text("unnetwork") {

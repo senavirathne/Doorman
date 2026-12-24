@@ -1,10 +1,10 @@
-//! How much data a profile may use.
+//! How much data a profile may use, or an app or a site in it.
 
 use std::fmt;
 use std::str::FromStr;
 
 use crate::calendar::minutes_of;
-use crate::{Day, End, Host, Invalid, Moment, ProfileName, size, typed_site};
+use crate::{App, AppPath, Day, End, Host, Invalid, Moment, ProfileName, size, typed_site};
 
 const UNITS: [(&str, f64); 4] = [("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("KB", 1e3)];
 
@@ -61,10 +61,16 @@ enum NewEnd {
     At(Moment),
 }
 
+/// The part of the data that a limit is about: what an app exchanges with a site, or either with any.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Part {
+    pub app: App,
+    pub site: Host,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LimitUse {
-    /// What the limit is about. Any site stands for all data.
-    pub site: Host,
+    pub part: Part,
     /// In bytes, since the limit counts.
     pub used: u64,
     pub limit: Limit,
@@ -90,9 +96,9 @@ impl LimitUse {
 
     /// The title and the text for the person at the Mac. None below the limit.
     pub(crate) fn notice(&self, profile: &ProfileName, now: Moment) -> Option<(String, String)> {
-        let Self { site, used, limit } = self;
-        let is_for_everything = *site == Host::Any;
-        let who = if is_for_everything { format!("The profile {profile}") } else { site.label() };
+        let Self { part, used, limit } = self;
+        let is_for_everything = part.is_everything();
+        let who = if is_for_everything { format!("The profile {profile}") } else { part.label() };
         let until = limit.next(now);
         Some(match self.stage() {
             Stage::Below => return None,
@@ -118,14 +124,46 @@ impl LimitUse {
     }
 }
 
-/// Reads a limit, or what is used of one, that can have its site in front, as someone would type it. Without a site, it is
-/// about all data.
-pub(crate) fn with_site<T: FromStr<Err = Invalid>>(text: &str) -> Result<(Host, T), Invalid> {
+/// Reads a limit, or what is used of one, that can have in front what it is about. Without that, it is about all data.
+pub(crate) fn with_part<T: FromStr<Err = Invalid>>(text: &str) -> Result<(Part, T), Invalid> {
     if let Ok(limit) = text.parse() {
-        return Ok((Host::Any, limit));
+        return Ok((Part::EVERYTHING, limit));
     }
-    let (site, limit) = text.split_once(' ').ok_or(Invalid)?;
-    Ok((typed_site(site)?, limit.parse()?))
+    // An app's path can hold spaces.
+    let mut splits = text.match_indices(' ').map(|(index, _)| (&text[..index], &text[index + 1..]));
+    splits.find_map(|(part, limit)| limit.parse().ok().map(|limit| Ok((part.parse()?, limit)))).unwrap_or(Err(Invalid))
+}
+
+impl Part {
+    pub const EVERYTHING: Self = Self { app: App::Any, site: Host::Any };
+
+    pub(crate) fn is_everything(&self) -> bool {
+        *self == Self::EVERYTHING
+    }
+
+    /// Whether what an app exchanges with a host belongs to it.
+    pub(crate) fn covers(&self, app: &AppPath, host: &Host) -> bool {
+        self.app.includes(app) && self.site.covers(host)
+    }
+
+    /// What people call it, such as `YouTube`, `Dropbox` or `YouTube in Safari`.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self { app: App::Any, site } => site.label(),
+            Self { app, site: Host::Any } => app.name().to_string(),
+            Self { app, site } => format!("{} in {}", site.label(), app.name()),
+        }
+    }
+
+    /// As arguments of the `doorman` command.
+    pub(crate) fn words(&self) -> Vec<String> {
+        match self {
+            Self { app: App::Any, site: Host::Any } => Vec::new(),
+            Self { app: App::Any, site } => vec![site.to_string()],
+            Self { app, site: Host::Any } => vec![app.to_string()],
+            Self { app, site } => vec![app.to_string(), site.to_string()],
+        }
+    }
 }
 
 impl Limit {
@@ -338,17 +376,40 @@ impl FromStr for LimitUse {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
-        let (site, Used(used, limit)) = with_site(text)?;
-        Ok(Self { site, used, limit })
+        let (part, Used(used, limit)) = with_part(text)?;
+        Ok(Self { part, used, limit })
     }
 }
 
 impl fmt::Display for LimitUse {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let Self { site, used, limit } = self;
-        if *site != Host::Any {
-            write!(formatter, "{site} ")?;
+        let Self { part, used, limit } = self;
+        if !part.is_everything() {
+            write!(formatter, "{part} ")?;
         }
         write!(formatter, "{used} {limit}")
+    }
+}
+
+impl FromStr for Part {
+    type Err = Invalid;
+
+    /// Such as `/Applications/Google Chrome.app site:youtube.com`, with a `*` for any. A site can also come alone, as
+    /// someone would type it. An app can't, because its path can hold spaces.
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let (app, site) = match text.rsplit_once(' ') {
+            Some((app, site)) => (app.parse()?, site),
+            None => (App::Any, text),
+        };
+        Ok(Self { app, site: if site == "*" { Host::Any } else { typed_site(site)? } })
+    }
+}
+
+impl fmt::Display for Part {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self { app: App::Any, site } => write!(formatter, "{site}"),
+            Self { app, site } => write!(formatter, "{app} {site}"),
+        }
     }
 }
