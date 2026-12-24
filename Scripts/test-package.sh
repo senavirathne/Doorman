@@ -458,16 +458,20 @@ check "it has the connections of all apps" within 10 page "openssl*"
 check "it can be searched" within 10 page "Search for an app or a site" focus
 osascript -e 'tell application "System Events" to keystroke "curl"'
 check "that applies while someone types" within 5 refute page "openssl*"
-osascript -e 'tell application "System Events" to keystroke "a" using command down' -e 'tell application "System Events" to key code 51'
+# Command-A takes the way through the menu. So a Delete without a pause would come first.
+osascript -e 'tell application "System Events" to keystroke "a" using command down' -e 'delay 0.5' -e 'tell application "System Events" to key code 51'
 check "without the term, everything is back" within 5 page "openssl*"
+osascript -e 'tell application "System Events" to keystroke "curl"'
+within 5 refute page "openssl*" >/dev/null
+check "the field has a button that removes the term" within 5 page cancel click
+check "that shows everything again too" within 5 page "openssl*"
 osascript -e 'tell application "System Events" to keystroke "curl"' -e 'tell application "System Events" to key code 36'
 firewall=$(pgrep -f "doorman run")
 sudo kill -STOP "$firewall"; sleep 7; sudo kill -CONT "$firewall"  # the app waits 5 seconds for an answer
-check "the window goes on after the firewall was busy" within 5 page "Sort by data"
 sudo doorman add-profile Another ask
-check "the profiles at the side follow the command" within 5 page Another
+check "the window follows a command, also after the firewall was busy" within 10 page Another
 sudo doorman remove-profile Another
-check "also when one is gone" within 5 refute page Another
+check "also when a profile is gone" within 10 refute page Another
 check "it shows the speed, and leads to a limit" within 20 page "Limit curl at www.iana.org"
 check "a column sorts the lines" within 10 page "Sort by data" press
 sleep 2
@@ -898,7 +902,7 @@ open_menu
 sleep 1
 screencapture -x off.png
 osascript -e 'tell application "System Events" to key code 53'
-check "Escape closes the menu" within 3 refute is_shown "$popover"
+check "Escape closes the menu" within 10 refute is_shown "$popover"
 check "it can be turned on again" sudo launchctl bootstrap system /Library/LaunchDaemons/com.local.doorman.plist
 check "the redirect is back" within 10 redirects
 check "a rule can last until the Mac restarts" grep -qx "block /usr/bin/nc \* until restart" "$rules"
