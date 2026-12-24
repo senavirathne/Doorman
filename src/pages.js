@@ -27,7 +27,10 @@ let latest = 0
 async function show(address) {
     const request = ++latest
     const text = await (await fetch(address)).text()
-    if (request < latest || isPressed) return  // it may be older than what a click has changed
+    if (request === latest && !isPressed) display(text)
+}
+
+function display(text) {
     const page = new DOMParser().parseFromString(text, "text/html")
     if (page.body.dataset.mode !== document.body.dataset.mode) return location.replace("?")  // it has another design
     update(main, page.querySelector("main"))
@@ -54,7 +57,10 @@ if (document.body.dataset.mode) setInterval(async () => {
 // In the menu and in the simple mode, a click changes one thing, and everything else stays as it is.
 if (main.matches(".menu, .simple")) {
     const change = async address => {
-        await show(address)
+        // This can take a while, because someone has to approve it. The numbers go on counting meanwhile.
+        const text = await (await fetch(address)).text()
+        latest++  // what the page has asked for before can be older
+        display(text)
         if (main.querySelector("[role=alert]")) restUntil = performance.now() + 8000  // time to read what went wrong
     }
     addEventListener("click", event => {
