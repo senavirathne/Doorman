@@ -7,9 +7,10 @@ use regex_lite::{Regex, RegexBuilder};
 
 use crate::arrange::sort;
 use crate::blocklists::title;
+use crate::calendar::duration;
 use crate::{
-    Action, AppPath, AveragedOver, Column, Connection, Countries, Country, DownloadSpeed, Exported, Host,
-    LoggedConnection, Moment, Order, Range, Rule, Rules, Signer, Speed, SpeedUnit, format_for_ai, size,
+    Action, AppPath, AveragedOver, Column, Connection, Countries, Country, DownloadSpeed, Downloaded, Exported, Host,
+    LoggedConnection, Moment, OpenTimes, Order, Range, Rule, Rules, Signer, Speed, SpeedUnit, format_for_ai, size,
 };
 
 /// All connections of a program to one destination, unless something else started the program, or Doorman
@@ -24,8 +25,10 @@ pub struct Summary {
     pub count: u64,
     pub first: Moment,
     pub last: Moment,
+    pub open_times: OpenTimes,
     pub sent: u64,
     pub received: u64,
+    pub downloaded: Downloaded,
     /// The highest one of any connection.
     pub top_speed: DownloadSpeed,
     pub speed: DownloadSpeed,
@@ -42,10 +45,11 @@ pub struct Filter {
     /// Regular expressions for what single columns show. A line has to match all of them.
     pub columns: Vec<(Column, String)>,
     pub country: Option<Country>,
-    /// How many seconds the download speeds are averaged over.
-    pub speed_over: AveragedOver,
+    /// What the speed of a download is: the highest average over so many seconds, or else the average over all seconds in
+    /// which something downloaded.
+    pub speed_over: Option<AveragedOver>,
     pub speed_unit: SpeedUnit,
-    /// Only downloads whose highest speed is above this.
+    /// Only downloads whose speed is above this.
     pub faster_than: Option<Speed>,
     pub without_browsers: bool,
     /// Leaves out what Doorman blocked, or would block now.
@@ -113,13 +117,16 @@ impl Filter {
             Column::Site => {
                 let list = latest.list.as_deref().map(|list| format!(" by {}", title(list))).unwrap_or_default();
                 let blocked = (latest.action == Action::Block).then(|| format!("Blocked{list}"));
-                let country = countries.find(latest.address.ip()).map(|country| country.name().to_string());
                 let place = [line.place.to_string(), latest.address.to_string()];
-                place.into_iter().chain(country).chain(latest.url()).chain(blocked).collect()
+                place.into_iter().chain(latest.url()).chain(blocked).collect()
             }
+            Column::Country => line.country(countries).map(|country| country.name().to_string()).into_iter().collect(),
             Column::Times => vec![line.count.to_string()],
+            Column::Duration => line.open_times.seconds().map(duration).into_iter().collect(),
             Column::Data => vec![size(line.sent), size(line.received)],
-            Column::Speed => self.speed_unit.text(line.top_speed.over(self.speed_over)).into_iter().collect(),
+            Column::Speed => {
+                self.speed_unit.text(speed(line.downloaded, line.top_speed, self.speed_over)).into_iter().collect()
+            }
             Column::Last => {
                 let Moment { hour, minute, .. } = line.last;
                 vec![format!("{hour:02}:{minute:02}"), line.last.to_string()]
@@ -150,14 +157,14 @@ impl Filter {
             });
         }
         let mut summaries = if self.by_domain { by_domain(summaries) } else { summaries };
-        if let Some(speed) = self.faster_than {
-            let bits = |summary: &Summary| summary.top_speed.over(self.speed_over) * 8;
-            summaries.retain(|summary| bits(summary) > speed.bits_per_second());
+        if let Some(limit) = self.faster_than {
+            let bits = |line: &Summary| speed(line.downloaded, line.top_speed, self.speed_over) * 8;
+            summaries.retain(|line| bits(line) > limit.bits_per_second());
         }
         let finds =
             |line: &Summary, (column, search): &(Column, Search)| search.finds(&self.texts(*column, line, countries));
         summaries.retain(|line| searches.iter().all(|search| finds(line, search)));
-        sort(&mut summaries, self);
+        sort(&mut summaries, countries, self);
         summaries
     }
 
@@ -201,8 +208,10 @@ pub fn summarize(log: &[LoggedConnection]) -> Vec<Summary> {
                 count: 0,
                 first,
                 last,
+                open_times: OpenTimes::default(),
                 sent: 0,
                 received: 0,
+                downloaded: Downloaded::default(),
                 top_speed: DownloadSpeed::default(),
                 speed: DownloadSpeed::default(),
                 is_open: false,
@@ -215,11 +224,13 @@ pub fn summarize(log: &[LoggedConnection]) -> Vec<Summary> {
         }
         summary.first = summary.first.min(*start);
         summary.count += 1;
+        summary.open_times.add(connection);
         summary.sent += sent;
         summary.received += received;
+        summary.downloaded += connection.downloaded();
         summary.top_speed = summary.top_speed.max(connection.top_speed);
         summary.speed = summary.speed.max(connection.speed); // each has that of all connections to the host
-        summary.is_open |= connection.seconds.is_none();
+        summary.is_open |= connection.is_open;
     }
     summaries.sort_by_key(|summary| Reverse(summary.last));
     summaries
@@ -272,8 +283,10 @@ fn by_domain(summaries: Vec<Summary>) -> Vec<Summary> {
                 line.ports.extend(summary.ports);
                 line.count += summary.count;
                 line.first = line.first.min(summary.first);
+                line.open_times.extend(&summary.open_times);
                 line.sent += summary.sent;
                 line.received += summary.received;
+                line.downloaded += summary.downloaded;
                 line.speed = line.speed + summary.speed;
                 line.top_speed = line.top_speed.max(summary.top_speed).max(line.speed);
                 line.is_open |= summary.is_open;
@@ -299,6 +312,11 @@ pub(crate) fn surroundings(place: &Host) -> Host {
 }
 
 impl Summary {
+    /// The one that the latest connection went to.
+    pub(crate) fn country(&self, countries: &Countries) -> Option<Country> {
+        countries.find(self.latest.address.ip())
+    }
+
     /// Whose connections they are, and what started that. A helper counts as its app.
     pub(crate) fn origin(&self) -> (AppPath, String) {
         let app = self.latest.program.bundle();
@@ -309,13 +327,29 @@ impl Summary {
     }
 }
 
+/// In bytes a second, as `Filter::speed_over` says.
+pub(crate) fn speed(downloaded: Downloaded, top_speed: DownloadSpeed, over: Option<AveragedOver>) -> u64 {
+    over.map_or(downloaded.speed(), |over| top_speed.over(over))
+}
+
+/// The title and the number of the column with `speed`.
+pub(crate) fn speed_title(over: Option<AveragedOver>) -> String {
+    over.map_or("Mbit/s while downloading".to_string(), |over| format!("highest Mbit/s over {over} s"))
+}
+
+pub(crate) fn megabits(bytes: u64) -> String {
+    format!("{:.2}", bytes as f64 * 8.0 / 1e6)
+}
+
 /// A table for a spreadsheet, with commas between its columns.
-pub fn csv(summaries: &[Summary], countries: &Countries, speed_over: AveragedOver) -> String {
+pub fn csv(summaries: &[Summary], countries: &Countries, speed_over: Option<AveragedOver>) -> String {
     let mut table = format!(
-        "program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,sent bytes,\
-        received bytes,Mbit/s in the fastest {speed_over} s,still open\n"
+        "program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,\
+        seconds open,sent bytes,received bytes,{},still open\n",
+        speed_title(speed_over)
     );
-    for Summary { latest, place, ports, count, first, last, sent, received, top_speed, is_open, .. } in summaries {
+    for summary in summaries {
+        let Summary { latest, place, ports, count, first, last, sent, received, is_open, .. } = summary;
         let address = latest.address.ip();
         let (domain, address) = match place {
             Host::Range(range) => (String::new(), range.to_string()),
@@ -330,15 +364,16 @@ pub fn csv(summaries: &[Summary], countries: &Countries, speed_over: AveragedOve
             latest.list.clone().unwrap_or_default(),
             domain,
             address,
-            countries.find(latest.address.ip()).map_or("", Country::name).to_string(),
+            summary.country(countries).map_or("", Country::name).to_string(),
             ports.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "),
             latest.url().unwrap_or_default(),
             count.to_string(),
             first.to_string(),
             last.to_string(),
+            summary.open_times.seconds().map(|seconds| seconds.to_string()).unwrap_or_default(),
             sent.to_string(),
             received.to_string(),
-            format!("{:.2}", top_speed.over(speed_over) as f64 * 8.0 / 1e6),
+            megabits(speed(summary.downloaded, summary.top_speed, speed_over)),
             if *is_open { "yes" } else { "no" }.to_string(),
         ];
         table += &row.map(cell).join(",");
@@ -352,16 +387,16 @@ pub(crate) fn cell(text: String) -> String {
 }
 
 /// Text to paste into a chat with an AI.
-pub fn question_for_ai(summaries: &[Summary], countries: &Countries, speed_over: AveragedOver) -> String {
+pub fn question_for_ai(summaries: &[Summary], countries: &Countries, speed_over: Option<AveragedOver>) -> String {
     format!(
         "These are the connections that programs on my Mac made or tried to make, as recorded by the firewall \
         Doorman. Each line is one program and one destination. \"started by\" names the programs and scripts \
         that led to it, the nearest first, and is empty if macOS started it. \"signed by\" is the developer whose \
         certificate the program has. \"country\" comes from public records about the address, and can be the \
-        company's rather than the server's. HTTPS hides everything of a URL but the host. If a line is about several \
+        company's rather than the server's. \"seconds open\" is how long the program was connected there. HTTPS hides everything of a URL but the host. If a line is about several \
         hosts, such as *.example.com or 203.0.113.0/24, the other columns are about the latest.\n\n\
         1. Which connections are unusual or risky, and why? Look at what started a program, at who signed it, at \
-        uploads, at addresses without a domain, and at uncommon ports.\n\
+        uploads, at connections that stay open for hours, at addresses without a domain, and at uncommon ports.\n\
         2. What is each program that most people wouldn't know, and why does it connect there?\n\
         3. What could I block without breaking anything, such as ads, trackers and telemetry? Answer that with a \
         block list.\n\n{}\n\nThe connections:\n\n{}",

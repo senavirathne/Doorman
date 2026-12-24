@@ -8,10 +8,11 @@ use maud::{Html, html};
 use super::map;
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, pause, problem_note};
 use crate::blocklists::title;
+use crate::calendar::duration;
 use crate::{
-    Action, AveragedOver, Column, Connection, Country, Destination, Exported, Filter, Group, GroupBy, Host, Mode,
-    Moment, Order, Profile, RulesFile, Signer, Site, SpeedUnit, Summary, csv, group, question_for_ai, short_names,
-    size,
+    Action, AveragedOver, Column, Connection, Countries, Country, Destination, DownloadSpeed, Downloaded, Exported,
+    Filter, Group, GroupBy, Host, Mode, Moment, OpenTimes, Order, Profile, RulesFile, Signer, Site, SpeedUnit, Summary,
+    csv, group, question_for_ai, short_names, size,
 };
 
 impl<D: Desktop> Pages<D> {
@@ -27,15 +28,13 @@ impl<D: Desktop> Pages<D> {
         let rules = RulesFile::new(self.profiles.file_in_use()).load()?;
         let are_blocked = |connections: &[Connection]| rules.block(connections, &self.desktop.listed(connections));
         let summaries = selection.filter.summarize(&log.unwrap_or_default(), countries, &exported, are_blocked);
-        let question = question_for_ai(&summaries, countries, selection.filter.speed_over);
+        let question = question_for_ai(&summaries, countries, None);
         let is_exported = match export {
             Some("copy") => {
                 self.desktop.copy(&question);
                 Ok(true)
             }
-            Some("save") => {
-                self.desktop.save("Doorman connections.csv", &csv(&summaries, countries, selection.filter.speed_over))
-            }
+            Some("save") => self.desktop.save("Doorman connections.csv", &csv(&summaries, countries, None)),
             _ => Ok(false),
         };
         let is_exported = is_exported.and_then(|is_exported| {
@@ -52,7 +51,7 @@ impl<D: Desktop> Pages<D> {
             html! {
                 tbody data-list="sorted" {
                     @for line in lines.iter().take(limit) {
-                        (connection_row(line, countries.find(line.latest.address.ip()), selection, in_use))
+                        (connection_row(line, countries, selection, in_use))
                     }
                 }
             }
@@ -152,13 +151,6 @@ impl<D: Desktop> Pages<D> {
                             " " (selection.filter.speed_unit)
                         }
                     }
-                    span { "Speed in the fastest" }
-                    div.kinds role="radiogroup" aria-label="Average over" {
-                        @for speed_over in AveragedOver::choices() {
-                            a role="radio" aria-checked=(speed_over == selection.filter.speed_over)
-                                href=(selection.with(Filter { speed_over, ..selection.filter.clone() }).address(None)) { (speed_over) " s" }
-                        }
-                    }
                 }
                 @if selection.filter.is_regex {
                     form #columns .at-once hidden {
@@ -171,7 +163,8 @@ impl<D: Desktop> Pages<D> {
                     thead {
                         tr {
                             (selection.title(Column::Program, "Program")) (selection.title(Column::Site, "Where to"))
-                            (selection.title(Column::Times, "Times")) (selection.title(Column::Data, "Data"))
+                            (selection.title(Column::Country, "Country")) (selection.title(Column::Times, "Times"))
+                            (selection.title(Column::Duration, "Duration")) (selection.title(Column::Data, "Data"))
                             (selection.title(Column::Speed, "Speed")) (selection.title(Column::Last, "Last"))
                         }
                         @if selection.filter.is_regex {
@@ -224,7 +217,7 @@ impl Selection {
             speed_unit: unit,
             order: query.get("sort").unwrap_or_default(),
             country: query.get("country"),
-            speed_over: query.get("over").unwrap_or_default(),
+            speed_over: None,
             faster_than: query.text("faster").and_then(|speed| unit.speed(speed).ok()),
             without_browsers: query.text("browsers") == Some("no"),
             without_blocked: query.text("blocked") == Some("no"),
@@ -257,7 +250,7 @@ impl Selection {
         let order = self.filter.order;
         let is_sorted = order.column == column;
         let next = Order { column, is_reversed: is_sorted && !order.is_reversed };
-        let is_number = !matches!(column, Column::Program | Column::Site);
+        let is_number = !matches!(column, Column::Program | Column::Site | Column::Country);
         let is_rising = is_number == order.is_reversed;
         html! {
             th.number[is_number] aria-sort=[is_sorted.then_some(if is_rising { "ascending" } else { "descending" })] {
@@ -302,7 +295,7 @@ impl Selection {
     }
 
     fn fields(&self) -> Vec<(&'static str, String)> {
-        let Filter { search, country, speed_over, faster_than, without_browsers, .. } = &self.filter;
+        let Filter { search, country, faster_than, without_browsers, .. } = &self.filter;
         let Filter { without_blocked, without_exported, by_domain, is_regex, columns, order, .. } = &self.filter;
         let mut fields = vec![("connections", String::new()), ("days", self.days.to_string())];
         fields.extend((!search.is_empty()).then(|| ("search", search.clone())));
@@ -317,7 +310,6 @@ impl Selection {
         ] {
             fields.extend(is_on.then(|| (key, value.to_string())));
         }
-        fields.extend((*speed_over != AveragedOver::default()).then(|| ("over", speed_over.to_string())));
         if *is_regex {
             fields.extend(columns.iter().map(|(column, pattern)| (field(*column), pattern.clone())));
         }
@@ -348,7 +340,9 @@ fn field(column: Column) -> &'static str {
     match column {
         Column::Program => "in-program",
         Column::Site => "in-site",
+        Column::Country => "in-country",
         Column::Times => "in-times",
+        Column::Duration => "in-duration",
         Column::Data => "in-data",
         Column::Speed => "in-speed",
         Column::Last => "in-last",
@@ -357,9 +351,7 @@ fn field(column: Column) -> &'static str {
 
 /// The sums of a group, below the titles of the columns.
 fn group_summary(group: &Group, by: GroupBy, selection: &Selection) -> Html {
-    let Group { name, lines, count, sent, received, top_speed, speed, last } = group;
-    let [top_speed, speed] =
-        [top_speed, speed].map(|speed| selection.filter.speed_unit.text(speed.over(selection.filter.speed_over)));
+    let Group { name, lines, countries, count, open_times, sent, received, downloaded, speed, last, .. } = group;
     let latest = lines.first().map(|line| &line.latest);
     let icon = match by {
         GroupBy::App => latest.map(|latest| ("app", latest.program.bundle().to_string())),
@@ -374,11 +366,26 @@ fn group_summary(group: &Group, by: GroupBy, selection: &Selection) -> Html {
                 strong { (name) }
                 small { (lines.len()) @if lines.len() == 1 { " line" } @else { " lines" } }
             }
+            span {
+                @match countries.len() {
+                    0 => {}
+                    1 => { (countries.first().copied().unwrap_or_default()) }
+                    several => { (several) " countries" }
+                }
+            }
             span.number { (count) }
+            span.number { (time_open(open_times, lines.iter().any(|line| line.is_open))) }
             span.number { (data(*sent, *received)) }
-            span.number { (speeds(top_speed, speed)) }
+            span.number { (speeds(*downloaded, *speed, selection.filter.speed_unit)) }
             span.number { (time(*last, selection)) }
         }
+    }
+}
+
+fn time_open(times: &OpenTimes, is_open: bool) -> Html {
+    html! {
+        @if let Some(seconds) = times.seconds() { (duration(seconds)) }
+        @if is_open { small { "still open" } }
     }
 }
 
@@ -389,10 +396,11 @@ fn data(sent: u64, received: u64) -> Html {
     }
 }
 
-fn speeds(top: Option<String>, now: Option<String>) -> Html {
+/// The average of its downloads, and of the last seconds.
+fn speeds(downloaded: Downloaded, now: DownloadSpeed, unit: SpeedUnit) -> Html {
     html! {
-        @if let Some(top) = top { (top) }
-        @if let Some(now) = now { small { (now) " now" } }
+        @if let Some(average) = unit.text(downloaded.speed()) { (average) }
+        @if let Some(now) = unit.text(now.over(AveragedOver::default())) { small { (now) " now" } }
     }
 }
 
@@ -400,19 +408,14 @@ fn time(Moment { day, hour, minute, .. }: Moment, selection: &Selection) -> Html
     html! { (format!("{hour:02}:{minute:02}")) @if selection.days > 1 { small { (day) } } }
 }
 
-fn connection_row(
-    summary: &Summary,
-    country: Option<Country>,
-    selection: &Selection,
-    in_use: Option<&Profile>,
-) -> Html {
-    let Summary { latest, place, ports, count, last, sent, received, top_speed, speed, .. } = summary;
+fn connection_row(summary: &Summary, countries: &Countries, selection: &Selection, in_use: Option<&Profile>) -> Html {
+    let Summary { latest, place, ports, count, last, open_times, sent, received, downloaded, speed, is_open, .. } =
+        summary;
     let unit = selection.filter.speed_unit;
-    let [top_speed, speed] = [top_speed, speed].map(|speed| unit.text(speed.over(selection.filter.speed_over)));
     let unusual: Vec<String> = ports.iter().filter(|port| ![80, 443].contains(port)).map(u16::to_string).collect();
     let app = latest.program.bundle();
-    let limit = in_use.filter(|_| latest.action == Action::Allow && top_speed.is_some());
-    let limit = limit.map(|profile| pause::link(profile, &app, place, &selection.filter, unit));
+    let limit = in_use.filter(|_| latest.action == Action::Allow && downloaded.speed() > 0);
+    let limit = limit.map(|profile| pause::link(profile, &app, place, selection.filter.faster_than, unit));
     let is_one_place = matches!(place, Host::Name(_) | Host::Address(_));
     let key = format!("{} {} {} {place} {ports:?}", latest.action, latest.program, latest.started_by);
     html! {
@@ -432,12 +435,13 @@ fn connection_row(
                 }
                 @if !is_one_place { small { "such as " (Destination::of(&latest.connection()).host) } }
                 @if latest.path.is_some() { small { (latest.url().unwrap_or_default()) } }
-                @if let Some(country) = country { small { (country.name()) } }
             }
+            td { (summary.country(countries).map(Country::name).unwrap_or_default()) }
             td.number { (count) }
+            td.number { (time_open(open_times, *is_open)) }
             td.number { (data(*sent, *received)) }
             td.number {
-                (speeds(top_speed, speed))
+                (speeds(*downloaded, *speed, unit))
                 @if let Some(limit) = &limit { a.quiet aria-label={ "Limit " (app.name()) " at " (place) } href=(limit) { "Limit…" } }
             }
             td.number { (time(*last, selection)) }

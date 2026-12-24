@@ -101,22 +101,24 @@ th:nth-child(4) { width: 14%; }
 th:nth-child(5) { width: 14%; }
 th { padding: 4px 8px 4px 0; color: var(--soft); font-size: 11px; font-weight: 500; text-align: left; }
 td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: top; }
-.connections { min-width: 520px; }
+.connections, .groups { min-width: 640px; }
 .connections .quiet { display: block; font-size: 11px; }
-.connections :is(th, td):nth-child(1) { width: 23%; }
-.connections :is(th, td):nth-child(2) { width: 32%; }
-.connections :is(th, td):nth-child(4) { width: 14%; }
-.connections :is(th, td):nth-child(5) { width: 16%; }
-.connections :is(th, td):nth-child(6) { width: 8%; }
+.connections :is(th, td):nth-child(1) { width: 18%; }
+.connections :is(th, td):nth-child(2) { width: 25%; }
+.connections :is(th, td):nth-child(3) { width: 12%; }
+.connections :is(th, td):nth-child(4) { width: 6%; }
+.connections :is(th, td):nth-child(5) { width: 10%; }
+.connections :is(th, td):nth-child(6) { width: 11%; }
+.connections :is(th, td):nth-child(7) { width: 11%; }
+.connections :is(th, td):nth-child(8) { width: 7%; }
 .connections :is(th, td) { box-sizing: border-box; }
 .connections th a { color: inherit; }
 .searches th { padding: 0 6px 6px 0; }
 .searches th:last-child { padding-right: 0; }
 .searches input[type="search"] { padding: 2px 5px; font-size: 11px; -webkit-appearance: none; appearance: none; }
 .connections th[aria-sort] { color: var(--text); font-weight: 600; }
-.groups { min-width: 520px; }
 .groups details { border-top: 1px solid var(--line); }
-.groups summary { display: grid; grid-template-columns: 55% 7% 14% 16% 8%; padding: 6px 0; color: inherit; font-size: 13px; list-style: none; }
+.groups summary { display: grid; grid-template-columns: 43% 12% 6% 10% 11% 11% 7%; padding: 6px 0; color: inherit; font-size: 13px; list-style: none; }
 .groups summary::-webkit-details-marker { display: none; }
 .groups summary:hover { background: var(--side); }
 .groups summary img { float: left; margin: 0 8px 0 0; border-radius: 4px; }

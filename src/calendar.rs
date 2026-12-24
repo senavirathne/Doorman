@@ -50,7 +50,13 @@ impl Moment {
     }
 
     pub(crate) fn seconds_since(self, earlier: Self) -> i64 {
-        self.minutes_since(earlier) * 60 + i64::from(self.second) - i64::from(earlier.second)
+        self.seconds() - earlier.seconds()
+    }
+
+    /// Since a moment long ago.
+    pub(crate) fn seconds(self) -> i64 {
+        let Self { day, hour, minute, second } = self;
+        ((day.number() * 24 + i64::from(hour)) * 60 + i64::from(minute)) * 60 + i64::from(second)
     }
 
     /// For people, who know what day it is.
@@ -63,6 +69,22 @@ impl Moment {
             _ if day.next() == now.day => format!("yesterday {hour:02}:{minute:02}"),
             _ => format!("{} {} {hour:02}:{minute:02}", day.day, day.month_name()),
         }
+    }
+}
+
+/// Such as `45 s`, `12 min` or `3 h 5 min`.
+pub(crate) fn duration(seconds: u64) -> String {
+    let both = |large: u64, large_unit: &str, small: u64, small_unit: &str| match small {
+        0 => format!("{large} {large_unit}"),
+        _ => format!("{large} {large_unit} {small} {small_unit}"),
+    };
+    let (minutes, hours) = (seconds / 60, seconds / 3600);
+    match seconds {
+        0 => "under 1 s".to_string(),
+        1..60 => format!("{seconds} s"),
+        60..3600 => format!("{minutes} min"),
+        3600..86400 => both(hours, "h", minutes % 60, "min"),
+        _ => both(hours / 24, "d", hours % 24, "h"),
     }
 }
 

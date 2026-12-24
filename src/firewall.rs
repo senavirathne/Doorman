@@ -780,7 +780,8 @@ impl<M: Mac> Firewall<M> {
         self.report(action, &connection, &origin.started_by);
         let logged = LoggedConnection {
             start: self.mac.now(),
-            seconds: Some(0),
+            seconds: 0,
+            is_open: false,
             action,
             program: connection.app.clone(),
             started_by: origin.started_by,
@@ -793,6 +794,7 @@ impl<M: Mac> Firewall<M> {
             list,
             top_speed: DownloadSpeed::default(),
             speed: DownloadSpeed::default(),
+            download_seconds: Some(0),
         };
         if action == Action::Block {
             self.log.lock().unwrap().add(&logged);
@@ -818,7 +820,7 @@ impl<M: Mac> Firewall<M> {
                 _ => true,
             }
         };
-        let traffic = self.log.lock().unwrap().open(LoggedConnection { seconds: None, ..logged.clone() });
+        let traffic = self.log.lock().unwrap().open(LoggedConnection { is_open: true, ..logged.clone() });
         let total = if connection.is_local() {
             Arc::default() // that costs no mobile data
         } else {

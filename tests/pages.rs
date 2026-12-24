@@ -5,8 +5,8 @@ mod fake_desktop;
 use std::fs;
 
 use doorman::{
-    AiChanges, AveragedOver, BlocklistStatus, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList, Period, Purpose,
-    csv, question_for_ai, summarize,
+    AiChanges, BlocklistStatus, Countries, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList, Period, Purpose, csv,
+    question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, link, open, state, tag, texts};
@@ -335,7 +335,7 @@ fn with_log(name: &str) -> FakeDesktop {
         (1, "2026-12-22 09:06:00|0|block|/usr/bin/curl|/bin/zsh|x.ads.com|1.2.3.4:443|-|0|0|nobody"),
         (
             1,
-            "2026-12-22 10:00:00|-|allow|/Applications/Safari.app/Contents/MacOS/Safari|-|bank.example|1.1.1.1:443|-|5|7",
+            "2026-12-22 10:00:00|0+|allow|/Applications/Safari.app/Contents/MacOS/Safari|-|bank.example|1.1.1.1:443|-|5|7",
         ),
         (
             6,
@@ -368,13 +368,15 @@ fn the_connections_page_says_who_connects_where_and_why() {
 #[test]
 fn the_connections_page_has_the_speed_of_downloads() {
     let mut mac = FakeDesktop::new("speed-log", "allow * *\n", &[]);
-    let speeds = [
-        ("a.example", "600000,300000,100000,50000", "75000,150000,50000,25000"),
-        ("b.example", "15000000,7500000,2500000,1250000", "-"),
-        ("c.example", "90,45,15,7", "-"),
+    let downloads = [
+        ("a.example", 6_000_000, 10, "75000,150000,50000,25000"), // 4.8 Mbit/s on average
+        ("b.example", 15_000_000, 1, "-"),
+        ("c.example", 90, 0, "-"),
     ];
-    for (host, top, now) in speeds {
-        let line = format!("2026-12-22 09:06:00|0|allow|/usr/bin/curl|-|{host}|1.2.3.4:443|-|5|7|-|-|{top}|{now}");
+    for (host, bytes, seconds, now) in downloads {
+        let line = format!(
+            "2026-12-22 09:06:00|60|allow|/usr/bin/curl|-|{host}|1.2.3.4:443|-|5|{bytes}|-|-|9000000,0,0,0|{now}|{seconds}"
+        );
         mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
     }
     let page = mac.open("doorman://window/?connections");
@@ -384,31 +386,29 @@ fn the_connections_page_has_the_speed_of_downloads() {
         rows(page).iter().map(|row| speeds(row).collect()).collect()
     };
     assert_eq!(speeds_of(&page), [vec!["4.8 Mbit/s", "0.60 Mbit/s now"], vec!["120 Mbit/s"], vec![]], "{page}");
-    let page = mac.click(&page, "10 s");
-    assert_eq!(speeds_of(&page), [vec!["2.4 Mbit/s", "1.2 Mbit/s now"], vec!["60.0 Mbit/s"], vec![]], "{page}");
-    let fast = mac.open("doorman://window/?connections&days=1&over=10&faster=2.4");
-    assert_eq!(speeds_of(&fast), [["60.0 Mbit/s"]], "2.4 isn't more than 2.4: {fast}");
-    assert!(fast.contains("name=\"over\" value=\"10\"") && fast.contains("value=\"2.4\""), "{fast}");
-    assert_eq!(speeds_of(&mac.click(&fast, "5 s")), [vec!["4.8 Mbit/s", "0.60 Mbit/s now"], vec!["120 Mbit/s"]]);
+    let fast = mac.open("doorman://window/?connections&days=1&faster=4.8");
+    assert_eq!(speeds_of(&fast), [["120 Mbit/s"]], "4.8 isn't more than 4.8: {fast}");
+    assert!(fast.contains("value=\"4.8\""), "{fast}");
     mac.click(&fast, "Copy for an AI");
     assert!(mac.copied.borrow().contains("b.example") && !mac.copied.borrow().contains("a.example"));
     assert_eq!(speeds_of(&mac.open("doorman://window/?connections&days=1&faster=")).len(), 3);
 
     let page = mac.click(&page, "7 days");
-    assert!(page.contains("2.4 Mbit/s") && !page.contains("data-live"), "a long log takes a while");
+    assert!(page.contains("4.8 Mbit/s") && !page.contains("data-live"), "a long log takes a while");
     let copied = mac.click(&page, "Copy for an AI");
-    assert!(mac.copied.borrow().contains("Mbit/s in the fastest 10 s") && !copied.contains("data-live"));
+    assert!(mac.copied.borrow().contains("Mbit/s while downloading") && !copied.contains("data-live"));
 }
 
 #[test]
 fn the_connections_can_be_sorted_and_grouped() {
     let mut mac = FakeDesktop::new("arrange", "allow * *\n", &[]);
     let lines = [
-        "2026-12-22 09:06:00|0|allow|/usr/bin/curl|-|a.example|1.2.3.4:443|-|5|9000|-",
-        "2026-12-22 09:07:00|0|allow|/Applications/Web.app/Contents/MacOS/Web|-|www.facebook.com|1.2.3.5:443|-|5|7000|-",
+        "2026-12-22 09:06:00|75|allow|/usr/bin/curl|-|a.example|1.2.3.4:443|-|5|9000|-",
+        "2026-12-22 09:07:00|7500+|allow|/Applications/Web.app/Contents/MacOS/Web|-|www.facebook.com|1.2.3.5:443|-|5|7000|-",
         "2026-12-22 09:08:00|0|allow|/Applications/Web.app/Contents/MacOS/Web|-|static.xx.fbcdn.net|1.2.3.6:443|-|5|1000|-",
     ];
     mac.log = lines.map(|line| (1, line.replace('|', "\t").parse().unwrap())).to_vec();
+    mac.countries = Countries::from(&b"\0\0\0\x03\x01\x02\x03\0US\x01\x02\x03\x06LK\x01\x02\x04\0\0\0"[..]);
     let order = |page: &str| {
         let hosts = ["a.example", "www.facebook.com", "static.xx.fbcdn.net"];
         let mut found: Vec<(usize, &str)> =
@@ -422,6 +422,14 @@ fn the_connections_can_be_sorted_and_grouped() {
     assert_eq!(order(&page), ["a.example", "www.facebook.com", "static.xx.fbcdn.net"]);
     let page = mac.click(&page, "Sort by data");
     assert_eq!(order(&page), ["static.xx.fbcdn.net", "www.facebook.com", "a.example"], "the other way round");
+    let page = mac.click(&page, "Sort by duration");
+    assert_eq!(order(&page), ["www.facebook.com", "a.example", "static.xx.fbcdn.net"]);
+    let words = texts(&page);
+    assert!(words.windows(3).any(|part| part == ["United States", "1", "1 min"]), "{words:?}");
+    assert!(words.windows(4).any(|part| part == ["United States", "1", "2 h 5 min", "still open"]), "{words:?}");
+    assert!(words.windows(3).any(|part| part == ["Sri Lanka", "1", "under 1 s"]), "{words:?}");
+    let page = mac.click(&page, "Sort by country");
+    assert_eq!(order(&page)[0], "static.xx.fbcdn.net", "from A to Z: {page}");
 
     let page = mac.click(&page, "Site");
     let groups: Vec<&str> = page.split("<details").skip(1).collect();
@@ -433,7 +441,8 @@ fn the_connections_can_be_sorted_and_grouped() {
             && facebook.contains("icon?site=")
     );
     let page = mac.click(&page, "App");
-    assert!(page.split("<details").nth(1).unwrap().contains("icon?app=") && page.contains("8 KB"), "{page}");
+    let web = page.split("<details").find(|group| group.contains("<strong>Web</strong>")).unwrap();
+    assert!(web.contains("icon?app=") && web.contains("8 KB") && web.contains("2 countries"), "{page}");
     assert!(!mac.click(&page, "Nothing").contains("<details"));
 
     let page =
@@ -492,11 +501,10 @@ fn exports_exactly_the_connections_on_the_page() {
     let curl: Vec<LoggedConnection> = mac.log[..2].iter().map(|(_, line)| line.clone()).collect();
     let summaries = summarize(&curl);
     let copied = mac.click(&page, "Copy for an AI");
-    let over = AveragedOver::default();
-    assert_eq!(*mac.copied.borrow(), question_for_ai(&summaries, &mac.countries, over));
+    assert_eq!(*mac.copied.borrow(), question_for_ai(&summaries, &mac.countries, None));
     assert!(copied.contains("Paste it into a chat with an AI") && rows(&copied).len() == 2, "{copied}");
     mac.click(&page, "Save as a file…");
-    let table = csv(&summaries, &mac.countries, over);
+    let table = csv(&summaries, &mac.countries, None);
     assert_eq!(*mac.saved.borrow(), [("Doorman connections.csv".to_string(), table)]);
 }
 
@@ -667,8 +675,7 @@ fn the_window_limits_the_log() {
 #[test]
 fn speeds_can_be_in_bytes() {
     let mut mac = FakeDesktop::new("bytes", "allow * *\nslow * *.a.com to 4 Mbit/s\n", &DATA);
-    let line =
-        "2026-12-22 09:06:00|0|allow|/usr/bin/curl|-|b.example|1.2.3.4:443|-|5|7|-|-|1500000,900000,300000,150000|-";
+    let line = "2026-12-22 09:06:00|0|allow|/usr/bin/curl|-|b.example|1.2.3.4:443|-|5|1500000|-|-|1500000,900000,300000,150000|-|1";
     mac.log = vec![(1, line.replace('|', "\t").parse().unwrap())];
     let page = mac.click(&mac.open("doorman://window/"), "Settings");
     assert_eq!((state(&page, "Mbit/s"), state(&page, "MB/s")), ("true", "false"));
@@ -852,9 +859,9 @@ fn any_speed_can_be_a_limit() {
 #[test]
 fn large_downloads_can_be_stopped() {
     let mut mac = FakeDesktop::new("pause", "allow * *\n", &DATA);
-    let line = "2026-12-22 09:06:00|0|allow|/Applications/My Chat.app/Contents/MacOS/Chat|-|media.example.net|1.2.3.4:443|-|5|7|-|-|1500000,900000,300000,150000|-";
+    let line = "2026-12-22 09:06:00|0|allow|/Applications/My Chat.app/Contents/MacOS/Chat|-|media.example.net|1.2.3.4:443|-|5|900000|-|-|1500000,900000,300000,150000|-|1";
     mac.log = vec![(1, line.replace('|', "\t").parse().unwrap())];
-    let connections = mac.open("doorman://window/?connections&days=1&over=10&faster=5");
+    let connections = mac.open("doorman://window/?connections&days=1&faster=5");
     let page = mac.click(&connections, "Limit My Chat at media.example.net");
     assert!(mac.purposes.borrow().is_empty(), "nothing has changed yet");
     let form = page.split_once("name=\"pause\"").unwrap().1.split_once("</form>").unwrap().0;
@@ -862,7 +869,6 @@ fn large_downloads_can_be_stopped() {
         "<option value=\"/Applications/My Chat.app\" selected>My Chat</option>",
         "value=\"media.example.net\"",
         "value=\"5\"",
-        "<option value=\"10\" selected>",
         "<option value=\"30 min\" selected>",
         ">Google Chrome</option>",
     ] {

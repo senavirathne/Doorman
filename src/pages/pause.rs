@@ -6,16 +6,14 @@ use maud::{Html, html};
 
 use super::speed::speed_of;
 use super::{EVERYTHING, Query};
-use crate::{App, AppPath, AveragedOver, Destination, Filter, Host, Pause, PauseTime, Profile, Rules, SpeedUnit, size};
+use crate::{App, AppPath, AveragedOver, Destination, Host, Pause, PauseTime, Profile, Rules, Speed, SpeedUnit, size};
 
 const TIMES: [&str; 6] = ["10 min", "30 min", "1 h", "2 h", "8 h", "24 h"];
 
 /// Leads to the form, with this app and site filled in.
-pub(super) fn link(profile: &Profile, app: &AppPath, site: &Host, filter: &Filter, unit: SpeedUnit) -> String {
-    let above = filter.faster_than.map(|speed| unit.number(speed)).unwrap_or_default();
-    let (site, over) = (site.to_string(), filter.speed_over.to_string());
-    profile.link(&[("suggest", ""), ("app", app.as_str()), ("to", &site), ("above", &above), ("over", &over)])
-        + "#downloads"
+pub(super) fn link(profile: &Profile, app: &AppPath, site: &Host, above: Option<Speed>, unit: SpeedUnit) -> String {
+    let above = above.map(|speed| unit.number(speed)).unwrap_or_default();
+    profile.link(&[("suggest", ""), ("app", app.as_str()), ("to", &site.to_string()), ("above", &above)]) + "#downloads"
 }
 
 /// Leads to the form, with this site filled in.
@@ -50,7 +48,6 @@ pub(super) fn section(
     apps.extend(suggested_app.clone());
     let mut apps: Vec<App> = apps.into_iter().filter(|app| matches!(app, App::At(_))).collect();
     apps.sort_by_key(|app| app.name().to_lowercase());
-    let suggested_over = suggested("over").and_then(|over| over.parse().ok()).unwrap_or_default();
     html! {
         h2.section id="downloads" { "Large downloads" }
         p { "When an app downloads faster than this, Doorman blocks the site for a while. Under " a.quiet href="?connections" { "Connections" } " you can see how fast each site was." }
@@ -70,7 +67,7 @@ pub(super) fn section(
             }
             select name="over" aria-label="Seconds of the average" {
                 @for over in AveragedOver::choices() {
-                    option value=(over) selected[over == suggested_over] { "over " (over) " seconds" }
+                    option value=(over) { "over " (over) " seconds" }
                 }
             }
             select name="time" aria-label="Time without the site" {

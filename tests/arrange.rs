@@ -4,7 +4,8 @@ use doorman::{AveragedOver, Countries, Exported, Filter, GroupBy, LoggedConnecti
 
 const EDGE: &str = "/Applications/Microsoft Edge.app/Contents/Frameworks/Edge Helper.app/Contents/MacOS/Edge Helper";
 
-/// Each line has a time, a program, a host with its address, and the bytes sent, received and per second.
+/// Each line has a time, a program, a host with its address, the bytes sent and received, and the highest speed. It took a
+/// second.
 fn log() -> Vec<LoggedConnection> {
     let lines = [
         ("09:00", EDGE, "www.facebook.com", "142.0.0.1", 10, 500, 900_000),
@@ -15,10 +16,12 @@ fn log() -> Vec<LoggedConnection> {
         ("09:50", "/usr/bin/nc", "-", "192.168.8.1", 20, 20, 0),
     ];
     let line = |(time, program, host, address, sent, received, speed): (&str, &str, &str, &str, u64, u64, u64)| {
-        format!("2026-12-22 {time}:00|1|allow|{program}|-|{host}|{address}:443|-|{sent}|{received}|-|-|{speed},0,0,0|-")
-            .replace('|', "\t")
-            .parse()
-            .unwrap()
+        format!(
+            "2026-12-22 {time}:00|1|allow|{program}|-|{host}|{address}:443|-|{sent}|{received}|-|-|{speed},0,0,0|-|1"
+        )
+        .replace('|', "\t")
+        .parse()
+        .unwrap()
     };
     lines.map(line).to_vec()
 }
@@ -42,12 +45,51 @@ fn any_column_can_come_first() {
     assert_eq!(sorted("-last")[0], "Microsoft Edge www.facebook.com", "the other way round");
     assert_eq!(sorted("data")[..2], ["Microsoft Edge static.xx.fbcdn.net", "curl example.com"], "the most first");
     assert_eq!(sorted("times")[0], "curl example.com");
-    assert_eq!(sorted("speed")[..2], ["Microsoft Edge www.facebook.com", "Microsoft Edge static.xx.fbcdn.net"]);
+    assert_eq!(sorted("duration")[0], "curl example.com", "the longest first");
+    assert_eq!(sorted("speed")[..2], ["Microsoft Edge static.xx.fbcdn.net", "curl example.com"]);
+    let over =
+        Filter { order: "speed".parse().unwrap(), speed_over: Some(AveragedOver::default()), ..Filter::default() };
+    assert_eq!(places(over)[..2], ["Microsoft Edge www.facebook.com", "Microsoft Edge static.xx.fbcdn.net"]);
     assert_eq!(sorted("program")[0], "curl example.com", "from A to Z");
     assert_eq!(sorted("site")[..2], ["nc 192.168.8.1", "Microsoft Edge example.com"]);
     for wrong in ["", "size", "--data", "Data"] {
         assert!(wrong.parse::<Order>().is_err(), "{wrong:?}");
     }
+}
+
+/// A table of its own: 142.0.0.0 to 142.0.0.1 is in the United States, and the rest in Sri Lanka.
+#[test]
+fn the_country_is_a_column_too() {
+    let countries = Countries::from(&b"\0\0\0\x03\x8e\0\0\0US\x8e\0\0\x02LK\x8f\0\0\0\0\0"[..]);
+    let nowhere = Exported::new(std::env::temp_dir().join("doorman-no-exports"));
+    let places = |filter: &Filter| -> Vec<String> {
+        let lines = filter.summarize(&log(), &countries, &nowhere, |_| Vec::new());
+        lines.iter().map(|line| line.place.to_string()).collect()
+    };
+    let sorted = |order: &str| places(&Filter { order: order.parse().unwrap(), ..Filter::default() });
+    let from_a_to_z = ["example.com", "example.com", "static.xx.fbcdn.net", "www.facebook.com", "192.168.8.1"];
+    assert_eq!(sorted("country"), from_a_to_z, "Sri Lanka, the United States, and then what is in no country");
+    assert_eq!(sorted("-country")[1], "www.facebook.com", "the other way round");
+
+    let found = |pattern: &str| {
+        places(&Filter { columns: vec![("country".parse().unwrap(), pattern.to_string())], ..Filter::default() })
+    };
+    assert_eq!(found("^Sri Lanka$").len(), 3);
+    assert_eq!(found("!united").len(), 4, "this includes what is in no country");
+
+    let filter = Filter { order: "country".parse().unwrap(), ..Filter::default() };
+    let groups = |by: GroupBy| -> Vec<String> {
+        let lines = filter.summarize(&log(), &countries, &nowhere, |_| Vec::new());
+        let groups = group(lines, by, &countries, &filter);
+        groups
+            .into_iter()
+            .map(|group| format!("{}: {}", group.name, Vec::from_iter(group.countries).join(", ")))
+            .collect()
+    };
+    let nowhere_name = "Local network or unknown";
+    let by_country = ["Sri Lanka: Sri Lanka", "United States: United States", &format!("{nowhere_name}: ")];
+    assert_eq!(groups(GroupBy::Country), by_country);
+    assert_eq!(groups(GroupBy::App), ["Microsoft Edge: Sri Lanka, United States", "curl: Sri Lanka", "nc: "]);
 }
 
 #[test]
@@ -71,12 +113,13 @@ fn lines_can_be_in_groups() {
 
     let filter = Filter { order: "data".parse().unwrap(), ..Filter::default() };
     let lines = filter.summarize(&log(), &countries(), &nowhere, |_| Vec::new());
-    let table = groups_csv(&group(lines, GroupBy::Site, &countries(), &filter), GroupBy::Site, AveragedOver::default());
+    let groups = group(lines, GroupBy::Site, &countries(), &filter);
+    let table = groups_csv(&groups, GroupBy::Site, Some(AveragedOver::default()));
     let expected = "\
-site,connections,sent bytes,received bytes,Mbit/s in the fastest 5 s,last
-Facebook,2,20,9500,7.20,2026-12-22 09:10:00
-example.com,3,201,4001,0.80,2026-12-22 09:40:00
-Without a name,1,20,20,0.00,2026-12-22 09:50:00
+site,connections,seconds open,sent bytes,received bytes,highest Mbit/s over 5 s,last
+Facebook,2,2,20,9500,7.20,2026-12-22 09:10:00
+example.com,3,3,201,4001,0.80,2026-12-22 09:40:00
+Without a name,1,1,20,20,0.00,2026-12-22 09:50:00
 ";
     assert_eq!(table, expected);
 }
@@ -93,10 +136,12 @@ fn a_regular_expression_can_be_about_one_column() {
     assert_eq!(found(&[("program", "example")]).len(), 0, "that is in another column");
     assert_eq!(found(&[("site", "example|192")]).len(), 3);
     assert_eq!(found(&[("program", "Edge"), ("site", "!facebook|fbcdn")]), ["Microsoft Edge example.com"]);
-    assert_eq!(found(&[("site", "^United States$")]).len(), 4);
+    assert_eq!(found(&[("site", "^United States$")]).len(), 0, "that has a column of its own");
+    assert_eq!(found(&[("country", "^United States$")]).len(), 4);
     assert_eq!(found(&[("times", "^2$")]), ["curl example.com"]);
+    assert_eq!(found(&[("duration", "^2 s$")]), ["curl example.com"]);
     assert_eq!(found(&[("data", "^9 KB$")]), ["Microsoft Edge static.xx.fbcdn.net"]);
-    assert_eq!(found(&[("speed", "^7[.]2 Mbit/s$")]), ["Microsoft Edge www.facebook.com"]);
+    assert_eq!(found(&[("speed", "^0[.]07 Mbit/s$")]), ["Microsoft Edge static.xx.fbcdn.net"]);
     assert_eq!(found(&[("last", "^09:[45]")]), ["nc 192.168.8.1", "Microsoft Edge example.com"]);
     assert_eq!(found(&[("last", "^2026-12-22 09:00")]), ["Microsoft Edge www.facebook.com"]);
     assert_eq!(found(&[("last", "^(22|23|0[0-5]):")]).len(), 0);

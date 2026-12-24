@@ -86,7 +86,7 @@ fn reads_the_filters_of_the_log() {
     let form = LogForm::Groups(GroupBy::Site);
     let by_site = LogRequest { days: 7, filter: Filter::default(), form };
     assert_eq!(command(&["log", "7", "--group-by", "site"]), Command::Log(by_site));
-    let (speed_over, faster_than) = ("60".parse().unwrap(), Some("5 Mbit/s".parse().unwrap()));
+    let (speed_over, faster_than) = (Some("60".parse().unwrap()), Some("5 Mbit/s".parse().unwrap()));
     let filter = Filter { speed_over, faster_than, ..Filter::default() };
     for speed in [&["5", "Mbit/s"][..], &["5"], &["5 Mbit/s"]] {
         let words = [&["log", "--faster-than"], speed, &["--speed-over", "60", "7"]].concat();
@@ -298,8 +298,11 @@ fn says_what_is_wrong() {
         (&["log", "--country", "Sri Lanka"], "“Sri Lanka” isn’t a country’s two letters such as LK."),
         (&["schedule", "Travel"], "\n  doorman schedule <name> <times>"),
         (&["log", "--search"], "--search needs a value."),
-        (&["log", "--sort", "size"], "“size” isn’t a column: program, site, times, data, speed or last."),
-        (&["log", "--regex-in", "size", "1"], "“size” isn’t a column: program, site, times, data, speed or last."),
+        (
+            &["log", "--sort", "size"],
+            "“size” isn’t a column: program, site, country, times, duration, data, speed or last.",
+        ),
+        (&["log", "--regex-in", "size", "1"], "“size” isn’t a column: program, site, country, times, duration, data"),
         (&["log", "--regex-in", "site"], "--regex-in needs a value."),
         (&["log", "--group-by", "color"], "“color” isn’t a kind of group: app, site or country."),
         (&["log", "--faster-than", "fast"], "“fast” isn’t a speed such as 1.1 Mbit/s."),

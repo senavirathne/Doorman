@@ -1,7 +1,7 @@
-//! How fast apps download, as a moving average. That tells a large file from a picture, which is there in a moment.
+//! How fast apps download. A moving average tells a large file from a picture, which is there in a moment.
 
 use std::collections::{HashMap, VecDeque};
-use std::ops::Add;
+use std::ops::{Add, AddAssign};
 use std::str::FromStr;
 use std::{array, fmt, mem};
 
@@ -9,6 +9,8 @@ use crate::{AppPath, Connection, Destination, Invalid, Rule};
 
 /// The seconds that an average can cover.
 const CHOICES: [u64; 4] = [5, 10, 30, 60];
+/// Fewer bytes in a second only say that a connection is still there.
+const A_DOWNLOAD: u64 = 1_000;
 
 /// How many seconds a moving average covers: 5, 10, 30 or 60.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,6 +49,27 @@ impl Add for DownloadSpeed {
     }
 }
 
+/// What has arrived, and in how many seconds. Those without a download don't count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Downloaded {
+    pub bytes: u64,
+    pub seconds: u64,
+}
+
+impl Downloaded {
+    /// On average, in bytes a second. Zero without a download.
+    pub fn speed(self) -> u64 {
+        self.bytes.checked_div(self.seconds).unwrap_or_default()
+    }
+}
+
+impl AddAssign for Downloaded {
+    fn add_assign(&mut self, other: Self) {
+        self.bytes += other.bytes;
+        self.seconds += other.seconds;
+    }
+}
+
 /// Measures how fast the apps download from each place, over all of their connections there.
 #[derive(Default)]
 pub(crate) struct Gauges(HashMap<(AppPath, Destination), Gauge>);
@@ -72,6 +95,11 @@ impl Gauges {
     /// The speed up to now.
     pub(crate) fn speed(&self, connection: &Connection) -> DownloadSpeed {
         self.0.get(&place(connection)).map(Gauge::speed).unwrap_or_default()
+    }
+
+    /// Whether the app downloads from there in this second.
+    pub(crate) fn is_download(&self, connection: &Connection) -> bool {
+        self.0.get(&place(connection)).is_some_and(|gauge| gauge.this_second >= A_DOWNLOAD)
     }
 
     pub(crate) fn all(&self) -> impl Iterator<Item = (Connection, DownloadSpeed)> {

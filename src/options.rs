@@ -160,7 +160,7 @@ const LIST: &str = "the purpose, the https address or the name of a list";
 const LIST_NAME: &str = "a name for a list";
 const DAYS: &str = "a number of days";
 const DAYS_OR_FILTER: &str = "a number of days or a filter such as --by-domain";
-const COLUMN: &str = "a column: program, site, times, data, speed or last";
+const COLUMN: &str = "a column: program, site, country, times, duration, data, speed or last";
 const GROUP: &str = "a kind of group: app, site or country";
 const KEEP_LOG: &str = "a time or a size such as 14 days or 100 MB, up to 30 days and 10 GB";
 const SPEED_OVER: &str = "a number of seconds that Doorman averages over: 5, 10, 30 or 60";
@@ -375,7 +375,7 @@ impl LogRequest {
                 "--no-blocked" => filter.without_blocked = true,
                 "--new" => filter.without_exported = true,
                 "--by-domain" => filter.by_domain = true,
-                "--speed-over" => filter.speed_over = read(value()?, SPEED_OVER)?,
+                "--speed-over" => filter.speed_over = Some(read(value()?, SPEED_OVER)?),
                 "--faster-than" => {
                     let speed = value()?.to_string();
                     let unit = words.next_if(|word| ["Mbit/s", "MB/s"].contains(word)).copied();

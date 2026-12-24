@@ -14,7 +14,7 @@ use doorman::{
     Action, Activity, AiApps, Answer, AppPath, AveragedOver, BlockedApps, BlocklistStatus, Connection, DataUse, Day,
     DayUse, Difference, Download, Firewall, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
     ListSource, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, Origin, OwnLists,
-    Profiles, Purpose, Router, RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut,
+    Profiles, Purpose, Router, RulesFile, Scope, Signer, Site, StreamingSites, Subject, WayOut, summarize,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener};
@@ -1441,10 +1441,10 @@ async fn logs_each_connection_with_its_details() {
     let lines: Vec<String> = setup.log(1).await.iter().map(|line| line.to_string().replace('\t', " ")).collect();
     let expected = [
         format!(
-            "2027-01-31 12:00:00 0 allow /usr/bin/curl /bin/zsh example.com {address} /api 47 47 Apple - 9,4,1,0 -"
+            "2027-01-31 12:00:00 0 allow /usr/bin/curl /bin/zsh example.com {address} /api 47 47 Apple - 9,4,1,0 - 0"
         ),
-        format!("2027-01-31 12:00:00 0 block /usr/bin/curl /bin/zsh x.ads.com {address} / 0 0 Apple - - -"),
-        format!("2027-01-31 12:00:00 - allow /usr/bin/curl /bin/zsh - {address} - 5 0 Apple - - -"),
+        format!("2027-01-31 12:00:00 0 block /usr/bin/curl /bin/zsh x.ads.com {address} / 0 0 Apple - - - 0"),
+        format!("2027-01-31 12:00:00 0+ allow /usr/bin/curl /bin/zsh - {address} - 5 0 Apple - - - 0"),
     ];
     assert_eq!(lines, expected);
 }
@@ -1481,6 +1481,31 @@ async fn measures_how_fast_an_app_downloads() {
     assert_eq!(speeds().await, is(all, all));
     tokio::time::sleep(Duration::from_millis(5_500)).await;
     assert_eq!(speeds().await, is(all, "0,300000,100000,50000"), "nothing came in the last 5 seconds");
+}
+
+/// A page that stays open says now and then that it's still there.
+#[tokio::test]
+async fn only_the_seconds_of_a_download_count() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        for _ in 0..2 {
+            stream.write_all(&[7; 1_000_000]).await.unwrap();
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                stream.write_all(b"alive").await.unwrap();
+            }
+        }
+    });
+    let setup = Setup::new("allow * *\n", Some(server), &[]).await;
+    let mut app = setup.connect().await;
+    app.write_all(b"hello").await.unwrap();
+    app.read_exact(&mut vec![0; 2_000_100]).await.unwrap();
+    let line = setup.log(1).await.remove(0);
+    assert!((5..=7).contains(&line.seconds) && line.received == 2_000_100, "{line}");
+    // Each half can fall on the border of two seconds.
+    assert!((2..=4).contains(&line.download_seconds.unwrap()), "{line}");
 }
 
 /// Such as a large file. It costs the first 3 MB, but not the rest.
@@ -1576,6 +1601,10 @@ async fn the_connections_to_a_host_share_their_speed() {
     let log = setup.log(1).await;
     let speeds: Vec<u64> = log.iter().map(|line| line.top_speed.over(AveragedOver::default())).collect();
     assert_eq!(speeds, [200_000, 200_000, 400_000]);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let lines = summarize(&setup.log(1).await);
+    let both = lines.iter().find(|line| line.count == 2).unwrap();
+    assert!([1_000_000, 2_000_000].contains(&both.downloaded.speed()), "in one second, or in two: {both:?}");
 }
 
 /// A program that keeps one connection open for weeks is worth knowing about.
@@ -1588,7 +1617,7 @@ async fn the_log_survives_a_restart_with_the_open_connections() {
     tokio::time::sleep(Duration::from_millis(1_300)).await;
     setup.firewall.save();
     let log = setup.restart().await.log(1).await;
-    assert_eq!(log.iter().map(|line| (line.seconds.is_some(), line.sent)).collect::<Vec<_>>(), [(true, 5), (true, 2)]);
+    assert_eq!(log.iter().map(|line| (line.is_open, line.sent)).collect::<Vec<_>>(), [(false, 5), (false, 2)]);
 }
 
 #[tokio::test]
