@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 use doorman::{ACTIVITY_SOCKET, Activity, AppPath, LoggedConnection, PlaceUse, Signer};
 
 const RULES: &str = "/var/run/doorman-test.rules";
+/// Almost a megabyte.
+const LARGE_FILE: &str = "https://static.rust-lang.org/dist/channel-rust-1.90.0.toml";
 
 /// The firewall, running until the end of a test.
 struct Doorman {
@@ -330,6 +332,127 @@ fn a_call_of_a_blocked_app_stops() {
     assert!(run("/usr/bin/dig", &["@1.1.1.1", "+short", "example.com"]).contains('.'), "others go on");
     change("remove");
     wait_until(passes);
+}
+
+/// Programs that a test needs, until it ends.
+struct Helper(Child);
+
+impl Helper {
+    fn start(program: &str, arguments: &[&str]) -> Self {
+        eprintln!("starts {program} {}", arguments.join(" "));
+        Self(Command::new(program).args(arguments).stdout(Stdio::piped()).spawn().unwrap())
+    }
+
+    /// Waits until something answers at this port.
+    fn at(self, port: u16) -> Self {
+        wait_until(|| TcpStream::connect(("127.0.0.1", port)).is_ok());
+        self
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The proxies are on this Mac: SSH with `-D`, and the one of `tests/proxies.py` with TLS. With XRAY=<path>, also a
+/// VLESS server. Their own connections go directly.
+#[test]
+#[ignore = "takes over the network"]
+fn chosen_apps_connect_through_a_proxy() {
+    let _doorman = Doorman::start("");
+    let folder = env::temp_dir().join("doorman-proxies");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    let file = |name: &str| folder.join(name).to_str().unwrap().to_string();
+    let change = |arguments: &[&str]| {
+        let output = doorman(arguments).output().unwrap();
+        assert!(output.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let asked = || fs::read_to_string(file("asked")).unwrap_or_default();
+
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/proxies.py");
+    let _with_tls = Helper::start("/usr/bin/python3", &[script, folder.to_str().unwrap()]).at(18443);
+    run("/usr/bin/security", &["authorizationdb", "write", "com.apple.trust-settings.admin", "allow"]);
+    let keychain = "/Library/Keychains/System.keychain";
+    run("/usr/bin/security", &["add-trusted-cert", "-d", "-r", "trustRoot", "-k", keychain, &file("ca.pem")]);
+    change(&["proxy", "add", "tls", "https://me:secret@localhost:18443"]);
+    assert!(change(&["proxy", "test", "tls"]).starts_with("The proxy tls works."));
+    change(&["proxy", "use", "tls", "/usr/bin/curl"]);
+    assert!(loads_with_curl("https://example.com"));
+    assert_eq!(asked(), "captive.apple.com:80\nexample.com:443\n");
+    assert!(loads_with_urlsession("https://example.com"));
+    assert_eq!(asked().lines().count(), 2, "another app connects directly");
+    change(&["proxy", "use", "tls", "*"]);
+    assert!(loads_with_urlsession("https://example.com"), "the proxy's own connections go directly");
+    assert_eq!(asked().lines().count(), 3);
+    change(&["proxy", "forget", "*"]);
+
+    // Its certificate is for another name.
+    change(&["proxy", "add", "tls", "https://me:secret@127.0.0.1:18443"]);
+    assert!(!loads_with_curl("https://example.com"), "it never connects directly instead");
+    let problem = doorman(&["proxy", "test", "tls"]).output().unwrap().stderr;
+    assert_eq!(String::from_utf8(problem).unwrap(), "doorman: its certificate isn’t valid\n");
+
+    // SSH connects to this Mac itself, so another program makes the connections.
+    let user = env::var("SUDO_USER").unwrap();
+    let ssh = |name: &str| run("/usr/bin/ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", &file(name)]);
+    ssh("host");
+    ssh("me");
+    run("/usr/sbin/chown", &["-R", &user, folder.to_str().unwrap()]);
+    let options =
+        format!("HostKey {}\nAuthorizedKeysFile {}\nStrictModes no\nUsePAM no\n", file("host"), file("me.pub"));
+    fs::write(file("sshd.conf"), options).unwrap();
+    let (as_user, config, key) = (["-u", &user], file("sshd.conf"), file("me"));
+    let server = [&as_user[..], &["/usr/sbin/sshd", "-D", "-p", "18022", "-f", &config]].concat();
+    let _server = Helper::start("/usr/bin/sudo", &server).at(18022);
+    let known = ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"];
+    let client = ["/usr/bin/ssh", "-N", "-D", "18080", "-p", "18022", "-i", &key];
+    let client = [&as_user[..], &client, &known, &["127.0.0.1"]].concat();
+    let _client = Helper::start("/usr/bin/sudo", &client).at(18080);
+    change(&["proxy", "add", "ssh", "socks5://127.0.0.1:18080"]);
+    change(&["proxy", "use", "ssh", "/usr/bin/curl"]);
+    assert!(change(&["proxy", "test", "ssh"]).starts_with("The proxy ssh works."));
+    assert!(loads_with_curl("https://example.com"));
+    let log = change(&["log"]);
+    assert!(log.lines().any(|line| line.starts_with("/usr/bin/curl,") && line.ends_with(",ssh")), "{log}");
+
+    if let Ok(xray) = env::var("XRAY") {
+        const ID: &str = "d342d11e-d424-4583-b36e-524ab1f0afa4";
+        let inbound = |port: u16, network: &str| {
+            let tls = format!(
+                r#"{{"certificates":[{{"certificateFile":"{}","keyFile":"{}"}}]}}"#,
+                file("server.pem"),
+                file("server.key")
+            );
+            format!(
+                r#"{{"listen":"127.0.0.1","port":{port},"protocol":"vless","settings":{{"clients":[{{"id":"{ID}"}}],"decryption":"none"}},"streamSettings":{{"network":"{network}","security":"tls","tlsSettings":{tls},"wsSettings":{{"path":"/chat"}}}}}}"#
+            )
+        };
+        let config = format!(
+            r#"{{"inbounds":[{},{}],"outbounds":[{{"protocol":"freedom"}}]}}"#,
+            inbound(18444, "tcp"),
+            inbound(18445, "ws")
+        );
+        fs::write(file("xray.json"), config).unwrap();
+        let _server = Helper::start(&xray, &["run", "-c", &file("xray.json")]).at(18445);
+        for address in [
+            format!("vless://{ID}@localhost:18444?security=tls&type=tcp"),
+            format!("vless://{ID}@localhost:18445?security=tls&type=ws&path=%2Fchat"),
+        ] {
+            change(&["proxy", "add", "ssh", &address]);
+            assert!(change(&["proxy", "test", "ssh"]).starts_with("The proxy ssh works."));
+            change(&["proxy", "use", "ssh", "*"]);
+            assert!(loads_with_curl("https://example.com") && loads_with_urlsession("https://example.com"));
+            let large = curl(&["--output", "/dev/null", "--write-out", "%{size_download}", LARGE_FILE]);
+            assert!(large.trim().parse::<u64>().unwrap() > 900_000, "{large}");
+        }
+    }
+    run("/usr/bin/security", &["delete-certificate", "-c", "Doorman Test CA", keychain]);
+    fs::remove_file("/var/run/doorman-test.proxies").unwrap();
 }
 
 #[test]

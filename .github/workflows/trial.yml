@@ -1,0 +1,22 @@
+name: Trial
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proxies:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v6
+      - run: brew install --quiet xray
+      - run: |
+          export XRAY="$(brew --prefix)/bin/xray"
+          as_root='target."cfg(unix)".runner = "sudo --preserve-env=XRAY"'
+          cargo test --config "$as_root" --test macos -- --ignored --test-threads 1 --nocapture \
+              chosen_apps calls_and_games a_call_of

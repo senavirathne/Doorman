@@ -212,12 +212,15 @@ fn the_memory_of_exports_has_a_limit() {
 #[test]
 fn a_spreadsheet_can_read_it() {
     let odd = CHROME.replace("Google Chrome.app", "It's \"Odd\", really.app").replace(" | 20+ | allow", " | 3 | allow");
-    let summaries = summarize(&[logged(CURL), logged(&odd)]);
+    let through_proxy = LoggedConnection { proxy: Some("work".parse().unwrap()), ..logged(CURL) };
+    assert_eq!(through_proxy.to_string().parse::<LoggedConnection>().unwrap(), through_proxy);
+    assert_eq!(summarize(&[logged(CURL), through_proxy.clone()]).len(), 2, "each way has a line of its own");
+    let summaries = summarize(&[through_proxy, logged(&odd)]);
     let text = csv(&summaries, &countries());
     let expected = "\
-program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,seconds open,sent bytes,received bytes,Mbit/s while downloading,still open
-\"/Applications/It's \"\"Odd\"\", really.app/Contents/MacOS/Google Chrome\",,Google LLC (EQHXZ8M8AV),allow,,www.google.com,142.250.1.1,United States,443,https://www.google.com/,1,2026-12-22 09:06:00,2026-12-22 09:06:00,3,5,7,0.00,no
-/usr/bin/curl,/Users/me/router.sh (/bin/bash) < /usr/sbin/cron,Apple,allow,,,192.168.8.1,,80,http://192.168.8.1/api/status,1,2026-12-22 09:05:07,2026-12-22 09:05:07,12,90,1200,0.00,no
+program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,seconds open,sent bytes,received bytes,Mbit/s while downloading,still open,proxy
+\"/Applications/It's \"\"Odd\"\", really.app/Contents/MacOS/Google Chrome\",,Google LLC (EQHXZ8M8AV),allow,,www.google.com,142.250.1.1,United States,443,https://www.google.com/,1,2026-12-22 09:06:00,2026-12-22 09:06:00,3,5,7,0.00,no,
+/usr/bin/curl,/Users/me/router.sh (/bin/bash) < /usr/sbin/cron,Apple,allow,,,192.168.8.1,,80,http://192.168.8.1/api/status,1,2026-12-22 09:05:07,2026-12-22 09:05:07,12,90,1200,0.00,no,work
 ";
     assert_eq!(text, expected);
 }
