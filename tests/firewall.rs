@@ -8,7 +8,7 @@ use std::os::fd::BorrowedFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
@@ -383,6 +383,12 @@ impl Setup {
         std::thread::spawn(move || News::watch(socket, |news| drop(sender.send(news))));
         assert_eq!(receiver.recv().await, Some(News::Switched(true)), "it starts with that");
         receiver
+    }
+
+    /// Nothing if there is none.
+    async fn icon(&self, host: &str) -> Vec<u8> {
+        let (socket, site) = (self.socket.clone(), Site::of(&host.parse().unwrap()));
+        spawn_blocking(move || site.icon(socket)).await.unwrap().unwrap_or_default()
     }
 
     async fn blocklists(&self) -> Vec<BlocklistStatus> {
@@ -2140,6 +2146,26 @@ async fn an_icon_is_only_for_a_site_that_an_app_may_use() {
     assert_eq!((icon("down.example").await, icon("down.example").await), (None, None));
     let log = setup.mac.log.lock().unwrap();
     assert_eq!(log.iter().filter(|line| line.contains("asked for https://down.example")).count(), 1, "nor then");
+}
+
+/// Icons say which sites someone has visited.
+#[tokio::test]
+async fn an_icon_stays_as_long_as_the_log() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    assert!(setup.reaches("www.facebook.com").await);
+    let icon = setup.icon("www.facebook.com").await;
+    assert!(!icon.is_empty());
+
+    let setup = setup.restart().await;
+    assert_eq!(setup.icon("www.facebook.com").await, icon, "no app has been there since, but Doorman has it");
+    assert_eq!(setup.icon("www.example.com").await, b"", "it doesn't look for others then");
+
+    let file = fs::read_dir(setup.usage.join("icons")).unwrap().next().unwrap().unwrap().path();
+    let two_days = Duration::from_secs(2 * 24 * 60 * 60);
+    fs::File::options().write(true).open(&file).unwrap().set_modified(SystemTime::now() - two_days).unwrap();
+    LogLimit::change(&setup.rules, KeepLog::Days(1)).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(!file.exists());
 }
 
 /// Whoever asks for it, and however.

@@ -74,7 +74,7 @@ This hides the door until you next log in. Doorman keeps working without it.
 launchctl bootout gui/$(id -u)/com.local.doorman.menu
 ```
 
-A site's icon comes from the site itself, once a month. Doorman only asks sites that an app was just allowed to connect to, so it contacts nothing that you have blocked.
+A site's icon comes from the site itself, once a month. Doorman only asks sites that an app was just allowed to connect to, so it contacts nothing that you have blocked. It keeps an icon no longer than the log of connections.
 
 ## Settings
 

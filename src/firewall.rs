@@ -365,19 +365,19 @@ impl<M: Mac> Firewall<M> {
         timeout(ANSWER_TIMEOUT, self.answer_request(&request, client)).await?
     }
 
-    /// The icon of a site, empty without one. Only for a site that an app was just allowed to contact, so that Doorman
-    /// goes nowhere that someone has blocked, and nobody can send it anywhere.
+    /// The icon of a site, empty without one. Doorman only fetches it for a site that an app was just allowed to contact.
+    /// So it goes nowhere that someone has blocked, and nobody can send it anywhere.
     async fn icon(self: &Arc<Self>, home: &str) -> Vec<u8> {
         let Ok(home) = home.parse::<Hostname>() else { return Vec::new() };
+        if let Some(icon) = self.icons.read(&home) {
+            return icon;
+        }
         let is_there = |recent: &RecentConnection| match &recent.rule.destination.host {
             Host::Name(host) => recent.rule.action == Action::Allow && Site::of(host).home == home,
             _ => false,
         };
         if !self.recent.lock().unwrap().list(self.mac.now()).iter().any(is_there) {
             return Vec::new();
-        }
-        if let Some(icon) = self.icons.read(&home) {
-            return icon;
         }
         let (firewall, wanted) = (self.clone(), home.clone());
         let download = move || match firewall.find_icon(wanted.as_str()) {
@@ -959,6 +959,9 @@ impl<M: Mac> Firewall<M> {
         }
         if let Err(error) = self.meter.lock().unwrap().forget_places(limit.days) {
             self.mac.log(&format!("can't limit the data use of each host: {error}"));
+        }
+        if let Err(error) = self.icons.forget_old(limit.days) {
+            self.mac.log(&format!("can't remove old icons: {error}"));
         }
     }
 
