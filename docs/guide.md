@@ -345,6 +345,7 @@ These choices belong to a profile, and the narrowest one counts.
 
 - **Your provider can still see the names of the sites.** Before an app connects, it asks your usual DNS server for the site's address, and that doesn't go through the proxy. The proxy hides the connection, not the name. To hide both, use a VPN.
 - **If the proxy doesn't work, the app can't connect.** Doorman never connects directly instead. `doorman status` says what is wrong. Only while Doorman is [off](#turn-off), every app connects directly.
+- **A rule for one site needs an app that says which site it wants.** Most do. SSH doesn't, and then connects directly. For such an app, choose the app itself, as in `doorman proxy use work /usr/bin/ssh`.
 - **Calls and games of these apps stop** within two seconds, because they would go around the proxy.
 - **Some connections always go directly:** those in your own network, those of an app that already uses the same proxy by itself, those of the proxy's own program, such as Tor, and what macOS needs to get online, such as DNS and the login page of a hotel.
 - With `socks5://` and `http://`, others on the way to the proxy can read your password. `https://` and `vless://` hide it, and Doorman checks the proxy's certificate. There is no way to switch that off.
@@ -602,6 +603,7 @@ Doorman changes two network settings of macOS, and puts them back when it stops:
 
 - **Calls and games.** Most of them use UDP, which doesn't pass through Doorman. It counts their data, and stops them when it blocks their app or the address. That takes up to two seconds. It can't slow them down, and doesn't ask about them. DNS look-ups always pass, because every app needs them. QUIC (UDP on port 443) is refused, so that apps use TCP instead.
 - **Every address seems to answer.** macOS tells an app that it is connected as soon as its connection has come to Doorman, before Doorman has reached the server. So a tool that only tests whether a port is open finds every port open, and `curl -4` can succeed over IPv6. The [log](#connections) has the address that answered. An app that doesn't name its host, such as SSH, stays at its address.
+- **Some connections don't say which site they are for.** SSH never does. Some browsers can hide it, and then Doorman only sees a name such as `cloudflare-ech.com`. A rule for a site doesn't apply there. Use one for the app or the address instead.
 - **An app can lie about the host.** If you don't trust an app, block it for every address.
 - **Programs that nobody signed can be replaced.** Doorman knows an app by its path, and only notices when its signature is another developer's.
 - **Not filtered:** connections that were open before Doorman started, devices nearby over link-local IPv6, and virtual machines and other devices that share this Mac's internet connection.
