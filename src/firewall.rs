@@ -219,7 +219,7 @@ impl<M: Mac> Firewall<M> {
     /// Keeps the data use and the log of connections in the folder.
     pub fn new(mac: M, file: RulesFile, records: impl Into<PathBuf>) -> Self {
         let records = records.into();
-        let log = Mutex::new(ConnectionLog::new(records.join("connections")));
+        let log = Mutex::new(ConnectionLog::new(records.join("connections"), mac.now().day));
         let signers = Mutex::new(KnownSigners::new(records.clone()));
         let (lists_in_use, own_lists) = (ListsInUse::new(file.path()), OwnLists::new(file.path()));
         if let Err(error) = own_lists.rename_older(&lists_in_use) {
@@ -560,7 +560,7 @@ impl<M: Mac> Firewall<M> {
             self.follow_switch();
             self.follow_network();
             self.count_data();
-            let downloads = self.log.lock().unwrap().tick();
+            let downloads = self.log.lock().unwrap().tick(self.mac.now());
             self.save_log(false);
             let is_time = last_save.elapsed() >= SAVE_INTERVAL;
             if is_time {

@@ -1,6 +1,6 @@
 //! The log of all connections. A file for each day keeps them, one on each line.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
@@ -94,11 +94,14 @@ pub fn short_names(started_by: &str) -> String {
 /// What the firewall keeps until it is in a file.
 pub(crate) struct ConnectionLog {
     folder: PathBuf,
+    /// The day that the open connections belong to.
+    day: Day,
     open: Vec<OpenConnection>,
     gauges: Gauges,
     /// Whose downloads have counted this second.
     counted: HashSet<Downloader>,
-    ended: String,
+    /// The lines of those that have ended, by the day that they belong to.
+    ended: BTreeMap<Day, String>,
 }
 
 /// A program, what started it, and where it downloads from.
@@ -115,18 +118,26 @@ struct OpenConnection {
     logged: LoggedConnection,
     start: Instant,
     traffic: Arc<Traffic>,
+    /// The bytes sent and received on the days before.
+    before: [u64; 2],
     /// The bytes that have arrived in this second.
     arrived: u64,
 }
 
 impl OpenConnection {
+    /// The bytes sent and received today.
+    fn bytes(&self) -> [u64; 2] {
+        let Traffic { sent, received } = &*self.traffic;
+        [sent.load(Ordering::Relaxed) - self.before[0], received.load(Ordering::Relaxed) - self.before[1]]
+    }
+
     /// Notes the traffic since the last time.
     fn measure(&mut self, gauges: &mut Gauges) {
-        let received = self.traffic.received.load(Ordering::Relaxed);
+        let [sent, received] = self.bytes();
         let new = received - self.logged.received;
         gauges.add(&self.logged.connection(), new);
         self.arrived += new;
-        (self.logged.sent, self.logged.received) = (self.traffic.sent.load(Ordering::Relaxed), received);
+        (self.logged.sent, self.logged.received) = (sent, received);
     }
 
     /// Notes the speed, and this second if it is one of a download.
@@ -147,21 +158,41 @@ impl OpenConnection {
     fn ended(mut self, gauges: &mut Gauges, counted: &mut HashSet<Downloader>) -> LoggedConnection {
         self.measure(gauges);
         self.note(gauges, counted);
+        self.up_to_now()
+    }
+
+    fn up_to_now(&self) -> LoggedConnection {
         let seconds = self.start.elapsed().as_secs();
-        LoggedConnection { seconds, is_open: false, speed: DownloadSpeed::default(), ..self.logged }
+        LoggedConnection { seconds, is_open: false, speed: DownloadSpeed::default(), ..self.logged.clone() }
+    }
+
+    /// Begins from zero. Returns what has happened on the day before.
+    fn begin_day(&mut self, now: Moment) -> LoggedConnection {
+        let day_before = self.up_to_now();
+        self.start = Instant::now();
+        self.before = [self.before[0] + day_before.sent, self.before[1] + day_before.received];
+        (self.logged.start, self.logged.sent, self.logged.received) = (now, 0, 0);
+        (self.logged.top_speed, self.logged.download_seconds) = (DownloadSpeed::default(), Some(0));
+        day_before
     }
 }
 
 impl ConnectionLog {
-    pub(crate) fn new(folder: PathBuf) -> Self {
-        let (open, ended) = Default::default();
-        Self { folder, open, gauges: Gauges::default(), counted: HashSet::new(), ended }
+    pub(crate) fn new(folder: PathBuf, today: Day) -> Self {
+        let (open, gauges, counted, ended) = Default::default();
+        Self { folder, day: today, open, gauges, counted, ended }
     }
 
     /// The connection adds its bytes to this.
     pub(crate) fn open(&mut self, logged: LoggedConnection) -> Arc<Traffic> {
         let traffic = Arc::<Traffic>::default();
-        self.open.push(OpenConnection { logged, start: Instant::now(), traffic: traffic.clone(), arrived: 0 });
+        self.open.push(OpenConnection {
+            logged,
+            start: Instant::now(),
+            traffic: traffic.clone(),
+            before: [0, 0],
+            arrived: 0,
+        });
         traffic
     }
 
@@ -180,13 +211,23 @@ impl ConnectionLog {
     }
 
     /// Measures the last second. Returns how fast each app downloads from each host now, over all its connections.
-    pub(crate) fn tick(&mut self) -> Vec<(Connection, DownloadSpeed)> {
+    pub(crate) fn tick(&mut self, now: Moment) -> Vec<(Connection, DownloadSpeed)> {
         self.open.iter_mut().for_each(|open| open.measure(&mut self.gauges));
+        if now.day != self.day {
+            self.begin_day(now);
+        }
         self.open.iter_mut().for_each(|open| open.note(&self.gauges, &mut self.counted));
         self.counted.clear();
         let downloads = self.gauges.all().collect();
         self.gauges.turn();
         downloads
+    }
+
+    /// Each day has its own part of the connections that are open at midnight.
+    fn begin_day(&mut self, now: Moment) {
+        let parts: Vec<LoggedConnection> = self.open.iter_mut().map(|open| open.begin_day(now)).collect();
+        parts.iter().for_each(|part| self.add(part));
+        self.day = now.day;
     }
 
     /// What it has measured for these connections doesn't count any more.
@@ -195,20 +236,19 @@ impl ConnectionLog {
     }
 
     pub(crate) fn add(&mut self, connection: &LoggedConnection) {
-        self.ended += &format!("{connection}\n");
+        *self.ended.entry(connection.start.day).or_default() += &format!("{connection}\n");
     }
 
     /// Writes down the connections that have ended.
     pub(crate) fn save(&mut self, today: Day) -> io::Result<()> {
-        if self.ended.is_empty() {
-            return Ok(());
+        while let Some((day, lines)) = self.ended.first_key_value() {
+            let file = self.folder.join(day.to_string());
+            if !file.exists() {
+                records::tidy(&self.folder, today, LogLimit::DAYS)?;
+            }
+            OpenOptions::new().append(true).create(true).open(file)?.write_all(lines.as_bytes())?;
+            self.ended.pop_first();
         }
-        let file = self.folder.join(today.to_string());
-        if !file.exists() {
-            records::tidy(&self.folder, today, LogLimit::DAYS)?;
-        }
-        OpenOptions::new().append(true).create(true).open(file)?.write_all(self.ended.as_bytes())?;
-        self.ended.clear();
         Ok(())
     }
 
@@ -232,8 +272,7 @@ impl ConnectionLog {
 
     pub(crate) fn open_connections(&self) -> String {
         let now = |open: &OpenConnection| {
-            let [sent, received] =
-                [&open.traffic.sent, &open.traffic.received].map(|bytes| bytes.load(Ordering::Relaxed));
+            let [sent, received] = open.bytes();
             LoggedConnection { seconds: open.start.elapsed().as_secs(), sent, received, ..open.logged.clone() }
         };
         self.open.iter().map(|open| format!("{}\n", now(open))).collect()

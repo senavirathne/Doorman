@@ -1620,6 +1620,43 @@ async fn the_log_survives_a_restart_with_the_open_connections() {
     assert_eq!(log.iter().map(|line| (line.is_open, line.sent)).collect::<Vec<_>>(), [(false, 5), (false, 2)]);
 }
 
+/// The window shows both numbers. Each day counts on its own, also for a connection that is open over midnight.
+#[tokio::test]
+async fn the_log_and_the_data_use_agree() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let (mut from_app, mut to_app) = stream.split();
+                let _ = tokio::io::copy(&mut from_app, &mut to_app).await;
+            });
+        }
+    });
+    let setup = Setup::new("allow * *\n", Some(server), &[]).await;
+    exchange(setup.connect().await, &[7; 1_000]).await.unwrap();
+    let mut open = setup.connect().await;
+    let mut send = async |bytes: usize| {
+        open.write_all(&vec![7; bytes]).await.unwrap();
+        open.read_exact(&mut vec![0; bytes]).await.unwrap();
+    };
+    send(50_000).await;
+    setup.wait_for_usage(102_000, 102_000).await;
+    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    send(300).await;
+    setup.wait_for_usage(600, 600).await;
+
+    let lines = async |days: u16| -> Vec<(u8, u64, u64, bool)> {
+        let log = setup.log(days).await;
+        log.iter().map(|line| (line.start.day.day, line.sent, line.received, line.is_open)).collect()
+    };
+    assert_eq!(lines(1).await, [(1, 300, 300, true)]);
+    let both = [(31, 1_000, 1_000, false), (31, 50_000, 50_000, false), (1, 300, 300, true)];
+    assert_eq!(lines(2).await, both);
+}
+
 #[tokio::test]
 async fn the_log_goes_back_thirty_days() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
