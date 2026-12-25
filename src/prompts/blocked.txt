@@ -2,7 +2,7 @@ Analyze what Doorman, the firewall on my Mac, has blocked in the last 30 days, a
 
 {RULES}
 
-For each app and blocked host, find out
+"doorman explain <app> <host>" says what Doorman knows about one of them, and who says so. For each app and blocked host, find out
 1. How often it was tried, and what blocked it: which list, one of my rules, the profile or a limit.
 2. Who owns the host, and what it is for.
 3. Whether the block is probably a mistake: does the host belong to the app's own maker, or does the maker say that the app needs it?

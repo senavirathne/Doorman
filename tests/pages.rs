@@ -5,8 +5,8 @@ mod fake_desktop;
 use std::fs;
 
 use doorman::{
-    AiChanges, BlocklistStatus, Countries, Filter, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList, Period,
-    Prompt, Purpose, Rules, Settings, csv, question_for_ai, summarize,
+    AiChanges, Blocklist, BlocklistStatus, Countries, Filter, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList,
+    Period, Prompt, Purpose, Rules, Settings, csv, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -60,6 +60,7 @@ fn every_page_says_how_to_load_it_again() {
         ("?blocklists&add-list=Gambling", "?blocklists"),
         ("?streaming&reset", "?streaming"),
         ("?terminal&copy", "?terminal"),
+        ("?terminal&prompt=blocked", "?terminal"),
         ("?settings&speeds=MB%2Fs", "?settings"),
         ("?menu&app=%2Fusr%2Fbin%2Fcurl&to=*&set=block", "?menu"),
     ] {
@@ -437,6 +438,110 @@ fn the_connections_page_says_who_connects_where_and_why() {
     for part in ["curl", "started by router.sh", "http://192.168.8.1/api/status", ">↓ 1 KB<small>↑ 90 B</small>"] {
         assert!(rows[2].contains(part), "{part} in {}", rows[2]);
     }
+}
+
+/// An app that needs its own host, a tracker, and a host of criminals.
+fn with_blocked(name: &str) -> FakeDesktop {
+    let mut mac = FakeDesktop::new(name, "allow * *\n", &["block /Applications/Claude.app s-cdn.anthropic.com:443"]);
+    let line = |time: &str, host: &str, list: &str| {
+        let app = "/Applications/Claude.app/Contents/MacOS/Claude|-";
+        let signer = "Anthropic PBC (Q6L2SF6YDW)";
+        let line = format!("2026-12-22 {time}|0|block|{app}|{host}|1.2.3.4:443|-|0|0|{signer}|{list}");
+        (1, line.replace('|', "\t").parse().unwrap())
+    };
+    let [ads, scams] = [Purpose::Ads, Purpose::Scams].map(|purpose| purpose.lists()[0].address);
+    mac.log = vec![
+        line("09:06:00", "s-cdn.anthropic.com", ads),
+        line("09:07:00", "s-cdn.anthropic.com", ads),
+        line("09:08:00", "browser-intake-datadoghq.com", ads),
+        line("09:09:00", "evil.example", scams),
+    ];
+    mac.listed = Blocklist::from("s-cdn.anthropic.com\nbrowser-intake-datadoghq.com\nevil.example\n");
+    mac
+}
+
+#[test]
+fn a_blocked_connection_has_an_explanation() {
+    let mac = with_blocked("why");
+    let list = mac.open("doorman://window/?connections&days=1");
+    let page = mac.click(&list, "Why was s-cdn.anthropic.com blocked for Claude?");
+    let words = texts(&page).join("|");
+    for text in [
+        "This may be a mistake in the list.",
+        "Anthropic says that its apps use this host.",
+        "Anthropic PBC (Q6L2SF6YDW)",
+        "Anthropic, who made the app too",
+        "Files of the app, such as its pages and pictures",
+        "The list Ads, trackers and malware (hBlock)",
+        "Pictures or whole parts of the app can be missing.",
+        "2 times",
+        "in the last 30 days. Latest:",
+        "09:07",
+    ] {
+        assert!(words.contains(text), "{text}: {words}");
+    }
+    let proof = link(&page, "Anthropic says so ↗").unwrap();
+    assert!(proof.starts_with("web?page=https%3A%2F%2Fcode.claude.com%2F"), "{proof}");
+
+    let allowed = mac.click(&page, "Allow for an hour");
+    let rule = "allow /Applications/Claude.app s-cdn.anthropic.com";
+    assert_eq!(mac.current_rules(), format!("allow * *\n{rule} until 2026-12-22 17:00\n"));
+    assert!(allowed.contains("Doorman allows this until 17:00."), "{allowed}");
+    let blocked = mac.click(&allowed, "Block it again");
+    assert!(mac.current_rules() == "allow * *\n" && link(&blocked, "Block it again").is_none(), "{blocked}");
+    let allowed = mac.click(&blocked, "Allow always");
+    assert_eq!(mac.current_rules(), format!("allow * *\n{rule}\n"));
+    assert!(allowed.contains("Doorman allows this now."), "{allowed}");
+}
+
+/// What a person can do depends on the advice. An AI can say more about each.
+#[test]
+fn an_explanation_never_offers_to_allow_a_host_of_criminals() {
+    let mac = with_blocked("why-not");
+    let list = mac.open("doorman://window/?connections&days=1");
+    let fine = mac.click(&list, "Why was browser-intake-datadoghq.com blocked for Claude?");
+    assert!(fine.contains("This block is fine.") && link(&fine, "Allow always").is_some(), "{fine}");
+    let left = mac.click(&fine, "Leave it blocked");
+    assert!(left.contains("<h1>Connections</h1>") && mac.current_rules() == "allow * *\n", "{left}");
+
+    let page = mac.click(&list, "Why was evil.example blocked for Claude?");
+    assert!(page.contains("Keep this blocked.") && link(&page, "Allow always").is_none(), "{page}");
+    assert!(link(&page, "Allow for an hour").is_none(), "{page}");
+    mac.click(&page, "Copy a question for an AI");
+    let question = mac.copied.borrow().clone();
+    for part in ["Claude", "Anthropic PBC", "evil.example", "Phishing and scams", "what is proven"] {
+        assert!(question.contains(part), "{part}: {question}");
+    }
+
+    let gone = mac.open("doorman://window/?why&app=/usr/bin/curl&to=a.example");
+    assert!(gone.contains("Doorman’s log says nothing about this in the last 30 days."), "{gone}");
+}
+
+/// Most people use that mode. The menu opens the window for it.
+#[test]
+fn the_simple_mode_explains_a_block_too() {
+    let mac = with_blocked("why-simple");
+    mac.open("doorman://window/?mode=simple");
+    let menu = mac.open("doorman://window/?menu");
+    let address = link(&menu, "Why is Claude blocked?").unwrap();
+    assert!(address.starts_with("open?why&app="), "{address}");
+    let window = mac.open("doorman://window/?");
+    let page = mac.click(&window, "Why is Claude blocked?");
+    assert!(page.contains("This may be a mistake in the list.") && !page.contains("<nav"), "{page}");
+    let allowed = mac.click(&page, "Allow always");
+    assert!(mac.current_rules().contains("allow /Applications/Claude.app s-cdn.anthropic.com"), "{allowed}");
+    assert_eq!(link(&allowed, "Done").as_deref(), Some("?"));
+}
+
+#[test]
+fn the_menu_leads_to_the_explanation_of_a_block() {
+    let mac = with_blocked("why-menu");
+    let menu = mac.open("doorman://window/?menu");
+    let address = link(&menu, "Why is it blocked?").unwrap();
+    let page = mac.open(&format!("doorman://window/{}", address.strip_prefix("open").unwrap()));
+    assert!(page.contains("This may be a mistake in the list."), "{page}");
+    mac.click(&page, "Allow always");
+    assert!(link(&mac.open("doorman://window/?menu"), "Why is it blocked?").is_none(), "it isn't any more");
 }
 
 /// From an app to its sites and their hosts, as from one folder to the next.

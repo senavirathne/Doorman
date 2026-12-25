@@ -339,7 +339,8 @@ fn watch_pin() {
             let last_change = Settings::last_change(&user_folder());
             if mem::replace(&mut last, last_change) != last_change {
                 DispatchQueue::main().exec_async(|| {
-                    send(sel!(followPin:), MainThreadMarker::new().expect("the main queue runs on the main thread"));
+                    let main_thread = MainThreadMarker::new().expect("the main queue runs on the main thread");
+                    send(sel!(followPin:), None, main_thread);
                 });
             }
             thread::sleep(TIME_BETWEEN_LOOKS);

@@ -57,6 +57,11 @@ impl LoggedConnection {
         Ok(log.lines().filter_map(|line| line.parse().ok()).collect())
     }
 
+    /// Where it went, without the port.
+    pub(crate) fn place(&self) -> Destination {
+        Destination { port: None, ..Destination::of(&self.connection()) }
+    }
+
     pub fn connection(&self) -> Connection {
         Connection { app: self.program.clone(), host: self.host.clone(), address: self.address }
     }

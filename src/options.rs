@@ -121,6 +121,8 @@ pub enum Command {
     DataOfDays(u16),
     /// Count the data of the session from zero.
     NewSession,
+    /// Say why the app was blocked there.
+    Explain(AppPath, Destination),
     /// Show the ready questions for an AI.
     Prompts,
     /// Show one of them, on request with what the AI would read.
@@ -358,6 +360,7 @@ impl Command {
             ["remove-blocklist", list] => Self::RemoveBlocklist(read(list, LIST)?),
             ["update-blocklists"] => Self::UpdateBlocklists,
             ["new-session"] => Self::NewSession,
+            ["explain", app, to] => Self::Explain(read(app, APP_PATH)?, read(to, DESTINATION)?),
             ["prompts"] => Self::Prompts,
             ["prompt", name] => Self::Prompt { prompt: read_prompt(name)?, with_data: false },
             ["prompt", name, "--with-data"] => Self::Prompt { prompt: read_prompt(name)?, with_data: true },
@@ -426,6 +429,7 @@ impl Command {
             | Self::DataOfHosts
             | Self::DataOfDays(_)
             | Self::NewSession
+            | Self::Explain(..)
             | Self::Prompts
             | Self::Prompt { .. }
             | Self::AiApps

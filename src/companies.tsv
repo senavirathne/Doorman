@@ -1,0 +1,111 @@
+Anthropic	service	https://code.claude.com/docs/en/network-config#network-access-requirements	api.anthropic.com mcp-proxy.anthropic.com claude.ai bridge.claudeusercontent.com
+Anthropic	sign-in	https://code.claude.com/docs/en/network-config#network-access-requirements	claude.com platform.claude.com sso.claude.com
+Anthropic	updates	https://code.claude.com/docs/en/network-config#network-access-requirements	downloads.claude.ai
+Anthropic	files	https://code.claude.com/docs/en/desktop#network-access-requirements	s-cdn.anthropic.com assets-proxy.anthropic.com assets.claude.ai claudeusercontent.com claudemcpcontent.com
+OpenAI	service	https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps	chatgpt.com openai.com
+OpenAI	sign-in	https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps	auth.openai.com auth0.openai.com
+OpenAI	files	https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps	oaistatic.com oaiusercontent.com cdn.platform.openai.com
+OpenAI	features	https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps	oaistatsig.com
+Slack	service	https://slack.com/help/articles/205138367-Troubleshoot-connection-issues	wss-primary.slack.com wss-backup.slack.com wss-mobile.slack.com
+Microsoft	updates	https://code.visualstudio.com/docs/setup/network#_common-hostnames	update.code.visualstudio.com vscode.download.prss.microsoft.com
+Microsoft	files	https://code.visualstudio.com/docs/setup/network#_common-hostnames	vscode-cdn.net vscode-unpkg.net vsassets.io marketplace.visualstudio.com
+Microsoft	features	https://code.visualstudio.com/docs/setup/network#_common-hostnames	default.exp-tas.com
+Microsoft	service	https://support.office.com/article/afdae969-4046-44b9-9adb-f1bab216414b	odc.officeapps.live.com
+Homebrew	updates	https://docs.brew.sh/Manpage	formulae.brew.sh
+Homebrew	statistics	https://docs.brew.sh/Analytics	analytics.brew.sh
+Apple	certificates	https://support.apple.com/en-us/101555	ocsp.apple.com ocsp2.apple.com crl.apple.com valid.apple.com
+Datadog	errors	https://docs.datadoghq.com/real_user_monitoring/guide/proxy-rum-data/	browser-intake-datadoghq.com browser-intake-datadoghq.eu browser-intake-us3-datadoghq.com browser-intake-us5-datadoghq.com browser-intake-ap1-datadoghq.com browser-intake-ddog-gov.com
+Datadog	errors	https://docs.datadoghq.com/getting_started/site/	logs.datadoghq.com logs.datadoghq.eu logs.us3.datadoghq.com logs.us5.datadoghq.com logs.ap1.datadoghq.com
+Sentry	errors	https://docs.sentry.io/security-legal-pii/security/ip-ranges/	ingest.sentry.io ingest.us.sentry.io ingest.de.sentry.io sentry.io
+Bugsnag	errors	https://github.com/bugsnag/bugsnag-cocoa/blob/master/Bugsnag/include/Bugsnag/BugsnagConfiguration.h	notify.bugsnag.com sessions.bugsnag.com
+Rollbar	errors	https://github.com/rollbar/rollbar.js/blob/master/src/defaults.js	api.rollbar.com
+Raygun	errors	https://github.com/MindscapeHQ/raygun4js	raygun.io raygun.com
+Honeycomb	errors	https://github.com/honeycombio/libhoney-js/blob/main/src/libhoney.js	api.honeycomb.io
+New Relic	errors	https://docs.newrelic.com/docs/new-relic-solutions/get-started/networks/	nr-data.net
+Google	errors	https://github.com/firebase/firebase-ios-sdk/blob/main/Crashlytics/Shared/FIRCLSConstants.m	crashlytics.com
+Microsoft	errors	https://github.com/microsoft/ApplicationInsights-JS	services.visualstudio.com applicationinsights.azure.com
+Microsoft	errors	https://github.com/microsoft/appcenter-sdk-apple	in.appcenter.ms
+Microsoft	statistics	https://learn.microsoft.com/windows/privacy/windows-endpoints-1903-non-enterprise-editions	events.data.microsoft.com
+Microsoft	statistics	https://support.office.com/article/afdae969-4046-44b9-9adb-f1bab216414b	nexusrules.officeapps.live.com nexus.officeapps.live.com
+Segment	statistics	https://github.com/segmentio/analytics-swift/blob/main/Sources/Segment/Configuration.swift	api.segment.io cdn-settings.segment.com cdn.segment.com
+Amplitude	statistics	https://github.com/amplitude/Amplitude-Swift/blob/main/Sources/Amplitude/Constants.swift	amplitude.com
+Mixpanel	statistics	https://github.com/mixpanel/mixpanel-swift/blob/master/Sources/Network.swift	mixpanel.com
+PostHog	statistics	https://github.com/PostHog/posthog-ios/blob/main/PostHog/PostHogConfig.swift	posthog.com
+Branch	statistics	https://github.com/BranchMetrics/ios-branch-deep-linking-attribution/blob/master/Sources/BranchSDK/BNCConfig.m	branch.io
+Adjust	statistics	https://github.com/adjust/ios_sdk/blob/master/Adjust/PrivacyInfo.xcprivacy	adjust.com adjust.world adjust.net.in
+AppsFlyer	statistics	https://github.com/AppsFlyerSDK/appsflyer-react-native-plugin	appsflyer.com appsflyersdk.com
+TelemetryDeck	statistics	https://github.com/TelemetryDeck/SwiftSDK	nom.telemetrydeck.com
+Aptabase	statistics	https://github.com/aptabase/aptabase-swift/blob/main/Sources/Aptabase/Aptabase.swift	aptabase.com
+Heap	statistics	https://github.com/heap/heap-ios-sdk	heapanalytics.com
+FullStory	statistics	https://github.com/fullstorydev/fullstory-browser-sdk	fullstory.com
+Cloudflare	statistics	https://developers.cloudflare.com/web-analytics/faq/	cloudflareinsights.com
+Adobe	statistics	https://www.adobe.com/privacy/experience-cloud.html	omtrdc.net demdex.net
+Google	statistics	-	google-analytics.com app-measurement.com googletagmanager.com
+Microsoft	statistics	-	clarity.ms
+Comscore	statistics	-	scorecardresearch.com
+Quantcast	statistics	-	quantserve.com
+Chartbeat	statistics	-	chartbeat.net
+Hotjar	statistics	-	hotjar.com
+Kochava	statistics	-	kochava.com
+Singular	statistics	-	singular.net
+mParticle	statistics	-	mparticle.com
+Pendo	statistics	-	pendo.io
+Yahoo	statistics	-	flurry.com
+Google	ads	https://developers.google.com/publisher-tag/guides/content-security-policy	doubleclick.net
+Google	ads	-	googlesyndication.com googleadservices.com googletagservices.com
+Microsoft	ads	-	bat.bing.com adnxs.com
+Amazon	ads	-	amazon-adsystem.com
+Meta	ads	-	an.facebook.com
+The Trade Desk	ads	-	adsrvr.org
+Criteo	ads	-	criteo.com criteo.net
+Taboola	ads	-	taboola.com
+Outbrain	ads	-	outbrain.com
+AppLovin	ads	-	applovin.com
+Unity	ads	-	unityads.unity3d.com supersonicads.com
+Magnite	ads	-	rubiconproject.com
+PubMatic	ads	-	pubmatic.com
+OpenX	ads	-	openx.net
+Index Exchange	ads	-	casalemedia.com
+Adform	ads	-	adform.net
+InMobi	ads	-	inmobi.com
+Vungle	ads	-	vungle.com
+DoubleVerify	ads	-	doubleverify.com
+Integral Ad Science	ads	-	adsafeprotected.com
+X	ads	-	ads-twitter.com
+Statsig	features	https://docs.statsig.com/infrastructure/statsig_domains	statsig.com statsigapi.net statsigcdn.com featureassets.org featuregates.org prodregistryv2.org assetsconfigcdn.org
+LaunchDarkly	features	https://github.com/launchdarkly/ios-client-sdk/blob/v11/LaunchDarkly/LaunchDarkly/Models/LDConfig.swift	launchdarkly.com
+Optimizely	features	https://github.com/optimizely/javascript-sdk/blob/master/lib/event_processor/event_builder/log_event.ts	optimizely.com
+Google	features	https://github.com/firebase/firebase-ios-sdk/blob/main/FirebaseRemoteConfig/Sources/RCNConfigFetch.m	firebaseremoteconfig.googleapis.com
+Intercom	messages	https://www.intercom.com/help/en/articles/3894-using-intercom-with-content-security-policy	intercom.io intercomcdn.com intercom-chat.com
+Zendesk	messages	-	zendesk.com zdassets.com
+Braze	messages	-	braze.com appboy.com
+OneSignal	messages	-	onesignal.com
+Stripe	payments	https://docs.stripe.com/ips	stripe.com stripe.network
+RevenueCat	payments	https://github.com/RevenueCat/purchases-ios/blob/main/Sources/Misc/SystemInfo.swift	api.revenuecat.com
+Paddle	payments	-	paddle.com
+PayPal	payments	-	paypal.com paypalobjects.com
+hCaptcha	sign-in	https://github.com/hCaptcha/react-hcaptcha	hcaptcha.com
+Cloudflare	sign-in	https://code.claude.com/docs/en/network-config#network-access-requirements	challenges.cloudflare.com
+Google	sign-in	-	accounts.google.com recaptcha.net
+Microsoft	sign-in	-	login.microsoftonline.com login.live.com
+Apple	sign-in	-	appleid.apple.com idmsa.apple.com
+Okta	sign-in	-	okta.com oktacdn.com auth0.com
+Let’s Encrypt	certificates	https://letsencrypt.org/docs/lencr-org/	lencr.org
+DigiCert	certificates	-	ocsp.digicert.com crl3.digicert.com crl4.digicert.com
+Sectigo	certificates	-	ocsp.sectigo.com ocsp.usertrust.com crl.usertrust.com
+GlobalSign	certificates	-	ocsp.globalsign.com crl.globalsign.com
+Google	certificates	-	pki.goog
+npm	files	https://code.claude.com/docs/en/network-config#network-access-requirements	registry.npmjs.org
+GitHub	files	https://code.claude.com/docs/en/network-config#network-access-requirements	raw.githubusercontent.com
+jsDelivr	files	https://github.com/jsdelivr/jsdelivr	cdn.jsdelivr.net
+Amazon	hosting	-	cloudfront.net amazonaws.com
+Akamai	hosting	-	akamaized.net akamaihd.net akamaiedge.net edgekey.net edgesuite.net
+Fastly	hosting	-	fastly.net fastlylb.net
+Microsoft	hosting	-	azureedge.net windows.net azurewebsites.net trafficmanager.net azurefd.net
+Google	hosting	-	storage.googleapis.com appspot.com run.app web.app firebaseapp.com firebaseio.com cloudfunctions.net
+Cloudflare	hosting	-	workers.dev pages.dev r2.dev cdn.cloudflare.net
+Vercel	hosting	-	vercel.app
+Netlify	hosting	-	netlify.app
+Heroku	hosting	-	herokuapp.com
+DigitalOcean	hosting	-	digitaloceanspaces.com ondigitalocean.app
+bunny.net	hosting	-	b-cdn.net

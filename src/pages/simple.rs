@@ -10,7 +10,7 @@ use super::overview::{Calls, Entry, Overview, SiteEntry, calls_icon, icon, is_hi
 use super::speed::QUALITIES;
 use super::terminal::undo;
 use super::{
-    Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, quit_link, state,
+    Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, quit_link, state, why,
 };
 use crate::data_use::CALLS;
 use crate::{
@@ -223,9 +223,14 @@ impl Simple<'_> {
         let blocked: Vec<_> = blocked.filter_map(|(place, _)| example(app, &place.to)).collect();
         let is_blocking = |connection| rules.deciding_rule(connection).filter(|rule| rule.action == Action::Block);
         let until = blocked.iter().find_map(|connection| is_blocking(connection)?.until);
+        let on_list = blocked.iter().find(|connection| listed.contains_key(connection)).filter(|_| until.is_none());
+        let why = on_list.map(|connection| {
+            let to = Destination { port: None, ..Destination::of(connection) };
+            format!("{}{}", if self.is_menu { "open" } else { "" }, why::link(&connection.app, &to))
+        });
         let note = if let Some(end) = until {
             Some(format!("blocked until {}", brief(end, *now)))
-        } else if blocked.iter().any(|connection| listed.contains_key(connection)) {
+        } else if on_list.is_some() {
             Some("on a blocklist".to_string())
         } else {
             (!blocked.is_empty() && blocked.len() < hosts.len()).then(|| "partly blocked".to_string())
@@ -236,6 +241,7 @@ impl Simple<'_> {
                 (marked(html! { img src=(icon("site", home)) alt="" width="18" height="18" loading="lazy"; }, entry.is_trying()))
                 span.app title=(site.name) { (site.name) }
                 @if let Some(note) = note { small { (note) } }
+                @if let Some(why) = why { small { a.quiet aria-label={ "Why is " (site.name) " blocked?" } href=(why) { "Why?" } } }
                 @if let Some(speed) = self.high_speed(entry.speed()) { small.busy { (speed) } }
                 @if entry.bytes() > 0 { small.amount { (size(entry.bytes())) } }
                 (self.switch(&label, state, &[("app", &app.to_string()), ("site", home)]))

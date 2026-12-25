@@ -248,6 +248,27 @@ fn an_app_goes_by_the_name_of_its_bundle() {
     );
 }
 
+/// Such as Claude Code. A rule for one version would end with the next update.
+#[test]
+fn an_app_can_have_a_file_for_each_version() {
+    let app = |program: &str| {
+        let bundle = program.parse::<AppPath>().unwrap().bundle();
+        (bundle.to_string(), bundle.name().to_string())
+    };
+    let versions = "/Users/ada/.local/share/claude/versions";
+    for program in [&format!("{versions}/2.1.355"), &format!("{versions}/2.2"), versions] {
+        assert_eq!(app(program), (versions.to_string(), "claude".to_string()));
+    }
+    for (program, name) in [
+        ("/opt/homebrew/Cellar/node/22.1.0/bin/node", "node"),
+        ("/Users/ada/versions/tool", "tool"),
+        ("/Users/ada/versions/7z", "7z"),
+        ("/Users/ada/tools/2.1", "2.1"),
+    ] {
+        assert_eq!(app(program), (program.to_string(), name.to_string()));
+    }
+}
+
 /// The shell completes an app's name with a slash, since a bundle is a folder.
 #[test]
 fn a_slash_at_the_end_of_an_app_is_ignored() {

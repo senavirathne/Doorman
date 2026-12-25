@@ -8,6 +8,7 @@ use maud::{Html, html};
 
 use super::connections::Found;
 use super::table::{list, speeds, time_open};
+use super::why;
 use crate::blocklists::title;
 use crate::{Action, Group, GroupBy, Signer, Site, Summary, group, short_names, size};
 
@@ -144,6 +145,10 @@ impl Found<'_> {
                 @if !host.countries.is_empty() { dt { "Country" } dd { @for country in &host.countries { (country) " " } } }
                 dt { "Doorman" }
                 dd {
+                    @if latest.action == Action::Block {
+                        @let to = latest.place();
+                        a.quiet.why aria-label={ "Why was " (to) " blocked?" } href=(why::link(&latest.program.bundle(), &to)) { "Why?" }
+                    }
                     @match (latest.action, &latest.list) {
                         (Action::Allow, _) => { "allowed it" }
                         (Action::Block, None) => { "blocked it" }

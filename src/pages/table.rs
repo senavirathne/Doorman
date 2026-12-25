@@ -6,7 +6,7 @@ use maud::{Html, html};
 
 use super::browse::icon;
 use super::connections::Found;
-use super::pause;
+use super::{pause, why};
 use crate::blocklists::title;
 use crate::calendar::duration;
 use crate::{
@@ -116,7 +116,7 @@ impl Found<'_> {
                     div.program {
                         img src=(super::overview::icon("app", app.as_str())) alt="" width="18" height="18" loading="lazy";
                         div {
-                            strong title=(latest.program) { (latest.program.name()) }
+                            strong title=(latest.program) { (app.name()) }
                             @if !latest.started_by.is_empty() {
                                 small title=(latest.started_by) { "started by " (short_names(&latest.started_by)) }
                             }
@@ -128,7 +128,8 @@ impl Found<'_> {
                     (place) @if !unusual.is_empty() { ":" (unusual.join(", ")) }
                     @if latest.action == Action::Block {
                         @let by = latest.list.as_ref().map(|list| format!(" by {}", title(list))).unwrap_or_default();
-                        " " span.blocked { "Blocked" (by) }
+                        @let to = latest.place();
+                        " " a.blocked aria-label={ "Why was " (to) " blocked for " (app.name()) "?" } href=(why::link(&app, &to)) { "Blocked" (by) u { "Why?" } }
                     }
                     @if !is_one_place { small title=[others] { "such as " (Destination::of(&latest.connection()).host) @if latest.host.is_some() { ", " (addresses) } } }
                     @else if latest.host.is_some() { small title=[others] { (addresses) } }

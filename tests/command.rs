@@ -32,6 +32,8 @@ fn reads_each_command() {
     assert_eq!(command(&["prompt", prompt.name]), Command::Prompt { prompt, with_data: false });
     assert_eq!(command(&["prompt", prompt.name, "--with-data"]), Command::Prompt { prompt, with_data: true });
     assert!(mistake(&["prompt", "all"]).starts_with("“all” isn’t one of these: blocked, unusual, "));
+    let explain = Command::Explain("/Applications/Mail.app".parse().unwrap(), "example.com".parse().unwrap());
+    assert_eq!(command(&["explain", "/Applications/Mail.app", "example.com"]), explain);
     assert!(!command(&["new-session"]).is_change(), "it changes no rule and no limit");
     let (site, host) = (|name: &str| name.parse::<SiteName>().unwrap(), "*.example.com".parse::<Host>().unwrap());
     let app = || "/Applications/WhatsApp.app".parse().unwrap();

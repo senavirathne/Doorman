@@ -8,7 +8,7 @@ use super::overview::{
     Calls, Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, blinking_dot, calls_icon, icon, is_high, marked, usage,
 };
 use super::speed::QUALITIES;
-use super::{EVERYTHING, brief, example, mode_switch, opposite, problem_note, quit_link, state};
+use super::{EVERYTHING, brief, example, mode_switch, opposite, problem_note, quit_link, state, why};
 use crate::data_use::CALLS;
 use crate::{Action, App, Connection, Destination, End, Host, Mode, Rule, Speed, size};
 
@@ -175,6 +175,9 @@ impl Overview<'_> {
                         a href=(link("rule", &rule(app, Some(End::Quit)))) { "Until it quits" }
                         a href=(link("rule", &rule(app, Some(End::Restart)))) { "Until restart" }
                         @if !is_paused && !is_everything { a href=(link("rule", &rule(&App::Any, None))) { "For every app" } }
+                    }
+                    @if is_blocked && !is_everything && let App::At(app) = app {
+                        a.quiet href={ "open" (why::link(app, to)) } { "Why is it blocked?" }
                     }
                     @if !is_blocked {
                         small { "Speed, in " (unit) }

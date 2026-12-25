@@ -21,6 +21,8 @@ impl fmt::Display for Invalid {
 
 impl Error for Invalid {}
 
+const VERSIONS: &str = "/versions";
+
 /// The full path of a program, an app bundle or a folder.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AppPath(String);
@@ -36,14 +38,16 @@ impl AppPath {
         target.unwrap_or(self)
     }
 
-    /// The outermost app bundle around a program, or the program itself. An app's helpers count as the app.
+    /// The outermost app bundle around a program, or the program itself. An app's helpers count as the app, and so do its
+    /// versions if each has a file of its own, such as `claude/versions/2.1.355`.
     pub fn bundle(&self) -> Self {
         Self(self.bundle_path().to_string())
     }
 
     /// What people call the app.
     pub fn name(&self) -> &str {
-        let file = self.bundle_path().rsplit('/').next().unwrap_or_default();
+        let bundle = self.bundle_path();
+        let file = bundle.strip_suffix(VERSIONS).unwrap_or(bundle).rsplit('/').next().unwrap_or_default();
         file.strip_suffix(".app").unwrap_or(file)
     }
 
@@ -55,8 +59,14 @@ impl AppPath {
     }
 
     fn bundle_path(&self) -> &str {
-        let end = self.0.find(".app/").map_or(self.0.len(), |start| start + ".app".len());
-        &self.0[..end]
+        if let Some(start) = self.0.find(".app/") {
+            return &self.0[..start + ".app".len()];
+        }
+        let is_version = |file: &str| file.contains('.') && file.chars().all(|c| c.is_ascii_digit() || c == '.');
+        match self.0.rsplit_once('/') {
+            Some((folder, file)) if folder.ends_with(VERSIONS) && is_version(file) => folder,
+            _ => &self.0,
+        }
     }
 
     pub fn contains(&self, other: &Self) -> bool {

@@ -425,6 +425,33 @@ doorman log --only-blocked
 - The log says which sites you visit, so look through it before you share it.
 - It stays in `/var/db/doorman/connections` for 30 days, or [as long as you choose](#settings), and never gets larger than you allow. Only an administrator can read it.
 
+### Why was this blocked?
+
+> [!NOTE]
+> This is only in the [beta version 0.8](https://github.com/senavirathne/Doorman/releases), and not in the main version.
+
+Click **Why?** next to something that was blocked, in the list or in the menu. Doorman says whether the block looks right:
+
+| | |
+| --- | --- |
+| **This may be a mistake in the list.** | The app's own maker says that it needs this host, or it is the maker's own host. |
+| **This block is fine.** | The host is for ads, statistics or reports of errors. The app should work without it. |
+| **Keep this blocked.** | A list against phishing and scams has it. Doorman doesn't offer to allow it. |
+| **You have decided this.** | One of your rules has blocked it, your profile, or a list that you have chosen for its topic. |
+| **Doorman can't tell.** | Nobody says what this host is for. You can copy a question for an AI. |
+
+Below that, it says who made the app, whose host it is, what that is for, what has blocked it, and what is missing without it. If the company itself says what the host is for, there is a link to its page. If Doorman only guesses from the name, it says so.
+
+You can leave it blocked, or allow it for this app, for an hour or always. Doorman never changes that by itself. It looks everything up on your Mac and asks nobody.
+
+A host of the app's maker isn't harmless for that alone, because companies collect data on their own hosts too.
+
+In Terminal:
+
+```bash
+doorman explain /Applications/Claude.app s-cdn.anthropic.com
+```
+
 ### Search with patterns
 
 With the filter **Search with patterns**, the search takes a [regular expression](https://docs.rs/regex-lite/latest/regex_lite/#syntax), whatever the case. A `!` in front means everything else:
@@ -613,6 +640,7 @@ Everything that you can click has a command:
 | Allow or block, always or for a while | `doorman allow`, `doorman block`, `doorman remove` |
 | Data use | `doorman data`, `doorman data hosts`, `doorman data 30`, `doorman new-session` |
 | Connections, with their groups and filters | `doorman log 7 --group-by app --no-browsers` |
+| [Why something was blocked](#why-was-this-blocked), only in the beta | `doorman explain /Applications/Claude.app s-cdn.anthropic.com` |
 | Copy for an AI | `doorman log --for-ai` |
 | Map | `doorman log --by-country` |
 | Blocklists, and your own lists | `doorman blocklists`, `doorman add-blocklist Gambling`, `doorman update-blocklists`, `doorman check-blocklist`, `doorman import-blocklist` |
