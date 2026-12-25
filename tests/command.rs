@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use doorman::{
     Action, Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment, Options,
-    Part, Reset, SHORT_HELP, Setting, SiteName, SpeedUnit, Step, Undo,
+    Part, Prompt, Reset, SHORT_HELP, Setting, SiteName, SpeedUnit, Step, Undo,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -26,6 +26,11 @@ fn reads_each_command() {
     assert_eq!(command(&["data", "hosts"]), Command::DataOfHosts);
     assert_eq!(command(&["update-blocklists"]), Command::UpdateBlocklists);
     assert_eq!(command(&["new-session"]), Command::NewSession);
+    assert_eq!(command(&["prompts"]), Command::Prompts);
+    let [prompt, ..] = Prompt::ALL;
+    assert_eq!(command(&["prompt", prompt.name]), Command::Prompt { prompt, with_data: false });
+    assert_eq!(command(&["prompt", prompt.name, "--with-data"]), Command::Prompt { prompt, with_data: true });
+    assert!(mistake(&["prompt", "all"]).starts_with("“all” isn’t one of these: blocked, unusual, "));
     assert!(!command(&["new-session"]).is_change(), "it changes no rule and no limit");
     let (site, host) = (|name: &str| name.parse::<SiteName>().unwrap(), "*.example.com".parse::<Host>().unwrap());
     let app = || "/Applications/WhatsApp.app".parse().unwrap();

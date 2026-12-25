@@ -21,7 +21,7 @@ impl<D: Desktop> Pages<D> {
         let rules = RulesFile::new(self.profiles.file_in_use()).load()?;
         let are_blocked = |connections: &[Connection]| rules.block(connections, &self.desktop.listed(connections));
         let lines = selection.filter.summarize(&log.unwrap_or_default(), countries, &exported, are_blocked);
-        let question = question_for_ai(&lines, countries);
+        let question = question_for_ai(&selection.filter, &lines, countries);
         let is_exported = match export {
             Some("copy") => {
                 self.desktop.copy(&question);

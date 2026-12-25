@@ -85,6 +85,9 @@ pub trait Desktop {
     /// The bytes of that log. None if the firewall is off.
     fn log_size(&self) -> Option<u64>;
 
+    /// What a command prints that changes nothing, such as `["log", "7"]`.
+    fn output(&self, words: &[&str]) -> Result<String, String>;
+
     /// Puts the text on the clipboard.
     fn copy(&self, text: &str);
 

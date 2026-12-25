@@ -8,8 +8,8 @@ use std::str::FromStr;
 use crate::streaming::hosts_of;
 use crate::{
     Action, App, AppPath, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment,
-    NewLimit, Part, Pause, ProfileName, Reset, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit, Undo,
-    settings, typed_address, typed_site,
+    NewLimit, Part, Pause, ProfileName, Prompt, Reset, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit,
+    Undo, settings, typed_address, typed_site,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -112,6 +112,13 @@ pub enum Command {
     DataOfDays(u16),
     /// Count the data of the session from zero.
     NewSession,
+    /// Show the ready questions for an AI.
+    Prompts,
+    /// Show one of them, on request with what the AI would read.
+    Prompt {
+        prompt: Prompt,
+        with_data: bool,
+    },
     /// Show how much of the log of connections stays.
     /// Show the apps that an AI may restrict without an approval.
     AiApps,
@@ -320,6 +327,9 @@ impl Command {
             ["remove-blocklist", list] => Self::RemoveBlocklist(read(list, LIST)?),
             ["update-blocklists"] => Self::UpdateBlocklists,
             ["new-session"] => Self::NewSession,
+            ["prompts"] => Self::Prompts,
+            ["prompt", name] => Self::Prompt { prompt: read_prompt(name)?, with_data: false },
+            ["prompt", name, "--with-data"] => Self::Prompt { prompt: read_prompt(name)?, with_data: true },
             ["blocklist-format"] => Self::BlocklistFormat,
             ["check-blocklist", file] => Self::CheckBlocklist(file.into()),
             ["import-blocklist", name, file] => Self::ImportBlocklist(read(name, LIST_NAME)?, file.into()),
@@ -383,6 +393,8 @@ impl Command {
             | Self::DataOfHosts
             | Self::DataOfDays(_)
             | Self::NewSession
+            | Self::Prompts
+            | Self::Prompt { .. }
             | Self::AiApps
             | Self::AiChanges
             | Self::LogLimit
@@ -393,6 +405,10 @@ impl Command {
             _ => true,
         }
     }
+}
+
+fn read_prompt(name: &str) -> Result<Prompt> {
+    settings::read(name, &Prompt::ALL).map_err(WrongArguments)
 }
 
 /// Reads what a data limit is about: an app, a site, or a site in an app.

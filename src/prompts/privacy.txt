@@ -1,0 +1,18 @@
+Tell me which companies the apps on my Mac talk to, and which of these collect data about me. Doorman, my firewall, has recorded the connections of the last 30 days.
+
+{RULES}
+
+For each app, find out
+1. Which companies it contacts besides its own maker, and what they do: ads, statistics, error reports, sign-in, payments or the delivery of files.
+2. What Doorman has allowed, and what it has blocked.
+3. What these companies and the app's maker say in public that they collect.
+
+{KEEP IN MIND}
+- A company can collect data through its own hosts too. So a host isn't harmless just because it belongs to the app's maker.
+
+Answer in short, plain words
+1. First, the one or two apps worth a closer look. If nothing stands out, say so.
+2. A table: app, company, purpose, allowed or blocked, what the app would lose without it.
+3. For what I can block without a loss, the narrowest command, such as: doorman block /Applications/Example.app "*.example.com"
+4. Switches in the apps themselves that turn this off, if there are any.
+5. What you couldn't find out.

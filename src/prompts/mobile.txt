@@ -1,0 +1,15 @@
+Help me to set up a profile in Doorman, the firewall on my Mac, for when I use mobile data, such as a hotspot.
+
+{RULES}
+
+Do this
+1. Look at what I use every day, and at what uses the most data.
+2. Ask me at most three questions, such as how much data I have, and which apps I can't do without.
+3. Then suggest a profile in which only what I need can connect, with a data limit and with smaller videos.
+
+{KEEP IN MIND}
+
+Answer in short, plain words
+1. One command for all of it, because macOS then asks me only once, such as: doorman do "add-profile Mobile allow-list" "allow /Applications/Example.app --profile Mobile" "limit Mobile 1 GB a day"
+2. What works then, and what doesn't.
+3. How I switch to it, and back again: doorman profile Mobile, and: doorman profile Default

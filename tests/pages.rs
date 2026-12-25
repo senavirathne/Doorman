@@ -5,8 +5,8 @@ mod fake_desktop;
 use std::fs;
 
 use doorman::{
-    AiChanges, BlocklistStatus, Countries, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList, Period, Purpose,
-    Rules, Settings, csv, question_for_ai, summarize,
+    AiChanges, BlocklistStatus, Countries, Filter, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList, Period,
+    Prompt, Purpose, Rules, Settings, csv, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -689,7 +689,7 @@ fn exports_exactly_the_connections_on_the_page() {
     let curl: Vec<LoggedConnection> = mac.log[..2].iter().map(|(_, line)| line.clone()).collect();
     let summaries = summarize(&curl);
     let copied = mac.click(&page, "Copy for an AI");
-    assert_eq!(*mac.copied.borrow(), question_for_ai(&summaries, &mac.countries));
+    assert_eq!(*mac.copied.borrow(), question_for_ai(&Filter::default(), &summaries, &mac.countries));
     assert!(copied.contains("Paste it into a chat") && rows(&copied).len() == 2, "{copied}");
     mac.click(&page, "Save as a file…");
     let table = csv(&summaries, &mac.countries);
@@ -1536,6 +1536,24 @@ fn an_ai_can_learn_the_commands() {
     }
     let page = mac.click(&page, "Copy the instructions");
     assert!(mac.copied.borrow().ends_with(HELP) && page.contains("Copied."), "{page}");
+}
+
+#[test]
+fn an_ai_can_explain_what_doorman_has_seen() {
+    let mac = FakeDesktop::new("prompts", "allow * *\n", &[]);
+    let page = mac.open("doorman://window/?terminal");
+    for prompt in Prompt::ALL {
+        let copied = mac.click(&page, &format!("Copy: {}", prompt.title));
+        assert!(copied.contains("Copied. Paste it into a chat with an AI."), "{copied}");
+        assert_eq!(*mac.copied.borrow(), prompt.text());
+        let copied = mac.click(&page, &format!("Copy with my data: {}", prompt.title));
+        assert!(copied.contains("It says which sites you visited, so read it first."), "{copied}");
+        assert_eq!(*mac.copied.borrow(), format!("output of prompt {} --with-data", prompt.name));
+    }
+    mac.runs.set(false);
+    let [first, ..] = Prompt::ALL;
+    let page = mac.click(&page, &format!("Copy with my data: {}", first.title));
+    assert!(page.contains("The firewall is off.") && !page.contains("Copied"), "{page}");
 }
 
 #[test]

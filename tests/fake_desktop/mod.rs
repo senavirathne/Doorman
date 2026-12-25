@@ -135,6 +135,10 @@ impl Desktop for &FakeDesktop {
         Ok(self.file.clone())
     }
 
+    fn output(&self, words: &[&str]) -> Result<String, String> {
+        if self.runs.get() { Ok(format!("output of {}", words.join(" "))) } else { Err("The firewall is off.".into()) }
+    }
+
     fn copy(&self, text: &str) {
         *self.copied.borrow_mut() = text.to_string();
     }

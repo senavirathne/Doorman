@@ -77,6 +77,12 @@ They are for every app and every profile.
                                             remove an entry, written as show-blocklist shows it
   doorman delete-blocklist <list>           delete a list of your own, or a public one that you have added
 
+QUESTIONS FOR AN AI
+Ready ones, such as whether a block was a mistake. The AI reads what Doorman knows, and gives advice.
+  doorman prompts                           show them
+  doorman prompt <name>                     show one, to paste it into a chat or to follow it
+  doorman prompt <name> --with-data         with all that the AI would read, for one that can't use Terminal
+
 WHAT AN AI MAY CHANGE WITHOUT ASKING
 Programs, and so AIs, may block, slow down and pause the apps that the user has chosen for this. That works at
 once, but it can't replace what the user has set, or make anything faster. All else needs an approval.

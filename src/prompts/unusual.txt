@@ -1,0 +1,19 @@
+Look for anything unusual or risky in what the apps on my Mac have connected to in the last 7 days. Doorman, my firewall, has recorded it.
+
+{RULES}
+
+Look at
+1. Programs that nobody has signed, or that most people wouldn't know. What are they, and what started them?
+2. Addresses without a name, and uncommon ports.
+3. Large uploads, and connections that stay open for hours.
+4. Names that imitate a well-known site.
+5. Connections at times when I probably don't use the Mac.
+
+{KEEP IN MIND}
+- Unusual isn't the same as bad. Calls, games, updates and backups often look like this.
+
+Answer in short, plain words
+1. First, whether I should worry, and the one or two things worth doing now. If nothing is needed, say so.
+2. A table: program, where to, what is unusual, the most likely reason, how sure you are.
+3. For what I should block, the narrowest command, such as: doorman block /Applications/Example.app example.com
+4. What you couldn't find out, and how I could check it.

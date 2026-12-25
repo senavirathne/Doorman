@@ -6,7 +6,7 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use doorman::{AiChanges, HELP, Moment, Options, Purpose, SHORT_HELP};
+use doorman::{AiChanges, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP};
 
 /// A folder of its own for each test, removed afterwards.
 struct Folder(PathBuf);
@@ -49,6 +49,21 @@ fn says_when_there_is_nothing_to_remove() {
     let output = Folder::new("nothing").doorman(&["remove", "/usr/bin/curl"]);
     assert!(!output.status.success());
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "doorman: there is no rule for /usr/bin/curl *\n");
+}
+
+/// An AI that can use Terminal reads the data itself.
+#[test]
+fn shows_ready_questions_for_an_ai() {
+    let folder = Folder::new("prompts");
+    let shown = |arguments: &[&str]| String::from_utf8(folder.doorman(arguments).stdout).unwrap();
+    for Prompt { name, title, .. } in Prompt::ALL {
+        assert!(shown(&["prompts"]).contains(&format!("{name:8} {title}")), "{}", shown(&["prompts"]));
+    }
+    let [blocked, ..] = Prompt::ALL;
+    assert_eq!(shown(&["prompt", "blocked"]), blocked.text());
+    let with_data = shown(&["prompt", "blocked", "--with-data"]);
+    let expected = format!("{}\n$ doorman help all\n{HELP}\n$ doorman log 30 --only-blocked\n", blocked.text());
+    assert_eq!(with_data, expected, "it stops there, because no firewall runs");
 }
 
 /// Everything that Doorman keeps next to the rules. The firewall finds rules there all the time.

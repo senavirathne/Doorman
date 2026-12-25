@@ -11,7 +11,7 @@ use crate::blocklists::title;
 use crate::calendar::duration;
 use crate::{
     Action, AppPath, Column, Connection, Countries, Country, Downloaded, Exported, Host, LoggedConnection, Moment,
-    OpenTimes, Order, Range, Rule, Rules, Signer, Speed, SpeedUnit, format_for_ai, size,
+    OpenTimes, Order, Prompt, Range, Rule, Rules, Signer, Speed, SpeedUnit, format_for_ai, size,
 };
 
 /// All connections of a program to one destination, unless something else started the program, or Doorman
@@ -383,8 +383,11 @@ pub(crate) fn cell(text: String) -> String {
     if text.contains([',', '"']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
 }
 
-/// Text to paste into a chat with an AI.
-pub fn question_for_ai(summaries: &[Summary], countries: &Countries) -> String {
+/// Text to paste into a chat with an AI. If the filter shows only what was blocked, the question is about that.
+pub fn question_for_ai(filter: &Filter, summaries: &[Summary], countries: &Countries) -> String {
+    if filter.only == Some(Action::Block) {
+        return format!("{}\nThe connections:\n\n{}", Prompt::BLOCKED.text(), csv(summaries, countries));
+    }
     format!(
         "These are the connections that programs on my Mac made or tried to make, as recorded by the firewall \
         Doorman. Each line is one program and one destination. \"started by\" names the programs and scripts \

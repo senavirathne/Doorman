@@ -18,8 +18,8 @@ use doorman::{
     DayUse, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Moment, NotChanged, Options,
     OwnList, OwnLists, ProfileName, Profiles, Question, RULES, Reset, Router, RulesFile, SHORT_HELP, Settings, Status,
     Step, StreamingSites, ai_changes_text, blocklists_text, by_country, change, countries_csv, coverage_text, csv,
-    data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, question_for_ai,
-    read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text, user_folder,
+    data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, prompts_text,
+    question_for_ai, read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text, user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -115,6 +115,15 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         Command::BlocklistFormat => show(&format!("{}\n", format_for_ai())),
         Command::CheckBlocklist(list) => show_coverage(&read_file(&list)?),
         Command::ShowBlocklist(name) => show_coverage(&own_lists.read(&name)?),
+        Command::Prompts => show(&prompts_text()),
+        Command::Prompt { prompt, with_data } => {
+            show(&prompt.text())?;
+            let all = ["help all"].iter().chain(prompt.commands).filter(|_| with_data);
+            all.into_iter().try_for_each(|command| {
+                show(&format!("\n$ doorman {command}\n"))?;
+                perform(Options::parse(command.split(' ').collect::<Vec<_>>()).map_err(io::Error::other)?.step, rules)
+            })
+        }
         Command::NewSession => Activity::begin_session(ACTIVITY_SOCKET).map_err(explain_if_off),
         Command::Data => show(&data_text(&Activity::read(ACTIVITY_SOCKET).map_err(explain_if_off)?)),
         Command::DataOfHosts => {
@@ -181,7 +190,7 @@ fn show_log(LogRequest { days, filter, form }: &LogRequest, rules: &RulesFile) -
     let summaries = filter.summarize(&log, &countries, &exported, are_blocked);
     show(&match form {
         LogForm::Table => csv(&summaries, &countries),
-        LogForm::ForAi => question_for_ai(&summaries, &countries),
+        LogForm::ForAi => question_for_ai(filter, &summaries, &countries),
         LogForm::ByCountry => countries_csv(&by_country(&summaries, &countries)),
         LogForm::Groups(by) => groups_csv(&group(summaries.clone(), *by, &countries, filter), *by),
     })?;

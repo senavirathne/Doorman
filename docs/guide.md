@@ -339,7 +339,7 @@ Click **Limit…** in a line to stop [large downloads](#large-downloads) from th
 
 Then export what is left:
 
-- **Copy for an AI** puts the list on the clipboard, with a question about unusual connections. The AI can answer with a [block list](#your-own-lists).
+- **Copy for an AI** puts the list on the clipboard, with a question about unusual connections. If it shows only what was blocked, the question is whether that was right. The AI can answer with a [block list](#your-own-lists).
 - **Save as a file…** makes a table for a spreadsheet, or to attach to a chat.
 
 The countries come from public records about an address. For large services such as Google's, it can be the company's country rather than the server's.
@@ -503,6 +503,21 @@ Several changes in one command need only one approval:
 doorman do "add-profile Travel ask" "limit Travel 500 MB a day" "profile Travel"
 ```
 
+### Questions for an AI
+
+An AI can also explain what Doorman has seen. Under **Terminal and AI** are ready questions, such as what was blocked and whether that was right, what uses your data, and which companies your apps talk to. The AI gives advice, and changes nothing.
+
+- **Copy** is for an AI that can use Terminal. It reads your data itself.
+- **Copy with my data** is for all others. It says which sites you visited, so read it first.
+
+```bash
+doorman prompts
+```
+
+```bash
+doorman prompt blocked --with-data | pbcopy
+```
+
 ### What an AI may change without your approval
 
 Some requests should just work, such as "stop WhatsApp when it downloads something large". So under **Terminal and AI** you can switch on the apps that an AI may restrict without asking you. At first there are none.
@@ -546,6 +561,7 @@ Everything that you can click has a command:
 | Speed limits | `doorman slow "*" example.com to 1.1 Mbit/s`, or `doorman slow /Applications/Dropbox.app to 2 Mbit/s` |
 | Apps for an AI, and what it has changed | `doorman ai-apps`, `doorman add-ai-app`, `doorman ai-changes`, `doorman undo` |
 | Settings, and the pin | `doorman set speeds MB/s`, `doorman set pin on` |
+| Questions for an AI | `doorman prompts`, `doorman prompt blocked` |
 | Reset | `doorman reset settings`, `doorman reset rules`, `doorman reset history`, `doorman reset everything` |
 | Large downloads | `doorman pause "*" "*" above 1.34 Mbit/s over 120 s for 1 h` |
 | All rules, and how often they were used | `doorman rules --uses` |

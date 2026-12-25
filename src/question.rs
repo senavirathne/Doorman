@@ -438,7 +438,7 @@ fn quoted(name: &impl ToString) -> String {
 }
 
 /// Such as `a.com, b.com and c.com`.
-fn list_of(items: &[String]) -> String {
+pub(crate) fn list_of(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [item] => item.clone(),

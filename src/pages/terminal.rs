@@ -8,7 +8,7 @@ use maud::{Html, html};
 
 use super::overview::icon;
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note};
-use crate::{AiApps, AiChange, AiChanges, AppPath, HELP, Mode, Moment};
+use crate::{AiApps, AiChange, AiChanges, AppPath, HELP, Mode, Moment, Prompt};
 
 /// What people may want to try first.
 const EXAMPLES: [(&str, &str); 5] = [
@@ -24,6 +24,14 @@ impl<D: Desktop> Pages<D> {
     pub(super) fn change_scope(&self, query: &Query) -> Result<(), String> {
         if query.has("copy") {
             self.desktop.copy(&guide_for_ai());
+        }
+        if let Some(prompt) = prompt(query) {
+            let text = if query.has("with-data") {
+                self.desktop.output(&["prompt", prompt.name, "--with-data"])?
+            } else {
+                prompt.text()
+            };
+            self.desktop.copy(&text);
         }
         if query.has("undo") {
             return self.change_at_once(query);
@@ -59,6 +67,24 @@ impl<D: Desktop> Pages<D> {
                     li { "Paste the answer into Terminal." }
                 }
                 p { "Can your AI use Terminal by itself? Then tell it: “Read doorman help all.”" }
+                h2.section { "Questions for an AI" }
+                @if prompt(query).is_some() && problem.is_none() {
+                    p.note role="status" {
+                        "Copied. Paste it into a chat with an AI."
+                        @if query.has("with-data") { " It says which sites you visited, so read it first." }
+                    }
+                }
+                p { "An AI can also explain what Doorman has seen. It gives advice, and changes nothing." }
+                ul {
+                    @for prompt in Prompt::ALL {
+                        li {
+                            span.app { strong { (prompt.title) } small { (prompt.purpose) } }
+                            a.quiet aria-label={ "Copy: " (prompt.title) } href={ "?terminal&prompt=" (prompt) } { "Copy" }
+                            a.quiet aria-label={ "Copy with my data: " (prompt.title) } href={ "?terminal&with-data&prompt=" (prompt) } { "Copy with my data" }
+                        }
+                    }
+                }
+                p { "An AI that can use Terminal reads your data itself. For all others, click “Copy with my data”." }
                 h2.section { "Without asking you" }
                 p { "An AI may block or slow down these apps at once. It can never allow anything, and you can take back each change." }
                 p { "Every other program can do that too. So leave out what protects you, such as a virus scanner." }
@@ -106,6 +132,10 @@ impl<D: Desktop> Pages<D> {
 /// Takes back a change, or all of them. The start is that of the page to show afterwards.
 pub(super) fn undo(start: &str, change: &str) -> String {
     start.to_string() + &Serializer::new(String::new()).append_pair("undo", change).finish()
+}
+
+fn prompt(query: &Query) -> Option<Prompt> {
+    Prompt::ALL.into_iter().find(|prompt| query.text("prompt") == Some(prompt.name))
 }
 
 fn origin(change: &AiChange, now: Moment) -> String {

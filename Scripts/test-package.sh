@@ -528,6 +528,10 @@ sleep 1
 osascript -e 'tell application "System Events" to key code 36'  # Return confirms the place that macOS suggests
 saved_file() { find ~ -maxdepth 2 -name "Doorman connections.csv" 2>/dev/null | grep .; }
 check "the file is there" within 10 saved_file
+check "the window has questions for an AI" page "Terminal and AI" press
+check "one can be copied with the data" within 10 page "Copy with my data: What was blocked, and was it right?" press
+is_question() { pbpaste | grep -q "Whether the block is probably a mistake" && pbpaste | grep -q "^/usr/bin/curl,.*,block,"; }
+check "the clipboard has both" within 15 is_question
 sudo doorman profile Default
 
 in_use() { doorman profiles | grep -q "^\* $1 "; }
