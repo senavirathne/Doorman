@@ -89,7 +89,7 @@ impl Warning {
 
     /// What it is about, such as `Claude → s-cdn.anthropic.com`.
     pub fn title(&self) -> String {
-        let app = if is_from_homebrew(&self.app) { "Homebrew" } else { self.app.name() };
+        let app = if self.is_about_homebrew() { "Homebrew" } else { self.app.name() };
         self.to.as_ref().map_or(app.to_string(), |to| format!("{app} → {to}"))
     }
 
@@ -103,9 +103,14 @@ impl Warning {
             (WarningKind::Imitation, Some(Host::Name(host))) => {
                 block(App::Any, Host::Domain(domain_of(host).parse().ok()?))
             }
-            (WarningKind::Unsigned, _) if !is_from_homebrew(&self.app) => block(App::At(self.app.clone()), Host::Any),
+            (WarningKind::Unsigned, _) if !self.is_about_homebrew() => block(App::At(self.app.clone()), Host::Any),
             _ => None,
         }
+    }
+
+    /// Rather than about one of its programs.
+    fn is_about_homebrew(&self) -> bool {
+        HOMEBREW.contains(&self.app.as_str())
     }
 
     /// What someone dismisses. The same app and host can be worth another look for another reason.
@@ -117,37 +122,37 @@ impl Warning {
 
 /// Nobody can say who made these apps. Those of Homebrew come together, because that is usual there.
 fn unsigned(contacts: &[&Contact]) -> Vec<Warning> {
-    let mut apps: Vec<&AppPath> = Vec::new();
     let is_unsigned = |contact: &&&Contact| contact.signer == Some(Signer::Nobody) && !contact.is_blocked;
+    let mut apps: Vec<&AppPath> = Vec::new();
     for contact in contacts.iter().filter(is_unsigned) {
         if !apps.contains(&&contact.app) {
             apps.push(&contact.app);
         }
     }
-    let (homebrew, others): (Vec<_>, Vec<_>) = apps.into_iter().partition(|app| is_from_homebrew(app));
     let warning = |app: AppPath, text: String| Warning { kind: WarningKind::Unsigned, app, to: None, text };
-    let mut warnings: Vec<Warning> = others
-        .into_iter()
-        .map(|app| {
-            let text = "Nobody has signed this app, so nobody can say who made it. If you don’t know where it is from, \
-                        block it.";
-            warning(app.clone(), text.to_string())
-        })
-        .collect();
-    if let [first, ..] = homebrew[..] {
-        const MOST: usize = 6;
-        let folder = HOMEBREW.into_iter().find(|folder| first.as_str().starts_with(folder)).unwrap_or_default();
-        let mut names: Vec<String> = homebrew.iter().take(MOST).map(|app| app.name().to_string()).collect();
-        names.sort();
-        let text = format!(
-            "Homebrew has installed {} programs that nobody has signed, such as {}. That is usual there. If you don’t \
-             know Homebrew, find out who has installed it.",
-            homebrew.len(),
-            list_of(&names),
-        );
-        warnings.extend(folder.parse().ok().map(|folder| warning(folder, text)));
+    let mut warnings = Vec::new();
+    for folder in HOMEBREW.iter().filter_map(|folder| folder.parse::<AppPath>().ok()) {
+        let (inside, others): (Vec<_>, Vec<_>) = apps.into_iter().partition(|app| folder.contains(app));
+        apps = others;
+        if !inside.is_empty() {
+            warnings.push(warning(folder, about_homebrew(&inside)));
+        }
     }
-    warnings
+    let text =
+        "Nobody has signed this app, so nobody can say who made it. If you don’t know where it is from, block it.";
+    apps.into_iter().map(|app| warning(app.clone(), text.to_string())).chain(warnings).collect()
+}
+
+fn about_homebrew(programs: &[&AppPath]) -> String {
+    const MOST: usize = 6;
+    let mut names: Vec<String> = programs.iter().take(MOST).map(|app| app.name().to_string()).collect();
+    names.sort();
+    format!(
+        "Homebrew has installed {} that nobody has signed, such as {}. That is usual there. If you don’t know Homebrew, \
+         find out who has installed it.",
+        if programs.len() == 1 { "a program".to_string() } else { format!("{} programs", programs.len()) },
+        list_of(&names),
+    )
 }
 
 /// The first address without a name that an app connects to, once Doorman knows the app for a while.
@@ -161,7 +166,8 @@ fn unusual(contacts: &[&Contact], today: Day) -> Vec<Warning> {
     let warning = |(app, contacts): (&AppPath, Vec<&Contact>)| {
         let is_known = contacts.iter().any(|contact| age(contact) >= DAYS_TO_LEARN);
         let first = contacts.into_iter().filter(|contact| is_nameless(contact)).min_by_key(|contact| contact.first)?;
-        let is_new = is_known && age(first) < DAYS_TO_LEARN && !app.is_part_of_macos() && !is_browser(app);
+        let is_usual = first.signer == Some(Signer::Apple) || is_browser(app);
+        let is_new = is_known && age(first) < DAYS_TO_LEARN && !is_usual;
         is_new.then(|| Warning {
             kind: WarningKind::Unusual,
             app: app.clone(),
@@ -174,12 +180,6 @@ fn unusual(contacts: &[&Contact], today: Day) -> Vec<Warning> {
         })
     };
     apps.into_iter().filter_map(warning).collect()
-}
-
-fn is_from_homebrew(app: &AppPath) -> bool {
-    HOMEBREW
-        .iter()
-        .any(|folder| app.as_str().strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
 }
 
 impl WarningKind {

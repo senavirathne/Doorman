@@ -74,7 +74,7 @@ fn apps_that_nobody_has_signed_are_worth_a_look_once() {
         allow(WEATHER, "a.example", "nobody"),
         allow(WEATHER, "b.example", "nobody"),
         allow("/opt/homebrew/Cellar/node/22.1.0/bin/node", "a.example", "nobody"),
-        allow("/usr/local/Cellar/git/2.52.0/bin/git", "a.example", "nobody"),
+        allow("/opt/homebrew/Cellar/git/2.52.0/bin/git", "a.example", "nobody"),
         allow(FIREFOX, "a.example", MAKER),
     ];
     let expected = [(WarningKind::Unsigned, "Weather".to_string()), (WarningKind::Unsigned, "Homebrew".to_string())];
@@ -83,12 +83,23 @@ fn apps_that_nobody_has_signed_are_worth_a_look_once() {
     assert!(warnings[1].text.contains("git and node"), "{}", warnings[1].text);
     let rules: Vec<_> = warnings.iter().map(rule_for).collect();
     assert_eq!(rules, [Some("block /Applications/Weather.app *".to_string()), None]);
+    let imitation = kinds(&[allow("/opt/homebrew/Cellar/curl/8.19.0/bin/curl", "www.paypa1.com", "nobody")]);
+    assert_eq!(
+        imitation[0],
+        (WarningKind::Imitation, "curl → www.paypa1.com".to_string()),
+        "that is about one program"
+    );
 }
 
-/// Doorman has to know an app for a week first, and an app that does this all the time isn't unusual.
+/// Doorman has to know an app for a week first, and an app that does this all the time isn't unusual. Neither are Apple's
+/// own apps, such as FaceTime.
 #[test]
 fn the_first_address_without_a_name_is_unusual() {
-    let to = |start: &str, host: &str| line(&format!("{start} 09:00:00"), "allow", CLAUDE, host, "Apple", "-");
+    let by = |signer: &'static str| {
+        move |start: &str, host: &str| line(&format!("{start} 09:00:00"), "allow", CLAUDE, host, signer, "-")
+    };
+    let (to, apple) = (by("Anthropic PBC (Q6L2SF6YDW)"), by("Apple"));
+    assert_eq!(kinds(&[apple("2026-12-10", "claude.ai"), apple("2026-12-21", "203.0.113.9")]), []);
     let old = to("2026-12-10", "claude.ai");
     let first = kinds(&[old.clone(), to("2026-12-21", "203.0.113.9"), to("2026-12-22", "203.0.113.10")]);
     assert_eq!(first, [(WarningKind::Unusual, "Claude → 203.0.113.9".to_string())]);
