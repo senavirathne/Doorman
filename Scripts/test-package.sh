@@ -473,6 +473,7 @@ sleep 2
 check "it has the connections of all apps" within 10 page "openssl*"
 check "other days can be chosen" within 10 page "Other days…" press
 check "that says how far back the log goes" within 10 page "The log begins *"
+screencapture -x days.png
 check "today is there again" within 10 page Today press
 check "the command has single days too" shows "^/usr/bin/curl," doorman log "$(date +%Y-%m-%d)"
 check "it can be searched" within 10 page "Search for an app or a site" focus
@@ -758,7 +759,7 @@ print_menu() { print_pictures 420 960 0 $((width - 960)) "$@"; }
 print_menu menu asked switched permission notification
 print_pictures 420 480 130 $(((width - 480) / 2)) question
 print_pictures 620 800 110 $(((width - 800) / 2)) list
-print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about speed icons columns connections map schedule blocklists pasted import privacy \
+print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about speed icons columns connections days map schedule blocklists pasted import privacy \
     settings rules limit signer
 
 # Another process, WebKit's, makes Safari's connections.
@@ -888,7 +889,7 @@ check "an ad is" is_refused https://googleads.g.doubleclick.net
 sudo doorman remove /usr/bin/curl
 sleep 2
 screencapture -x simple.png
-print_pictures 620 800 110 $(((width - 800) / 2)) simple ai
+print_pictures 620 800 110 $(((width - 800) / 2)) old-data simple ai
 check "ads can be switched on again" within 10 page "Block ads and trackers" press
 check "then no list is in use" within 10 refute grep -q "^https" /etc/doorman.blocklists
 memory
