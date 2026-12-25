@@ -283,6 +283,40 @@ fn identifies_an_app_whose_file_is_gone() {
     doorman.expect(&format!("block {app} 1.1.1.1:80"));
 }
 
+/// While it exists, macOS can't check signatures.
+struct NoChecks;
+
+impl NoChecks {
+    fn new() -> Self {
+        run("/usr/bin/killall", &["-STOP", "trustd"]);
+        Self
+    }
+}
+
+impl Drop for NoChecks {
+    fn drop(&mut self) {
+        run("/usr/bin/killall", &["-CONT", "trustd"]);
+    }
+}
+
+/// macOS sometimes takes many seconds for that. Only an app that has a rule of its own has to wait.
+#[test]
+#[ignore = "takes over the network"]
+fn an_app_connects_while_macos_checks_its_signature() {
+    let loads_at_once = || !curl(&["--max-time", "5", "http://1.1.1.1"]).contains("curl: (");
+    {
+        let _doorman = Doorman::start("block * *\nallow /usr/bin *");
+        let _no_checks = NoChecks::new();
+        assert!(loads_at_once());
+    }
+    let _doorman = Doorman::start("block * *\nallow /usr/bin/curl *");
+    let no_checks = NoChecks::new();
+    let result = loads_at_once();
+    drop(no_checks);
+    assert!(!result, "nobody has checked who has signed it");
+    assert!(loads_at_once());
+}
+
 /// What a program wrote to the system log in the last minute.
 fn system_log(process: &str) -> String {
     let filter = format!("process == \"{process}\"");

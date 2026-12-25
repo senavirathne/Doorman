@@ -32,12 +32,14 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
     let owner = owner(socket);
     let (process, app) =
         owner.map_err(|error| io::Error::other(format!("process {process} wants {remote}: {error}")))?;
-    let signer = if process == 0 { Signer::Apple } else { signature::signer(process) };
-    // A process that has just quit seems to have no signature.
-    if signer == Signer::Nobody && program(process).ok().as_ref() != Some(&app) {
-        return Err(io::Error::other(format!("{app} has quit")));
-    }
-    Ok(Origin { app, started_by: started_by(process), signer, address: remote })
+    Ok(Origin { app, process, started_by: started_by(process), address: remote })
+}
+
+/// Who has signed the app. None if it has quit, because then it seems to have no signature.
+pub fn signer(Origin { app, process, .. }: &Origin) -> Option<Signer> {
+    let signer = if *process == 0 { Signer::Apple } else { signature::signer(*process) };
+    let has_quit = signer == Signer::Nobody && program(*process).ok().as_ref() != Some(app);
+    (!has_quit).then_some(signer)
 }
 
 /// The app that sends a flow. None if its socket is closed already.
