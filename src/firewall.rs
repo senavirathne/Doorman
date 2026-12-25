@@ -932,7 +932,10 @@ impl<M: Mac> Firewall<M> {
         for (address, known) in self.blocklists.due(now) {
             let answer = self.mac.download(&address, known.as_deref());
             if let Err(error) = self.blocklists.update(&address, answer, self.mac.now()) {
-                self.mac.log_problem(&format!("can't update a blocklist: {error}"), &address.to_string());
+                // The number that curl gives says why. Its words name the host, which can be someone's own.
+                let error = error.to_string();
+                let reason = error.split_inclusive(')').next().unwrap_or_default();
+                self.mac.log_problem(&format!("can't update a blocklist: {reason}"), &format!("{address}: {error}"));
             }
             self.rule_changes.send_replace(());
         }
@@ -1370,7 +1373,11 @@ impl<M: Mac> Firewall<M> {
         let app_end = app.peer_addr()?;
         let firewall = self.clone();
         let origin = spawn_blocking(move || firewall.mac.origin(app_end)).await?.inspect_err(|error| {
-            self.mac.log_problem(&format!("can't tell which app has connected: {error}"), &app_end.to_string());
+            let (reason, found) = without_details(error);
+            self.mac.log_problem(
+                &format!("can't tell which app has connected: {reason}"),
+                &format!("at {app_end}, {found}"),
+            );
         })?;
         let (firewall, asked) = (self.clone(), origin.clone());
         let signer = spawn_blocking(move || firewall.mac.signer(&asked)); // it finds out while the app sends

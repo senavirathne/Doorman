@@ -23,7 +23,7 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
     let found: Vec<&Socket> = sockets.iter().filter(is_app_end).collect();
     let [socket] = found[..] else {
         let same_port: Vec<&Socket> = sockets.iter().filter(|socket| socket.local.port() == app_end.port()).collect();
-        return Err(io::Error::other(format!("not one socket among {same_port:?}")));
+        return Err(io::Error::other(format!("not one socket, found {same_port:?}")));
     };
     let Socket { remote, process, .. } = *socket;
     // The first came straight to Doorman's port, and the second would go in circles.
@@ -32,7 +32,7 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
     }
     let owner = owner(socket);
     let (process, app) =
-        owner.map_err(|error| io::Error::other(format!("process {process} wants {remote}: {error}")))?;
+        owner.map_err(|error| io::Error::other(format!("{error}, found process {process}, which wants {remote}")))?;
     Ok(Origin { app, started_by: started_by(process), processes: lineage(process).collect(), address: remote })
 }
 
