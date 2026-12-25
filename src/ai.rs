@@ -306,7 +306,11 @@ impl AiChange {
         match &self.line {
             Restriction::Block(rule) => {
                 let until = rule.until.map_or(String::new(), |end| format!(" until {end}"));
-                format!("{name} is blocked{at}{until}")
+                if *to == Destination::CALLS {
+                    format!("Calls and games in {name} are blocked{until}")
+                } else {
+                    format!("{name} is blocked{at}{until}")
+                }
             }
             Restriction::Slow(limit) => format!("{name} gets at most {}{at}", limit.speed),
             Restriction::Pause(pause) => {

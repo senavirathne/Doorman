@@ -1,4 +1,4 @@
-use doorman::{Action, AppPath, Connection, Destination, Rule};
+use doorman::{Action, AppPath, Connection, Destination, Rule, Rules};
 
 fn rule(text: &str) -> Rule {
     text.parse().unwrap()
@@ -9,6 +9,7 @@ fn connection(app: &str, host: Option<&str>, address: &str) -> Connection {
         app: app.parse().unwrap(),
         host: host.map(|host| host.parse().unwrap()),
         address: address.parse().unwrap(),
+        is_call: false,
     }
 }
 
@@ -35,6 +36,8 @@ fn reads_and_writes_one_line() {
         "block /Applications/Wait until quit *",
         "block /Applications/Google Chrome.app site:facebook.com",
         "allow /usr/bin/curl site:example.co.uk until restart",
+        "block /Applications/WhatsApp.app calls",
+        "allow /Applications/WhatsApp.app calls until 2026-12-22 18:00",
     ] {
         assert_eq!(rule(text).to_string(), text);
     }
@@ -58,6 +61,33 @@ fn a_rule_can_be_about_a_whole_site() {
     assert!(other.matches(&connection("/usr/bin/curl", Some("a.b.example.org"), "203.0.113.7:443")));
 }
 
+/// Messages go on, wherever the calls of the same app go.
+#[test]
+fn a_rule_can_be_about_the_calls_of_an_app() {
+    let app = "/Applications/WhatsApp.app/Contents/MacOS/WhatsApp";
+    let to_server = connection(app, None, "203.0.113.7:3478");
+    let calls = ["203.0.113.7:3478", "192.168.1.9:37145", "[2001:db8::7]:3478"]
+        .map(|address| Connection { is_call: true, ..connection(app, None, address) });
+    let block = rule("block /Applications/WhatsApp.app calls");
+    assert!(calls.iter().all(|call| block.matches(call)));
+    assert!(
+        !block.matches(&to_server) && !block.matches(&connection(app, Some("web.whatsapp.com"), "203.0.113.7:443"))
+    );
+    assert!(!block.matches(&Connection { app: "/opt/game".parse().unwrap(), ..calls[0].clone() }));
+    assert_eq!(block.destination, Destination::CALLS);
+
+    let is_blocked = |rules: &str, connection: &Connection| {
+        rules.parse::<Rules>().unwrap().decide(connection) == Some(Action::Block)
+    };
+    for others in ["allow * *", "allow /Applications/WhatsApp.app *", "allow * 192.168.0.0/16\nallow * 203.0.113.7"] {
+        let rules = format!("{others}\n{block}");
+        assert!(calls[..2].iter().all(|call| is_blocked(&rules, call)), "{rules}");
+        assert!(!is_blocked(&rules, &to_server), "{rules}");
+    }
+    let only_calls = "block * *\nallow /Applications/WhatsApp.app calls";
+    assert!(!is_blocked(only_calls, &calls[0]) && is_blocked(only_calls, &to_server));
+}
+
 #[test]
 fn ignores_case_in_hosts() {
     assert_eq!(rule("allow * Example.COM").to_string(), "allow * example.com");
@@ -70,6 +100,8 @@ fn rejects_lines_it_does_not_understand() {
         "allow",
         "allow /usr/bin/curl",
         "permit /usr/bin/curl *",
+        "block * calls", // that would stop a VPN and the Mac's clock too
+        "block /usr/bin/curl calls:3478",
         "allow curl *",
         "allow /usr/bin/curl example.com:http",
         "allow /usr/bin/curl example.com:99999",

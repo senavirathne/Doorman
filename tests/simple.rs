@@ -165,7 +165,6 @@ fn high_use_leads_to_its_site() {
     }
 }
 
-/// Doorman only blocks them with the whole app, so they have no switch of their own.
 #[test]
 fn calls_and_games_have_a_line() {
     let calls = [
@@ -182,8 +181,36 @@ fn calls_and_games_have_a_line() {
         assert!(words.contains("|FaceTime|50.0 MB|Calls, games etc.|50.0 MB|"), "{page}");
         let switches = ["Microsoft Edge", "Microsoft Edge to Facebook", "FaceTime"];
         assert!(switches.iter().all(|label| tag(&page, label).is_some()), "{page}");
-        assert!(tag(&page, "FaceTime to Calls, games etc.").is_none(), "{page}");
+        assert_eq!(state(&page, "Calls, games etc. of FaceTime"), "true");
     }
+}
+
+/// Its messages go on then.
+#[test]
+fn a_switch_blocks_only_the_calls_of_an_app() {
+    let calls = "at - 0 0 60000000 60000000 /Applications/Dropbox.app";
+    let mac = FakeDesktop::simple("simple-only-calls", "allow * *\n", &[&DATA[..], &[calls]].concat());
+    let label = "Calls, games etc. of Dropbox";
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        let page = mac.click(&mac.open(address), label);
+        assert_eq!((state(&page, "Dropbox"), state(&page, label)), ("true", "false"));
+        assert_eq!(mac.current_rules(), "allow * *\nblock /Applications/Dropbox.app calls\n");
+        let page = mac.click(&page, label);
+        assert_eq!((state(&page, label), mac.current_rules().as_str()), ("true", "allow * *\n"));
+    }
+    let mac = mac_with_rule("no-calls-yet", "block /Applications/Dropbox.app calls until 2026-12-22 18:00");
+    let page = mac.open("doorman://window/");
+    assert_eq!(state(&page, label), "false", "it stays, to switch it on again");
+    assert!(texts(&page).contains(&"blocked until 18:00".into()), "{page}");
+    assert!(tag(&page, "Calls, games etc. of Microsoft Edge").is_none(), "nobody knows of any: {page}");
+    let mac =
+        mac_with_rule("nothing-but-calls", "block /Applications/Dropbox.app *\nallow /Applications/Dropbox.app calls");
+    let page = mac.open("doorman://window/");
+    assert!(texts(&page).contains(&"Off, except calls and games".into()), "{page}");
+}
+
+fn mac_with_rule(name: &str, rule: &str) -> FakeDesktop {
+    mac(name, &format!("allow * *\n{rule}\n"))
 }
 
 /// Such as after an alert has allowed it. Then the switch of the app alone would mislead.

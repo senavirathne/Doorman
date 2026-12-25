@@ -203,9 +203,11 @@ impl Change {
 
     /// What an app may do at some places.
     fn at(start: &str, app: &App, places: &[&Destination], end: &str) -> Self {
-        let is_everywhere = places.iter().any(|place| **place == Destination::EVERYTHING);
-        if is_everywhere {
+        if places.contains(&&Destination::EVERYTHING) {
             return Self::plain(format!("{start} {} everywhere{end}", name(app)));
+        }
+        if places == [&Destination::CALLS] {
+            return Self::plain(format!("{start} calls and games in {}{end}", name(app)));
         }
         let places = places.iter().map(|place| place.label()).collect();
         Self { before: format!("{start} {} at ", name(app)), places, after: end.to_string() }

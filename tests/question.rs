@@ -27,6 +27,9 @@ fn it_says_each_change_in_plain_words() {
         ("allow '/Applications/Mail .app'", "allow Mail  (/Applications/Mail .app) everywhere"),
         ("allow /Applications/Mail.app site:facebook.com", "allow Mail at Facebook"),
         ("block '*' ads.example.com until 2026-12-24 18:00", "block every app at ads.example.com until 18:00"),
+        ("block /Applications/Chat.app calls", "block calls and games in Chat"),
+        ("allow /usr/bin/curl calls until quit", "allow calls and games in curl (/usr/bin/curl) until it quits"),
+        ("remove /Applications/Chat.app calls", "remove the rule for calls and games in Chat"),
         ("--profile Travel block '*'", "block every app everywhere, in the profile “Travel”"),
         ("remove /Applications/Mail.app a.com", "remove the rule for Mail at a.com"),
         (

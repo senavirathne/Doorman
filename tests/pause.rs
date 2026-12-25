@@ -21,6 +21,7 @@ fn it_is_a_line_in_the_file() {
         "pause * *.a.com above 5 Mbit/s over 601 s for 30 min",
         "pause * *.a.com above 5 Mbit/s over 10 s for ever",
         "pause *.a.com above 5 Mbit/s over 10 s for 30 min",
+        "pause /Applications/WhatsApp.app calls above 5 Mbit/s over 10 s for 30 min",
     ] {
         assert!(wrong.parse::<Rules>().is_err(), "{wrong:?}");
     }

@@ -9,6 +9,7 @@ mod arrange;
 mod automatic;
 mod blocklists;
 mod calendar;
+mod calls;
 mod changes;
 mod connect;
 mod connection_log;

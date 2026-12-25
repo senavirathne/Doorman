@@ -1089,9 +1089,9 @@ fn the_menu_says_which_site_uses_the_network() {
     assert!(!menu.contains("68.0 MB") && menu.contains("5.0 MB · 8.0 Mbit/s"), "of the same time as the app's: {menu}");
 }
 
-/// They have no site, and Doorman only blocks them with the whole app.
+/// They have no site.
 #[test]
-fn calls_and_games_have_one_line_without_choices() {
+fn calls_and_games_have_one_line() {
     let data = [
         "used 1100000 0 268400000 268400000 /Applications/Web Browser.app",
         "at www.facebook.com 100000 0 60000000 60000000 /Applications/Web Browser.app",
@@ -1109,9 +1109,9 @@ fn calls_and_games_have_one_line_without_choices() {
     assert_eq!(words.matches("|Calls, games etc.|").count(), 2, "curl has none: {menu}");
     assert_eq!(words.matches("No connections lately.").count(), 1, "only curl has no line: {menu}");
     assert_eq!(
-        menu.matches("<details class=\"place\"").count(),
-        5,
-        "all of each app, and Facebook with its host: {menu}"
+        menu.matches("<details class=\"place").count(),
+        7,
+        "all of each app, Facebook with its host, and the calls: {menu}"
     );
 
     let page = texts(&mac.open("doorman://window/?data")).join("|");
@@ -1120,6 +1120,47 @@ fn calls_and_games_have_one_line_without_choices() {
     assert!(page.contains(calls), "all is there, so no others follow: {page}");
     assert!(page.contains("|FaceTime|50.0 MB|Calls, games etc.|50.0 MB|Change what FaceTime may do|"), "{page}");
     assert!(page.contains("|Others|5 KB|"), "{page}");
+}
+
+/// Its messages go on. Doorman can't slow calls down, and for every app, that would stop VPNs and the Mac's clock too.
+#[test]
+fn the_menu_can_block_only_the_calls_of_an_app() {
+    let data = [
+        "used 0 0 50000000 90000000 /Applications/WhatsApp.app",
+        "at - 0 0 0 40000000 /Applications/WhatsApp.app", // the last call was earlier this month
+    ];
+    let mac = FakeDesktop::new("only-calls", "allow * *\n", &data);
+    let label = "Calls, games etc. of WhatsApp";
+    let row = |menu: &str| texts(&from(menu, label)).join("|");
+    let menu = mac.open("doorman://window/?menu");
+    assert!(
+        row(&menu).starts_with("Calls, games etc.|Block it|Always|For an hour|Until it quits|Until restart|"),
+        "{menu}"
+    );
+    assert!(!row(&menu).contains("For every app") && !row(&menu).contains("Speed"), "{menu}");
+    let menu = mac.click(&from(&menu, label), "Always");
+    assert_eq!(mac.current_rules(), "allow * *\nblock /Applications/WhatsApp.app calls\n");
+    assert_eq!(mac.questions.borrow()[0], "block calls and games in WhatsApp");
+    assert!(row(&menu).starts_with("Calls, games etc.|blocked|Allow it|Always|"), "{menu}");
+
+    let page = mac.open("doorman://window/?profile=Default");
+    assert!(texts(&page).contains(&"Calls, games etc.".into()), "{page}");
+    assert_eq!((state(&page, "WhatsApp"), state(&page, label)), ("true", "false"));
+    let page = mac.click(&page, label);
+    assert_eq!((state(&page, "WhatsApp"), mac.current_rules().as_str()), ("true", "allow * *\n"));
+}
+
+/// Its line stands for all of them, whichever servers they use.
+#[test]
+fn the_dot_of_the_calls_blinks_while_an_app_tries_to_call() {
+    let rules = "allow * *\nblock /Applications/WhatsApp.app calls\n";
+    let mac = FakeDesktop::new("tries-to-call", rules, &["new block /Applications/WhatsApp.app calls"]);
+    let menu = mac.open("doorman://window/?menu");
+    let row = from(&menu, "Calls, games etc. of WhatsApp");
+    assert!(row.split("</summary>").next().unwrap().contains("Trying to connect, but blocked"), "{menu}");
+    let words = texts(&menu).join("|");
+    assert_eq!(words.matches("Calls, games etc.").count(), 1, "{menu}");
+    assert!(!words.contains("|calls|"), "{menu}");
 }
 
 /// A browser has many connections, and most sites have several hosts.

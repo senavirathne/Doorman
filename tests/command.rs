@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use doorman::{
-    Action, Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment, Options,
-    Part, Prompt, Reset, SHORT_HELP, Setting, SiteName, SpeedUnit, Step, Undo,
+    Action, Column, Command, Destination, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment,
+    Options, Part, Prompt, Reset, SHORT_HELP, Setting, SiteName, SpeedUnit, Step, Undo,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -111,6 +111,14 @@ fn removes_what_the_same_words_added() {
     assert_eq!(command(&["remove", "/usr/bin/curl"]), any);
     let example = Command::Remove("/usr/bin/curl".parse().unwrap(), "example.com".parse().unwrap());
     assert_eq!(command(&["remove", "/usr/bin/curl", "example.com"]), example);
+}
+
+#[test]
+fn a_rule_can_be_about_calls() {
+    let rule = "block /Applications/WhatsApp.app calls".parse().unwrap();
+    assert_eq!(command(&["block", "/Applications/WhatsApp.app", "calls"]), Command::Add(rule));
+    let removal = Command::Remove("/Applications/WhatsApp.app".parse().unwrap(), Destination::CALLS);
+    assert_eq!(command(&["remove", "/Applications/WhatsApp.app", "calls"]), removal);
 }
 
 #[test]
@@ -320,6 +328,14 @@ fn says_what_is_wrong() {
         (&["allow", "/usr/bin/curl", "until", "soon"], "“soon” isn’t a time such as 18:00"),
         (&["add-profile", "Travel", "allow"], "“allow” isn’t a kind of profile: allow-list, block-list or ask."),
         (&["profile", "a/b"], "“a/b” isn’t a name for a profile."),
+        (&["block", "*", "calls"], "Whose calls? “*” stands for every app, and so for VPNs and the Mac’s clock too."),
+        (&["slow", "/opt/chat", "calls", "to", "1", "Mbit/s"], "Doorman can block calls, but not slow them down."),
+        (&["slow", "/opt/chat", "calls", "never"], "Doorman can block calls, but not slow them down."),
+        (
+            &["pause", "/opt/chat", "calls", "above", "5", "Mbit/s", "for", "1", "h"],
+            "Doorman can block calls, but not slow them down.",
+        ),
+        (&["limit", "Travel", "/opt/chat", "calls", "1", "GB", "a", "day"], "“calls” isn’t a site such as"),
         (&["pause", "*", "a.com", "above", "5", "for", "1", "h"], "“5” isn’t a speed such as 1.1 Mbit/s."),
         (&["pause", "*", "a.com", "above", "5", "Mbit/s", "for", "ever"], "“ever” isn’t a time such as 30 min or 2 h."),
         (&["set", "speeds", "fast"], "“fast” isn’t one of these: Mbit/s, MB/s."),

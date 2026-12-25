@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use crate::{AppPath, Hostname, Invalid, Moment, Pattern, Site};
 
 const SITE: &str = "site:";
+const CALLS: &str = "calls";
 
 /// What happens to a connection. Between equally specific rules, the greater action wins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -21,6 +22,8 @@ pub struct Connection {
     /// The host the app asked for, if its first bytes say so.
     pub host: Option<Hostname>,
     pub address: SocketAddr,
+    /// Whether it carries a call, or a game or something else over UDP.
+    pub is_call: bool,
 }
 
 impl Connection {
@@ -53,7 +56,8 @@ pub(crate) fn is_local(address: IpAddr) -> bool {
 impl fmt::Display for Connection {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let host = self.host.as_ref().map_or("-", Hostname::as_str);
-        write!(formatter, "{}\t{host}\t{}", self.app, self.address)
+        write!(formatter, "{}\t{host}\t{}", self.app, self.address)?;
+        if self.is_call { write!(formatter, "\t{CALLS}") } else { Ok(()) }
     }
 }
 
@@ -62,9 +66,13 @@ impl FromStr for Connection {
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
         let parts: Vec<&str> = text.split('\t').collect();
-        let [app, host, address] = parts[..] else { return Err(Invalid) };
+        let (app, host, address, is_call) = match parts[..] {
+            [app, host, address] => (app, host, address, false),
+            [app, host, address, CALLS] => (app, host, address, true),
+            _ => return Err(Invalid),
+        };
         let host = if host == "-" { None } else { Some(host.parse()?) };
-        Ok(Self { app: app.parse()?, host, address: address.parse().map_err(|_| Invalid)? })
+        Ok(Self { app: app.parse()?, host, address: address.parse().map_err(|_| Invalid)?, is_call })
     }
 }
 
@@ -99,7 +107,7 @@ pub enum App {
 }
 
 /// Where a rule applies: `*`, `example.com`, `*.example.com`, `video*.example.com` or an IP address, with or
-/// without a port. Or a whole site, such as `site:facebook.com`.
+/// without a port. Or a whole site, such as `site:facebook.com`, or `calls`, wherever they go.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Destination {
     pub host: Host,
@@ -109,6 +117,8 @@ pub struct Destination {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Host {
     Any,
+    /// Calls, games and everything else over UDP. An app's messages go on without them.
+    Calls,
     /// With all of its hosts, such as those at `fbcdn.net`.
     Site(Site),
     /// A domain and every name below it.
@@ -196,7 +206,8 @@ pub(crate) fn specificity(app: &App, destination: &Destination) -> Specificity {
         Host::Domain(domain) => domain.as_str().len(),
         Host::Pattern(pattern) => pattern.specificity(),
         Host::Range(range) => range.length.into(),
-        Host::Name(_) | Host::Address(_) => usize::MAX,
+        // Otherwise a rule that allows the local network would let calls through to a phone there.
+        Host::Name(_) | Host::Address(_) | Host::Calls => usize::MAX,
     };
     let app = match app {
         App::Any => 0,
@@ -242,7 +253,7 @@ impl Host {
             Self::Domain(domain) => name.is_within(domain),
             Self::Pattern(pattern) => pattern.matches(name.as_str()),
             Self::Name(own) => own == name,
-            Self::Address(_) | Self::Range(_) => false,
+            Self::Address(_) | Self::Range(_) | Self::Calls => false,
         }
     }
 
@@ -268,10 +279,16 @@ impl Host {
 
 impl Destination {
     pub const EVERYTHING: Self = Self { host: Host::Any, port: None };
+    pub const CALLS: Self = Self { host: Host::Calls, port: None };
 
     /// What people call it, such as `YouTube`.
     pub(crate) fn label(&self) -> String {
         if self.port.is_none() { self.host.label() } else { self.to_string() }
+    }
+
+    /// For what is about a speed. Most calls don't pass through Doorman, so it can only stop them.
+    pub(crate) fn but_calls(self) -> Result<Self, Invalid> {
+        if self == Self::CALLS { Err(Invalid) } else { Ok(self) }
     }
 
     /// Where a connection goes: its host if known, or else its address, and its port.
@@ -286,6 +303,7 @@ impl Destination {
     pub(crate) fn includes(&self, connection: &Connection) -> bool {
         let host_matches = match &self.host {
             Host::Any => true,
+            Host::Calls => connection.is_call,
             // The window asks about hosts whose address it doesn't know.
             Host::Range(range) => !connection.address.ip().is_unspecified() && range.contains(connection.address.ip()),
             Host::Address(address) => *address == connection.address.ip(),
@@ -309,10 +327,12 @@ impl FromStr for Rule {
         let (action, rest) = rule.split_once(char::is_whitespace).ok_or(Invalid)?;
         let (app, destination) = rest.rsplit_once(char::is_whitespace).ok_or(Invalid)?;
         let app = app.trim().parse()?;
-        if app == App::Any && until == Some(End::Quit) {
-            return Err(Invalid); // which one?
+        let destination = destination.parse()?;
+        // Which one should quit? And VPNs and the Mac's clock use UDP too.
+        if app == App::Any && (until == Some(End::Quit) || destination == Destination::CALLS) {
+            return Err(Invalid);
         }
-        Ok(Self { action: action.parse()?, app, destination: destination.parse()?, until })
+        Ok(Self { action: action.parse()?, app, destination, until })
     }
 }
 
@@ -366,7 +386,11 @@ impl FromStr for Destination {
         if let Some(host) = text.strip_prefix(SITE) {
             return Ok(Self { host: Host::Site(Site::of(&host.parse()?)), port: None });
         }
+        if text == CALLS {
+            return Ok(Self::CALLS);
+        }
         let (host, port) = match text.rsplit_once(':') {
+            Some((CALLS, _)) => return Err(Invalid), // they go to any port
             // In a range such as 2001:db8::/32, the last colon belongs to the address.
             Some((host, port)) if !port.contains('/') => (host, Some(port.parse().map_err(|_| Invalid)?)),
             _ => (text, None),
@@ -469,6 +493,7 @@ impl fmt::Display for Host {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::Any => formatter.write_str("*"),
+            Self::Calls => formatter.write_str(CALLS),
             Self::Site(site) => write!(formatter, "{SITE}{}", site.address()),
             Self::Domain(domain) => write!(formatter, "*.{domain}"),
             Self::Pattern(pattern) => pattern.fmt(formatter),

@@ -27,7 +27,7 @@ fn is_on(list: &str, app: &str, place: &str, request: Option<&str>) -> bool {
         Host::Address(address) => (None, SocketAddr::new(address, port)),
         _ => panic!("{place}"),
     };
-    let connection = Connection { app: app.parse().unwrap(), host, address };
+    let connection = Connection { app: app.parse().unwrap(), host, address, is_call: false };
     OwnList::from(list).entries().find(&connection, request).is_some()
 }
 
@@ -107,6 +107,8 @@ fn says_what_is_wrong_with_a_line() {
     for line in [
         "Here is your list:",
         "ads",
+        "calls",
+        "/Applications/WhatsApp.app calls",
         "localhost",
         "e.g.",
         "v1.0",

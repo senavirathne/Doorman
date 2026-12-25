@@ -25,7 +25,12 @@ impl Drop for Folder {
 }
 
 fn curl() -> Connection {
-    Connection { app: "/usr/bin/curl".parse().unwrap(), host: None, address: "93.184.216.34:443".parse().unwrap() }
+    Connection {
+        app: "/usr/bin/curl".parse().unwrap(),
+        host: None,
+        address: "93.184.216.34:443".parse().unwrap(),
+        is_call: false,
+    }
 }
 
 #[test]

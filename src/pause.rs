@@ -106,7 +106,7 @@ impl FromStr for Pause {
         let (speed, over) = speed.split_once(" over ").ok_or(Invalid)?;
         Ok(Self {
             app: app.trim().parse()?,
-            destination: destination.parse()?,
+            destination: destination.parse::<Destination>()?.but_calls()?,
             speed: speed.parse()?,
             over: over.strip_suffix(" s").ok_or(Invalid)?.parse()?,
             time: time.parse()?,

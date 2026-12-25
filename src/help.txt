@@ -123,6 +123,8 @@ WHAT THE WORDS MEAN
                  destination, the rule is for all of them. site:facebook.com is all of Facebook, whose
                  hosts have other domains too. In "slow", it can be a site whose videos Doorman knows:
                  YouTube, Facebook, Instagram, TikTok, X, Netflix or Twitch.
+                 "calls" stands for the calls of one app. Its messages go on, and it can still ring. Games
+                 and all else that uses UDP belong to them, except the search for hosts and devices.
   "*"            Stands for any characters, such as in "/Applications/Adobe*" or "ads*.example.com". Put it in
                  quotes, because the shell would replace it.
   <end>          18:00, or 2026-12-24 18:00, or quit (when the app quits), or restart (of the Mac)
@@ -169,6 +171,7 @@ WHO CAN CHANGE THIS
 EXAMPLES
   doorman block "/Applications/Google Chrome.app" site:facebook.com
   doorman allow /Applications/Dropbox.app until 18:00
+  doorman block /Applications/WhatsApp.app calls until 17:00
   doorman slow "*" YouTube to 1.1 Mbit/s
   doorman pause /Applications/Dropbox.app "*" above 5 Mbit/s over 30 s for 2 h
   doorman log 7 --by-domain --no-blocked --new

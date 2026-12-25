@@ -129,6 +129,7 @@ fn destination(text: &str) -> Option<Destination> {
     let text = text.strip_suffix(":*").unwrap_or(text);
     let destination: Destination = text.parse().ok()?;
     let host = match destination.host {
+        Host::Calls => return None, // a list is about places
         Host::Name(name) => Host::Domain(on_the_internet(name.as_str())?),
         host => host,
     };

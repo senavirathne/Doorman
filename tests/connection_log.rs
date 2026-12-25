@@ -29,15 +29,19 @@ fn a_connection_is_one_line_with_tabs() {
     let connection = logged(CURL);
     let day = Day { year: 2026, month: 12, day: 22 };
     assert_eq!(connection.start, Moment { day, hour: 9, minute: 5, second: 7 });
-    assert_eq!((connection.host, connection.path.as_deref()), (None, Some("/api/status")));
+    assert_eq!((&connection.host, connection.path.as_deref()), (&None, Some("/api/status")));
     assert_eq!((connection.seconds, connection.is_open), (12, false));
     assert_eq!((logged(CHROME).seconds, logged(CHROME).is_open), (20, true));
     assert_eq!(logged(CURL).signer, Some(Signer::Apple));
     let from_an_older_version = logged(CURL.strip_suffix(" | Apple | - | - | - | 0").unwrap());
     let LoggedConnection { signer, speed, download_seconds, .. } = from_an_older_version;
     assert_eq!((signer, speed, download_seconds), Default::default());
+    let call = CURL.replace("- | - | - | 0", "- | call | - | 0");
+    assert_eq!(logged(&call).to_string(), call.replace(" | ", "\t"));
+    assert!(logged(&call).is_call && logged(&call).connection().is_call && !connection.is_call);
     let from_version_0_6 = logged(&CURL.replace("- | - | - | 0", "- | 240,120,40,20 | -"));
-    assert_eq!((from_version_0_6.speed, from_version_0_6.download_seconds), (0, None));
+    let LoggedConnection { speed, download_seconds, is_call, .. } = from_version_0_6;
+    assert_eq!((speed, download_seconds, is_call), (0, None, false));
     assert!("2026-12-22 09:05:07\t12\tallow".parse::<LoggedConnection>().is_err());
 }
 

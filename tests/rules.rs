@@ -9,6 +9,7 @@ fn curl_to(host: &str) -> Connection {
         app: "/usr/bin/curl".parse().unwrap(),
         host: Some(host.parse().unwrap()),
         address: "93.184.216.34:443".parse().unwrap(),
+        is_call: false,
     }
 }
 

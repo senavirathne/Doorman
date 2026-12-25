@@ -6,10 +6,10 @@ use std::io;
 
 use maud::{Html, html};
 
-use super::overview::{Calls, HOSTS_SHOWN, PlaceEntry, SiteEntry, by_site, calls, calls_icon, icon, is_high, places};
+use super::overview::{HOSTS_SHOWN, PlaceEntry, SiteEntry, by_site, calls, calls_icon, icon, is_high, places};
 use super::{Desktop, Page, Pages, limit, mode_switch, navigation, pause, percent, problem_note};
 use crate::data_use::CALLS;
-use crate::{Activity, AppPath, DataUse, Day, DayUse, HeavyAddress, MenuData, Mode, Profile, SpeedUnit, size};
+use crate::{Activity, AppPath, DataUse, Day, DayUse, HeavyAddress, MenuData, Mode, Profile, Rules, SpeedUnit, size};
 
 const DAYS_OF_HISTORY: u16 = 366;
 
@@ -160,7 +160,7 @@ impl Numbers {
         let mut places = places(activity, &app.app, time);
         places.retain(|place| place.bytes > 0);
         let (sites, addresses) = by_site(places);
-        let calls = calls(activity, &app.app, time);
+        let calls = calls(&Rules::default(), activity, &app.app, time).filter(|calls| calls.bytes > 0);
         let others = addresses.iter().map(|place| place.bytes).chain(calls.iter().map(|calls| calls.bytes));
         let shown: u64 = sites.iter().map(SiteEntry::bytes).chain(others).sum();
         let place = |PlaceEntry { to, bytes, speed, .. }: &PlaceEntry, class| {
@@ -179,7 +179,7 @@ impl Numbers {
                     @for host in entry.hosts.iter().take(HOSTS_SHOWN) { (place(host, "host")) }
                 }
                 @for address in &addresses { (place(address, "address")) }
-                @if let Some(Calls { bytes, speed }) = calls {
+                @if let Some(PlaceEntry { bytes, speed, .. }) = calls {
                     li data-key="calls" { (calls_icon()) span { (CALLS) } (self.columns(bytes, speed)) }
                 }
                 @if app.bytes > shown { li data-key="others" { span { "Others" } (self.columns(app.bytes - shown, 0)) } }

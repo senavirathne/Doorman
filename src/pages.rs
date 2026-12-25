@@ -605,15 +605,15 @@ fn decide(rules: &Rules, listed: &Listed, connection: &Connection) -> Option<Act
 fn example(app: &App, to: &Destination) -> Option<Connection> {
     let App::At(app) = app else { return None };
     let (host, address) = match &to.host {
-        Host::Any => (None, None),
+        Host::Any | Host::Calls => (None, None),
         Host::Site(site) => (Some(site.home.clone()), None),
         Host::Name(name) | Host::Domain(name) => (Some(name.clone()), None),
         Host::Pattern(pattern) => (pattern.as_str().replace('*', "0").parse().ok(), None),
         Host::Range(range) => (None, Some(range.start())),
         Host::Address(address) => (None, Some(*address)),
     };
-    let address = address.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-    Some(Connection { app: app.clone(), host, address: SocketAddr::new(address, to.port.unwrap_or_default()) })
+    let address = SocketAddr::new(address.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)), to.port.unwrap_or_default());
+    Some(Connection { app: app.clone(), host, address, is_call: to.host == Host::Calls })
 }
 
 impl Profile {
