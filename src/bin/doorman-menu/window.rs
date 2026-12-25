@@ -18,7 +18,7 @@ use objc2_app_kit::{
     NSPasteboard, NSPasteboardTypeString, NSSavePanel, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
-    NSData, NSDictionary, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSURLResponse,
+    NSData, NSDictionary, NSHTTPURLResponse, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest,
     ns_string,
 };
 use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask, WKWebView, WKWebViewConfiguration};
@@ -151,11 +151,14 @@ fn draw(requests: Receiver<(String, IconRequest)>) {
     }
 }
 
+/// The type of the letter that stands for a missing icon. No icon has it, because a drawing can be more than a picture.
+const LETTER: &str = "image/svg+xml";
+
 /// The site may take a while, so every icon has a thread of its own.
 fn find(site: Site, request: IconRequest) {
     thread::spawn(move || match site.icon(ACTIVITY_SOCKET) {
         Some(icon) => request.answer(image_type(&icon).unwrap_or_default(), icon),
-        None => request.answer("image/svg+xml", site.letter().into_bytes()),
+        None => request.answer(LETTER, site.letter().into_bytes()),
     });
 }
 
@@ -230,13 +233,7 @@ impl PageServer {
         // SAFETY: this is the main thread, and the calls come in the order that WebKit asks for.
         unsafe {
             let Some(url) = task.request().URL() else { return };
-            let response = NSURLResponse::initWithURL_MIMEType_expectedContentLength_textEncodingName(
-                NSURLResponse::alloc(),
-                &url,
-                Some(&NSString::from_str(content_type)),
-                body.len().cast_signed(),
-                Some(ns_string!("utf-8")),
-            );
+            let Some(response) = response(&url, content_type) else { return };
             task.didReceiveResponse(&response);
             task.didReceiveData(&NSData::with_bytes(body));
             task.didFinish();
@@ -250,6 +247,24 @@ impl PageServer {
         waiting.retain(|other| !ptr::eq(&raw const **other, task));
         waiting.len() < before
     }
+}
+
+/// WebKit keeps what it may for as long as the app runs. Only an icon may stay: a page changes, and a site that has a
+/// letter can have its icon later.
+fn response(url: &NSURL, content_type: &str) -> Option<Retained<NSHTTPURLResponse>> {
+    let is_icon = content_type.starts_with("image/") && content_type != LETTER;
+    let cache = if is_icon { "max-age=31536000" } else { "no-store" };
+    let header = NSDictionary::from_slices(
+        &[ns_string!("Content-Type"), ns_string!("Cache-Control")],
+        &[&*NSString::from_str(&format!("{content_type}; charset=utf-8")), &*NSString::from_str(cache)],
+    );
+    NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(
+        NSHTTPURLResponse::alloc(),
+        url,
+        200,
+        Some(ns_string!("HTTP/1.1")),
+        Some(&header),
+    )
 }
 
 /// The table takes a moment to read, so it stays.
