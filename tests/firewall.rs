@@ -132,10 +132,10 @@ impl Mac for FakeMac {
         Ok(())
     }
 
-    fn origin(&self, _client: SocketAddr) -> io::Result<Origin> {
+    fn origin(&self, _client: SocketAddr) -> io::Result<Option<Origin>> {
         let address = self.server.ok_or_else(|| io::Error::other("no such process"))?;
-        let (app, processes) = (self.app.lock().unwrap().parse().unwrap(), self.processes.lock().unwrap().clone());
-        Ok(Origin { app, started_by: "/bin/zsh".into(), processes, address })
+        let (app, processes) = (self.app.lock().unwrap().parse().ok(), self.processes.lock().unwrap().clone());
+        Ok(app.map(|app| Origin { app, started_by: "/bin/zsh".into(), processes, address }))
     }
 
     fn signer(&self, _: &Origin) -> Signer {
@@ -2968,6 +2968,19 @@ async fn reads_the_mail_address_for_reports_when_someone_needs_it() {
         assert!(read(wrong).await.is_err(), "{wrong}");
     }
     assert_eq!((asked(), setup.mac.problems.lock().unwrap().len()), (4, 3));
+}
+
+/// Some apps try several ways at once, and give up on all but one. That is no problem of the firewall.
+#[tokio::test]
+async fn an_app_can_close_its_connection_at_once() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    *setup.mac.app.lock().unwrap() = "";
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
+    assert!(setup.mac.problems.lock().unwrap().is_empty() && setup.log(1).await.is_empty());
+
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
+    assert_eq!(*setup.mac.problems.lock().unwrap(), ["can't tell which app has connected: no such process"]);
 }
 
 /// A person sends it to someone else, so it says nothing about what they do.

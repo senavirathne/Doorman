@@ -50,7 +50,7 @@ const RECORDS: &str = "/var/db/doorman";
 struct ThisMac;
 
 impl Mac for ThisMac {
-    fn origin(&self, app_end: SocketAddr) -> io::Result<Origin> {
+    fn origin(&self, app_end: SocketAddr) -> io::Result<Option<Origin>> {
         processes::origin(app_end)
     }
 

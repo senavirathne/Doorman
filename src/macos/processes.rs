@@ -16,13 +16,17 @@ const UDP_SOCKETS: &CStr = c"net.inet.udp.pcblist_n";
 /// Stands for connections that macOS itself makes, such as those to a mounted network drive.
 const KERNEL: &str = "/System/Library/Kernels/kernel";
 
-/// Finds the app by its end of the connection. Its socket still has the address the app asked for.
-pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
+/// Finds the app by its end of the connection. Its socket still has the address the app asked for. None without a socket:
+/// some apps try several ways at once, and give up on all but one.
+pub fn origin(app_end: SocketAddr) -> io::Result<Option<Origin>> {
     let sockets = sockets(&socket_table(TCP_SOCKETS)?);
     let is_app_end = |socket: &&Socket| socket.local == app_end && !socket.remote.ip().is_unspecified();
     let found: Vec<&Socket> = sockets.iter().filter(is_app_end).collect();
     let [socket] = found[..] else {
         let same_port: Vec<&Socket> = sockets.iter().filter(|socket| socket.local.port() == app_end.port()).collect();
+        if same_port.is_empty() {
+            return Ok(None);
+        }
         return Err(io::Error::other(format!("not one socket, found {same_port:?}")));
     };
     let Socket { remote, process, .. } = *socket;
@@ -33,7 +37,7 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
     let owner = owner(socket);
     let (process, app) =
         owner.map_err(|error| io::Error::other(format!("{error}, found process {process}, which wants {remote}")))?;
-    Ok(Origin { app, started_by: started_by(process), processes: lineage(process).collect(), address: remote })
+    Ok(Some(Origin { app, started_by: started_by(process), processes: lineage(process).collect(), address: remote }))
 }
 
 /// Who has signed the app. If it has quit meanwhile, a failed check says nothing about it, and neither does another program

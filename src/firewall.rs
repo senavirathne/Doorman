@@ -68,8 +68,8 @@ const RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 /// What the firewall needs from macOS.
 pub trait Mac: Send + Sync + 'static {
-    /// The app that has this end of a connection, and the address it wants.
-    fn origin(&self, app_end: SocketAddr) -> io::Result<Origin>;
+    /// The app that has this end of a connection, and the address it wants. None if it has closed the connection already.
+    fn origin(&self, app_end: SocketAddr) -> io::Result<Option<Origin>>;
 
     /// Who has signed the app. It can take many seconds to find out.
     fn signer(&self, origin: &Origin) -> Signer;
@@ -1379,6 +1379,10 @@ impl<M: Mac> Firewall<M> {
                 &format!("at {app_end}, {found}"),
             );
         })?;
+        let Some(origin) = origin else {
+            self.mac.log("an app has closed its connection already");
+            return Ok(());
+        };
         let (firewall, asked) = (self.clone(), origin.clone());
         let signer = spawn_blocking(move || firewall.mac.signer(&asked)); // it finds out while the app sends
         let (first_bytes, host) = first_bytes(app).await?;
