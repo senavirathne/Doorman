@@ -3,9 +3,9 @@
 back as if from there, so this Mac can answer. As in a real VPN, everything also leaves a second time, to the server of the
 VPN. It needs root, and runs until it is stopped.
 
-It sends packets all the time: to 2001:db8:2::2, port 5556 through the tunnel, and port 5555 from another network, as
-someone would who wants to get into the VPN. And whoever sends something to the other end over UDP hears it again and
-again, as in a call."""
+It also sends packets to 2001:db8:2::2 all the time: to port 5556 through the tunnel, and to port 5555 from another
+network, as someone would who wants to get into the VPN. And whoever calls someone in the tunnel, at port 37145 over UDP,
+hears the last thing that they have said, again and again."""
 
 import fcntl
 import socket
@@ -17,6 +17,7 @@ import time
 
 OTHER_END = sys.argv[1]
 CTLIOCGINFO = 0xC0644E03
+CALL = struct.pack("!H", 37145)
 # After 4 bytes for the kind of a packet, this is where it has its protocol and its two addresses, and how long they are.
 PARTS = {socket.AF_INET: (13, 16, 4), socket.AF_INET6: (10, 12, 16)}
 
@@ -46,8 +47,8 @@ def talk(tunnel, other_network):
     while True:
         tunnel.send(packet_to(5556))
         other_network.send(packet_to(5555))
-        if call:
-            tunnel.send(call)
+        for answer in list(answers.values()):
+            tunnel.send(answer)
         time.sleep(0.2)
 
 
@@ -59,7 +60,7 @@ run("/sbin/ifconfig", "utun42", "inet6", "2001:db8:2::2", "prefixlen", "128")
 run("/sbin/route", "-qn", "add", "-inet6", "-host", "2001:db8:3::8", "-interface", "utun42")
 for address in ["192.0.2.1", "203.0.113.8"]:  # the first is where Doorman looks for the way out
     run("/sbin/route", "-qn", "add", "-host", address, "-interface", "utun42")
-call = None  # what the other end says
+answers = {}  # by the addresses that this Mac calls
 threading.Thread(target=talk, args=[tunnel, other_network], daemon=True).start()
 
 outside = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -68,10 +69,10 @@ while True:
     outside.sendto(packet, ("203.0.113.9", 51820))
     protocol, start, length = PARTS[packet[3]]
     middle, end = start + length, start + 2 * length
-    is_call = packet[protocol] == socket.IPPROTO_UDP and packet[middle:end] == socket.inet_aton(OTHER_END)
-    packet[start:end] = packet[middle:end] + packet[start:middle]  # the checksums stay right
-    if is_call:
-        packet[end : end + 4] = packet[end + 2 : end + 4] + packet[end : end + 2]  # the ports
-        call = bytes(packet)
-    elif packet[protocol] == socket.IPPROTO_TCP:
+    source, target = packet[start:middle], packet[middle:end]
+    packet[start:end] = target + source  # the checksums stay right
+    if packet[protocol] == socket.IPPROTO_TCP:
         tunnel.send(packet)
+    elif packet[protocol] == socket.IPPROTO_UDP and packet[end + 2 : end + 4] == CALL:
+        packet[end : end + 4] = CALL + packet[end : end + 2]
+        answers[bytes(target)] = bytes(packet)

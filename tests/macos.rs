@@ -359,7 +359,7 @@ impl Call {
         Self(socket)
     }
 
-    /// Talks for half a second. An app hears at once if it isn't allowed to.
+    /// Whether macOS takes everything that someone says in half a second.
     fn talks(&self) -> bool {
         let sent = (0..10).filter(|_| {
             thread::sleep(Duration::from_millis(50));
@@ -368,57 +368,66 @@ impl Call {
         sent.count() == 10
     }
 
-    /// Listens for a second.
-    fn hears_someone(&self) -> bool {
+    /// The last that the other end says within a second. In the tunnel, that is what it has heard last, again and again.
+    fn hears(&self) -> Option<[u8; 4]> {
         let start = Instant::now();
-        self.0.set_nonblocking(true).unwrap();
-        while self.0.recv(&mut [0; 2000]).is_ok() {} // what has come before
-        self.0.set_nonblocking(false).unwrap();
-        iter::repeat_with(|| self.0.recv(&mut [0; 2000]).is_ok())
-            .take_while(|_| start.elapsed() < Duration::from_secs(1))
-            .any(|has_come| has_come)
+        let next = || {
+            let mut word = [0; 4];
+            self.0.recv(&mut word).is_ok().then_some(word)
+        };
+        iter::repeat_with(next).take_while(|_| start.elapsed() < Duration::from_secs(1)).flatten().last()
+    }
+
+    /// Whether the other end hears something new, and can be heard.
+    fn is_answered(&self, word: [u8; 4]) -> bool {
+        let _ = self.0.send(&word);
+        self.hears() == Some(word)
     }
 }
 
-/// The app hears it at once. When it may connect again, the same call goes on.
+/// An address in the network of this Mac that has nobody. As if there were a phone, macOS sends what is for it.
+struct Phone(String);
+
+impl Phone {
+    fn new() -> Self {
+        let IpAddr::V4(own) = own_address() else { panic!("no IPv4 address") };
+        let [a, b, c, last] = own.octets();
+        let phone = Self(format!("{a}.{b}.{c}.{}", if last == 250 { 251 } else { 250 }));
+        run("/usr/sbin/arp", &["-s", &phone.0, "02:00:00:00:00:07"]);
+        phone
+    }
+}
+
+impl Drop for Phone {
+    fn drop(&mut self) {
+        run("/usr/sbin/arp", &["-d", &self.0]);
+    }
+}
+
+/// Apps call a phone in the same network directly. The app hears at once that it can't. When it may connect again, the
+/// same call goes on.
 #[test]
 #[ignore = "takes over the network"]
 fn a_call_of_a_blocked_app_stops() {
     let doorman = Doorman::start("");
-    let program = this_program();
+    let (program, phone) = (this_program(), Phone::new());
     let change = |action: &str| assert!(self::doorman(&[action, &program]).status().unwrap().success());
-    let call = Call::to("203.0.113.7:3478"); // nobody has this address
-    assert!(call.talks() && call.talks() && call.talks());
-    change("block");
-    wait_until(|| !call.talks());
-    doorman.expect(&format!("block {program} 203.0.113.7:3478"));
-    assert!(!call.talks(), "pf doesn't forget it");
-    assert!(run("/usr/bin/dig", &["@1.1.1.1", "+short", "example.com"]).contains('.'), "others go on");
-    change("remove");
-    wait_until(|| call.talks());
+    // Nobody has the first address.
+    for address in ["203.0.113.7:3478", &format!("{}:37145", phone.0)] {
+        let call = Call::to(address);
+        assert!(call.talks() && call.talks() && call.talks(), "{address}");
+        change("block");
+        wait_until(|| !call.talks());
+        doorman.expect(&format!("block {program} {address}"));
+        assert!(!call.talks(), "pf doesn't forget it");
+        assert!(run("/usr/bin/dig", &["@1.1.1.1", "+short", "example.com"]).contains('.'), "others go on");
+        change("remove");
+        wait_until(|| call.talks());
+    }
 }
 
-/// Apps call a phone in the same network directly. The one at the other end of the tunnel talks all the time.
-#[test]
-#[ignore = "takes over the network"]
-fn a_call_within_the_own_network_stops_in_both_directions() {
-    let doorman = Doorman::start("");
-    let _tunnel = vpn("10.99.0.1");
-    let program = this_program();
-    let change = |action: &str| assert!(self::doorman(&[action, &program]).status().unwrap().success());
-    let call = Call::to("10.99.0.1:37145");
-    wait_until(|| call.talks() && call.hears_someone());
-    thread::sleep(Duration::from_secs(2)); // so that Doorman knows it from before
-    change("block");
-    wait_until(|| !call.talks());
-    doorman.expect(&format!("block {program} 10.99.0.1:37145"));
-    assert!(!call.hears_someone());
-    assert!(!call.talks(), "pf doesn't forget it");
-    change("remove");
-    wait_until(|| call.talks() && call.hears_someone());
-}
-
-/// Some apps use every network that the Mac has, and not only the way to the internet.
+/// Some apps use every network that the Mac has. One call is with the other end of the tunnel, the next goes through the
+/// VPN, and the last one goes past it.
 #[test]
 #[ignore = "takes over the network"]
 fn a_call_of_a_blocked_app_stops_in_and_past_a_vpn() {
@@ -426,13 +435,29 @@ fn a_call_of_a_blocked_app_stops_in_and_past_a_vpn() {
     let _vpn = vpn("10.99.0.1");
     let program = this_program();
     let change = |action: &str| assert!(self::doorman(&[action, &program]).status().unwrap().success());
-    let calls = ["203.0.113.8:3478", "203.0.113.7:3478"].map(Call::to);
-    assert!(calls.iter().all(Call::talks));
+    let in_vpn = ["10.99.0.1:37145", "203.0.113.8:37145"].map(Call::to);
+    let past_vpn = Call::to("203.0.113.7:3478");
+    in_vpn.iter().for_each(|call| wait_until(|| call.is_answered(*b"one.")));
+    assert!(past_vpn.talks());
     thread::sleep(Duration::from_secs(2)); // so that Doorman knows them from before
+
     change("block");
-    wait_until(|| !calls.iter().any(Call::talks));
+    in_vpn.iter().for_each(|call| wait_until(|| !call.is_answered(*b"two.")));
+    wait_until(|| !past_vpn.talks());
+    for call in &in_vpn {
+        assert!(!call.is_answered(*b"no!!") && call.hears().is_none(), "nobody can be heard");
+    }
     change("remove");
-    wait_until(|| calls.iter().all(Call::talks));
+    for call in &in_vpn {
+        wait_until(|| {
+            call.hears().is_some_and(|word| {
+                assert_ne!(word, *b"no!!", "that was said while the app was blocked");
+                true
+            })
+        });
+        wait_until(|| call.is_answered(*b"yes."));
+    }
+    wait_until(|| past_vpn.talks());
 }
 
 /// Programs that a test needs, until it ends.
