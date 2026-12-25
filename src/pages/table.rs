@@ -46,15 +46,13 @@ impl Found<'_> {
         }
     }
 
-    /// Each with its lines below its heading. They are open, up to as many lines as a page can have.
+    /// Each opens to show its lines.
     fn groups(&self, by: GroupBy) -> Html {
         let groups = group(self.lines.to_vec(), by, self.countries, &self.selection.filter);
-        let lines_before =
-            |index: usize| -> usize { groups[..index].iter().map(|group| group.lines.len().min(LINES_OF_GROUP)).sum() };
         html! {
             div.groups data-list="sorted" {
-                @for (index, group) in groups.iter().take(GROUPS).enumerate() {
-                    details.group data-key=(group.name) open[lines_before(index) < LINES] {
+                @for group in groups.iter().take(GROUPS) {
+                    details.group data-key=(group.name) {
                         (self.heading(group, by))
                         table.connections { (self.rows(&group.lines, LINES_OF_GROUP)) }
                         @if group.lines.len() > LINES_OF_GROUP {

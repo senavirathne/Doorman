@@ -96,9 +96,10 @@ if (main.matches(".menu, .simple")) {
     })
 }
 
-// As in Finder, opening an entry leaves the others where they are. People double-click there, but one click is enough here.
+// As in Finder, opening an entry leaves the others where they are, and sorting leaves the open groups open. People
+// double-click there, but one click is enough here.
 main.addEventListener("click", async event => {
-    const link = event.target.closest(":is(.columns-view li, .icons-view, .path) a")
+    const link = event.target.closest(":is(.columns-view li, .icons-view, .path, .connections thead) a")
     if (!link) return
     event.preventDefault()
     if (event.detail > 1) return

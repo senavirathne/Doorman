@@ -305,7 +305,7 @@ doorman pause /Applications/WhatsApp.app "*" never
 
 - **View** it as icons, as a list, in columns or on a map. ⌘1 to ⌘4 switch between them. As icons and in columns, an app or a site opens like a folder.
 - **Show** only what was allowed, or only what was blocked.
-- **Group by** app, site, country, date, or allowed and blocked.
+- **Group by** app, site, country, date, or allowed and blocked. A click opens a group.
 - **Sort** the list with a click on the title of a column, and with another click the other way round.
 - **Search** for an app or a site with ⌘F.
 - **Filters** can hide web browsers, hide what you exported before, show one line for each app and site, or show only what was faster than a speed.

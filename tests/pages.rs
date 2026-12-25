@@ -558,7 +558,10 @@ fn the_connections_can_be_sorted_and_grouped() {
     assert_eq!(choice(&page, "Group by"), "Site");
     let groups: Vec<&str> = page.split("<details class=\"group\"").skip(1).collect();
     assert_eq!(groups.len(), 2, "{page}");
-    assert!(groups.iter().all(|group| group.split_once('>').unwrap().0.ends_with(" open")), "as in Finder: {page}");
+    assert!(
+        !groups.iter().any(|group| group.split_once('>').unwrap().0.contains(" open")),
+        "a click opens one: {page}"
+    );
     let facebook = groups.iter().find(|group| group.contains("Facebook")).unwrap();
     assert!(
         facebook.contains("www.facebook.com")
