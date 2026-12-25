@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use doorman::{
     Action, App, Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment,
-    Options, Part, ProxyName, ProxyPlace, ProxyRule, SHORT_HELP, Setting, SiteName, SpeedUnit, Step, Undo,
+    Options, Part, Prompt, ProxyName, ProxyPlace, ProxyRule, Reset, SHORT_HELP, Setting, SiteName, SpeedUnit, Step,
+    Undo,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -25,6 +26,13 @@ fn reads_each_command() {
     assert_eq!((command(&["data"]), command(&["data", "30"])), (Command::Data, Command::DataOfDays(30)));
     assert_eq!(command(&["data", "hosts"]), Command::DataOfHosts);
     assert_eq!(command(&["update-blocklists"]), Command::UpdateBlocklists);
+    assert_eq!(command(&["new-session"]), Command::NewSession);
+    assert_eq!(command(&["prompts"]), Command::Prompts);
+    let [prompt, ..] = Prompt::ALL;
+    assert_eq!(command(&["prompt", prompt.name]), Command::Prompt { prompt, with_data: false });
+    assert_eq!(command(&["prompt", prompt.name, "--with-data"]), Command::Prompt { prompt, with_data: true });
+    assert!(mistake(&["prompt", "all"]).starts_with("“all” isn’t one of these: blocked, unusual, "));
+    assert!(!command(&["new-session"]).is_change(), "it changes no rule and no limit");
     let (site, host) = (|name: &str| name.parse::<SiteName>().unwrap(), "*.example.com".parse::<Host>().unwrap());
     let app = || "/Applications/WhatsApp.app".parse().unwrap();
     assert_eq!((command(&["ai-apps"]), command(&["ai-changes"])), (Command::AiApps, Command::AiChanges));
@@ -143,6 +151,17 @@ fn reads_the_commands_for_profiles() {
     assert_eq!((command(&["quit"]), command(&["start"])), (Command::Quit, Command::Start));
     assert_eq!(command(&["uninstall"]), Command::Uninstall { everything: false });
     assert_eq!(command(&["uninstall", "everything"]), Command::Uninstall { everything: true });
+    for (name, what, is_change) in [
+        ("settings", Reset::Settings, false), // only how it looks for this user
+        ("rules", Reset::Rules, true),
+        ("history", Reset::History, true),
+        ("everything", Reset::Everything, true),
+    ] {
+        let command = command(&["reset", name]);
+        assert_eq!((command.is_change(), command), (is_change, Command::Reset(what)));
+    }
+    let choices = "“all” isn’t one of these: settings, rules, history, everything.\n";
+    assert!(mistake(&["reset", "all"]).starts_with(choices), "{}", mistake(&["reset", "all"]));
     assert_eq!(command(&["add-profile", "Travel light", "allow-list"]), Command::AddProfile(travel(), Kind::AllowList));
     assert_eq!(command(&["remove-profile", "Travel light"]), Command::RemoveProfile(travel()));
     assert_eq!(command(&["kind", "Travel light", "ask"]), Command::ChangeKind(travel(), Kind::Ask));

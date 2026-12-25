@@ -1,11 +1,12 @@
 //! The commands that read and change the rules file. They work on any platform.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use doorman::{AiChanges, HELP, Moment, Options, Purpose, SHORT_HELP};
+use doorman::{AiChanges, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP};
 
 /// A folder of its own for each test, removed afterwards.
 struct Folder(PathBuf);
@@ -86,6 +87,64 @@ fn says_when_there_is_nothing_to_remove() {
     let output = Folder::new("nothing").doorman(&["remove", "/usr/bin/curl"]);
     assert!(!output.status.success());
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "doorman: there is no rule for /usr/bin/curl *\n");
+}
+
+/// An AI that can use Terminal reads the data itself.
+#[test]
+fn shows_ready_questions_for_an_ai() {
+    let folder = Folder::new("prompts");
+    let shown = |arguments: &[&str]| String::from_utf8(folder.doorman(arguments).stdout).unwrap();
+    for Prompt { name, title, .. } in Prompt::ALL {
+        assert!(shown(&["prompts"]).contains(&format!("{name:8} {title}")), "{}", shown(&["prompts"]));
+    }
+    let [blocked, ..] = Prompt::ALL;
+    assert_eq!(shown(&["prompt", "blocked"]), blocked.text());
+    let with_data = shown(&["prompt", "blocked", "--with-data"]);
+    let expected = format!("{}\n$ doorman help all\n{HELP}\n$ doorman log 30 --only-blocked\n", blocked.text());
+    assert_eq!(with_data, expected, "it stops there, because no firewall runs");
+}
+
+/// Everything that Doorman keeps next to the rules. The firewall finds rules there all the time.
+#[test]
+fn goes_back_to_how_it_was_on_the_first_day() {
+    let folder = Folder::new("reset");
+    let list = folder.0.join("list.txt");
+    fs::write(&list, "ads.example.com\n").unwrap();
+    let doorman = |command: &str| {
+        let output = folder.doorman(&command.split(' ').collect::<Vec<_>>());
+        assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
+    };
+    let files = || {
+        let names = fs::read_dir(&folder.0).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names.filter(|name| name != "list.txt").collect::<BTreeSet<_>>()
+    };
+    fs::write(folder.rules(), "").unwrap();
+    for command in [
+        "block /usr/bin/curl",
+        "add-profile Travel ask",
+        "profile Travel",
+        "add-blocklist Gambling",
+        &format!("import-blocklist Mine {}", list.display()),
+        "remove-streaming-site YouTube",
+        "add-ai-app /usr/bin/curl",
+        "keep-log 7 days",
+        "proxy add work socks5://127.0.0.1:1080",
+        "off",
+    ] {
+        doorman(command);
+    }
+    AiChanges::new(folder.rules())
+        .make(Options::parse(["block", "/usr/bin/curl", "a.com"]).unwrap().step, "claude", Moment::now())
+        .unwrap();
+    assert_eq!(files().len(), 10, "each kind of file: {:?}", files());
+    let backup = folder.0.join("rules.backup");
+    fs::write(&backup, "mine").unwrap();
+
+    doorman("reset rules");
+    assert_eq!(files(), ["rules", "rules.backup"].map(String::from).into(), "nobody else's files");
+    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), include_str!("../Resources/doorman.rules"));
+    assert!(!fs::symlink_metadata(folder.rules()).unwrap().is_symlink());
+    doorman("rules"); // they have no mistake
 }
 
 /// Homebrew's commands are links, and macOS reports the program they lead to.

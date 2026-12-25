@@ -148,6 +148,12 @@ impl Meter {
         self.counters.values_mut().for_each(|counter| counter.this_session = 0);
     }
 
+    /// Everything counts from zero, also for the limits.
+    pub(crate) fn forget(&mut self) -> io::Result<()> {
+        self.begin_session();
+        self.apps.forget().and(self.places.forget()).and(self.profiles.forget()).and(self.parts.forget())
+    }
+
     pub(crate) fn save(&self) -> io::Result<()> {
         self.apps.save().and(self.places.save()).and(self.profiles.save()).and(self.parts.save())
     }
@@ -244,6 +250,11 @@ impl<Name: Clone + Ord + fmt::Display + FromStr> Limited<Name> {
             None if limit.period == Period::Day => sum.today,
             None => sum.this_month(),
         }
+    }
+
+    fn forget(&mut self) -> io::Result<()> {
+        self.since_start.counts.values_mut().for_each(|(_, bytes)| *bytes = 0);
+        self.days.forget()
     }
 
     fn save(&self) -> io::Result<()> {
@@ -366,6 +377,11 @@ impl<Name: Clone + Ord + fmt::Display + FromStr> DailySums<Name> {
         let saved = self.save();
         *self = Self::new(self.folder.clone(), day, self.days_kept);
         saved
+    }
+
+    fn forget(&mut self) -> io::Result<()> {
+        self.sums.clear();
+        records::forget(&self.folder)
     }
 
     fn save(&self) -> io::Result<()> {

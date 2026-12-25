@@ -100,7 +100,7 @@ impl<D: Desktop> Pages<D> {
                 }
                 h2.section { "Sites" }
                 ul data-list="sorted" { @for addresses in &sites { (entry(addresses, switched == Some(addresses[0].site.to_string().as_str()))) } }
-                @if has_changes { div.buttons { a.quiet href="?streaming&reset" { "Back to Doorman’s own list" } } }
+                @if has_changes { div.buttons { a.quiet href="?streaming&reset" { "Reset to Doorman’s own list" } } }
                 h2.section { "Another site" }
                 p { "Is a site missing? Play a video there, and look under Connections for what uses the most data." }
                 form.settings {

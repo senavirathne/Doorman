@@ -26,6 +26,7 @@ use crate::data_use::Meter;
 use crate::flows::OpenFlows;
 use crate::icons::{Icons, host_of};
 use crate::limit::Stage;
+use crate::reset::should_forget;
 use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
@@ -707,6 +708,11 @@ impl<M: Mac> Firewall<M> {
                 (&mut client).take(MAX_REQUEST).read_to_string(&mut connections).await?;
                 (Vec::new(), connections.lines().map(|line| format!("{}\n", self.subject_of(line))).collect())
             }
+            "new-session" => {
+                self.session.lock().unwrap().restart(self.mac.now());
+                self.meter.lock().unwrap().begin_session();
+                (Vec::new(), String::new())
+            }
             "log-size" => (Vec::new(), self.log.lock().unwrap().size().to_string()),
             "proxies" => (Vec::new(), proxies_text(&self.proxies.list().unwrap_or_default())),
             "routers" => (Vec::new(), self.mac.routers().iter().map(|router| format!("{router}\n")).collect()),
@@ -758,6 +764,9 @@ impl<M: Mac> Firewall<M> {
         loop {
             self.follow_switch();
             self.follow_network();
+            if should_forget(self.file.path()) {
+                self.forget_history();
+            }
             self.count_data();
             self.log.lock().unwrap().tick(self.mac.now());
             self.save_log(false);
@@ -1076,6 +1085,18 @@ impl<M: Mac> Firewall<M> {
             speed: 0,
             download_seconds: Some(0),
         });
+    }
+
+    /// What apps have done, and which sites someone has visited.
+    fn forget_history(&self) {
+        let now = self.mac.now();
+        *self.recent.lock().unwrap() = Recent::default();
+        self.session.lock().unwrap().restart(now);
+        let log = self.log.lock().unwrap().forget(now);
+        let data = self.meter.lock().unwrap().forget();
+        if let Err(error) = log.and(data).and(self.icons.forget_old(0)) {
+            self.mac.log(&format!("can't delete all of the history: {error}"));
+        }
     }
 
     fn count_data(&self) {

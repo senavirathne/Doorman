@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{LazyLock, OnceLock};
 use std::{fs, ptr, thread};
@@ -25,6 +26,9 @@ use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask, WKWebView, WKWebViewCon
 
 use super::administrator;
 use super::waiting::wait_for;
+
+/// Only root can change it.
+const PROGRAM: &str = "/Library/PrivilegedHelperTools/doorman";
 
 /// The window for profiles. A web view shows its pages. They come from this program, not from the internet.
 pub struct Window {
@@ -339,6 +343,10 @@ impl Desktop for Mac {
         let _ = BlocklistStatus::update(ACTIVITY_SOCKET); // the page says it if Doorman is off
     }
 
+    fn begin_session(&self) {
+        let _ = Activity::begin_session(ACTIVITY_SOCKET); // the page says it if Doorman is off
+    }
+
     fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>> {
         doorman::listed(ACTIVITY_SOCKET, connections).unwrap_or_default()
     }
@@ -349,6 +357,14 @@ impl Desktop for Mac {
 
     fn countries(&self) -> &Countries {
         COUNTRIES_TABLE.get_or_init(|| Countries::load(COUNTRIES).unwrap_or_default())
+    }
+
+    fn output(&self, words: &[&str]) -> Result<String, String> {
+        let words: Vec<String> = words.iter().map(ToString::to_string).collect();
+        let output = wait_for(move || Command::new(PROGRAM).args(words).output(), self.0);
+        let output = output.map_err(|error| error.to_string())?;
+        let [text, problem] = [output.stdout, output.stderr].map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        if output.status.success() { Ok(text) } else { Err(problem) }
     }
 
     fn copy(&self, text: &str) {

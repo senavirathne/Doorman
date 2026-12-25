@@ -100,7 +100,8 @@ impl Setting {
     }
 }
 
-fn read<T: Copy + Display>(text: &str, choices: &[T]) -> Result<T, String> {
+/// Says what is possible if the text is something else.
+pub(crate) fn read<T: Copy + Display>(text: &str, choices: &[T]) -> Result<T, String> {
     let names: Vec<String> = choices.iter().map(ToString::to_string).collect();
     let index = names.iter().position(|name| name == text);
     index.map(|index| choices[index]).ok_or_else(|| format!("“{text}” isn’t one of these: {}.", names.join(", ")))

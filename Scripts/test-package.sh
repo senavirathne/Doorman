@@ -528,6 +528,10 @@ sleep 1
 osascript -e 'tell application "System Events" to key code 36'  # Return confirms the place that macOS suggests
 saved_file() { find ~ -maxdepth 2 -name "Doorman connections.csv" 2>/dev/null | grep .; }
 check "the file is there" within 10 saved_file
+check "the window has questions for an AI" page "Terminal and AI" press
+check "one can be copied with the data" within 10 page "Copy with my data: What was blocked, and was it right?" press
+is_question() { pbpaste | grep -q "Whether the block is probably a mistake" && pbpaste | grep -q "^/usr/bin/curl,.*,block,"; }
+check "the clipboard has both" within 15 is_question
 sudo doorman profile Default
 
 in_use() { doorman profiles | grep -q "^\* $1 "; }
@@ -1042,6 +1046,17 @@ menu_process=$(pgrep -x Doorman)  # another one since the update
 kill "$menu_process"
 is_restarted() { pgrep -x Doorman | grep -qvx "$menu_process"; }
 check "launchd brings the icon back" within 20 is_restarted
+
+# As on the first day, without installing it again.
+always_approve
+sudo doorman add-profile Another ask
+check "it can be reset" doorman reset everything
+check "the rules are those of the first day" diff "$rules" "$package/doorman.rules"
+has_logged() { doorman log 30 | grep -q "^/usr/bin/curl,"; }
+check "its log is empty" within 5 refute has_logged
+check "it looks as on the first day" shows "^mode simple" doorman settings
+check "it goes on" redirects
+ask_again
 
 # macOS can install a package, but not remove it. So Doorman does that itself.
 doorman uninstall everything >answer.txt 2>&1 &

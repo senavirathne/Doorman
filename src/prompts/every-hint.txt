@@ -1,0 +1,6 @@
+Keep in mind
+- The log shows who connected where, not what was sent. A blocked attempt delivered no data. Don't claim a privacy violation without proof.
+- A web page opened inside an app can cause connections that have nothing to do with the app's maker.
+- Say clearly what is proven, with a link, and what is a guess.
+- Before you call a name an imitation, check whether the real company owns it.
+- If a host belongs to the company that made you, say so.

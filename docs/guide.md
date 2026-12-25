@@ -103,6 +103,21 @@ doorman keep-log 14 days
 doorman keep-log 50 MB
 ```
 
+### Reset
+
+At the end of **Settings**, you can go back to how Doorman was on the first day. macOS asks you before anything is deleted, because nobody can take that back.
+
+| What | What happens |
+| --- | --- |
+| Settings | The speeds, the data in the menu, and how much of the log stays are as at first. |
+| Rules | All rules, profiles, limits and lists are gone. Every app can connect then. |
+| History | The log of connections and the data use are empty. Data limits start again. |
+| Everything | All of this, as if Doorman were new |
+
+```bash
+doorman reset history
+```
+
 ## Profiles
 
 Open Doorman from its menu or the Applications folder to add a profile or to change one. There are three kinds:
@@ -144,7 +159,7 @@ doorman add-network Travel "Hotel Zur Post"
 
 The menu shows how much data your apps have used today. **Data use** in the advanced window has each app's share and its speed right now. Click an app to see which sites and hosts it has used the data for. The busiest are orange. **This month** and **12 months** show a chart: point at a column for its amount, and click it for the apps of that day or month.
 
-**Current session** counts from the moment your Mac connects to a network, such as when you plug in a dongle, until it disconnects. Sleep can disconnect it, too. The numbers stay until the next session begins. It also starts again when Doorman does, such as after an update.
+**Current session** counts from the moment your Mac connects to a network, such as when you plug in a dongle, until it disconnects. Sleep can disconnect it, too. The numbers stay until the next session begins, or until you click **Reset** to count from now on. It also starts again when Doorman does, such as after an update.
 
 The numbers in Terminal, for each app and for each host:
 
@@ -219,7 +234,7 @@ The page knows where the videos of 18 sites come from, such as YouTube, Facebook
 - Click **2 addresses** below a site to see them, and to switch off one that slows down too much. The switch in front of a site is for all of them.
 - **These use a lot of data too** has other sites that send videos and aren't on the list yet. One click adds them.
 - **Another site:** play a video there, and look under **Connections** for the host with the most data. You can paste a whole web address.
-- **Back to Doorman's own list** undoes all your changes. Otherwise they stay when a new version of Doorman knows more addresses. They are in `/etc/doorman.streaming-sites`.
+- **Reset to Doorman's own list** undoes all your changes. Otherwise they stay when a new version of Doorman knows more addresses. They are in `/etc/doorman.streaming-sites`.
 
 ```bash
 doorman add-streaming-site Facebook "scontent*.fbcdn.net"
@@ -366,13 +381,15 @@ These choices belong to a profile, and the narrowest one counts.
 
 - **View** it as icons, as a list, in columns or on a map. ⌘1 to ⌘4 switch between them. As icons and in columns, an app or a site opens like a folder.
 - **Show** only what was allowed, or only what was blocked.
-- **Group by** app, site, country, date, or allowed and blocked.
+- **Group by** app, site, country, date, or allowed and blocked. A click opens a group.
 - **Sort** the list with a click on the title of a column, and with another click the other way round.
 - **Search** for an app or a site with ⌘F. The list follows while you type, and shows everything again once the field is empty.
+- **Reset** shows everything again, in the usual order.
 - **Filters** can hide web browsers, hide what you exported before, show one line for each app and site, or show only what was faster than a speed.
 
 | Column | What it says |
 | --- | --- |
+| Where to | The name of the site, and below it its IP address. A site can have many, and the columns view has them all. |
 | Times | How often the app connected |
 | Duration | For how long the connections were open |
 | Data | ↓ downloaded and ↑ uploaded |
@@ -383,7 +400,7 @@ Click **Limit…** in a line to stop [large downloads](#large-downloads) from th
 
 Then export what is left:
 
-- **Copy for an AI** puts the list on the clipboard, with a question about unusual connections. The AI can answer with a [block list](#your-own-lists).
+- **Copy for an AI** puts the list on the clipboard, with a question about unusual connections. If it shows only what was blocked, the question is whether that was right. The AI can answer with a [block list](#your-own-lists).
 - **Save as a file…** makes a table for a spreadsheet, or to attach to a chat.
 
 The countries come from public records about an address. For large services such as Google's, it can be the company's country rather than the server's.
@@ -431,7 +448,7 @@ Each column of the list then has a field of its own. With several, all have to m
 
 **Blocklists** in the window has a ready-made list for each purpose: ads, trackers and malware, phishing and scams, gambling, adult sites, social networks, piracy, and fake news. Doorman blocks what is on a list for every app and in every profile.
 
-Each ready-made list comes from several public lists. Click **5 of 7 lists** to see them, and switch on those that you want. Doorman counts a host once, however many of them have it. For each address, it says whether somebody still looks after it:
+Each ready-made list comes from several public lists. Click **5 of 7 lists** to see them, and switch on those that you want. **Reset to Doorman's own choice** goes back to the usual ones. Doorman counts a host once, however many of them have it. For each address, it says whether somebody still looks after it:
 
 - **Changed today: 1,120 added, 15 removed** is what the latest version has changed.
 - **No change since 20 July,** in orange, means that nothing has changed for more than 30 days.
@@ -547,6 +564,21 @@ Several changes in one command need only one approval:
 doorman do "add-profile Travel ask" "limit Travel 500 MB a day" "profile Travel"
 ```
 
+### Questions for an AI
+
+An AI can also explain what Doorman has seen. Under **Terminal and AI** are ready questions, such as what was blocked and whether that was right, what uses your data, and which companies your apps talk to. The AI gives advice, and changes nothing.
+
+- **Copy** is for an AI that can use Terminal. It reads your data itself.
+- **Copy with my data** is for all others. It says which sites you visited, so read it first.
+
+```bash
+doorman prompts
+```
+
+```bash
+doorman prompt blocked --with-data | pbcopy
+```
+
 ### What an AI may change without your approval
 
 Some requests should just work, such as "stop WhatsApp when it downloads something large". So under **Terminal and AI** you can switch on the apps that an AI may restrict without asking you. At first there are none.
@@ -579,7 +611,7 @@ Everything that you can click has a command:
 | --- | --- |
 | What happens now, what waits for an answer, and what keeps trying | `doorman status` |
 | Allow or block, always or for a while | `doorman allow`, `doorman block`, `doorman remove` |
-| Data use | `doorman data`, `doorman data hosts`, `doorman data 30` |
+| Data use | `doorman data`, `doorman data hosts`, `doorman data 30`, `doorman new-session` |
 | Connections, with their groups and filters | `doorman log 7 --group-by app --no-browsers` |
 | Copy for an AI | `doorman log --for-ai` |
 | Map | `doorman log --by-country` |
@@ -591,6 +623,8 @@ Everything that you can click has a command:
 | [Proxies](#proxies), only in the beta | `doorman proxies`, `doorman proxy use work /Applications/Slack.app` |
 | Apps for an AI, and what it has changed | `doorman ai-apps`, `doorman add-ai-app`, `doorman ai-changes`, `doorman undo` |
 | Settings, and the pin | `doorman set speeds MB/s`, `doorman set pin on` |
+| Questions for an AI | `doorman prompts`, `doorman prompt blocked` |
+| Reset | `doorman reset settings`, `doorman reset rules`, `doorman reset history`, `doorman reset everything` |
 | Large downloads | `doorman pause "*" "*" above 1.34 Mbit/s over 120 s for 1 h` |
 | All rules, and how often they were used | `doorman rules --uses` |
 

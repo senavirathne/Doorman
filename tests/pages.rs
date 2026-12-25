@@ -5,8 +5,8 @@ mod fake_desktop;
 use std::fs;
 
 use doorman::{
-    AiChanges, BlocklistStatus, Countries, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList, Period, Purpose,
-    Rules, csv, question_for_ai, summarize,
+    AiChanges, BlocklistStatus, Countries, Filter, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList, Period,
+    Prompt, Purpose, Rules, Settings, csv, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -268,12 +268,16 @@ fn the_data_page_has_the_current_session() {
     assert!(texts(&session).join("|").contains(&format!("{dropbox}curl|5 KB|")), "{session}");
     assert!(!session.contains("Chrome"), "it has used nothing since: {session}");
 
+    let page = mac.click(&session, "Reset the current session");
+    assert!(mac.has_new_session.get() && page.contains("<h1>Current session</h1>"), "{page}");
+
     let yesterday = FakeDesktop::new("old-session", "allow * *\n", &["session 2026-12-21 23:05:00"]);
     let session = yesterday.open("doorman://window/?data=session");
     assert!(texts(&session).contains(&"0 B since yesterday 23:05, 0 Mbit/s now".to_string()), "{session}");
     let offline = FakeDesktop::new("no-session", "allow * *\n", &DATA[..3]);
     let session = offline.open("doorman://window/?data=session");
     assert!(session.contains("This Mac hasn’t been on a network yet."), "{session}");
+    assert!(link(&session, "Reset the current session").is_none(), "{session}");
 }
 
 fn with_history(name: &str) -> FakeDesktop {
@@ -429,6 +433,7 @@ fn the_connections_page_says_who_connects_where_and_why() {
     assert!(rows[0].contains("Safari") && rows[0].contains("bank.example"), "the latest comes first");
     assert!(rows[1].contains("x.ads.com") && rows[1].contains("Blocked"));
     assert!(rows[1].contains("not signed") && !rows[2].contains("not signed"), "{}", rows[1]);
+    assert!(rows[1].contains("<small>1.2.3.4</small>") && !rows[2].contains("<small>192.168.8.1</small>"), "{page}");
     for part in ["curl", "started by router.sh", "http://192.168.8.1/api/status", ">↓ 1 KB<small>↑ 90 B</small>"] {
         assert!(rows[2].contains(part), "{part} in {}", rows[2]);
     }
@@ -484,6 +489,33 @@ fn the_connections_can_be_browsed_as_in_finder() {
     assert_eq!((columns(&sorted)[0][0].as_str(), choice(&sorted, "View as")), ("curl", "Columns"));
     let list = mac.click(&page, "List");
     assert!(list.contains("<table") && list.contains("icon?app=") && !list.contains("open="), "{list}");
+}
+
+/// A host can have many of them.
+#[test]
+fn the_connections_page_has_the_addresses_of_a_host() {
+    let mut mac = FakeDesktop::new("addresses", "allow * *\n", &[]);
+    let line = |minute: u8, host: &str, address: &str| {
+        let line = format!("2026-12-22 09:{minute:02}:00|1|allow|/usr/bin/curl|-|{host}|{address}|-|5|7");
+        (1, line.replace('|', "\t").parse().unwrap())
+    };
+    mac.log = vec![
+        line(1, "www.a.example", "1.2.3.4:443"),
+        line(2, "www.a.example", "1.2.3.5:443"),
+        line(3, "www.a.example", "[2001:db8::7]:443"),
+        line(3, "www.a.example", "1.2.3.5:443"),
+        line(4, "cdn.a.example", "1.2.3.9:443"),
+    ];
+    let page = mac.open("doorman://window/?connections&days=1");
+    let one = "www.a.example<small title=\"1.2.3.4, 1.2.3.5, 2001:db8::7\">1.2.3.5 and 2 more</small>";
+    assert!(page.contains(one) && page.contains("cdn.a.example<small>1.2.3.9</small>"), "{page}");
+    let page = mac.open("doorman://window/?connections&days=1&by=domain");
+    assert!(texts(&page).contains(&"such as cdn.a.example, 1.2.3.9 and 3 more".into()), "{page}");
+    let page = mac.open("doorman://window/?connections&days=1&view=columns&open=curl%0Aa.example%0Awww.a.example");
+    assert!(
+        texts(&page).windows(3).any(|part| part == ["Address", "1.2.3.5:443", "also 1.2.3.4, 2001:db8::7"]),
+        "{page}"
+    );
 }
 
 /// It says what a limit for a site would do.
@@ -558,7 +590,10 @@ fn the_connections_can_be_sorted_and_grouped() {
     assert_eq!(choice(&page, "Group by"), "Site");
     let groups: Vec<&str> = page.split("<details class=\"group\"").skip(1).collect();
     assert_eq!(groups.len(), 2, "{page}");
-    assert!(groups.iter().all(|group| group.split_once('>').unwrap().0.ends_with(" open")), "as in Finder: {page}");
+    assert!(
+        !groups.iter().any(|group| group.split_once('>').unwrap().0.contains(" open")),
+        "a click opens one: {page}"
+    );
     let facebook = groups.iter().find(|group| group.contains("Facebook")).unwrap();
     assert!(
         facebook.contains("www.facebook.com")
@@ -590,6 +625,30 @@ fn the_connections_can_be_sorted_and_grouped() {
     assert!(order(&page).len() == 3 && !page.contains("in-site"), "the switch turns them off: {page}");
     let page = mac.open("doorman://window/?connections&days=1&regex=yes&search=ads(");
     assert!(page.contains("“ads(” isn’t a regular expression") && order(&page).is_empty(), "{page}");
+}
+
+/// The time and the view stay, because they say what someone looks at.
+#[test]
+fn the_connections_can_be_reset() {
+    let mac = with_log("reset");
+    let usual = "?connections=&days=7&view=columns";
+    let reset = |change: &str| link(&mac.open(&format!("doorman://window/{usual}&{change}")), "Reset");
+    for change in [
+        "search=curl",
+        "only=blocked",
+        "country=LK",
+        "browsers=no",
+        "exported=no",
+        "by=domain",
+        "regex=yes",
+        "faster=1",
+        "group=app",
+        "sort=data",
+        "open=curl&group=app",
+    ] {
+        assert_eq!(reset(change).as_deref(), Some(usual), "{change}");
+    }
+    assert_eq!((reset(""), reset("open=curl")), (None, None), "there is nothing to reset");
 }
 
 /// The full paths are in the export.
@@ -630,7 +689,7 @@ fn exports_exactly_the_connections_on_the_page() {
     let curl: Vec<LoggedConnection> = mac.log[..2].iter().map(|(_, line)| line.clone()).collect();
     let summaries = summarize(&curl);
     let copied = mac.click(&page, "Copy for an AI");
-    assert_eq!(*mac.copied.borrow(), question_for_ai(&summaries, &mac.countries));
+    assert_eq!(*mac.copied.borrow(), question_for_ai(&Filter::default(), &summaries, &mac.countries));
     assert!(copied.contains("Paste it into a chat") && rows(&copied).len() == 2, "{copied}");
     mac.click(&page, "Save as a file…");
     let table = csv(&summaries, &mac.countries);
@@ -799,7 +858,7 @@ fn the_streaming_sites_have_a_page() {
     let page = mac.click(&mac.open("doorman://window/"), "Streaming sites");
     assert_eq!((state(&page, "YouTube"), state(&page, "*.googlevideo.com")), ("true", "true"));
     assert!(texts(&page).contains(&"1 address".into()) && texts(&page).contains(&"2 addresses".into()), "{page}");
-    assert!(link(&page, "Back to Doorman’s own list").is_none(), "nothing has changed");
+    assert!(link(&page, "Reset to Doorman’s own list").is_none(), "nothing has changed");
 
     let page = mac.click(&page, "*.cdninstagram.com");
     assert_eq!((state(&page, "Instagram"), state(&page, "*.cdninstagram.com")), ("true", "false"));
@@ -824,7 +883,7 @@ fn the_streaming_sites_have_a_page() {
     let page = mac.click(&page, "Add *.www.facebook.com");
     assert_eq!(state(&page, "*.www.facebook.com"), "true");
     assert!(!page.contains("this month"), "there is nothing left to suggest: {page}");
-    let page = mac.click(&page, "Back to Doorman’s own list");
+    let page = mac.click(&page, "Reset to Doorman’s own list");
     assert_eq!(state(&page, "YouTube"), "true");
     assert!(tag(&page, "*.www.facebook.com").is_none() && tag(&page, "Add *.www.facebook.com").is_some(), "{page}");
 }
@@ -912,6 +971,49 @@ fn the_window_limits_the_log() {
     let page = mac.open("doorman://window/?settings&keep-log=12+days"); // as someone can do in Terminal
     assert_eq!((state(&page, "12 days"), state(&page, "7 days"), state(&page, "14 days")), ("true", "false", "false"));
     assert_eq!(mac.questions.borrow()[1], "delete the oldest connections once its log is larger than 20 MB");
+}
+
+#[test]
+fn the_settings_can_be_reset() {
+    let mac = FakeDesktop::new("reset-settings", "allow * *\n", &DATA);
+    let page = mac.open("doorman://window/?settings");
+    let page = mac.click(&mac.click(&page, "MB/s"), "This month");
+    let page = mac.click(&page, "Reset these settings");
+    assert_eq!((state(&page, "Mbit/s"), state(&page, "Today")), ("true", "true"));
+    assert!(mac.questions.borrow().is_empty(), "these need no password");
+
+    let page = mac.click(&mac.click(&page, "7 days"), "20 MB");
+    let page = mac.click(&page, "Reset these settings");
+    assert_eq!((state(&page, "30 days"), state(&page, "100 MB")), ("true", "true"));
+    assert_eq!(mac.questions.borrow().len(), 3, "both limits of the log are one question");
+    assert!(page.contains("data-mode=\"advanced\""), "that isn't on this page: {page}");
+    mac.click(&page, "Reset these settings");
+    assert_eq!(mac.questions.borrow().len(), 3, "nothing is left to reset");
+}
+
+/// Whoever cancels keeps everything, also what needs no approval.
+#[test]
+fn the_whole_app_can_be_reset() {
+    let mac = FakeDesktop::new("reset-app", "block * *\n", &DATA);
+    let page = mac.open("doorman://window/?settings&speeds=MB%2Fs");
+    let exported = mac.folder.join("exported");
+    fs::write(&exported, "0123456789abcdef\n").unwrap();
+    mac.cancels.set(true);
+    let page = mac.click(&page, "Reset everything");
+    assert_eq!((state(&page, "MB/s"), mac.current_rules().as_str()), ("true", "block * *\n"));
+    assert!(exported.exists() && !page.contains("role=\"status\""), "{page}");
+    mac.cancels.set(false);
+
+    let first_rules = include_str!("../Resources/doorman.rules");
+    let page = mac.click(&page, "Reset the rules");
+    assert!(page.contains("Every app can connect now.") && mac.current_rules() == first_rules, "{page}");
+    assert!(exported.exists() && state(&page, "MB/s") == "true", "the rest stays");
+    let page = mac.click(&page, "Delete the history");
+    assert!(page.contains("The log and the data use are empty now.") && !exported.exists(), "{page}");
+    let page = mac.click(&page, "Reset everything");
+    assert_eq!(fs::read_to_string(mac.folder.join("settings")).unwrap(), Settings::default().to_string());
+    assert!(page.contains("Doorman is as on the first day."), "{page}");
+    assert_eq!(mac.questions.borrow().len(), 4);
 }
 
 #[test]
@@ -1229,7 +1331,14 @@ fn a_purpose_and_each_of_its_addresses_is_a_switch() {
     assert!(addresses.contains("<details open") && page.matches("<details open").count() == 1, "for the next click");
     let page = mac.click(&page, "Gambling");
     assert_eq!(states(&page), [false; 4]);
-    assert_eq!(states(&mac.click(&page, "Gambling")), [true, true, false, false], "it remembers the choice");
+    let page = mac.click(&page, "Gambling");
+    assert_eq!(states(&page), [true, true, false, false], "it remembers the choice");
+
+    let page = mac.click(&mac.click(&page, other.name), "Reset the lists for Gambling");
+    assert_eq!(states(&page), [true, true, true, false]);
+    assert!(page.contains("<details open") && link(&page, "Reset the lists for Gambling").is_none(), "{page}");
+    let page = mac.click(&mac.click(&page, first.name), second.name);
+    assert!(link(&page, "Reset the lists for Gambling").is_none(), "it is off: {page}");
 }
 
 #[test]
@@ -1427,6 +1536,24 @@ fn an_ai_can_learn_the_commands() {
     }
     let page = mac.click(&page, "Copy the instructions");
     assert!(mac.copied.borrow().ends_with(HELP) && page.contains("Copied."), "{page}");
+}
+
+#[test]
+fn an_ai_can_explain_what_doorman_has_seen() {
+    let mac = FakeDesktop::new("prompts", "allow * *\n", &[]);
+    let page = mac.open("doorman://window/?terminal");
+    for prompt in Prompt::ALL {
+        let copied = mac.click(&page, &format!("Copy: {}", prompt.title));
+        assert!(copied.contains("Copied. Paste it into a chat with an AI."), "{copied}");
+        assert_eq!(*mac.copied.borrow(), prompt.text());
+        let copied = mac.click(&page, &format!("Copy with my data: {}", prompt.title));
+        assert!(copied.contains("It says which sites you visited, so read it first."), "{copied}");
+        assert_eq!(*mac.copied.borrow(), format!("output of prompt {} --with-data", prompt.name));
+    }
+    mac.runs.set(false);
+    let [first, ..] = Prompt::ALL;
+    let page = mac.click(&page, &format!("Copy with my data: {}", first.title));
+    assert!(page.contains("The firewall is off.") && !page.contains("Copied"), "{page}");
 }
 
 #[test]

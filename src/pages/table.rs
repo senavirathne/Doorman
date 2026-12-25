@@ -1,5 +1,7 @@
 //! The connections in a list, with titles to sort by and in groups, as Finder shows files.
 
+use std::net::IpAddr;
+
 use maud::{Html, html};
 
 use super::browse::icon;
@@ -16,6 +18,7 @@ use crate::{
 const LINES: usize = 300;
 const GROUPS: usize = 60;
 const LINES_OF_GROUP: usize = 20;
+const ADDRESSES: usize = 20;
 
 const TITLES: [(Column, &str); 8] = [
     (Column::Program, "Program"),
@@ -46,15 +49,13 @@ impl Found<'_> {
         }
     }
 
-    /// Each with its lines below its heading. They are open, up to as many lines as a page can have.
+    /// Each opens to show its lines.
     fn groups(&self, by: GroupBy) -> Html {
         let groups = group(self.lines.to_vec(), by, self.countries, &self.selection.filter);
-        let lines_before =
-            |index: usize| -> usize { groups[..index].iter().map(|group| group.lines.len().min(LINES_OF_GROUP)).sum() };
         html! {
             div.groups data-list="sorted" {
-                @for (index, group) in groups.iter().take(GROUPS).enumerate() {
-                    details.group data-key=(group.name) open[lines_before(index) < LINES] {
+                @for group in groups.iter().take(GROUPS) {
+                    details.group data-key=(group.name) {
                         (self.heading(group, by))
                         table.connections { (self.rows(&group.lines, LINES_OF_GROUP)) }
                         @if group.lines.len() > LINES_OF_GROUP {
@@ -102,6 +103,11 @@ impl Found<'_> {
         let Summary { latest, place, ports, count, last, open_times, sent, received, downloaded, speed, .. } = line;
         let unusual: Vec<String> = ports.iter().filter(|port| ![80, 443].contains(port)).map(u16::to_string).collect();
         let is_one_place = matches!(place, Host::Name(_) | Host::Address(_));
+        let address = latest.address.ip();
+        let (addresses, others) = match line.addresses.len() {
+            0 | 1 => (address.to_string(), None),
+            number => (format!("{address} and {} more", number - 1), Some(list(&line.addresses))),
+        };
         let key = format!("{} {} {} {place} {ports:?}", latest.action, latest.program, latest.started_by);
         let app = latest.program.bundle();
         html! {
@@ -124,7 +130,8 @@ impl Found<'_> {
                         @let by = latest.list.as_ref().map(|list| format!(" by {}", title(list))).unwrap_or_default();
                         " " span.blocked { "Blocked" (by) }
                     }
-                    @if !is_one_place { small { "such as " (Destination::of(&latest.connection()).host) } }
+                    @if !is_one_place { small title=[others] { "such as " (Destination::of(&latest.connection()).host) @if latest.host.is_some() { ", " (addresses) } } }
+                    @else if latest.host.is_some() { small title=[others] { (addresses) } }
                     @if latest.path.is_some() { small { (latest.url().unwrap_or_default()) } }
                 }
                 td { (line.country(self.countries).map(Country::name).unwrap_or_default()) }
@@ -152,6 +159,11 @@ impl Found<'_> {
     pub(super) fn time(&self, Moment { day, hour, minute, .. }: Moment) -> Html {
         html! { (format!("{hour:02}:{minute:02}")) @if self.selection.days > 1 { small { (day) } } }
     }
+}
+
+/// Such as `1.2.3.4, 1.2.3.5`. A large service can have hundreds.
+pub(super) fn list<'a>(addresses: impl IntoIterator<Item = &'a IpAddr>) -> String {
+    addresses.into_iter().take(ADDRESSES).map(ToString::to_string).collect::<Vec<_>>().join(", ")
 }
 
 pub(super) fn time_open(times: &OpenTimes, is_open: bool) -> Html {

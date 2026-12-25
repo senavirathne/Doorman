@@ -1454,6 +1454,46 @@ async fn a_session_lasts_as_long_as_the_network() {
     let wifi_with_the_same_address = WayOut { interface: 4, ..dongle };
     connect_to(Some(wifi_with_the_same_address));
     setup.wait_for_session(Some(at(14)), [0, 1_500, 1_500]).await;
+
+    app.write_all(&[7; 200]).await.unwrap();
+    setup.wait_for_session(Some(at(14)), [200, 1_700, 1_700]).await;
+    set_time(at(15));
+    let socket = setup.socket.clone();
+    spawn_blocking(move || Activity::begin_session(socket)).await.unwrap().unwrap();
+    setup.wait_for_session(Some(at(15)), [0, 1_700, 1_700]).await; // someone wants to count from now on
+}
+
+/// The firewall has a part of it only in its memory.
+#[tokio::test]
+async fn forgets_what_apps_have_done() {
+    let setup = Setup::new("allow * *\nlimit 1 KB a day\n", Some(echo_server().await), &[]).await;
+    *setup.mac.way_out.lock().unwrap() = Some(WayOut { interface: 5, router: [192, 168, 8, 1].into() });
+    let mut open = setup.connect().await;
+    open.write_all(b"hello").await.unwrap();
+    exchange(setup.connect().await, b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n").await.unwrap();
+    setup.wait_for_usage(79, 79).await;
+    assert!(!setup.icon("example.com").await.is_empty() || setup.usage.join("icons").exists());
+
+    setup.change("reset history").await.unwrap();
+    assert_eq!(setup.questions().len(), 1);
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let Activity { data, recent, limits, places, .. } = setup.activity().await;
+    assert_eq!(
+        (data.len(), recent.len(), places.len(), limits[0].used),
+        (0, 0, 0, 0),
+        "{data:?} {recent:?} {places:?}"
+    );
+    let log = setup.log(30).await;
+    assert_eq!(log.iter().map(|line| (line.is_open, line.sent)).collect::<Vec<_>>(), [(true, 0)], "what is still open");
+    let icons = fs::read_dir(setup.usage.join("icons")).map_or(0, Iterator::count);
+    assert_eq!(icons, 0, "they say which sites someone has visited");
+
+    open.write_all(b"again").await.unwrap();
+    setup.wait_for_usage(5, 5).await;
+    setup.firewall.save();
+    let setup = setup.restart().await;
+    setup.wait_for_usage(5, 5).await;
+    assert_eq!(setup.log(30).await.iter().map(|line| line.sent).sum::<u64>(), 5);
 }
 
 /// macOS can take the network away for a moment, such as when it sets it up again.

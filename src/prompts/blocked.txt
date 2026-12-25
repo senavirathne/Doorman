@@ -1,0 +1,18 @@
+Analyze what Doorman, the firewall on my Mac, has blocked in the last 30 days, and advise me what to change.
+
+{RULES}
+
+For each app and blocked host, find out
+1. How often it was tried, and what blocked it: which list, one of my rules, the profile or a limit.
+2. Who owns the host, and what it is for.
+3. Whether the block is probably a mistake: does the host belong to the app's own maker, or does the maker say that the app needs it?
+4. Whether an exception exists already, but only for another app.
+
+{KEEP IN MIND}
+- Never advise allowing what a list against phishing and scams has blocked. Tell me which app tried it, and whether I should remove that app. The lists against ads, trackers and malware have all three, so find out which one it is.
+
+Answer in short, plain words
+1. First, the one or two things worth doing now. If nothing is needed, say so.
+2. A table: app, host, attempts, blocked by, purpose, advice. The advice is one of: keep blocked, allow for this app, allow only if something is missing, unclear.
+3. For each host to allow, the narrowest command, such as: doorman allow /Applications/Example.app cdn.example.com
+4. What you couldn't find out, and how I could check it.

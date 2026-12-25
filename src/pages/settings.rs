@@ -4,8 +4,34 @@ use std::io;
 
 use maud::{Html, html};
 
-use super::{Desktop, Page, Pages, mode_switch, navigation, problem_note};
-use crate::{KeepLog, LogLimit, MenuData, Mode, Setting, Settings, SpeedUnit, size};
+use super::{Desktop, Page, Pages, mode_switch, navigation, problem_note, words};
+use crate::{KeepLog, LogLimit, MenuData, Mode, Reset, Setting, Settings, SpeedUnit, size};
+
+/// Each with its title, what it is about, what a click does, and the text to click.
+const RESETS: [(Reset, &str, &str, &str, &str); 4] = [
+    (
+        Reset::Settings,
+        "Settings",
+        "The speeds, the data in the menu, and how much of the log stays",
+        "Reset these settings",
+        "Reset",
+    ),
+    (
+        Reset::Rules,
+        "Rules",
+        "All rules, profiles, limits and lists. Every app can connect then.",
+        "Reset the rules",
+        "Reset…",
+    ),
+    (
+        Reset::History,
+        "History",
+        "The log of connections and the data use. Data limits start again.",
+        "Delete the history",
+        "Delete…",
+    ),
+    (Reset::Everything, "Everything", "All of this, as if Doorman were new", "Reset everything", "Reset…"),
+];
 
 impl<D: Desktop> Pages<D> {
     pub(super) fn settings(&self) -> Settings {
@@ -19,6 +45,35 @@ impl<D: Desktop> Pages<D> {
         settings.save(&self.desktop.folder()).map_err(|error| error.to_string())
     }
 
+    /// Returns what there is to say about it, which is nothing if someone has cancelled that.
+    pub(super) fn reset(&self, what: Reset) -> Result<Option<&'static str>, String> {
+        let note = match what {
+            Reset::Settings => return self.reset_settings().map(|()| None),
+            Reset::Rules => "Doorman has the rules of the first day. Every app can connect now.",
+            Reset::History => "The log and the data use are empty now.",
+            Reset::Everything => "Doorman is as on the first day.",
+        };
+        if !self.desktop.change(&words(&[&"reset", &what]))? {
+            return Ok(None);
+        }
+        what.for_user(&self.desktop.folder()).map_err(|error| error.to_string())?;
+        Ok(Some(note))
+    }
+
+    /// Only those on this page. The mode and the pin of the menu are elsewhere.
+    fn reset_settings(&self) -> Result<(), String> {
+        let Settings { speed_unit, menu_data, .. } = Settings::default();
+        let settings = Settings { speed_unit, menu_data, ..self.settings() };
+        settings.save(&self.desktop.folder()).map_err(|error| error.to_string())?;
+        let (now, first) = (LogLimit::load(self.profiles.file_in_use()), LogLimit::default());
+        let limits = [
+            (now.days != first.days).then_some(KeepLog::Days(first.days)),
+            (now.bytes != first.bytes).then_some(KeepLog::Bytes(first.bytes)),
+        ];
+        let commands = limits.into_iter().flatten().map(|limit| words(&[&"keep-log", &limit]));
+        self.request_all(&commands.collect::<Vec<_>>())
+    }
+
     /// The log is for the whole Mac, so only an administrator changes this.
     pub(super) fn limit_log(&self, limit: &str) -> Result<(), String> {
         let limit: KeepLog = limit.parse().map_err(|_| format!("“{limit}” isn’t a time or a size."))?;
@@ -27,7 +82,7 @@ impl<D: Desktop> Pages<D> {
         self.request(&[&"keep-log", &number, &unit])
     }
 
-    pub(super) fn settings_page(&self, problem: Option<String>) -> io::Result<Html> {
+    pub(super) fn settings_page(&self, note: Option<&str>, problem: Option<String>) -> io::Result<Html> {
         let Settings { speed_unit, menu_data, .. } = self.settings();
         let title = |data| match data {
             MenuData::Session => "Current session",
@@ -47,10 +102,11 @@ impl<D: Desktop> Pages<D> {
             }
         };
         Ok(html! {
-            (navigation(&self.profiles.list()?, &Page::Settings))
+            (navigation(&self.profiles.list()?, &Page::Settings(None)))
             main {
                 h1 { "Settings" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
+                @if let Some(note) = note { p.note role="status" { (note) } }
                 h2.section { "Speeds" }
                 div.kinds role="radiogroup" aria-label="Unit of speeds" {
                     @for unit in SpeedUnit::ALL {
@@ -73,6 +129,16 @@ impl<D: Desktop> Pages<D> {
                 p {
                     "Doorman deletes what is older, or what is too much."
                     @if let Some(bytes) = self.desktop.log_size() { " The log has " (size(bytes)) " now." }
+                }
+                h2.section { "Reset" }
+                p { "Go back to how Doorman was on the first day. macOS asks you before anything is deleted." }
+                ul {
+                    @for (what, title, text, label, button) in RESETS {
+                        li {
+                            span.app { strong { (title) } small { (text) } }
+                            a.quiet aria-label=(label) href={ "?settings&reset=" (what) } { (button) }
+                        }
+                    }
                 }
                 h2.section { "Uninstall" }
                 p { "This removes Doorman from your Mac, with its log and the data use. Every app can connect then." }

@@ -65,6 +65,11 @@ impl Activity {
         let text = ask(socket.as_ref(), "activity")?;
         text.parse().map_err(|error: Invalid| io::Error::new(io::ErrorKind::InvalidData, error))
     }
+
+    /// Has a running firewall count the data of the session from zero.
+    pub fn begin_session(socket: impl AsRef<Path>) -> io::Result<()> {
+        ask(socket.as_ref(), "new-session").map(drop)
+    }
 }
 
 /// Sends a request to a running firewall, and returns its answer.

@@ -10,7 +10,7 @@ use crate::ai::SHELLS;
 use crate::firewall::random_code;
 use crate::{
     Action, App, AppPath, Command, Destination, End, Host, KeepLog, Kind, Moment, NotChanged, OwnList, Part, Pause,
-    ProfileName, ProxyPlace, ProxyRule, Rule, Signer, SpeedLimit, Step, short_names, size,
+    ProfileName, ProxyPlace, ProxyRule, Reset, Rule, Signer, SpeedLimit, Step, short_names, size,
 };
 
 /// So much of the text macOS shows. It drops the rest without a word.
@@ -383,6 +383,15 @@ impl Change {
                 Self::plain(format!("delete the address {host} of {site}", site = quoted(site)))
             }
             Command::ResetStreamingSites => Self::plain("go back to its own list of streaming sites"),
+            Command::Reset(Reset::Rules) => {
+                Self::plain("delete all your rules, profiles, lists and proxies, so that every app can connect")
+            }
+            Command::Reset(Reset::History) => {
+                Self::plain("delete the log of connections and the data use, so that data limits start again")
+            }
+            Command::Reset(Reset::Everything) => Self::plain(
+                "delete your rules, profiles, lists and proxies, its log and the data use, as if it were new",
+            ),
             Command::AddBlocklist(source) => {
                 Self::plain(format!("block what is on the list {source}", source = quoted(source)))
             }
@@ -461,7 +470,7 @@ fn quoted(name: &impl ToString) -> String {
 }
 
 /// Such as `a.com, b.com and c.com`.
-fn list_of(items: &[String]) -> String {
+pub(crate) fn list_of(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [item] => item.clone(),

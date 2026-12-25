@@ -8,8 +8,8 @@ use std::str::FromStr;
 use crate::streaming::hosts_of;
 use crate::{
     Action, App, AppPath, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment,
-    NewLimit, Part, Pause, ProfileName, Proxy, ProxyName, ProxyPlace, ProxyRule, Router, Rule, Schedule, Setting,
-    SiteName, Speed, SpeedLimit, Undo, typed_address, typed_site,
+    NewLimit, Part, Pause, ProfileName, Prompt, Proxy, ProxyName, ProxyPlace, ProxyRule, Reset, Router, Rule, Schedule,
+    Setting, SiteName, Speed, SpeedLimit, Undo, settings, typed_address, typed_site,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -78,6 +78,8 @@ pub enum Command {
     },
     /// Start the firewall again.
     Start,
+    /// Go back to how it was on the first day.
+    Reset(Reset),
     RemoveProfile(ProfileName),
     ChangeKind(ProfileName, Kind),
     Schedule(ProfileName, Option<Schedule>),
@@ -117,6 +119,15 @@ pub enum Command {
     DataOfHosts,
     /// On each of so many days, today included.
     DataOfDays(u16),
+    /// Count the data of the session from zero.
+    NewSession,
+    /// Show the ready questions for an AI.
+    Prompts,
+    /// Show one of them, on request with what the AI would read.
+    Prompt {
+        prompt: Prompt,
+        with_data: bool,
+    },
     /// Show how much of the log of connections stays.
     /// Show the apps that an AI may restrict without an approval.
     AiApps,
@@ -310,6 +321,7 @@ impl Command {
             ["uninstall"] => Self::Uninstall { everything: false },
             ["uninstall", "everything"] => Self::Uninstall { everything: true },
             ["start"] => Self::Start,
+            ["reset", what] => Self::Reset(settings::read(what, &Reset::ALL).map_err(WrongArguments)?),
             ["add-profile", name, kind] => Self::AddProfile(read(name, PROFILE)?, read(kind, KIND)?),
             ["remove-profile", name] => Self::RemoveProfile(read(name, PROFILE)?),
             ["kind", name, kind] => Self::ChangeKind(read(name, PROFILE)?, read(kind, KIND)?),
@@ -345,6 +357,10 @@ impl Command {
             ["add-blocklist", list] => Self::AddBlocklist(read(list, LIST)?),
             ["remove-blocklist", list] => Self::RemoveBlocklist(read(list, LIST)?),
             ["update-blocklists"] => Self::UpdateBlocklists,
+            ["new-session"] => Self::NewSession,
+            ["prompts"] => Self::Prompts,
+            ["prompt", name] => Self::Prompt { prompt: read_prompt(name)?, with_data: false },
+            ["prompt", name, "--with-data"] => Self::Prompt { prompt: read_prompt(name)?, with_data: true },
             ["blocklist-format"] => Self::BlocklistFormat,
             ["check-blocklist", file] => Self::CheckBlocklist(file.into()),
             ["import-blocklist", name, file] => Self::ImportBlocklist(read(name, LIST_NAME)?, file.into()),
@@ -383,6 +399,7 @@ impl Command {
                 | Self::Quit
                 | Self::Uninstall { .. }
                 | Self::Start
+                | Self::Reset(_)
         )
     }
 
@@ -408,15 +425,23 @@ impl Command {
             | Self::Data
             | Self::DataOfHosts
             | Self::DataOfDays(_)
+            | Self::NewSession
+            | Self::Prompts
+            | Self::Prompt { .. }
             | Self::AiApps
             | Self::AiChanges
             | Self::LogLimit
             | Self::Settings
             | Self::Set(_)
+            | Self::Reset(Reset::Settings)
             | Self::Log(_) => false,
             _ => true,
         }
     }
+}
+
+fn read_prompt(name: &str) -> Result<Prompt> {
+    settings::read(name, &Prompt::ALL).map_err(WrongArguments)
 }
 
 /// Reads what a data limit is about: an app, a site, or a site in an app.

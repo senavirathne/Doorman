@@ -256,6 +256,13 @@ impl ConnectionLog {
         Ok(())
     }
 
+    /// What is still open begins from zero.
+    pub(crate) fn forget(&mut self, now: Moment) -> io::Result<()> {
+        self.open.iter_mut().for_each(|open| drop(open.begin_day(now)));
+        self.ended.clear();
+        records::forget(&self.folder)
+    }
+
     pub(crate) fn limit(&self, today: Day, limit: LogLimit) -> io::Result<()> {
         records::limit(&self.folder, today, limit.days, limit.bytes)
     }

@@ -8,7 +8,7 @@
 # equals, block wins. Changes apply at once.
 #
 # An app needs its real path here. Safari and Homebrew's programs have links in the usual places, and the
-# command follows them for you: sudo doorman block /Applications/Safari.app
+# command follows them for you: doorman block /Applications/Safari.app
 
 # Everything may connect, except what another rule blocks. With "block" instead, only what another rule
 # allows may connect. Without this rule, Doorman asks about each app.

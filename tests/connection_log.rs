@@ -1,8 +1,8 @@
 //! The log of connections, and what becomes of it for an AI or a spreadsheet.
 
 use doorman::{
-    Countries, Day, Filter, LoggedConnection, Moment, Signer, Summary, csv, http_path, is_browser, question_for_ai,
-    script_of, short_names, summarize,
+    Action, Countries, Day, Filter, LoggedConnection, Moment, Signer, Summary, csv, http_path, is_browser,
+    question_for_ai, script_of, short_names, summarize,
 };
 
 fn logged(line: &str) -> LoggedConnection {
@@ -228,8 +228,12 @@ program,started by,signed by,decision,blocklist,domain,address,country,port,URL,
 #[test]
 fn the_question_comes_with_the_connections() {
     let summaries = summarize(&[logged(CURL)]);
-    let question = question_for_ai(&summaries, &countries());
-    assert!(question.contains("unusual") && question.ends_with(&csv(&summaries, &countries())), "{question}");
+    let table = csv(&summaries, &countries());
+    let question = question_for_ai(&Filter::default(), &summaries, &countries());
+    assert!(question.contains("unusual") && question.ends_with(&table), "{question}");
+    let only_blocked = Filter { only: Some(Action::Block), ..Filter::default() };
+    let question = question_for_ai(&only_blocked, &summaries, &countries());
+    assert!(question.contains("Whether the block is probably a mistake") && question.ends_with(&table), "{question}");
 }
 
 #[test]

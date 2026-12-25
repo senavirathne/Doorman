@@ -1,0 +1,16 @@
+Find out what uses the most data on my Mac, and how I can use less without missing anything important. Doorman, my firewall, has counted it.
+
+{RULES}
+
+Find out
+1. Which apps and sites have used the most, today and this month.
+2. What for, as far as the names of the hosts tell: videos, updates, backups, pictures or ads.
+3. What could be smaller, slower or later, and about how much that would save.
+
+{KEEP IN MIND}
+
+Answer in short, plain words
+1. First, the one or two changes that save the most.
+2. A table: app or site, data this month, what for, advice, about how much that saves.
+3. A command for each change, such as: doorman slow streaming to 1.1 Mbit/s, or: doorman limit Default /Applications/Example.app 1 GB a day
+4. What I would notice, such as videos that aren't as sharp.

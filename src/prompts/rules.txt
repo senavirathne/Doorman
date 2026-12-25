@@ -1,0 +1,18 @@
+Check whether my rules in Doorman, the firewall on my Mac, are still right.
+
+{RULES}
+
+Look for
+1. Rules that nothing has used for 30 days, and rules for apps that are gone.
+2. Rules that do nothing, because another one decides.
+3. Rules that allow more than the app needs, such as every address.
+4. Blocklists that would help me, or that block too much.
+
+{KEEP IN MIND}
+- I can have a reason for a rule that looks wrong. Ask me before you call it a mistake.
+
+Answer in short, plain words
+1. First, the one or two things worth changing. If everything is fine, say so.
+2. A table: rule, what it does, how often it was used, advice.
+3. A command for each change, such as: doorman remove /Applications/Example.app example.com
+4. Your questions, if you need to know why a rule is there.

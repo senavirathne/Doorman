@@ -7,6 +7,7 @@ SEE WHAT HAPPENS
                                             this session, which is the time on the present network
   doorman data hosts                        the same for the hosts they use the most, and how fast right now
   doorman data <days>                       how much on each of the last days, as a table (CSV)
+  doorman new-session                       count the data of this session from zero
 
 ALLOW, BLOCK AND SLOW DOWN
 In the profile in use, or in another one with --profile <name>.
@@ -91,6 +92,12 @@ They are for every app and every profile.
                                             remove an entry, written as show-blocklist shows it
   doorman delete-blocklist <list>           delete a list of your own, or a public one that you have added
 
+QUESTIONS FOR AN AI
+Ready ones, such as whether a block was a mistake. The AI reads what Doorman knows, and gives advice.
+  doorman prompts                           show them
+  doorman prompt <name>                     show one, to paste it into a chat or to follow it
+  doorman prompt <name> --with-data         with all that the AI would read, for one that can't use Terminal
+
 WHAT AN AI MAY CHANGE WITHOUT ASKING
 Programs, and so AIs, may block, slow down and pause the apps that the user has chosen for this. That works at
 once, but it can't replace what the user has set, or make anything faster. All else needs an approval.
@@ -113,6 +120,12 @@ OTHERS
   doorman keep-log                          show how much of the log of connections stays
   doorman keep-log <number> days            delete connections after so many days, at most 30
   doorman keep-log <size>                   delete the oldest once the log is larger, such as than 100 MB
+  doorman reset rules                       delete all rules, profiles, limits, lists and proxies, so that
+                                            every app can connect as on the first day
+  doorman reset history                     delete the log of connections and the data use. Data limits start
+                                            again then.
+  doorman reset settings                    let the menu and the window look as on the first day
+  doorman reset everything                  all of this, as if Doorman were new
   doorman do "<command>" ["<command>"...]   do several things, so that macOS asks only once
   doorman run                               run the firewall (macOS does this by itself)
   doorman help                              show the commands that people need most
