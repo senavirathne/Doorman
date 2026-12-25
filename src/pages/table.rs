@@ -10,7 +10,7 @@ use super::{pause, why};
 use crate::blocklists::title;
 use crate::calendar::duration;
 use crate::{
-    Action, Column, Country, Destination, Downloaded, Group, GroupBy, Host, Moment, OpenTimes, SpeedUnit, Summary,
+    Action, Column, Country, Day, Destination, Downloaded, Group, GroupBy, Host, Moment, OpenTimes, SpeedUnit, Summary,
     group, short_names, size,
 };
 
@@ -160,14 +160,19 @@ impl Found<'_> {
     /// For the middle of a text.
     pub(super) fn time_in_text(&self, Moment { day, hour, minute, .. }: Moment) -> String {
         if self.selection.days.are_several() {
-            format!("{day} {hour:02}:{minute:02}")
+            format!("{} {hour:02}:{minute:02}", self.day(day))
         } else {
             format!("{hour:02}:{minute:02}")
         }
     }
 
     pub(super) fn time(&self, Moment { day, hour, minute, .. }: Moment) -> Html {
-        html! { (format!("{hour:02}:{minute:02}")) @if self.selection.days.are_several() { small { (day) } } }
+        html! { (format!("{hour:02}:{minute:02}")) @if self.selection.days.are_several() { small { (self.day(day)) } } }
+    }
+
+    /// Without the year if it is this one.
+    fn day(&self, day: Day) -> String {
+        if day.year == self.today.year { day.short() } else { format!("{} {}", day.short(), day.year) }
     }
 }
 

@@ -50,13 +50,12 @@ ln -sf "$programs/doorman" /usr/local/bin/doorman
 "$programs/doorman" rules >/dev/null  # stops here if the rules have a mistake
 
 # The window says since when Doorman is on this Mac. Versions before 0.7.3 haven't written it down, but they have made a
-# folder for the log then.
+# folder for the log then. They had a limit of time and one of size for it. Both stay until someone chooses again.
 history=/etc/doorman.installed
-# They, and the third beta of 0.8, had a limit of time and one of size for the log. Both stay until someone chooses again.
-if [ -d /var/db/doorman ] && [ ! -e /etc/doorman.keep-log ]; then
-    case "$(tail -1 "$history" 2>/dev/null)" in "" | *" 0.8.0-beta.3") printf "30 days\n100 MB\n" >/etc/doorman.keep-log ;; esac
+if [ -d /var/db/doorman ] && [ ! -e "$history" ]; then
+    stat -f "%SB earlier" -t "%Y-%m-%d %H:%M:%S" /var/db/doorman >"$history"
+    [ -e /etc/doorman.keep-log ] || printf "30 days\n100 MB\n" >/etc/doorman.keep-log
 fi
-[ -e "$history" ] || stat -f "%SB earlier" -t "%Y-%m-%d %H:%M:%S" /var/db/doorman >"$history" 2>/dev/null || true
 echo "$(date "+%Y-%m-%d %H:%M:%S") $("$programs/doorman" version)" >>"$history"
 chmod 644 "$history" /etc/doorman.keep-log 2>/dev/null || true
 

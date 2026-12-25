@@ -803,7 +803,7 @@ fn the_connections_page_shows_any_days_that_are_kept() {
     assert!(page.contains("The log begins on 20 July 2025.") && !page.contains("data-live"), "nothing changes: {page}");
     assert!(open("&from=2026-01-01&to=2026-01-31").contains("There are no connections to show."));
     let page = open("&from=2025-07-01&to=2025-07-31&search=old");
-    assert!(rows(&page)[0].contains("old.example") && rows(&page)[0].contains("2025-07-20"), "{page}");
+    assert!(rows(&page)[0].contains("old.example") && rows(&page)[0].contains("20 Jul 2025"), "{page}");
     assert_eq!(
         open("&from=2025-07-20").matches("old.example").count(),
         page.matches("old.example").count(),
@@ -812,6 +812,9 @@ fn the_connections_page_shows_any_days_that_are_kept() {
     assert_eq!(mac.reads.take(), ["2026-12-21", "2025-07-20", "2025-07-20"], "nothing else");
 
     let (pages, lines) = (mac.pages(), |body: &str| body.matches("<td class=\"number\">3</td>").count());
+    let week = || pages.open("doorman://window/?connections&days=7").body;
+    assert!(rows(&week())[0].contains("22 Dec<") && mac.reads.take().len() == 2, "this year goes without saying");
+    let pages = mac.pages();
     let week = || pages.open("doorman://window/?connections&days=7").body;
     assert_eq!((lines(&week()), mac.reads.take()), (1, vec!["2026-12-20 to 2026-12-21".to_string(), "1".to_string()]));
     assert_eq!((lines(&week()), mac.reads.take()), (1, vec!["1".to_string()]), "it knows the others");
@@ -831,7 +834,7 @@ fn the_rules_page_counts_finished_days_once() {
     let pages = mac.pages();
     for reads in [&["2026-12-20 to 2026-12-21", "1"][..], &["1"]] {
         let page = pages.open("doorman://window/?profile=Default&rules").body;
-        assert!(page.contains("<td class=\"number\">3</td><td class=\"number\">2026-12-22</td>"), "{page}");
+        assert!(page.contains("<td class=\"number\">3</td><td class=\"number\">22 Dec</td>"), "{page}");
         assert_eq!(mac.reads.take(), reads);
     }
     let rule = "block * *.a.com";
@@ -2200,8 +2203,8 @@ fn shows_how_often_each_rule_was_used() {
     let rows = rows(&page);
     let expected = [
         ("Old", "every address", "never", "/Applications/Old.app"),
-        ("curl", "*.ads.com", "2", "2026-12-22"),
-        ("Every app", "every address", "3", "2026-12-22"),
+        ("curl", "*.ads.com", "2", "22 Dec"),
+        ("Every app", "every address", "3", "22 Dec"),
     ];
     assert_eq!(rows.len(), expected.len());
     for (row, (app, to, count, last)) in rows.iter().zip(expected) {

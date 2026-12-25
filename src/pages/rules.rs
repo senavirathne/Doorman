@@ -36,7 +36,7 @@ impl<D: Desktop> Pages<D> {
                                 td { @if rule.destination == EVERYTHING { "every address" } @else { (rule.destination) } }
                                 td { (rule.action) @if let Some(until) = rule.until { small { "until " (brief(until, now)) } } }
                                 td.number { @if count == 0 { "never" } @else { (count) } }
-                                td.number { @if let Some(last) = last { (last.day) } }
+                                td.number { @if let Some(last) = last { (last.day.short()) } }
                                 td.number {
                                     a.quiet aria-label={ "Remove " (rule) }
                                         href=(shown.link(&[("rules", ""), ("unrule", &rule.to_string())])) { "Remove" }

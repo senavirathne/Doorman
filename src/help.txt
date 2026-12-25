@@ -3,7 +3,8 @@ Doorman is a firewall. It decides which apps on this Mac may connect to the inte
 SEE WHAT HAPPENS
   doorman status                            what is in use, what waits for an answer, the latest connections
   doorman log [<days>] [<filter>...]        the connections of today, or of the last days, as a table (CSV)
-  doorman log <day> to <day> [<filter>...]  those from one day to another, such as 2026-12-01 to 2026-12-10
+  doorman log <day> [to <day>] [<filter>...]
+                                            those of one day, such as 2026-12-24, or from one day to another
   doorman warnings                          what is worth a look, such as blocks that may be mistakes, names
                                             that imitate a known site, and apps without a verified publisher
   doorman dismiss <app> [<host>]            no longer show these warnings
