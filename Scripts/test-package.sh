@@ -751,6 +751,8 @@ check "the menu has a field for any speed" within 10 menu "Another speed" click
 osascript -e 'tell application "System Events" to keystroke "3.3"' -e 'tell application "System Events" to key code 36'
 check "it sets the limit" within 10 shows "^slow /usr/bin/curl www.iana.org to 26.4 Mbit/s$" doorman rules  # 3.3 MB/s
 screencapture -x typed.png
+# It had a letter while it was blocked.
+check "a site has its icon once an app may connect there" within 10 sudo test -s /var/db/doorman/icons/rust-lang.org
 sudo doorman slow /usr/bin/curl www.iana.org never
 
 menu "All connections of curl" show

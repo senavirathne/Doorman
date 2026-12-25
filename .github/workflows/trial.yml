@@ -19,7 +19,7 @@ jobs:
       matrix:
         mac: [macos-15-intel, macos-26-intel]
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
