@@ -18,6 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         mac: [macos-15-intel, macos-26-intel]
+        letters: [stay, go]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 45
     steps:
@@ -25,7 +26,7 @@ jobs:
         with:
           ref: ${{ inputs.commit }}
       - if: ${{ inputs.tests == 'script' }}
-        run: bash .github/trial.sh
+        run: bash .github/trial.sh ${{ matrix.letters }}
       - if: ${{ inputs.tests != 'script' }}
         run: |
           cargo test --config 'target."cfg(unix)".runner = "sudo"' --test macos -- --ignored --test-threads 1 --nocapture \
