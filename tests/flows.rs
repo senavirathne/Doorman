@@ -1,4 +1,4 @@
-use doorman::{Flow, flows};
+use doorman::{Flow, connections, flows};
 
 const TCP: u8 = 6;
 const UDP: u8 = 17;
@@ -77,6 +77,16 @@ fn only_what_apps_send_to_the_internet_counts() {
 fn leaves_out_quic() {
     let state = state(1, "ALL", UDP, ["192.168.1.5:50000", "203.0.113.7:443"], [1, 1]);
     assert_eq!(flows(&state, WAYS_OUT), []);
+}
+
+/// pf has sent them to Doorman. There, it turns each to Doorman's port, which is another state.
+#[test]
+fn reads_the_connections_that_pf_knows() {
+    const V4: [&str; 2] = ["192.168.1.5:50000", "203.0.113.7:443"];
+    const V6: [&str; 2] = ["[2001:db8::5]:50001", "[2001:db8:7::7]:443"];
+    let table = [state(1, "ALL", TCP, V4, [1, 1]), state(2, "en0", UDP, V4, [1, 1]), state(3, "ALL", TCP, V6, [1, 1])];
+    let expected = [V4, V6].map(|ends| (ends[0].parse().unwrap(), ends[1].parse().unwrap()));
+    assert_eq!(connections(&table.concat()), expected.into());
 }
 
 /// One port can have a call to a phone nearby and another one to a server.

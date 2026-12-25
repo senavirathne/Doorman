@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::{CStr, c_int, c_void};
 use std::io;
 use std::iter;
@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::ptr;
 use std::str;
 
-use doorman::{AppPath, Flow, Origin, Server, Signer, Socket, Unverified, script_of, sender, sockets};
+use doorman::{AppPath, Flow, OlderConnection, Origin, Server, Signer, Socket, Unverified, script_of, sender, sockets};
 
 use super::{check, read_table, signature};
 
@@ -67,6 +67,21 @@ pub fn udp_ports(app: &AppPath) -> io::Result<BTreeSet<u16>> {
     let sockets = sockets(&socket_table(UDP_SOCKETS)?);
     let is_of_app = |socket: &&Socket| owner(socket).is_ok_and(|(_, owner)| owner == *app);
     Ok(sockets.iter().filter(is_of_app).map(|socket| socket.local.port()).collect())
+}
+
+/// The connections that apps have opened while Doorman wasn't running. `known` reads those that pf has sent to Doorman.
+pub fn older_connections(
+    known: impl FnOnce() -> io::Result<HashSet<(SocketAddr, SocketAddr)>>,
+) -> io::Result<Vec<OlderConnection>> {
+    let sockets = sockets(&socket_table(TCP_SOCKETS)?); // first, because pf knows a new one before it is open
+    let known = known()?;
+    let older = doorman::older_connections(&sockets, &known);
+    let is_from_others = |socket: &&Socket| socket.process != std::process::id().cast_signed();
+    let with_app = |socket: &Socket| {
+        let (_, app) = owner(socket).ok()?;
+        Some(OlderConnection { app, local: socket.local, remote: socket.remote })
+    };
+    Ok(older.filter(is_from_others).filter_map(with_app).collect())
 }
 
 /// The process that uses a socket and its program, or those that it acts for.

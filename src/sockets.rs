@@ -1,15 +1,20 @@
 //! Reads the kernel's tables of sockets, `sysctl net.inet.tcp.pcblist_n` and the one for UDP, as netstat does.
 //!
 //! A table is a header, then a series of records for each socket, then the header again. A record
-//! starts with its length and kind and is padded to 8 bytes. The offsets come from `struct xinpcb_n`
-//! and `struct xsocket_n` in xnu, and are the same from macOS 13 to 26.
+//! starts with its length and kind and is padded to 8 bytes. The offsets come from `struct xinpcb_n`,
+//! `struct xsocket_n` and `struct xtcpcb_n` in xnu, and are the same from macOS 13 to 26.
 
+use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::ops::Range;
 
 const HEADER_LENGTH: usize = 24;
 const SOCKET: u32 = 0x01;
 const INTERNET: u32 = 0x10;
+const TCP: u32 = 0x20;
 const IS_IPV4: u8 = 0x1;
+/// From TCPS_ESTABLISHED until TCPS_TIME_WAIT, when both ends have closed it.
+const OPEN: Range<i32> = 4..10;
 
 /// A socket and the process that uses it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,15 +24,22 @@ pub struct Socket {
     pub process: i32,
     /// The process that a system helper such as nsurlsessiond opened the socket for.
     pub acting_for: Option<i32>,
+    /// Whether it is a TCP connection that can carry data.
+    pub is_open: bool,
 }
 
 pub fn sockets(table: &[u8]) -> Vec<Socket> {
-    let mut sockets = Vec::new();
+    let mut sockets: Vec<Socket> = Vec::new();
     let mut ends = None;
     for (kind, record) in records(table) {
         match kind {
             INTERNET => ends = read_ends(record),
             SOCKET => sockets.extend(ends.take().and_then(|ends| read_socket(record, ends))),
+            TCP => {
+                if let (Some(socket), Some(state)) = (sockets.last_mut(), field(record, 36)) {
+                    socket.is_open = OPEN.contains(&i32::from_ne_bytes(state));
+                }
+            }
             _ => {}
         }
     }
@@ -44,6 +56,25 @@ pub fn sender(sockets: &[Socket], local: SocketAddr, remote: SocketAddr) -> Opti
             && (is_open(socket.remote) || socket.remote == remote)
     };
     sockets.iter().filter(fits).max_by_key(|socket| (!is_open(socket.remote), !is_open(socket.local)))
+}
+
+/// The connections that apps have opened while Doorman wasn't running, such as during an update. They go past it, because
+/// pf only sends it new ones. Those are known to pf, each by this Mac's end and the other one.
+pub fn older_connections<'a>(
+    sockets: &'a [Socket],
+    known: &HashSet<(SocketAddr, SocketAddr)>,
+) -> impl Iterator<Item = &'a Socket> {
+    let listens = |socket: &&Socket| socket.remote.port() == 0;
+    let ports: HashSet<u16> = sockets.iter().filter(listens).map(|socket| socket.local.port()).collect();
+    let stays_here = |socket: &Socket| socket.remote.ip().is_loopback() || socket.remote.ip() == socket.local.ip();
+    // Doorman leaves those to devices nearby alone.
+    let is_link_local =
+        |socket: &Socket| matches!(socket.remote.ip(), IpAddr::V6(address) if address.is_unicast_link_local());
+    sockets.iter().filter(move |socket| {
+        let comes_in = ports.contains(&socket.local.port());
+        let is_known = known.contains(&(socket.local, socket.remote));
+        socket.is_open && !is_known && !comes_in && !stays_here(socket) && !is_link_local(socket)
+    })
 }
 
 fn records(table: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
@@ -83,7 +114,8 @@ pub(crate) fn end(record: &[u8], port: usize, address: usize, is_v4: bool) -> Op
 fn read_socket(record: &[u8], (local, remote): (SocketAddr, SocketAddr)) -> Option<Socket> {
     let process = i32::from_ne_bytes(field(record, 68)?);
     let effective = i32::from_ne_bytes(field(record, 72)?);
-    Some(Socket { local, remote, process, acting_for: (effective > 0 && effective != process).then_some(effective) })
+    let acting_for = (effective > 0 && effective != process).then_some(effective);
+    Some(Socket { local, remote, process, acting_for, is_open: false })
 }
 
 pub(crate) fn field<const LENGTH: usize>(record: &[u8], offset: usize) -> Option<[u8; LENGTH]> {

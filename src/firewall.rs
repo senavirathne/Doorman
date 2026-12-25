@@ -36,10 +36,10 @@ use crate::tunnel::{PATIENCE, ServerStream, Target};
 use crate::{
     Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Command, Connection, Contact,
     Country, Day, Days, Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress,
-    ListsInUse, LogLimit, LoggedConnection, Moment, News, NotChanged, OwnLists, Part, Paused, Profiles, Proxies, Proxy,
-    ProxyName, ProxyPlace, ProxyTest, Question, Reason, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site,
-    Step, StreamingSites, Undo, Warning, WayOut, http_path, http_request, icon_in_header, image_type, proxies_text,
-    requested_host, uninstalled_text,
+    ListsInUse, LogLimit, LoggedConnection, Moment, News, NotChanged, OlderConnection, OwnLists, Part, Paused,
+    Profiles, Proxies, Proxy, ProxyName, ProxyPlace, ProxyTest, Question, Reason, RecentConnection, Router, Rule,
+    Rules, RulesFile, Signer, Site, Step, Stopped, StreamingSites, Undo, Warning, WayOut, http_path, http_request,
+    icon_in_header, image_type, proxies_text, requested_host, uninstalled_text,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -151,6 +151,9 @@ pub trait Mac: Send + Sync + 'static {
     /// Connects to an address with TLS. The certificate has to be for the name.
     fn connect_tls(&self, address: SocketAddr, name: String) -> impl Future<Output = io::Result<DuplexStream>> + Send;
 
+    /// Those that apps have opened while Doorman wasn't running, and that are still open.
+    fn older_connections(&self) -> io::Result<Vec<OlderConnection>>;
+
     /// Asks a server for a blocklist, unless it still has the version that Doorman knows.
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download>;
 }
@@ -232,8 +235,8 @@ pub struct Firewall<M> {
     meter: Mutex<Meter>,
     open_flows: Mutex<OpenFlows>,
     call_servers: Mutex<CallServers>,
-    /// Those of blocked apps. pf blocks their ports.
-    stopped_flows: watch::Sender<HashMap<AppPath, Vec<Flow>>>,
+    /// What goes past Doorman although its app is blocked. pf ends it.
+    stopped: watch::Sender<Stopped>,
     proxies: Proxies,
     /// Where they have answered, which says whether they are on this Mac.
     proxy_addresses: Mutex<HashMap<ProxyName, Vec<SocketAddr>>>,
@@ -389,7 +392,7 @@ impl<M: Mac> Firewall<M> {
             meter,
             open_flows: Mutex::default(),
             call_servers: Mutex::default(),
-            stopped_flows: watch::Sender::default(),
+            stopped: watch::Sender::default(),
             proxies,
             proxy_addresses: Mutex::default(),
             proxy_problems: Mutex::default(),
@@ -421,9 +424,9 @@ impl<M: Mac> Firewall<M> {
         self.switch.subscribe()
     }
 
-    /// The calls and games of blocked apps, now and later. Their ports have to stay blocked.
-    pub fn stopped_flows(&self) -> watch::Receiver<HashMap<AppPath, Vec<Flow>>> {
-        self.stopped_flows.subscribe()
+    /// What pf has to stop, now and later.
+    pub fn stopped(&self) -> watch::Receiver<Stopped> {
+        self.stopped.subscribe()
     }
 
     fn is_on(&self) -> bool {
@@ -859,7 +862,7 @@ impl<M: Mac> Firewall<M> {
                 }
                 last_result = result;
             }
-            if self.stop_flows() {
+            if self.stop_what_goes_past() {
                 last_stop = Some(Instant::now());
             }
             let is_alert = last_stop.is_some_and(|last| last.elapsed() < ALERT_TIME);
@@ -1068,45 +1071,59 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
-    /// Calls and games of blocked apps stop too. pf forgets a flow that it blocks, but the app can go on trying. So its
-    /// port stays blocked for as long as the app has it. Returns whether another one had to stop.
-    fn stop_flows(&self) -> bool {
+    /// What doesn't pass through Doorman stops too if its app is blocked: calls, games and older connections. pf forgets a
+    /// flow that it blocks, but the app can go on trying. So its port stays blocked for as long as the app has it. Returns
+    /// whether something more had to stop.
+    fn stop_what_goes_past(&self) -> bool {
         let open: Vec<(AppPath, Flow)> = {
             let open = self.open_flows.lock().unwrap();
             open.of_apps().map(|(app, flow)| (app.clone(), flow.clone())).collect()
         };
-        let mut stopped = self.stopped_flows.borrow().clone();
-        if open.is_empty() && stopped.is_empty() {
+        let last = self.stopped.borrow().clone();
+        let older = if self.is_on() { self.mac.older_connections() } else { Ok(Vec::new()) };
+        let older = older.unwrap_or_else(|_| last.connections.iter().cloned().collect()); // rather than let them go on
+        if open.is_empty() && older.is_empty() && last == Stopped::default() {
             return false;
         }
         let rules = self.rules_in_force().clone();
         let ways = self.ways(&rules);
-        let block = |app: &AppPath, flow: &Flow| {
-            let connection = Connection { app: app.clone(), host: None, address: flow.remote, is_call: true };
+        let block = |app: &AppPath, address: SocketAddr, is_call: bool| {
+            let connection = Connection { app: app.clone(), host: None, address, is_call };
             if self.way(&ways, &connection, &[]).proxy.is_some() {
                 return Some((connection, None)); // it would go around it
             }
             let Decision { action, list } = self.decide_by(&rules, &connection, None)?;
             // An allow list often lacks the parts of macOS that keep the Mac in its own network.
-            let is_spared = flow.is_local() && app.is_part_of_macos() && self.is_only_missing_on_the_list(&connection);
+            let is_spared =
+                connection.is_local() && app.is_part_of_macos() && self.is_only_missing_on_the_list(&connection);
             (action == Action::Block && !is_spared).then_some((connection, list))
         };
-        for (app, flows) in &mut stopped {
+        let mut stopped = Stopped { flows: last.flows, connections: HashSet::new() };
+        for (app, flows) in &mut stopped.flows {
             let ports = self.mac.udp_ports(app).ok();
             let has_port = |port: u16| ports.as_ref().is_none_or(|ports| ports.contains(&port)); // rather than let it go on
-            flows.retain(|flow| has_port(flow.local.port()) && block(app, flow).is_some());
+            flows.retain(|flow| has_port(flow.local.port()) && block(app, flow.remote, true).is_some());
         }
-        stopped.retain(|_, flows| !flows.is_empty());
+        stopped.flows.retain(|_, flows| !flows.is_empty());
         let mut has_more = false;
         for (app, flow) in open {
-            let is_known = stopped.values().flatten().any(|other| other.shares_way_with(&flow));
-            if !is_known && let Some((connection, list)) = block(&app, &flow) {
+            let is_known = stopped.flows.values().flatten().any(|other| other.shares_way_with(&flow));
+            if !is_known && let Some((connection, list)) = block(&app, flow.remote, true) {
                 self.note_stopped(&connection, list);
-                stopped.entry(app).or_default().push(flow);
+                stopped.flows.entry(app).or_default().push(flow);
                 has_more = true;
             }
         }
-        self.stopped_flows.send_if_modified(|last| mem::replace(last, stopped) != *last);
+        for older in older {
+            let is_call = self.call_servers.lock().unwrap().have(&older.app, older.remote, &[]);
+            let Some((connection, list)) = block(&older.app, older.remote, is_call) else { continue };
+            if !last.connections.contains(&older) {
+                self.note_stopped(&connection, list);
+                has_more = true;
+            }
+            stopped.connections.insert(older);
+        }
+        self.stopped.send_if_modified(|last| mem::replace(last, stopped) != *last);
         has_more
     }
 

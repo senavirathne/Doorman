@@ -4,7 +4,7 @@
 //! The kernel hands out its table of states for the `DIOCGETSTATES` call. The offsets come from `struct pfsync_state` in
 //! xnu, and are the same from macOS 13 to 26.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use crate::AppPath;
@@ -12,6 +12,7 @@ use crate::rule::is_local;
 use crate::sockets::{end, field};
 
 const LENGTH: usize = 297;
+const TCP: u8 = 6;
 const UDP: u8 = 17;
 const IPV4: u8 = 2;
 /// The name that pf gives to a state that belongs to no interface, from xnu's <bsd/net/pf_if.c>.
@@ -44,8 +45,7 @@ pub fn flows(table: &[u8], [v4, v6]: [Option<&str>; 2]) -> Vec<Flow> {
         if interface == ALL {
             return None;
         }
-        let end = |address| end(state, address + 16, address, family == IPV4);
-        let (local, remote) = (end(24)?, end(72)?);
+        let (local, remote) = ends(state)?;
         // The upper half comes first, and each half is as the processor keeps it.
         let half = |offset| Some(u64::from(u32::from_ne_bytes(field(state, offset)?)));
         let bytes = |offset| Some((half(offset)? << 32) + half(offset + 4)?);
@@ -61,6 +61,34 @@ pub fn flows(table: &[u8], [v4, v6]: [Option<&str>; 2]) -> Vec<Flow> {
     };
     let (states, _) = table.as_chunks();
     states.iter().filter_map(flow).collect()
+}
+
+/// A TCP connection that an app has opened while Doorman wasn't running, such as during an update. It goes past Doorman
+/// until it ends.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OlderConnection {
+    pub app: AppPath,
+    pub local: SocketAddr,
+    pub remote: SocketAddr,
+}
+
+/// What pf has to stop, because it doesn't pass through Doorman.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stopped {
+    pub flows: HashMap<AppPath, Vec<Flow>>,
+    pub connections: HashSet<OlderConnection>,
+}
+
+/// The TCP connections in pf's table, each by this Mac's end and the other one. pf has sent all of them to Doorman.
+pub fn connections(table: &[u8]) -> HashSet<(SocketAddr, SocketAddr)> {
+    let (states, _) = table.as_chunks();
+    states.iter().filter(|state: &&[u8; LENGTH]| state[284] == TCP).filter_map(ends).collect()
+}
+
+/// This Mac's end, and the other one.
+fn ends(state: &[u8; LENGTH]) -> Option<(SocketAddr, SocketAddr)> {
+    let end = |address| end(state, address + 16, address, state[282] == IPV4);
+    Some((end(24)?, end(72)?))
 }
 
 impl Flow {

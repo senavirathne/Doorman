@@ -84,7 +84,7 @@ pub use download_speed::{AveragedOver, Downloaded};
 pub use explanation::{Advice, Cause, Explanation};
 pub use exported::{Exported, user_folder};
 pub use firewall::{Answer, Firewall, Mac, Origin, Scope, Server};
-pub use flows::{Flow, flows};
+pub use flows::{Flow, OlderConnection, Stopped, connections, flows};
 pub use icons::{icon_in_header, image_type};
 pub use imitation::imitated;
 pub use limit::{Limit, LimitUse, NewLimit, Part, Period};
@@ -112,7 +112,7 @@ pub use settings::{MenuData, Mode, Setting, Settings, SpeedUnit, Theme, Warnings
 pub use signatures::Signatures;
 pub use signer::{Check, Signer, SignerQuestion, Unverified};
 pub use site::Site;
-pub use sockets::{Socket, sender, sockets};
+pub use sockets::{Socket, older_connections, sender, sockets};
 pub use speed::{Speed, SpeedLimit};
 pub use streaming::{HeavyAddress, StreamingAddress, StreamingSites, heavy_addresses, typed_address, typed_site};
 pub use terminal::{

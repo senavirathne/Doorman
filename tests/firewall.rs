@@ -15,9 +15,9 @@ use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, Country, DataUse, Day, DayUse,
     Days, Difference, Download, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
     ListSource, ListsInUse, Log, LogLimit, LogNotice, LogSize, LoggedConnection, Mac, Moment, Network, NewLimit, News,
-    NotChanged, Origin, OwnLists, Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, Router,
-    RulesFile, Scope, Server, Signer, Site, StreamingSites, Subject, Unverified, WarningKind, WayOut, summarize,
-    uninstalled_text,
+    NotChanged, OlderConnection, Origin, OwnLists, Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose,
+    Question, Router, RulesFile, Scope, Server, Signer, Site, Stopped, StreamingSites, Subject, Unverified,
+    WarningKind, WayOut, summarize, uninstalled_text,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, copy_bidirectional, duplex};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
@@ -76,6 +76,8 @@ struct FakeMac {
     country: Arc<Mutex<Option<Country>>>,
     /// The ports that can only reach one address, and that one.
     other_ends: Arc<Mutex<BTreeMap<u16, SocketAddr>>>,
+    /// Those that apps have opened while Doorman wasn't running. None if the kernel doesn't tell.
+    older_connections: Arc<Mutex<Option<Vec<OlderConnection>>>>,
     /// How often Doorman has looked at the flows.
     looks: Arc<AtomicU32>,
     /// The bytes that are left on the disk.
@@ -262,6 +264,10 @@ impl Mac for FakeMac {
         self.sockets.lock().unwrap().get(&port).filter(|_| can_reach_it).map(|app| app.parse().unwrap())
     }
 
+    fn older_connections(&self) -> io::Result<Vec<OlderConnection>> {
+        self.older_connections.lock().unwrap().clone().ok_or_else(|| io::Error::other("no such table"))
+    }
+
     fn udp_ports(&self, app: &AppPath) -> io::Result<BTreeSet<u16>> {
         let sockets = self.sockets.lock().unwrap();
         Ok(sockets.iter().filter(|(_, owner)| **owner == app.as_str()).map(|(port, _)| *port).collect())
@@ -280,6 +286,12 @@ const CALL: Flow = Flow {
 /// A call to somebody on the internet.
 fn call(id: u64, port: u16, bytes: u64) -> Flow {
     Flow { id, bytes, local: SocketAddr::new(CALL.local.ip(), port), counts: true, ..CALL }
+}
+
+/// A connection that an app has opened while Doorman wasn't running.
+fn older(app: &str, port: u16, remote: &str) -> OlderConnection {
+    let local = SocketAddr::new(CALL.local.ip(), port);
+    OlderConnection { app: app.parse().unwrap(), local, remote: remote.parse().unwrap() }
 }
 
 const LAST_OF_JANUARY: Day = Day { year: 2027, month: 1, day: 31 };
@@ -337,6 +349,7 @@ impl Setup {
             servers: Arc::default(),
             country: Arc::default(),
             other_ends: Arc::default(),
+            older_connections: Arc::new(Mutex::new(Some(Vec::new()))),
             looks: Arc::default(),
             free_space: Arc::new(AtomicU64::new(100_000_000_000)),
         };
@@ -377,10 +390,14 @@ impl Setup {
         *self.mac.flows.lock().unwrap() = Some(flows.to_vec());
     }
 
-    /// Until exactly the calls and games at these ports have to stop.
+    /// Until exactly the calls, games and older connections at these ports have to stop.
     async fn wait_for_stopped(&self, expected: &[u16]) {
-        let stopped = self.firewall.stopped_flows();
-        let ports = || stopped.borrow().values().flatten().map(|flow| flow.local.port()).collect::<BTreeSet<_>>();
+        let stopped = self.firewall.stopped();
+        let ports = || {
+            let Stopped { flows, connections } = &*stopped.borrow();
+            let flows = flows.values().flatten().map(|flow| flow.local);
+            flows.chain(connections.iter().map(|older| older.local)).map(|end| end.port()).collect::<BTreeSet<_>>()
+        };
         for _ in 0..30 {
             if ports().iter().eq(expected) {
                 return;
@@ -1797,6 +1814,52 @@ async fn calls_and_games_of_a_blocked_app_stop() {
     setup.wait_for_stopped(&[]).await; // Doorman is off
 }
 
+/// Such as one that WhatsApp has opened during an update of Doorman. It can last for hours.
+#[tokio::test]
+async fn a_connection_from_before_its_start_ends_with_its_app() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    let set = |connections: &[OlderConnection]| {
+        *setup.mac.older_connections.lock().unwrap() = Some(connections.to_vec());
+    };
+    let messages = older("/Applications/Chat.app/Contents/MacOS/Chat", 50_000, "203.0.113.9:443");
+    let download = older("/usr/bin/curl", 50_001, "203.0.113.9:443");
+    let printer = older("/usr/bin/curl", 50_002, "192.168.1.9:631");
+    set(&[messages.clone(), download.clone(), printer.clone()]);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    setup.wait_for_stopped(&[]).await; // they go on
+
+    setup.change("block /Applications/Chat.app").await.unwrap();
+    setup.wait_for_stopped(&[50_000]).await;
+    let line = &setup.log(1).await[0];
+    assert_eq!((line.program.as_str(), line.action), (messages.app.as_str(), Action::Block));
+    assert_eq!((line.address, line.is_call), (messages.remote, false));
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(setup.log(1).await.len(), 1, "it is there once");
+    *setup.mac.older_connections.lock().unwrap() = None;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    setup.wait_for_stopped(&[50_000]).await; // it may still be there
+    set(&[download.clone(), printer.clone()]);
+    setup.wait_for_stopped(&[]).await; // the app has heard it
+
+    setup.change("allow /Applications/Chat.app").await.unwrap();
+    setup.change("limit Default /usr/bin/curl 1 KB a day").await.unwrap();
+    setup.wait_for_stopped(&[]).await;
+    setup.change("block /usr/bin/curl 203.0.113.9").await.unwrap();
+    setup.wait_for_stopped(&[50_001]).await;
+    setup.change("off").await.unwrap();
+    setup.wait_for_stopped(&[]).await;
+}
+
+/// The servers of a call answer over TCP too.
+#[tokio::test]
+async fn an_older_connection_can_serve_a_call() {
+    let setup = Setup::new("allow * *\nblock /usr/bin/curl calls\n", None, &[]).await;
+    let messages = older("/usr/bin/curl", 50_000, "203.0.113.9:443");
+    let call = older("/usr/bin/curl", 50_001, "203.0.113.9:3478");
+    *setup.mac.older_connections.lock().unwrap() = Some(vec![messages, call]);
+    setup.wait_for_stopped(&[50_001]).await;
+}
+
 /// A phone in the same network gets a call straight from the Mac. That costs no data, and neither does one past a VPN, or
 /// over Wi-Fi while a dongle leads to the internet.
 #[tokio::test]
@@ -2146,6 +2209,8 @@ async fn nothing_goes_around_a_proxy() {
     let nearby = Flow { remote: "192.168.1.9:37145".parse().unwrap(), counts: false, ..call(2, 50_001, 100) };
     setup.mac.sockets.lock().unwrap().insert(50_001, "/usr/bin/curl");
     setup.set_flows(&[call(1, CALL.local.port(), 100), nearby]);
+    let older = older("/usr/bin/curl", 50_002, "203.0.113.9:443");
+    *setup.mac.older_connections.lock().unwrap() = Some(vec![older.clone()]);
     let mut open = setup.connect().await;
     open.write_all(&page("www.facebook.com")).await.unwrap();
     tokio::time::sleep(Duration::from_millis(1_100)).await;
@@ -2155,7 +2220,7 @@ async fn nothing_goes_around_a_proxy() {
     let mut rest = Vec::new();
     let end = tokio::time::timeout(Duration::from_secs(3), open.read_to_end(&mut rest)).await.expect("it ends soon");
     assert!(end.is_err(), "so that the app connects again");
-    setup.wait_for_stopped(&[CALL.local.port()]).await; // the own network needs no proxy
+    setup.wait_for_stopped(&[CALL.local.port(), older.local.port()]).await; // the own network needs no proxy
     exchange(setup.connect().await, &page("www.facebook.com")).await.unwrap();
     assert_eq!(setup.icon("www.facebook.com").await, b"");
     assert!(!setup.mac.log.lock().unwrap().iter().any(|line| line.starts_with("asked for")));

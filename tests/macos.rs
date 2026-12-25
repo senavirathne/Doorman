@@ -540,6 +540,27 @@ fn only_the_calls_of_an_app_stop() {
     wait_until(|| call.talks());
 }
 
+/// As when an app connects during an update of Doorman. Such a connection can last for hours.
+#[test]
+#[ignore = "takes over the network"]
+fn a_connection_from_before_its_start_ends_with_its_app() {
+    let messages = Messages::to("1.1.1.1:80");
+    assert!(messages.go_on());
+    let doorman = Doorman::start("");
+    let program = this_program();
+    let change = |action: &str| assert!(self::doorman(&[action, &program]).status().unwrap().success());
+    thread::sleep(Duration::from_secs(2));
+    assert!(messages.go_on(), "an allowed one goes on");
+    change("block");
+    doorman.expect(&format!("block {program} 1.1.1.1:80"));
+    thread::sleep(Duration::from_millis(500)); // until pf has the rules
+    let start = Instant::now();
+    assert!(!messages.go_on());
+    assert!(start.elapsed() < Duration::from_secs(1), "the app hears it, and doesn't wait for an answer");
+    change("remove");
+    assert!(Messages::to("1.1.1.1:80").go_on());
+}
+
 /// Some apps use every network that the Mac has. One call is with the other end of the tunnel, the next goes through the
 /// VPN, and the last one goes past it.
 #[test]
