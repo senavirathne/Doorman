@@ -319,17 +319,33 @@ impl Drop for NoChecks {
     }
 }
 
-/// macOS sometimes takes many seconds for that. Only an app that has a rule of its own has to wait.
+/// A program that its developer has signed. GitHub's Macs have it.
+fn signed_program() -> String {
+    let tools =
+        env::var("RUNNER_TOOL_CACHE").expect("RUNNER_TOOL_CACHE is a folder with node/<version>/<chip>/bin/node");
+    let found = run("/usr/bin/find", &[&format!("{tools}/node"), "-path", "*/bin/node"]);
+    found.lines().next().expect("a version of Node.js").to_string()
+}
+
+/// macOS sometimes takes many seconds for that. Only an app that has a rule of its own has to wait. What is a part of
+/// macOS never does, because the kernel knows it.
 #[test]
 #[ignore = "takes over the network"]
 fn an_app_connects_while_macos_checks_its_signature() {
-    let loads_at_once = || !curl(&["--max-time", "5", "http://1.1.1.1"]).contains("curl: (");
+    const LOAD: &str = "setTimeout(process.exit, 5000);
+        require('http').get('http://1.1.1.1', () => { console.log('loaded'); process.exit() })";
+    let app = signed_program();
+    let folder = app.strip_suffix("/node").unwrap();
+    let loads_at_once = || run(&app, &["-e", LOAD]).contains("loaded");
+    run(&app, &["--version"]); // when a program runs for the first time, macOS checks it itself
     {
-        let _doorman = Doorman::start("block * *\nallow /usr/bin *");
+        let _doorman = Doorman::start(&format!("block * *\nallow {folder} *\nallow /usr/bin/curl *"));
         let _no_checks = NoChecks::new();
-        assert!(loads_at_once());
+        assert!(loads_at_once(), "the rule is about more than this app");
+        let result = curl(&["--max-time", "5", "http://1.1.1.1"]);
+        assert!(!result.contains("curl: ("), "curl is a part of macOS");
     }
-    let _doorman = Doorman::start("block * *\nallow /usr/bin/curl *");
+    let _doorman = Doorman::start(&format!("block * *\nallow {app} *"));
     let no_checks = NoChecks::new();
     let result = loads_at_once();
     drop(no_checks);
