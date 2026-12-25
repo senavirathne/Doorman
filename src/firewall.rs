@@ -1339,6 +1339,7 @@ impl<M: Mac> Firewall<M> {
             self.report(Action::Block, &connection, &logged.started_by);
             let blocked =
                 LoggedConnection { start: self.mac.now(), action: Action::Block, path, list, ..logged.clone() };
+            self.warn_about(&blocked);
             self.log.lock().unwrap().add(&blocked);
         };
         // An app can ask for several web addresses on one connection. Only plain HTTP shows them.

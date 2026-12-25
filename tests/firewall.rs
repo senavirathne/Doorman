@@ -1413,18 +1413,28 @@ async fn warns_at_once_only_about_what_is_almost_certain() {
     for host in ["www.paypal.com", "www.paypa1.com", "www.paypa1.com", "example.com"] {
         assert!(setup.reaches(host).await);
     }
-    let News::Warning(warning) = news.recv().await.unwrap() else { panic!("it is a warning") };
-    assert_eq!((warning.kind, warning.title().as_str()), (WarningKind::Imitation, "curl → www.paypa1.com"));
+    assert_eq!(next_warning(&mut news).await, (WarningKind::Imitation, "curl → www.paypa1.com".to_string()));
     assert!(news.try_recv().is_err(), "nothing else");
+}
 
+/// Also if the connection was open already when the list came.
+#[tokio::test]
+async fn warns_about_an_app_that_wants_to_reach_criminals() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let mut news = setup.news().await;
+    let mut open = setup.connect().await;
+    open.write_all(b"GET / HTTP/1.1\r\nHost: evil.example\r\n\r\n").await.unwrap();
     let list = Purpose::Scams.lists()[0].address;
     setup.mac.blocklists.lock().unwrap().insert(list.to_string(), ("evil.example\n".to_string(), 1));
     ListsInUse::new(&setup.rules).add(&list.parse().unwrap()).unwrap();
-    while setup.reaches("evil.example").await {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let News::Warning(warning) = news.recv().await.unwrap() else { panic!("it is a warning") };
-    assert_eq!((warning.kind, warning.title().as_str()), (WarningKind::Scam, "curl → evil.example"));
+    assert_eq!(next_warning(&mut news).await, (WarningKind::Scam, "curl → evil.example".to_string()));
+    assert!(!setup.reaches("evil.example").await && news.try_recv().is_err(), "once a day is enough");
+}
+
+async fn next_warning(news: &mut mpsc::UnboundedReceiver<News>) -> (WarningKind, String) {
+    let next = timeout(Duration::from_secs(20), news.recv()).await.expect("there is no warning").unwrap();
+    let News::Warning(warning) = next else { panic!("{next:?} is no warning") };
+    (warning.kind, warning.title())
 }
 
 #[tokio::test]
