@@ -12,8 +12,9 @@ on:
 permissions:
   contents: read
 
+# A new push takes the place of the one before. Chosen commits are for releases, and don't get in each other's way.
 concurrency:
-  group: ${{ github.ref }}
+  group: ${{ inputs.commit || github.ref }}
   cancel-in-progress: true
 
 jobs:
