@@ -265,6 +265,12 @@ fn call(id: u64, port: u16, bytes: u64) -> Flow {
     Flow { id, bytes, local: SocketAddr::new(CALL.local.ip(), port), counts: true, ..CALL }
 }
 
+/// A connection that an app has opened while Doorman wasn't running.
+fn older(app: &str, port: u16, remote: &str) -> OlderConnection {
+    let local = SocketAddr::new(CALL.local.ip(), port);
+    OlderConnection { app: app.parse().unwrap(), local, remote: remote.parse().unwrap() }
+}
+
 const LAST_OF_JANUARY: Day = Day { year: 2027, month: 1, day: 31 };
 
 fn on(day: Day) -> Moment {
@@ -1745,11 +1751,6 @@ async fn calls_and_games_of_a_blocked_app_stop() {
 #[tokio::test]
 async fn a_connection_from_before_its_start_ends_with_its_app() {
     let setup = Setup::new("allow * *\n", None, &[]).await;
-    let older = |app: &str, port, remote: &str| OlderConnection {
-        app: app.parse().unwrap(),
-        local: SocketAddr::new(CALL.local.ip(), port),
-        remote: remote.parse().unwrap(),
-    };
     let set = |connections: &[OlderConnection]| {
         *setup.mac.older_connections.lock().unwrap() = Some(connections.to_vec());
     };
@@ -1786,13 +1787,9 @@ async fn a_connection_from_before_its_start_ends_with_its_app() {
 #[tokio::test]
 async fn an_older_connection_can_serve_a_call() {
     let setup = Setup::new("allow * *\nblock /usr/bin/curl calls\n", None, &[]).await;
-    let older = |port, remote: &str| OlderConnection {
-        app: "/usr/bin/curl".parse().unwrap(),
-        local: SocketAddr::new(CALL.local.ip(), port),
-        remote: remote.parse().unwrap(),
-    };
-    let connections = vec![older(50_000, "203.0.113.9:443"), older(50_001, "203.0.113.9:3478")];
-    *setup.mac.older_connections.lock().unwrap() = Some(connections);
+    let messages = older("/usr/bin/curl", 50_000, "203.0.113.9:443");
+    let call = older("/usr/bin/curl", 50_001, "203.0.113.9:3478");
+    *setup.mac.older_connections.lock().unwrap() = Some(vec![messages, call]);
     setup.wait_for_stopped(&[50_001]).await;
 }
 
