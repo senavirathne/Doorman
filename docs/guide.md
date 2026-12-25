@@ -301,7 +301,10 @@ doorman pause /Applications/WhatsApp.app "*" never
 
 ## Proxies
 
-From version 0.8 on, Doorman can send the connections of chosen apps, sites or countries through a proxy. This works only [in Terminal](#terminal-and-ai). There is nothing about it in the menu or the window.
+> [!NOTE]
+> Proxies are only in the [beta version 0.8](https://github.com/senavirathne/Doorman/releases/tag/v0.8.0-beta.1), and not in the main version.
+
+Doorman can send the connections of chosen apps, sites or countries through a proxy. This works only [in Terminal](#terminal-and-ai). There is nothing about it in the menu or the window.
 
 1. Add the proxy, with a name that you choose:
 
@@ -352,6 +355,7 @@ These choices belong to a profile, and the narrowest one counts.
 - If the proxy is on this Mac, its data doesn't count a second time.
 - While a profile uses a proxy, Doorman doesn't fetch the icons of sites. It still gets new versions of blocklists directly.
 - `doorman log` says which connections used a proxy.
+- **To go back to the main version,** take each app off its proxy first, such as with `doorman proxy forget /Applications/Slack.app`. As long as your rules have proxies, the installer of the main version stops and changes nothing, because these apps would connect directly.
 
 ## Connections
 
@@ -581,7 +585,7 @@ Everything that you can click has a command:
 | Off, and Quit | `doorman off`, `doorman on`, `doorman quit`, `doorman start` |
 | Streaming sites | `doorman slow streaming to 1.1 Mbit/s`, `doorman streaming-sites`, `doorman add-streaming-site` |
 | Speed limits | `doorman slow "*" example.com to 1.1 Mbit/s`, or `doorman slow /Applications/Dropbox.app to 2 Mbit/s` |
-| [Proxies](#proxies) | `doorman proxies`, `doorman proxy use work /Applications/Slack.app` |
+| [Proxies](#proxies), only in the beta | `doorman proxies`, `doorman proxy use work /Applications/Slack.app` |
 | Apps for an AI, and what it has changed | `doorman ai-apps`, `doorman add-ai-app`, `doorman ai-changes`, `doorman undo` |
 | Settings, and the pin | `doorman set speeds MB/s`, `doorman set pin on` |
 | Large downloads | `doorman pause "*" "*" above 1.34 Mbit/s over 120 s for 1 h` |
