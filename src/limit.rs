@@ -8,9 +8,9 @@ use crate::{App, AppPath, Day, End, Host, Invalid, Moment, ProfileName, Site, si
 
 const UNITS: [(&str, f64); 4] = [("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("KB", 1e3)];
 
-/// Such as of `1.5 GB`.
+/// Such as of `1.5 GB`, or of `1.5 gb`.
 pub(crate) fn bytes_of(number: &str, unit: &str) -> Option<u64> {
-    let (_, unit) = UNITS.iter().find(|(name, _)| *name == unit)?;
+    let (_, unit) = UNITS.iter().find(|(name, _)| name.eq_ignore_ascii_case(unit))?;
     let bytes = (number.parse::<f64>().ok()? * unit).round();
     (1.0..1e18).contains(&bytes).then_some(bytes as u64)
 }

@@ -172,10 +172,15 @@ fn a_rule_for_a_link_applies_to_the_program_behind_it() {
 fn the_log_can_be_limited() {
     let folder = Folder::new("keep-log");
     let doorman = |arguments: &[&str]| String::from_utf8(folder.doorman(arguments).stdout).unwrap();
-    assert_eq!(doorman(&["keep-log"]), "30 days\n100 MB\n", "at first");
+    let off = "The firewall is off, so nobody can say how large the log is.\n";
+    let time =
+        |text: &str| format!("Connections are deleted after {text}.\n{off}The log never gets larger than 10 GB.\n");
+    assert_eq!(doorman(&["keep-log"]), time("30 days"), "at first");
     doorman(&["keep-log", "7", "days"]);
-    doorman(&["keep-log", "1.5", "GB"]);
-    assert_eq!(doorman(&["keep-log"]), "7 days\n1.5 GB\n");
+    assert_eq!(doorman(&["keep-log"]), time("7 days"));
+    doorman(&["keep-log", "50", "GB"]);
+    let expected = format!("The oldest connections are deleted once the log is larger than 50 GB.\n{off}");
+    assert_eq!(doorman(&["keep-log"]), expected, "the latest choice counts alone");
 }
 
 /// Whatever is wrong with a list, nobody may be stuck with it.

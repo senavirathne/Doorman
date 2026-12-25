@@ -18,10 +18,10 @@ use std::time::Duration;
 use doorman::{
     ACTIVITY_SOCKET, About, Activity, AiApps, AiChanges, BlocklistStatus, COUNTRIES, Changes, Command, Connection,
     Contact, Countries, DayUse, Destination, Dismissed, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest,
-    LoggedConnection, Moment, NotChanged, Options, OwnList, OwnLists, ProfileName, Profiles, Proxies, ProxyTest,
-    Question, RULES, Reset, Router, Rules, RulesFile, SHORT_HELP, Settings, Status, Step, StreamingSites, VERSION,
-    Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv, coverage_text, csv,
-    data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, prompts_text,
+    LogSize, LoggedConnection, Moment, NotChanged, Options, OwnList, OwnLists, ProfileName, Profiles, Proxies,
+    ProxyTest, Question, RULES, Reset, Router, Rules, RulesFile, SHORT_HELP, Settings, Status, Step, StreamingSites,
+    VERSION, Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv, coverage_text,
+    csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, prompts_text,
     proxies_text, question_for_ai, read_list, rule_uses, rule_uses_text, schedule_text, streaming_sites_text,
     uninstalled_text, user_folder, warnings_text,
 };
@@ -58,7 +58,8 @@ fn run(options: Options, arguments: Vec<String>) -> io::Result<()> {
         }
         // There is no firewall that could ask, or this user isn't an administrator, so macOS asks for the password of one.
         Err(NotChanged::Unheard(_)) => {
-            let question = Question::new(&step.real(), &read_file, "", Moment::now()).map_err(io::Error::other)?;
+            let question =
+                Question::new(&step.real(), &read_file, None, "", Moment::now()).map_err(io::Error::other)?;
             let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
             let answer = ask_administrator(&question.for_password().map_err(io::Error::other)?, &words);
             show(&answer.map_err(|problem| match problem.kind() {
@@ -222,7 +223,10 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             show(&data_of_days_csv(&DayUse::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)?))
         }
         Command::Log(request) => show_log(&request, &file(profile)?),
-        Command::LogLimit => show(&LogLimit::load(rules).to_string()),
+        Command::LogLimit => {
+            let size = LogSize::read(ACTIVITY_SOCKET).ok();
+            show(&LogLimit::load(rules).report(size.as_ref(), Moment::now()))
+        }
         Command::About => show(&About::load(rules).to_string()),
         Command::Version => show(&format!("{VERSION}\n")),
         Command::Settings => show(&Settings::load(&user_folder()).to_string()),

@@ -13,7 +13,7 @@ use core_foundation::string::CFString;
 use core_foundation_sys::base::{CFOptionFlags, CFRelease};
 use core_foundation_sys::string::CFStringRef;
 use core_foundation_sys::user_notification::*;
-use doorman::{Action, Answer, AppPath, Connection, Destination, Origin, Scope, Signer, short_names};
+use doorman::{Action, Answer, AppPath, Connection, Destination, Origin, Scope, Signer, SignerQuestion, short_names};
 
 const SECONDS_TO_ANSWER: f64 = 60.0;
 /// How often it looks whether the question is settled.
@@ -35,19 +35,15 @@ pub fn ask(connection: &Connection, origin: &Origin, signer: &Signer, is_settled
     if !origin.started_by.is_empty() {
         text += &format!("\nStarted by {}", short_names(&origin.started_by));
     }
-    text += &format!("\nSigned by {signer}\n\n{}", connection.address);
+    text += &format!("\nSigned by {}\n\n{}", signer.label(), connection.address);
     let titles = choices.each_ref().map(|(title, _)| title.as_str());
     let (action, choice) = ask_person(&title, &text, &titles, is_settled)?;
     Some(Answer { action, scope: choices.get(choice)?.1 })
 }
 
-/// Asks whether an app may use its rules although somebody else has signed it now.
-pub fn ask_about_signer(app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action> {
-    let title = format!("Doorman: “{}” is from somebody else now", app.name());
-    let text = format!(
-        "{app}\nIt was signed by {expected}, and now by {found}.\n\nAnother program may have taken its place. If you \
-         allow it, it can use the rules for the old one."
-    );
+/// Asks whether an app may use its rules although somebody else has signed it now, or although macOS can't say who.
+pub fn ask_about_signer(app: &AppPath, before: &Signer, now: &Signer) -> Option<Action> {
+    let SignerQuestion { title, text } = SignerQuestion::new(app, before, now);
     ask_person(&title, &text, &[], &|| false).map(|(action, _)| action)
 }
 

@@ -39,10 +39,12 @@ use maud::{DOCTYPE, Html, html};
 
 use self::blocklists::Draft;
 use self::connections::Selection;
+use self::settings::asks_to_keep_all;
 use self::simple::Simple;
 use crate::{
     Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, Dismissed, End, Host,
-    Kind, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject, typed_site,
+    Kind, LogSize, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject,
+    typed_site,
 };
 
 /// What the window needs from the Mac.
@@ -86,8 +88,8 @@ pub trait Desktop {
     /// The log of the last days, today included. None if the firewall is off.
     fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>>;
 
-    /// The bytes of that log. None if the firewall is off.
-    fn log_size(&self) -> Option<u64>;
+    /// What that log has for each day. None if the firewall is off.
+    fn log_size(&self) -> Option<LogSize>;
 
     /// What a command prints that changes nothing, such as `["log", "7"]`.
     fn output(&self, words: &[&str]) -> Result<String, String>;
@@ -219,7 +221,7 @@ impl<D: Desktop> Pages<D> {
             Page::Streaming => self.streaming_page(&query, problem),
             Page::Schedule => self.schedule_page(&query, mode, problem),
             Page::Terminal => self.terminal_page(&query, problem),
-            Page::Settings(note) => self.settings_page(note, mode, problem),
+            Page::Settings(note) => self.settings_page(&query, note, mode, problem),
             Page::About => self.about_page(&query, mode),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
@@ -252,6 +254,7 @@ impl<D: Desktop> Pages<D> {
             Page::Schedule if query.has("once") => "?schedule&once".to_string(),
             Page::Schedule => "?schedule".to_string(),
             Page::Terminal => "?terminal".to_string(),
+            Page::Settings(_) if asks_to_keep_all(query) => "?settings&keep-log=forever".to_string(),
             Page::Settings(_) => "?settings".to_string(),
         })
     }
@@ -305,7 +308,9 @@ impl<D: Desktop> Pages<D> {
             for name in ["theme", "speeds", "menu-data", "warnings"] {
                 query.text(name).map_or(Ok(()), |value| self.change_setting(name, value))?;
             }
-            query.text("keep-log").map_or(Ok(()), |limit| self.limit_log(limit))?;
+            if let Some(choice) = query.get("keep-log").filter(|_| !asks_to_keep_all(query)) {
+                self.limit_log(choice)?;
+            }
             if query.has("uninstall") {
                 self.uninstall(query.has("everything"))?;
             }

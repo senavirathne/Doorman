@@ -7,7 +7,7 @@ use std::str::FromStr;
 use std::sync::LazyLock;
 
 use crate::site::domain_of;
-use crate::{Hostname, Invalid, Signer, Site};
+use crate::{Hostname, Invalid, Signer, Site, Unverified};
 
 /// Each line has a company, what the hosts are for, the page on which the company says so or a dash, and the hosts, each
 /// with everything below it.
@@ -104,7 +104,7 @@ impl Ownership {
     /// Of a host, compared with whoever has signed the app. Doorman may not know one of them.
     pub fn of(signer: Option<&Signer>, host: Option<&Hostname>) -> Self {
         let Some(host) = host else { return Self::Unknown };
-        let signer = signer.unwrap_or(&Signer::Nobody);
+        let signer = signer.unwrap_or(&Signer::Unverified(Unverified::Legacy));
         let known = KnownHost::find(host);
         if let Some(KnownHost { role: Role::Hosting, company, .. }) = known {
             return Self::Rented(company);
@@ -171,18 +171,14 @@ impl Maker {
             Signer::Developer { name, team } => {
                 maker.teams.contains(&team.as_str()) || maker.names.iter().any(|start| begins_with(name, start))
             }
-            Signer::Nobody => false,
+            Signer::Unverified(_) => false,
         })
     }
 }
 
 /// Who made an app, for people.
 pub(crate) fn maker(signer: Option<&Signer>) -> String {
-    match signer {
-        Some(Signer::Nobody) => "Unknown, because nobody has signed it".to_string(),
-        Some(signer) => signer.to_string(),
-        None => "Unknown".to_string(),
-    }
+    signer.map_or("Unknown".to_string(), Signer::label)
 }
 
 /// Of a developer. In the App Store, only the team is known.

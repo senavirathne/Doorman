@@ -89,7 +89,7 @@ A site's icon comes from the site itself, once a month. Doorman only asks sites 
 - **Speeds** in Mbit/s or in MB/s. 8 Mbit/s are 1 MB/s.
 - **Data in the menu** of the current session, of today or of this month.
 - **Warnings** of what is [worth a look](#privacy): none, under Privacy, or also as notifications. This is only in the beta.
-- **Log of connections:** how long they stay, and how large the log may get. At first that is 30 days and 100 MB. Doorman deletes what is older, and then the oldest until the rest fits. This is for the whole Mac, so it needs your approval.
+- **Old data:** when Doorman deletes old connections. See [below](#old-data).
 
 ```bash
 doorman set theme dark
@@ -107,13 +107,39 @@ doorman set menu-data month
 doorman set warnings notify
 ```
 
+### Old data
+
+Doorman keeps a log of your connections. You choose when the oldest go:
+
+| Choice | What happens |
+| --- | --- |
+| By time | They go after 7 days, 30 days, 90 days or 1 year. A new Doorman starts with 30 days. The log never gets larger than 10 GB. |
+| By size | The oldest go once the log is larger than 100 MB, 500 MB, 2 GB or 10 GB. Nothing stays longer than 1 year. |
+| Never | Nothing goes, and neither does the data use of your apps, which stays for 12 months otherwise. The log then grows without end and can take a lot of disk space. |
+
+**Settings** says how large the log is, and what goes next and when. A day before connections go for the first time, or when the log is 90% full, a notification says so. Click it to choose another limit, or to save the oldest connections as a file. It comes again only after you have chosen another limit. If you keep everything, one comes when the disk is almost full.
+
+This is for the whole Mac, so a change needs your approval. That says which connections go at once.
+
+Terminal takes any other time or size. More than 1 year or 10 GB counts alone, without the other limit.
+
 ```bash
-doorman keep-log 14 days
+doorman keep-log
 ```
 
 ```bash
-doorman keep-log 50 MB
+doorman keep-log 60 days
 ```
+
+```bash
+doorman keep-log 5 GB
+```
+
+```bash
+doorman keep-log forever
+```
+
+An update from version 0.7.2 or older leaves the limits as they are, 30 days and 100 MB, until you choose again.
 
 ### Reset
 
@@ -493,7 +519,23 @@ doorman log --only-blocked
 
 - HTTPS encrypts everything but the host, so there are full web addresses only for plain HTTP. What follows a question mark is left out, because it can hold passwords.
 - The log says which sites you visit, so look through it before you share it.
-- It stays in `/var/db/doorman/connections` for 30 days, or [as long as you choose](#settings), and never gets larger than you allow. Only an administrator can read it.
+- It stays in `/var/db/doorman/connections` for 30 days, or [as long as you choose](#old-data). Only an administrator can read it.
+
+### Signatures
+
+macOS can tell who has made a program from its signature. The columns view and the export show the result for each connection:
+
+| What it says | What that means |
+| --- | --- |
+| A name, such as Apple or a developer | Apple confirms who has made the program. |
+| Ad hoc signature · publisher unverified | The program is complete, but it doesn't say who has made it. That is usual for tools that people build themselves. |
+| Certificate not from Apple · publisher unverified | Somebody has signed it, and Apple doesn't confirm who. |
+| No signature · publisher unknown | The program has none. |
+| Invalid signature · macOS error | The program isn't what somebody has signed, or Apple has taken the certificate back. Install the app again from its maker. |
+| Signature not checked | macOS couldn't finish the check, such as because the program had quit. That says nothing about the program. The next connection checks it again. |
+| Legacy result · reason unavailable | Version 0.7.2 and older had one word for all of these. |
+
+A check that failed never takes the place of an earlier answer. The columns view has the time of both. The numbers of the errors are [Apple's](https://developer.apple.com/documentation/security/code-signing-services-result-codes).
 
 ### Why was this blocked?
 
@@ -553,7 +595,7 @@ Each column of the list then has a field of its own. With several, all have to m
 - **A name that imitates a well-known site,** such as `paypa1.com` with a 1, or with letters of another alphabet that look the same. Someone may have wanted your password there. You can block it for every app.
 - **An app that tried to reach a site on a list against phishing and scams.** Doorman has stopped it. In a browser, a page can lead there, so that isn't shown.
 - **A block that [may be a mistake](#why-was-this-blocked).**
-- **Apps that nobody has signed.** Nobody can say who made them. The programs of Homebrew come in one line, because that is usual there. So do programs in folders for temporary files, where installers put them.
+- **Apps without a verified publisher.** The text says what macOS has confirmed about their [signature](#signatures): an ad hoc one, none, one whose certificate isn't from Apple, or an invalid one. A check that macOS couldn't finish is never a reason for a warning. The programs of Homebrew come in one line, because that is usual there. So do programs in folders for temporary files, where installers put them.
 
 **Unusual** is an experiment: apps that connected to an address without a name for the first time, once Doorman has known them for a week.
 
@@ -662,7 +704,7 @@ The rule with the most specific destination wins, then the one with the most spe
 doorman block "/Applications/Google Chrome.app" site:facebook.com
 ```
 
-A rule for an app stays with its developer. If somebody else has signed the program at that place, Doorman asks before the rule applies, because another program may have taken the app's place. It can't tell for programs without a signature, such as most of Homebrew's.
+A rule for an app stays with its developer. If the program at that place has another [signature](#signatures), Doorman asks before the rule applies, because another program may have taken the app's place. It can't tell for programs that never had a verified publisher, such as most of Homebrew's.
 
 A rule can end. Then the one without an end for the same app and destination applies again, if there is one:
 
@@ -768,7 +810,7 @@ Everything that you can click has a command:
 | Large downloads | `doorman pause "*" "*" above 1.34 Mbit/s over 120 s for 1 h` |
 | All rules, and how often they were used | `doorman rules --uses` |
 
-An alert closes by itself when a command answers it. Two questions need someone at the screen: your approval, and whether an app may keep its rules although somebody else has signed it now.
+An alert closes by itself when a command answers it. Two questions need someone at the screen: your approval, and whether an app may keep its rules although it has another signature now.
 
 ## How it works
 
@@ -786,7 +828,7 @@ Doorman changes two network settings of macOS, and puts them back when it stops:
 - **Every address seems to answer.** macOS tells an app that it is connected as soon as its connection has come to Doorman, before Doorman has reached the server. So a tool that only tests whether a port is open finds every port open, and `curl -4` can succeed over IPv6. The [log](#connections) has the address that answered. An app that doesn't name its host, such as SSH, stays at its address.
 - **Some connections don't say which site they are for.** SSH never does. Some browsers can hide it, and then Doorman only sees a name such as `cloudflare-ech.com`. A rule for a site doesn't apply there. Use one for the app or the address instead.
 - **An app can lie about the host.** If you don't trust an app, block it for every address.
-- **Programs that nobody signed can be replaced.** Doorman knows an app by its path, and only notices when its signature is another developer's.
+- **Programs without a verified publisher can be replaced.** Doorman knows an app by its path, and only notices another program there if Apple has confirmed who made the app.
 - **Not filtered:** connections that were open before Doorman started, devices nearby over link-local IPv6, and virtual machines and other devices that share this Mac's internet connection.
 - **Other programs can switch the packet filter off,** such as some VPN apps. Doorman checks every five seconds and takes over again. What connects in between isn't filtered.
 - **What gets past your approval:** a program that already runs as root can change everything on your Mac, and so Doorman too. "Only this time" in an alert isn't asked, so a program that you let control your Mac, in System Settings under Accessibility, could click it. And a network can pretend to have the router of another one, so don't rely on a profile for a network to protect you.

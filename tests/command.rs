@@ -298,12 +298,14 @@ fn reads_the_command_that_blocks_large_downloads() {
 #[test]
 fn reads_the_command_that_limits_the_log() {
     assert_eq!(command(&["keep-log"]), Command::LogLimit);
-    assert_eq!(command(&["keep-log", "14", "days"]), Command::KeepLog(KeepLog::Days(14)));
-    assert_eq!(command(&["keep-log", "1", "day"]), Command::KeepLog(KeepLog::Days(1)));
-    assert_eq!(command(&["keep-log", "1.5", "GB"]), Command::KeepLog(KeepLog::Bytes(1_500_000_000)));
-    for wrong in ["0 days", "31 days", "14", "0.5 MB", "11 GB", "100 MB a day", "ever"] {
+    assert_eq!(command(&["keep-log", "60", "days"]), Command::KeepLog(KeepLog::days(60)));
+    assert_eq!(command(&["keep-log", "5", "years"]), Command::KeepLog(KeepLog::days(5 * 365)));
+    assert_eq!(command(&["keep-log", "50", "GB"]), Command::KeepLog(KeepLog::Size(50_000_000_000)));
+    assert_eq!(command(&["keep-log", "forever"]), Command::KeepLog(KeepLog::Forever));
+    for wrong in ["0 days", "14", "0 MB", "100 MB a day", "long"] {
         let words = [&["keep-log"], &wrong.split(' ').collect::<Vec<_>>()[..]].concat();
-        assert!(mistake(&words).contains("isn’t a time or a size such as 14 days or 100 MB"), "{wrong}");
+        let expected = "isn’t a time such as 60 days, a size such as 2 GB, or the word forever";
+        assert!(mistake(&words).contains(expected), "{wrong}: {}", mistake(&words));
     }
 }
 

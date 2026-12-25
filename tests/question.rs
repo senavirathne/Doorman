@@ -1,14 +1,19 @@
 //! What macOS shows to whoever has to approve a change. It continues “Doorman is trying to”.
 
-use doorman::{Ask, Moment, NotChanged, Options, OwnList, Question};
+use doorman::{Ask, LogSize, Moment, NotChanged, Options, OwnList, Question};
 
 fn now() -> Moment {
     "2026-12-24 14:00:00".parse().unwrap()
 }
 
+/// What Doorman's log has.
+fn log() -> LogSize {
+    "2026-12-01 3000000\n2026-12-24 1000000\n".parse().unwrap()
+}
+
 fn asked_by(words: &[&str], by: &str) -> Result<Question, String> {
     let list = "ads.example.com\ntrack.example.com # a tracker\n*.metrics.example\nb.example\n";
-    Question::new(&Options::parse(words).unwrap().step, &|_| Ok(OwnList::from(list)), by, now())
+    Question::new(&Options::parse(words).unwrap().step, &|_| Ok(OwnList::from(list)), Some(&log()), by, now())
 }
 
 /// As someone types it in Terminal.
@@ -109,8 +114,13 @@ fn it_says_each_change_in_plain_words() {
             "let every program, and so an AI, block or slow down Chat without asking you",
         ),
         ("remove-ai-app /Applications/Chat.app", "no longer let programs block or slow down Chat without asking you"),
-        ("keep-log 7 days", "delete connections from its log after 7 days"),
+        ("keep-log 7 days", "delete connections from its log after 7 days. That deletes those from 1 December now"),
         ("keep-log 20 MB", "delete the oldest connections once its log is larger than 20 MB"),
+        (
+            "keep-log forever",
+            "keep all connections and the data use of all apps and sites forever. \
+             The log then grows without end and can take a lot of disk space. It has 4.0 MB now",
+        ),
     ] {
         assert_eq!(text(command), expected, "{command}");
     }

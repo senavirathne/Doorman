@@ -706,13 +706,28 @@ cp "$(find "$RUNNER_TOOL_CACHE/node" -path "*/bin/node" | sort | head -1)" "$upd
 sleep 1
 mv "$update" "$genuine"  # at once, as updaters do
 check "an app can update itself while it runs" wait $request
-codesign --force --sign - "$genuine"  # now by nobody
+codesign --force --sign - "$genuine"  # now it doesn't say who has made it
 "$genuine" -e 'require("https").get("https://www.iana.org", () => process.exit(0))' & request=$!
 check "an alert says that another program has its place" \
-    alert 'get name of first static text of window 1 whose name contains "“Genuine” is from somebody else now"'
+    alert 'get name of first static text of window 1 whose name contains "“Genuine” has another signature now"'
 screencapture -x signer.png
 check "Block can be clicked" alert 'click button "Block" of window 1'
 check "the other program can't use the app's rule" refute wait $request
+is_logged() { doorman log | grep -Eq "$1"; }
+check "the log says what macOS has found out" is_logged "Genuine.app.*,Ad hoc signature · publisher unverified,block,"
+if [ "$(uname -m)" = x86_64 ]; then  # Apple silicon runs nothing without a signature
+    codesign --remove-signature "$genuine"
+    "$genuine" -e 'require("https").get("https://www.iana.org", () => process.exit(0))' & request=$!
+    check "a program without a signature is another one too" alert 'click button "Block" of window 1'
+    check "it can't use the rule either" refute wait $request
+    check "the log says that it has none" is_logged "Genuine.app.*,No signature · publisher unknown,block,"
+fi
+quick=()
+for _ in {1..30}; do /usr/bin/nc -z -w 1 www.iana.org 80 >/dev/null 2>&1 & quick+=($!); done  # they quit at once
+wait "${quick[@]}"
+check "a program that quits at once is Apple's, or it wasn't checked" \
+    refute is_logged "^/usr/bin/nc,.*,(No signature|Ad hoc|Invalid|Certificate|Legacy|Signature not checked · macOS)"
+doorman log | grep "^/usr/bin/nc," | cut -c1-200
 check "a profile can have this network" sudo doorman add-network Travel "GitHub's network"
 check "it is used there" within 10 in_use Travel
 sudo doorman remove-network Travel "GitHub's network"
@@ -783,8 +798,17 @@ sudo doorman pause /usr/bin/curl "*" never
 sudo doorman allow /usr/bin/curl static.rust-lang.org
 check "the icons come from the sites" sudo find /var/db/doorman/icons -size +0 -name "*.org" | grep .
 sudo ls -l /var/db/doorman/icons
-check "the log can be limited" sudo doorman keep-log 14 days
-check "its limits are shown" shows "^14 days$" doorman keep-log
+check "a new Doorman keeps connections for 30 days" shows "after 30 days[.]$" doorman keep-log
+check "it says how large the log is" shows "^The log has .* now[.] The oldest connections are from today" doorman keep-log
+check "the log can have another limit" sudo doorman keep-log 2 GB
+check "that one counts" shows "once the log is larger than 2 GB[.]$" doorman keep-log
+check "the window has the settings" within 10 page Settings press
+check "with that limit" within 10 page "2 GB" show
+screencapture -x old-data.png
+check "it warns before it keeps everything" within 10 page Never press
+check "that can be cancelled" within 10 page Cancel press
+check "then nothing has changed" shows "larger than 2 GB[.]$" doorman keep-log
+sudo doorman keep-log 30 days
 check "without the limit, it downloads again" fetch --max-time 60 $large_file
 
 fetch --limit-rate 1200k $large_file & download=$!
@@ -1164,6 +1188,7 @@ check "it counts data" within 10 shows "[KM]B today .* /usr/bin/curl$" doorman d
 check "it has the public list" within 60 shows "StevenBlack/hosts/master/hosts: [0-9]{5,} entries" doorman blocklists
 check "an update installs over it" install
 check "it finds out since when there was an earlier one" shows "^$(date +%Y-%m-%d) .* earlier$" cat /etc/doorman.installed
+check "its log keeps the limits that it had" shows "never gets larger than 100 MB[.]$" doorman keep-log
 check "it runs then" within 10 redirects
 check "its icon appears" within 10 pgrep -x Doorman
 check "the rules are still there" grep -qx "block /usr/bin/nc old.example" "$rules"

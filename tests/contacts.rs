@@ -8,7 +8,8 @@ const HELPER: &str = "/Applications/Weather.app/Contents/Helpers/Helper.app/Cont
 /// A connection on 22 December that sent 100 bytes and received 1000, or that a list has blocked.
 fn line(time: &str, action: &str, app: &str, host: &str, port: u16) -> LoggedConnection {
     let (data, list) = if action == "allow" { ("100|1000", "-") } else { ("0|0", Purpose::Ads.lists()[0].address) };
-    let line = format!("2026-12-22 {time}|1|{action}|{app}|-|{host}|192.0.2.7:{port}|-|{data}|nobody|{list}");
+    let line =
+        format!("2026-12-22 {time}|1|{action}|{app}|-|{host}|192.0.2.7:{port}|-|{data}|unverified (unsigned)|{list}");
     line.replace('|', "\t").parse().unwrap()
 }
 
@@ -105,8 +106,8 @@ fn the_table_has_a_line_for_each_contact() {
         lines,
         [
             "app,signed by,host,company,relation,purpose,who says so,connections,sent bytes,received bytes,blocked,blocked by,advice,first,last",
-            "/Applications/Weather.app,nobody,www.google-analytics.com,Google,collects data,Statistics about how people use apps,public lists,0,0,0,1,\"The list Ads, trackers and malware (hBlock)\",fine,2026-12-22 09:20:00,2026-12-22 09:20:00",
-            "/Applications/Weather.app,nobody,api.example.com,,unknown,,,1,100,1000,0,,,2026-12-22 09:00:00,2026-12-22 09:00:00",
+            "/Applications/Weather.app,No signature · publisher unknown,www.google-analytics.com,Google,collects data,Statistics about how people use apps,public lists,0,0,0,1,\"The list Ads, trackers and malware (hBlock)\",fine,2026-12-22 09:20:00,2026-12-22 09:20:00",
+            "/Applications/Weather.app,No signature · publisher unknown,api.example.com,,unknown,,,1,100,1000,0,,,2026-12-22 09:00:00,2026-12-22 09:00:00",
         ]
     );
 }

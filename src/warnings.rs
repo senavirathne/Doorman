@@ -13,7 +13,8 @@ use crate::reset::delete;
 use crate::rule::is_local;
 use crate::site::domain_of;
 use crate::{
-    Action, Advice, App, AppPath, Contact, Day, Destination, Host, Invalid, Rule, Signer, imitated, is_browser,
+    Action, Advice, App, AppPath, Contact, Day, Destination, Host, Invalid, Rule, Signatures, Signer, Unverified,
+    imitated, is_browser,
 };
 
 /// The most important ones come first.
@@ -25,8 +26,8 @@ pub enum WarningKind {
     Scam,
     /// A list blocks what an app probably needs.
     Mistake,
-    /// Nobody has signed an app.
-    Unsigned,
+    /// Nobody can confirm who has made an app.
+    Unverified,
     /// An app does something for the first time. This is an experiment.
     Unusual,
 }
@@ -43,7 +44,7 @@ pub struct Warning {
 
 /// Doorman has to know an app for so many days before anything about it is unusual.
 const DAYS_TO_LEARN: i64 = 7;
-/// Folders with many programs that nobody has signed. Each has one warning, or people would stop reading.
+/// Folders with many programs without a verified publisher. Each has one warning, or people would stop reading.
 const FOLDERS: [(&str, &str); 4] = [
     ("/opt/homebrew", HOMEBREW),
     ("/usr/local/Cellar", HOMEBREW),
@@ -60,7 +61,7 @@ impl Warning {
         let mut contacts: Vec<&Contact> = contacts.iter().collect();
         contacts.sort_by_key(|contact| Reverse(contact.allowed + contact.blocked));
         let single = contacts.iter().filter_map(|contact| Self::about(contact));
-        let mut warnings: Vec<Self> = single.chain(unsigned(&contacts)).chain(unusual(&contacts, today)).collect();
+        let mut warnings: Vec<Self> = single.chain(unverified(&contacts)).chain(unusual(&contacts, today)).collect();
         warnings.sort_by_key(|warning| warning.kind);
         warnings
     }
@@ -111,7 +112,7 @@ impl Warning {
             (WarningKind::Imitation, Some(Host::Name(host))) => {
                 block(App::Any, Host::Domain(domain_of(host).parse().ok()?))
             }
-            (WarningKind::Unsigned, _) if self.folder().is_none() => block(App::At(self.app.clone()), Host::Any),
+            (WarningKind::Unverified, _) if self.folder().is_none() => block(App::At(self.app.clone()), Host::Any),
             _ => None,
         }
     }
@@ -128,28 +129,52 @@ impl Warning {
     }
 }
 
-/// Nobody can say who made these apps.
-fn unsigned(contacts: &[&Contact]) -> Vec<Warning> {
-    let is_unsigned = |contact: &&&Contact| contact.signer == Some(Signer::Nobody) && !contact.is_blocked;
-    let mut apps: Vec<&AppPath> = Vec::new();
-    for contact in contacts.iter().filter(is_unsigned) {
-        if !apps.contains(&&contact.app) {
-            apps.push(&contact.app);
+/// Nobody can confirm who has made these apps. A check that macOS couldn't finish says nothing about them.
+fn unverified(contacts: &[&Contact]) -> Vec<Warning> {
+    let mut apps: Vec<(&AppPath, Unverified)> = Vec::new();
+    for app in contacts.iter().filter(|contact| !contact.is_blocked).map(|contact| &contact.app) {
+        let all = contacts.iter().filter(|contact| contact.app == *app).copied();
+        if !apps.iter().any(|(known, _)| *known == app)
+            && let Some(reason) = Signatures::of(all).unverified()
+        {
+            apps.push((app, reason));
         }
     }
-    let warning = |app: AppPath, text: String| Warning { kind: WarningKind::Unsigned, app, to: None, text };
+    let is_invalid = |(_, reason): &(&AppPath, Unverified)| matches!(reason, Unverified::Invalid { .. });
+    apps.sort_by_key(|app| !is_invalid(app)); // because that is never usual
+    let warning = |app: AppPath, text: String| Warning { kind: WarningKind::Unverified, app, to: None, text };
     let mut warnings = Vec::new();
     for (folder, name) in FOLDERS {
         let Ok(folder) = folder.parse::<AppPath>() else { continue };
-        let (inside, others): (Vec<_>, Vec<_>) = apps.into_iter().partition(|app| folder.contains(app));
+        let is_inside = |app: &(&AppPath, Unverified)| folder.contains(app.0) && !is_invalid(app);
+        let (inside, others): (Vec<_>, Vec<_>) = apps.into_iter().partition(is_inside);
         apps = others;
         if !inside.is_empty() {
-            warnings.push(warning(folder, about_folder(name, &inside)));
+            let programs: Vec<&AppPath> = inside.iter().map(|(app, _)| *app).collect();
+            warnings.push(warning(folder, about_folder(name, &programs)));
         }
     }
-    let text =
-        "Nobody has signed this app, so nobody can say who made it. If you don’t know where it is from, block it.";
-    apps.into_iter().map(|app| warning(app.clone(), text.to_string())).chain(warnings).collect()
+    apps.into_iter().map(|(app, reason)| warning(app.clone(), about_signature(reason))).chain(warnings).collect()
+}
+
+/// What macOS has confirmed, and what that means.
+fn about_signature(reason: Unverified) -> String {
+    let advice = "If you don’t know where it is from, block it.";
+    match reason {
+        Unverified::AdHoc => format!(
+            "This app has only an ad hoc signature, so its publisher is unverified. That is usual for tools that people \
+             build themselves. {advice}"
+        ),
+        Unverified::Certificate => format!(
+            "Somebody has signed this app with a certificate that isn’t from Apple, so its publisher is unverified. That \
+             is usual for apps that a company makes for itself. {advice}"
+        ),
+        Unverified::Invalid { code, .. } => format!(
+            "The signature of this app is invalid (macOS error {code}). Somebody has changed the app after it was signed, \
+             or Apple has taken its certificate back. Install it again from its maker, or block it."
+        ),
+        _ => format!("This app has no signature, so nobody can say who made it. {advice}"),
+    }
 }
 
 fn about_folder(name: &str, programs: &[&AppPath]) -> String {
@@ -158,9 +183,9 @@ fn about_folder(name: &str, programs: &[&AppPath]) -> String {
     names.sort();
     let names = list_of(&names);
     let programs = match programs.len() {
-        1 => format!("{names}, which nobody has signed"),
-        number @ ..=MOST => format!("{number} programs that nobody has signed: {names}"),
-        number => format!("{number} programs that nobody has signed, such as {names}"),
+        1 => format!("{names}, whose publisher is unverified"),
+        number @ ..=MOST => format!("{number} programs without a verified publisher: {names}"),
+        number => format!("{number} programs without a verified publisher, such as {names}"),
     };
     if name == HOMEBREW {
         format!(
@@ -185,8 +210,9 @@ fn unusual(contacts: &[&Contact], today: Day) -> Vec<Warning> {
     }
     let warning = |(app, contacts): (&AppPath, Vec<&Contact>)| {
         let is_known = contacts.iter().any(|contact| age(contact) >= DAYS_TO_LEARN);
+        let is_apple = Signatures::of(contacts.iter().copied()).signer() == Some(&Signer::Apple);
         let first = contacts.into_iter().filter(|contact| is_nameless(contact)).min_by_key(|contact| contact.first)?;
-        let is_usual = first.signer == Some(Signer::Apple) || is_browser(app);
+        let is_usual = is_apple || is_browser(app);
         let is_new = is_known && age(first) < DAYS_TO_LEARN && !is_usual;
         is_new.then(|| Warning {
             kind: WarningKind::Unusual,
@@ -207,7 +233,7 @@ impl WarningKind {
         (Self::Imitation, "imitation"),
         (Self::Scam, "scam"),
         (Self::Mistake, "mistake"),
-        (Self::Unsigned, "unsigned"),
+        (Self::Unverified, "unsigned"), // as in the second beta, so that what someone has dismissed stays away
         (Self::Unusual, "unusual"),
     ];
 }

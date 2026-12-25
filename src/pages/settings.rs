@@ -1,11 +1,13 @@
 //! The page with the settings, in both modes.
 
-use std::io;
+use std::{io, mem};
 
 use maud::{Html, html};
 
-use super::{Desktop, Page, Pages, mode_switch, navigation, problem_note, words};
-use crate::{KeepLog, LogLimit, MenuData, Mode, Reset, Setting, Settings, SpeedUnit, Theme, Warnings, size};
+use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note, words};
+use crate::{
+    Day, KeepLog, LogLimit, LogSize, MenuData, Mode, Moment, Reset, Setting, Settings, SpeedUnit, Theme, Warnings, size,
+};
 
 /// Each with its title, what it is about, what a click does, and the text to click.
 const RESETS: [(Reset, &str, &str, &str, &str); 4] = [
@@ -65,24 +67,25 @@ impl<D: Desktop> Pages<D> {
         let Settings { speed_unit, menu_data, theme, warnings, .. } = Settings::default();
         let settings = Settings { speed_unit, menu_data, theme, warnings, ..self.settings() };
         settings.save(&self.desktop.folder()).map_err(|error| error.to_string())?;
-        let (now, first) = (LogLimit::load(self.profiles.file_in_use()), LogLimit::default());
-        let limits = [
-            (now.days != first.days).then_some(KeepLog::Days(first.days)),
-            (now.bytes != first.bytes).then_some(KeepLog::Bytes(first.bytes)),
-        ];
-        let commands = limits.into_iter().flatten().map(|limit| words(&[&"keep-log", &limit]));
-        self.request_all(&commands.collect::<Vec<_>>())
+        self.limit_log(KeepLog::default())
     }
 
     /// The log is for the whole Mac, so only an administrator changes this.
-    pub(super) fn limit_log(&self, limit: &str) -> Result<(), String> {
-        let limit: KeepLog = limit.parse().map_err(|_| format!("“{limit}” isn’t a time or a size."))?;
-        let text = limit.to_string();
-        let (number, unit) = text.split_once(' ').unwrap_or_default();
-        self.request(&[&"keep-log", &number, &unit])
+    pub(super) fn limit_log(&self, choice: KeepLog) -> Result<(), String> {
+        if LogLimit::load(self.profiles.file_in_use()) == choice.into() {
+            return Ok(());
+        }
+        let command = format!("keep-log {choice}");
+        self.request_all(&[command.split(' ').map(str::to_string).collect()])
     }
 
-    pub(super) fn settings_page(&self, note: Option<&str>, mode: Mode, problem: Option<String>) -> io::Result<Html> {
+    pub(super) fn settings_page(
+        &self,
+        query: &Query,
+        note: Option<&str>,
+        mode: Mode,
+        problem: Option<String>,
+    ) -> io::Result<Html> {
         let Settings { speed_unit, menu_data, theme, warnings, .. } = self.settings();
         let is_simple = mode == Mode::Simple;
         let title = |data| match data {
@@ -90,18 +93,7 @@ impl<D: Desktop> Pages<D> {
             MenuData::Today => "Today",
             MenuData::Month => "This month",
         };
-        let limit = LogLimit::load(self.profiles.file_in_use());
-        // Someone can have set any other value in Terminal.
-        let choices = |title: &str, choices: [KeepLog; 3], now: KeepLog| {
-            let other = Some(now).filter(|now| !choices.contains(now));
-            html! {
-                div.kinds role="radiogroup" aria-label=(title) {
-                    @for choice in choices.into_iter().chain(other) {
-                        a role="radio" aria-checked=(choice == now) href={ "?settings&keep-log=" (choice) } { (choice) }
-                    }
-                }
-            }
-        };
+        let (limit, log) = (LogLimit::load(self.profiles.file_in_use()), self.desktop.log_size());
         Ok(html! {
             @if !is_simple { (navigation(&self.profiles.list()?, &Page::Settings(None))) }
             main.simple[is_simple] {
@@ -139,15 +131,8 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 p { "Notifications only come for names that imitate a well-known site, and for apps that try to reach a site on a list against scams." }
-                h2.section { "Log of connections" }
-                div.controls {
-                    (choices("Time that connections stay", [7, 14, 30].map(KeepLog::Days), KeepLog::Days(limit.days)))
-                    (choices("Size of the log", [20, 100, 500].map(|size| KeepLog::Bytes(size * 1_000_000)), KeepLog::Bytes(limit.bytes)))
-                }
-                p {
-                    "Doorman deletes what is older, or what is too much."
-                    @if let Some(bytes) = self.desktop.log_size() { " The log has " (size(bytes)) " now." }
-                }
+                (old_data(&limit, log.as_ref(), self.desktop.now()))
+                @if asks_to_keep_all(query) && !limit.is_forever() { (warning(log.as_ref())) }
                 h2.section { "Reset" }
                 p { "Go back to how Doorman was on the first day. macOS asks you before anything is deleted." }
                 ul {
@@ -170,5 +155,76 @@ impl<D: Desktop> Pages<D> {
                 (mode_switch(mode, false))
             }
         })
+    }
+}
+
+/// Whether someone wants to keep everything, and hasn't read yet what that means.
+pub(super) fn asks_to_keep_all(query: &Query) -> bool {
+    query.get("keep-log") == Some(KeepLog::Forever) && !query.has("sure")
+}
+
+/// The choices for when old data goes. Someone can have chosen any other value in Terminal.
+fn old_data(limit: &LogLimit, log: Option<&LogSize>, now: Moment) -> Html {
+    let times = [KeepLog::days(7), KeepLog::days(30), KeepLog::days(90), KeepLog::days(365)];
+    let sizes = [100, 500, 2_000, 10_000].map(|size| KeepLog::Size(size * 1_000_000));
+    let kinds =
+        [("By time", KeepLog::default(), &times[..]), ("By size", sizes[0], &sizes), ("Never", KeepLog::Forever, &[])];
+    let is_same_kind = |other: KeepLog| mem::discriminant(&other) == mem::discriminant(&limit.choice);
+    let href = |choice: KeepLog| format!("?settings&keep-log={choice}#log");
+    html! {
+        h2.section id="log" { "Old data" }
+        p { "Doorman keeps your connections, and how much data each app and each site has used. When should it delete the oldest?" }
+        ul.old-data role="radiogroup" aria-label="When old data is deleted" {
+            @for (title, first, choices) in kinds {
+                @let is_chosen = is_same_kind(first);
+                @let other = Some(limit.choice).filter(|choice| is_chosen && !choices.contains(choice) && !limit.is_forever());
+                li {
+                    a.kind role="radio" aria-checked=(is_chosen) href=(href(if is_chosen { limit.choice } else { first })) { (title) }
+                    @if !choices.is_empty() {
+                        div.kinds {
+                            @for choice in choices.iter().copied().chain(other) {
+                                a role="radio" aria-checked=(choice == limit.choice) href=(href(choice)) { (choice) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        @if limit.is_forever() { p.problem { (limit.rule()) @if let Some(log) = log { " " (limit.state(log, now)) } } }
+        @else {
+            p {
+                @if let Some(log) = log { (limit.state(log, now)) " " }
+                @if let Some(net) = limit.safety_net() { (net) }
+            }
+            @if let Some(first) = log.and_then(LogSize::first) {
+                p { a.quiet href=(connections_from(first, now.day)) { "Look at the oldest ones, or save them…" } }
+            }
+        }
+        p { "Terminal takes any other time or size, such as " code { "doorman keep-log 60 days" } " or " code { "doorman keep-log 5 GB" } "." }
+    }
+}
+
+/// Leads to the first week of the log.
+fn connections_from(first: Day, today: Day) -> String {
+    let last = first.in_days(6).filter(|last| *last < today).unwrap_or(today);
+    format!("?mode=advanced&connections&from={first}&to={last}")
+}
+
+/// Comes before macOS asks for the approval.
+fn warning(log: Option<&LogSize>) -> Html {
+    html! {
+        div.dialog role="alertdialog" aria-modal="true" aria-labelledby="warning" aria-describedby="warning-text" {
+            div {
+                h2 id="warning" { "Keep everything?" }
+                p id="warning-text" {
+                    "The log then grows without end and can take a lot of disk space."
+                    @if let Some(log) = log { " It has " (size(log.bytes())) " now." }
+                }
+                div.buttons {
+                    a.button href="?settings&keep-log=forever&sure#log" { "Keep everything" }
+                    a.button.cancel href="?settings#log" autofocus { "Cancel" }
+                }
+            }
+        }
     }
 }

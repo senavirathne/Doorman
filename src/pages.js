@@ -130,6 +130,7 @@ addEventListener("keydown", event => {
         ArrowLeft: column?.previousElementSibling?.querySelector("[aria-current]"),
     }[event.key]
     const search = event.metaKey && event.key === "f" && main.querySelector(".search input[type=search]")
+    if (event.key === "Escape") main.querySelector(".dialog .cancel")?.click()
     if (!next && !search) return
     event.preventDefault()
     if (search) return search.select()

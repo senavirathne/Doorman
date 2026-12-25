@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind, Read};
 use std::mem;
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -27,6 +27,7 @@ use crate::data_use::Meter;
 use crate::flows::OpenFlows;
 use crate::icons::{Icons, host_of};
 use crate::limit::Stage;
+use crate::log_notice::LogNotices;
 use crate::reset::should_forget;
 use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
@@ -68,8 +69,8 @@ pub trait Mac: Send + Sync + 'static {
     /// The app that has this end of a connection, and the address it wants.
     fn origin(&self, app_end: SocketAddr) -> io::Result<Origin>;
 
-    /// Who has signed the app. None if it has quit. It can take many seconds to find out.
-    fn signer(&self, origin: &Origin) -> Option<Signer>;
+    /// Who has signed the app. It can take many seconds to find out.
+    fn signer(&self, origin: &Origin) -> Signer;
 
     /// Identifies the process that has last used the other end of this socket, if it is Doorman's own app.
     fn own_app(&self, client: BorrowedFd) -> Option<[u32; 8]>;
@@ -96,9 +97,9 @@ pub trait Mac: Send + Sync + 'static {
     /// Whether someone at the screen has moved Doorman's app away, such as to the Trash.
     fn is_app_gone(&self) -> bool;
 
-    /// Asks whether an app may go on using its rules although somebody else has signed it now. None if nobody
-    /// answers.
-    fn ask_about_signer(&self, app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action>;
+    /// Asks whether an app may go on using its rules although somebody else has signed it now, or although macOS can't
+    /// say who. None if nobody answers.
+    fn ask_about_signer(&self, app: &AppPath, before: &Signer, now: &Signer) -> Option<Action>;
 
     /// Tells the person at the Mac something, without waiting. It stays until someone closes it, or until that is over.
     fn tell(&self, title: &str, text: &str, is_over: Box<dyn Fn() -> bool + Send>);
@@ -106,6 +107,9 @@ pub trait Mac: Send + Sync + 'static {
     fn log(&self, message: &str);
 
     fn now(&self) -> Moment;
+
+    /// The bytes that are left on the disk with Doorman's log.
+    fn free_space(&self) -> io::Result<u64>;
 
     /// Those that connect this Mac to the internet. The one in use comes first.
     fn routers(&self) -> Vec<Router>;
@@ -252,6 +256,7 @@ pub struct Firewall<M> {
     streaming_hosts: Mutex<Vec<Host>>,
     icons: Icons,
     icon_questions: Questions<Hostname, ()>,
+    log_notices: LogNotices,
     news: broadcast::Sender<News>,
     /// The apps that the news of this day were about.
     told: Mutex<Told>,
@@ -367,7 +372,7 @@ impl<M: Mac> Firewall<M> {
         let streaming_hosts = Mutex::new(streaming_sites.hosts().unwrap_or_default());
         let blocklists = Blocklists::new(records.join("blocklists"), own_lists);
         let told = Mutex::default();
-        let icons = Icons::new(records.join("icons"));
+        let (icons, log_notices) = (Icons::new(records.join("icons")), LogNotices::new(&records));
         let meter = Mutex::new(Meter::new(records, mac.now().day));
         let profiles = Profiles::new(file.path());
         let automatic = Mutex::new(Automatic::new(Profiles::new(file.path())));
@@ -401,6 +406,7 @@ impl<M: Mac> Firewall<M> {
             streaming_sites,
             streaming_hosts,
             icons,
+            log_notices,
             icon_questions: Questions::default(),
             news: broadcast::Sender::new(MAX_NEWS),
             told,
@@ -603,7 +609,8 @@ impl<M: Mac> Firewall<M> {
             let text = "Done without asking. “doorman undo” takes it back.\n";
             return Ok((text.to_string(), Afterwards::GoOn));
         }
-        let question = Question::new(&step, &|file| request.list(file), by.unwrap_or_default(), self.mac.now());
+        let (list, log) = (|file: &Path| request.list(file), self.log.lock().unwrap().size());
+        let question = Question::new(&step, &list, Some(&log), by.unwrap_or_default(), self.mac.now());
         let question = question.map_err(NotChanged::Problem)?;
         let wait = self.one_approval_at_a_time.try_lock();
         let _turn =
@@ -742,7 +749,10 @@ impl<M: Mac> Firewall<M> {
                 self.meter.lock().unwrap().begin_session();
                 (Vec::new(), String::new())
             }
-            "log-size" => (Vec::new(), self.log.lock().unwrap().size().to_string()),
+            "log-size" => {
+                self.save_log(false);
+                (Vec::new(), self.log.lock().unwrap().size().to_string())
+            }
             "proxies" => (Vec::new(), proxies_text(&self.proxies.list().unwrap_or_default())),
             "routers" => (Vec::new(), self.mac.routers().iter().map(|router| format!("{router}\n")).collect()),
             _ => {
@@ -789,7 +799,7 @@ impl<M: Mac> Firewall<M> {
     /// its limit, and ends the open connections that have become blocked. Never returns.
     pub async fn watch(self: Arc<Self>) {
         let mut last = None;
-        let (mut last_save, mut last_log_limit) = (Instant::now(), None);
+        let (mut last_save, mut last_log_limit, mut waits_for_someone) = (Instant::now(), None, false);
         loop {
             self.follow_switch();
             self.follow_network();
@@ -804,10 +814,16 @@ impl<M: Mac> Firewall<M> {
                 self.save_data_use();
                 last_save = Instant::now();
             }
-            let log_limit = LogLimit::load(self.file.path());
-            if is_time || last_log_limit != Some(log_limit) {
-                self.limit_log(log_limit);
-                last_log_limit = Some(log_limit);
+            let (log_limit, today) = (LogLimit::load(self.file.path()), self.mac.now().day);
+            let can_tell = waits_for_someone && self.news.receiver_count() > 0;
+            if is_time || can_tell || last_log_limit != Some((log_limit, today)) {
+                let is_new = last_log_limit.is_some_and(|(last, _)| last != log_limit);
+                let result = self.limit_log(&log_limit, is_new);
+                waits_for_someone = result.unwrap_or_else(|error| {
+                    self.mac.log(&format!("can't limit the log of connections: {error}"));
+                    false
+                });
+                last_log_limit = Some((log_limit, today));
             }
             self.use_fitting_profile();
             self.follow_streaming_sites();
@@ -1126,7 +1142,7 @@ impl<M: Mac> Firewall<M> {
         self.session.lock().unwrap().restart(now);
         let log = self.log.lock().unwrap().forget(now);
         let data = self.meter.lock().unwrap().forget();
-        if let Err(error) = log.and(data).and(self.icons.forget_old(0)) {
+        if let Err(error) = log.and(data).and(self.icons.forget()) {
             self.mac.log(&format!("can't delete all of the history: {error}"));
         }
     }
@@ -1262,23 +1278,33 @@ impl<M: Mac> Firewall<M> {
     }
 
     fn save_log(&self, with_open_connections: bool) {
-        let today = self.mac.now().day;
         let mut log = self.log.lock().unwrap();
-        if let Err(error) = if with_open_connections { log.save_all(today) } else { log.save(today) } {
+        if let Err(error) = if with_open_connections { log.save_all() } else { log.save() } {
             self.mac.log(&format!("can't save the log of connections: {error}"));
         }
     }
 
-    fn limit_log(&self, limit: LogLimit) {
-        if let Err(error) = self.log.lock().unwrap().limit(self.mac.now().day, limit) {
-            self.mac.log(&format!("can't limit the log of connections: {error}"));
+    /// Deletes what the log shouldn't keep any more. The first time, people get to know that before. Returns whether nobody
+    /// was there to tell it to.
+    fn limit_log(&self, limit: &LogLimit, is_new: bool) -> io::Result<bool> {
+        let (now, size) = (self.mac.now(), self.log.lock().unwrap().size());
+        if is_new {
+            self.log_notices.begin(limit, now.day, limit.surplus(&size, now) > 0)?;
         }
-        if let Err(error) = self.meter.lock().unwrap().forget_places(limit.days) {
-            self.mac.log(&format!("can't limit the data use of each host: {error}"));
-        }
-        if let Err(error) = self.icons.forget_old(limit.days) {
-            self.mac.log(&format!("can't remove old icons: {error}"));
-        }
+        let notice = limit.notice(&size, now.day, || self.mac.free_space());
+        let waits = notice.is_some() && !self.log_notices.allow(limit, now.day);
+        let waits_for_someone = match notice {
+            Some(notice) => {
+                let tell = |notice| self.news.send(News::Log(notice)).is_ok();
+                self.log_notices.tell(notice, limit, now.day, tell)?
+            }
+            None => false,
+        };
+        let limit = if waits { limit.without_time() } else { *limit };
+        self.log.lock().unwrap().limit(&limit, now)?;
+        self.meter.lock().unwrap().forget_old(&limit, now)?;
+        self.icons.forget_old(&limit)?;
+        Ok(waits_for_someone)
     }
 
     async fn handle(self: Arc<Self>, mut app: TcpStream) {
@@ -1306,7 +1332,7 @@ impl<M: Mac> Firewall<M> {
             .as_ref()
             .is_none_or(|decision| decision.action == Action::Allow && self.app_with_rule(&connection).is_some());
         let patience = if depends_on_signer { Duration::MAX } else { SIGNER_PATIENCE };
-        let signer = timeout(patience, signer).await.ok().and_then(|signer| signer.ok()?);
+        let signer = timeout(patience, signer).await.ok().and_then(Result::ok);
         let decision = match decision {
             Some(Decision { action: Action::Allow, .. }) if !self.is_genuine(&connection, signer.as_ref()).await => {
                 Decision::from(Action::Block)
@@ -1550,18 +1576,18 @@ impl<M: Mac> Firewall<M> {
         (app == connection.app || app == connection.app.bundle()).then_some(app)
     }
 
-    /// Whether the app that a rule is about is still the one that it was made for. Asks if somebody else has
-    /// signed it now.
+    /// Whether the app that a rule is about is still the one that it was made for. Asks if somebody else has signed it
+    /// now. It also asks if macOS can't say who, because a program could make that happen.
     async fn is_genuine(self: &Arc<Self>, connection: &Connection, signer: Option<&Signer>) -> bool {
         let Some(app) = self.app_with_rule(connection) else { return true };
-        let Some(signer) = signer else { return false }; // it has quit
+        let Some(signer) = signer.filter(|signer| !signer.has_quit()) else { return false };
         let verdict = self.signers.lock().unwrap().judge(&app, signer);
         let action = match verdict {
             Verdict::Genuine => Action::Allow,
             Verdict::Refused => return false,
-            Verdict::Changed(expected) => {
+            Verdict::Different(before) => {
                 let question = (app.clone(), signer.clone());
-                self.signer_questions.ask(question, self.ask_about_signer(&app, expected, signer)).await
+                self.signer_questions.ask(question, self.ask_about_signer(&app, before, signer)).await
             }
         };
         let is_genuine = action == Action::Allow;
@@ -1571,26 +1597,29 @@ impl<M: Mac> Firewall<M> {
         is_genuine
     }
 
-    async fn ask_about_signer(self: &Arc<Self>, app: &AppPath, expected: Signer, found: &Signer) -> Action {
+    async fn ask_about_signer(self: &Arc<Self>, app: &AppPath, before: Signer, now: &Signer) -> Action {
         let _turn = self.one_alert_at_a_time.lock().await;
-        self.mac.log(&format!("{app} was signed by {expected}, and now by {found}"));
-        let (firewall, about, signer) = (self.clone(), app.clone(), found.clone());
-        let ask = move || firewall.mac.ask_about_signer(&about, &expected, &signer);
+        self.mac.log(&format!("{app} was signed by {before}, and now: {now}"));
+        let (firewall, about, signer) = (self.clone(), app.clone(), now.clone());
+        let ask = move || firewall.mac.ask_about_signer(&about, &before, &signer);
         let mut answer = spawn_blocking(ask).await.ok().flatten();
         if answer == Some(Action::Allow) {
             let _turn = self.one_approval_at_a_time.lock().await;
-            if self.approve(None, &Question::about_signer(app, found), || false).await.is_err() {
+            if self.approve(None, &Question::about_signer(app, now), || false).await.is_err() {
                 answer = None;
             }
         }
-        if answer == Some(Action::Block) {
-            self.signers.lock().unwrap().refuse(app, found);
+        let mut signers = self.signers.lock().unwrap();
+        match answer {
+            Some(Action::Block) => signers.refuse(app, now),
+            Some(Action::Allow) if !now.is_conclusive() => signers.excuse(app),
+            _ => {}
         }
         answer.unwrap_or(Action::Block)
     }
 
     async fn ask(self: &Arc<Self>, connection: &Connection, origin: &Origin, signer: Option<&Signer>) -> Action {
-        let Some(signer) = signer else { return Action::Block }; // it has quit
+        let Some(signer) = signer.filter(|signer| !signer.has_quit()) else { return Action::Block };
         let question = (connection.app.bundle(), Destination::of(connection));
         self.questions.ask(question, self.show_alert(connection, origin, signer)).await
     }

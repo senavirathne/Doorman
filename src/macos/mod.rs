@@ -29,8 +29,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::os::fd::BorrowedFd;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
-use std::ptr;
 use std::sync::{Arc, OnceLock};
+use std::{mem, ptr};
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, COUNTRIES, Connection, Countries, Country, Download, Firewall, Flow,
@@ -54,7 +54,7 @@ impl Mac for ThisMac {
         processes::origin(app_end)
     }
 
-    fn signer(&self, origin: &Origin) -> Option<Signer> {
+    fn signer(&self, origin: &Origin) -> Signer {
         processes::signer(origin)
     }
 
@@ -68,8 +68,8 @@ impl Mac for ThisMac {
         alert::ask(connection, origin, signer, is_settled)
     }
 
-    fn ask_about_signer(&self, app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action> {
-        alert::ask_about_signer(app, expected, found)
+    fn ask_about_signer(&self, app: &AppPath, before: &Signer, now: &Signer) -> Option<Action> {
+        alert::ask_about_signer(app, before, now)
     }
 
     fn approve(&self, user: Option<u32>, question: &Question, is_over: &dyn Fn() -> bool) -> Result<(), NotChanged> {
@@ -98,6 +98,19 @@ impl Mac for ThisMac {
 
     fn now(&self) -> Moment {
         Moment::now()
+    }
+
+    fn free_space(&self) -> io::Result<u64> {
+        let folder = CString::new(RECORDS)?;
+        // SAFETY: the path and the result outlive the call, and all zeros are a valid `statfs`.
+        let disk = unsafe {
+            let mut disk: libc::statfs = mem::zeroed();
+            if libc::statfs(folder.as_ptr(), &mut disk) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            disk
+        };
+        Ok(disk.f_bavail * u64::from(disk.f_bsize))
     }
 
     fn routers(&self) -> Vec<Router> {

@@ -36,6 +36,9 @@ fn kinds(log: &[LoggedConnection]) -> Vec<(WarningKind, String)> {
 }
 
 const MAKER: &str = "Mozilla Corporation (43AQ936H96)";
+const UNSIGNED: &str = "unverified (unsigned)";
+const AD_HOC: &str = "unverified (ad hoc)";
+const QUIT: &str = "unverified (quit)";
 
 /// In a browser too, because that is where people enter their password.
 #[test]
@@ -69,15 +72,17 @@ fn an_app_that_wants_to_reach_criminals_is_worth_a_look() {
 /// Installers use a folder with another name each time, so these come together too. Otherwise nobody could dismiss them.
 #[test]
 fn temporary_programs_come_together() {
-    let run = |app: &str| line("2026-12-22 09:00:00", "allow", app, "a.example", "nobody", "-");
+    let run = |app: &str| line("2026-12-22 09:00:00", "allow", app, "a.example", UNSIGNED, "-");
     let first = run("/private/var/folders/kl/lhh6k5f5/T/provjobd1317217882");
     let one = warnings(std::slice::from_ref(&first));
     assert_eq!(one[0].title(), "Temporary programs");
-    assert!(one[0].text.starts_with("A folder for temporary files has provjobd1317217882, which nobody has signed."));
+    assert!(
+        one[0].text.starts_with("A folder for temporary files has provjobd1317217882, whose publisher is unverified.")
+    );
     let more = warnings(&[first, run("/private/var/folders/kl/lhh6k5f5/T/AppTranslocation/updater")]);
     assert_eq!((more.len(), more[0].key()), (1, one[0].key()), "the same to dismiss");
     assert!(
-        more[0].text.contains("2 programs that nobody has signed: provjobd1317217882 and updater."),
+        more[0].text.contains("2 programs without a verified publisher: provjobd1317217882 and updater."),
         "{}",
         more[0].text
     );
@@ -86,28 +91,64 @@ fn temporary_programs_come_together() {
 
 /// Most programs of Homebrew have no signature, so they get one line. Leaving them out would hide a bad one.
 #[test]
-fn apps_that_nobody_has_signed_are_worth_a_look_once() {
+fn apps_without_a_verified_publisher_are_worth_a_look_once() {
     let allow = |app: &str, host: &str, signer: &str| line("2026-12-22 09:00:00", "allow", app, host, signer, "-");
     let log = [
-        allow(WEATHER, "a.example", "nobody"),
-        allow(WEATHER, "b.example", "nobody"),
-        allow("/opt/homebrew/Cellar/node/22.1.0/bin/node", "a.example", "nobody"),
-        allow("/opt/homebrew/Cellar/git/2.52.0/bin/git", "a.example", "nobody"),
+        allow(WEATHER, "a.example", UNSIGNED),
+        allow(WEATHER, "b.example", UNSIGNED),
+        allow("/opt/homebrew/Cellar/node/22.1.0/bin/node", "a.example", AD_HOC),
+        allow("/opt/homebrew/Cellar/git/2.52.0/bin/git", "a.example", UNSIGNED),
         allow(FIREFOX, "a.example", MAKER),
     ];
-    let expected = [(WarningKind::Unsigned, "Weather".to_string()), (WarningKind::Unsigned, "Homebrew".to_string())];
+    let expected =
+        [(WarningKind::Unverified, "Weather".to_string()), (WarningKind::Unverified, "Homebrew".to_string())];
     assert_eq!(kinds(&log), expected);
     let warnings = warnings(&log);
-    let text = "Homebrew has installed 2 programs that nobody has signed: git and node. That is usual there.";
+    let text = "Homebrew has installed 2 programs without a verified publisher: git and node. That is usual there.";
     assert!(warnings[1].text.starts_with(text), "{}", warnings[1].text);
     let rules: Vec<_> = warnings.iter().map(rule_for).collect();
     assert_eq!(rules, [Some("block /Applications/Weather.app *".to_string()), None]);
-    let imitation = kinds(&[allow("/opt/homebrew/Cellar/curl/8.19.0/bin/curl", "www.paypa1.com", "nobody")]);
+    let imitation = kinds(&[allow("/opt/homebrew/Cellar/curl/8.19.0/bin/curl", "www.paypa1.com", UNSIGNED)]);
     assert_eq!(
         imitation[0],
         (WarningKind::Imitation, "curl → www.paypa1.com".to_string()),
         "that is about one program"
     );
+}
+
+/// These are different reasons to act. The second beta said “nobody has signed this app” for all of them, and for a check that
+/// macOS couldn't finish.
+#[test]
+fn a_warning_claims_only_what_macos_has_confirmed() {
+    let checks = |results: &[&str]| {
+        let line = |(hour, signer): (usize, &&str)| {
+            line(&format!("2026-12-22 {hour:02}:00:00"), "allow", WEATHER, "a.example", signer, "-")
+        };
+        let log: Vec<_> = results.iter().enumerate().map(line).collect();
+        warnings(&log).first().map(|warning| warning.text.clone())
+    };
+    for (signer, text) in [
+        (UNSIGNED, "This app has no signature, so nobody can say who made it."),
+        (AD_HOC, "This app has only an ad hoc signature, so its publisher is unverified."),
+        ("unverified (certificate)", "Somebody has signed this app with a certificate that isn’t from Apple"),
+        ("unverified (invalid program -67061)", "The signature of this app is invalid (macOS error -67061)."),
+    ] {
+        assert!(checks(&[signer]).unwrap().starts_with(text), "{signer}: {:?}", checks(&[signer]));
+        assert_eq!(checks(&[signer, MAKER]), None, "macOS has confirmed it since");
+        assert!(checks(&[MAKER, signer]).is_some() && checks(&[signer, QUIT]).is_some(), "{signer}");
+    }
+    for no_answer in [QUIT, "unverified (unavailable file -67068)", "nobody"] {
+        assert_eq!((checks(&[no_answer]), checks(&[MAKER, no_answer])), (None, None), "{no_answer}");
+    }
+
+    let broken = "unverified (invalid program -67061)";
+    let homebrew = "/opt/homebrew/Cellar/git/2.52.0/bin/git";
+    let log = [
+        line("2026-12-22 09:00:00", "allow", WEATHER, "a.example", UNSIGNED, "-"),
+        line("2026-12-22 08:00:00", "allow", homebrew, "a.example", broken, "-"),
+    ];
+    let first = &warnings(&log)[0];
+    assert_eq!((first.title().as_str(), rule_for(first)), ("git", Some(format!("block {homebrew} *"))), "never usual");
 }
 
 /// Doorman has to know an app for a week first, and an app that does this all the time isn't unusual. Neither are Apple's
@@ -133,11 +174,11 @@ fn the_first_address_without_a_name_is_unusual() {
 fn a_warning_stays_away_once_someone_has_dismissed_it() {
     let folder = std::env::temp_dir().join(format!("doorman-dismissed-{}", std::process::id()));
     let dismissed = Dismissed::new(&folder);
-    let log = [line("2026-12-22 09:00:00", "allow", WEATHER, "www.paypa1.com", "nobody", "-")];
+    let log = [line("2026-12-22 09:00:00", "allow", WEATHER, "www.paypa1.com", UNSIGNED, "-")];
     let left = || dismissed.leave_out(warnings(&log)).iter().map(|warning| warning.kind).collect::<Vec<_>>();
-    assert_eq!(left(), [WarningKind::Imitation, WarningKind::Unsigned]);
+    assert_eq!(left(), [WarningKind::Imitation, WarningKind::Unverified]);
     dismissed.add(&warnings(&log)[0].key()).unwrap();
-    assert_eq!(left(), [WarningKind::Unsigned], "the other one is about something else");
+    assert_eq!(left(), [WarningKind::Unverified], "the other one is about something else");
     let text = fs::read_to_string(folder.join("dismissed")).unwrap();
     assert!(!text.contains("paypa1"), "every program of the user can read it: {text}");
     dismissed.forget().unwrap();

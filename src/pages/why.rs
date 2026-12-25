@@ -135,7 +135,13 @@ fn facts(contact: &Contact, explanation: &Explanation, now: Moment) -> Html {
     html! {
         dl.facts {
             dt { "App by" }
-            dd { (explanation.maker()) }
+            dd {
+                (explanation.maker())
+                @if let Some(moment) = contact.signatures.answered() { small { "macOS confirmed that " (moment.with_date(now)) "." } }
+                @if let Some((moment, failure)) = contact.signatures.newer_failure() {
+                    small { (failure.label()) ", " (moment.with_date(now)) "." }
+                }
+            }
             @if blocked.is_call { dt { "What for" } dd { "A call, a game or something else over UDP" } }
             @else { dt { "Host of" } dd { (ownership) } }
             @if let Some((role, source)) = role {
@@ -166,9 +172,13 @@ pub(super) fn times(number: usize) -> String {
 /// For an AI in a chat.
 fn question(Contact { app: path, to, blocked: number, .. }: &Contact, explanation: &Explanation) -> String {
     let Explanation { blocked, cause, .. } = explanation;
-    let signer = blocked.signer.as_ref().map_or("an unknown developer".to_string(), ToString::to_string);
+    let signature = match &blocked.signer {
+        Some(signer) if signer.is_verified() => format!("signed by {signer}"),
+        Some(signer) => signer.label(),
+        None => "with an unknown signature".to_string(),
+    };
     format!(
-        "Doorman, the firewall on my Mac, has blocked {app} ({program}, signed by {signer}) from connecting to {to} \
+        "Doorman, the firewall on my Mac, has blocked {app} ({program}, {signature}) from connecting to {to} \
          ({address}). What has blocked it: {cause}. The app has tried it {times} in the last {DAYS} days.\n\n\
          Who owns this host, what is it for, and does the app need it? Say clearly what is proven, with a link to a \
          page of that company, and what is a guess. A blocked attempt has delivered no data. If you search the web, \

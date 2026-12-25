@@ -11,7 +11,7 @@ use super::overview::icon;
 use super::why::{self, DAYS};
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note};
 use crate::{
-    Action, App, AppPath, Contact, Day, Destination, Dismissed, Mode, Ownership, Relation, Rule, Signer, Source,
+    Action, App, AppPath, Contact, Day, Destination, Dismissed, Mode, Ownership, Relation, Rule, Signatures, Source,
     Warning, WarningKind, Warnings, is_browser, size,
 };
 
@@ -149,7 +149,7 @@ fn app_line(app: &AppPath, collectors: usize, contacts: &[&Contact]) -> Html {
             img src=(icon("app", app.as_str())) alt="" width="28" height="28" loading="lazy";
             span.app {
                 a.name title=(app) href=(link(app, &[])) { (app.name()) }
-                @if contacts.iter().any(|contact| contact.signer == Some(Signer::Nobody)) { small { "Nobody has signed it" } }
+                @if let Some(reason) = Signatures::of(contacts.iter().copied()).unverified() { small { (reason.label()) } }
             }
             span.amount {
                 @match collectors {

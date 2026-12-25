@@ -6,7 +6,7 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use crate::{Hostname, Site, activity};
+use crate::{Hostname, LogLimit, Site, activity};
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = HOUR.saturating_mul(24);
@@ -141,14 +141,22 @@ impl Icons {
     }
 
     /// Icons say which sites someone has visited. So none stays for longer than the log.
-    pub(crate) fn forget_old(&self, days: u16) -> io::Result<()> {
+    pub(crate) fn forget_old(&self, limit: &LogLimit) -> io::Result<()> {
+        limit.time().map_or(Ok(()), |time| self.forget_older(time))
+    }
+
+    pub(crate) fn forget(&self) -> io::Result<()> {
+        self.forget_older(Duration::ZERO)
+    }
+
+    fn forget_older(&self, longest: Duration) -> io::Result<()> {
         let files = match fs::read_dir(&self.0) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             files => files?,
         };
         for file in files {
             let file = file?.path();
-            if age(&file).is_some_and(|age| age > DAY * days.into()) {
+            if age(&file).is_some_and(|age| age > longest) {
                 fs::remove_file(file)?;
             }
         }

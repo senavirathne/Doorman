@@ -1,7 +1,7 @@
 //! The log of connections, and what becomes of it for an AI or a spreadsheet.
 
 use doorman::{
-    Action, Countries, Day, Filter, LoggedConnection, Moment, Signer, Summary, csv, http_path, is_browser,
+    Action, Countries, Day, Filter, LoggedConnection, Moment, Signer, Summary, Unverified, csv, http_path, is_browser,
     question_for_ai, script_of, short_names, summarize,
 };
 
@@ -43,6 +43,28 @@ fn a_connection_is_one_line_with_tabs() {
     let LoggedConnection { speed, download_seconds, is_call, .. } = from_version_0_6;
     assert_eq!((speed, download_seconds, is_call), (0, None, false));
     assert!("2026-12-22 09:05:07\t12\tallow".parse::<LoggedConnection>().is_err());
+}
+
+/// The log of version 0.7 had “nobody” for both.
+#[test]
+fn a_failed_check_takes_no_answer_away() {
+    let line = |start: &str, signer: &str| logged(&CURL.replace("09:05:07", start).replace("Apple", signer));
+    let known = |log: &[LoggedConnection]| summarize(log).remove(0).signatures;
+    let at = |time: &str| format!("2026-12-22 {time}").parse::<Moment>().unwrap();
+
+    let log = [line("09:00:00", "nobody"), line("09:10:00", "Apple"), line("09:20:00", "unverified (quit)")];
+    for log in [log.to_vec(), log.iter().rev().cloned().collect()] {
+        let signatures = known(&log);
+        assert_eq!((signatures.signer(), signatures.answered()), (Some(&Signer::Apple), Some(at("09:10:00"))));
+        assert_eq!(signatures.newer_failure(), Some(&(at("09:20:00"), Unverified::Quit.into())), "people can see it");
+        assert!(csv(&summarize(&log), &Countries::default()).contains(",Apple,allow,"));
+    }
+    let later = known(&[line("09:20:00", "unverified (quit)"), line("09:30:00", "Apple")]);
+    assert_eq!((later.answered(), later.newer_failure()), (Some(at("09:30:00")), None));
+    let old = known(&[line("09:00:00", "nobody")]);
+    assert_eq!((old.signer().unwrap().label().as_str(), old.answered()), ("Legacy result · reason unavailable", None));
+    let changed = known(&[line("09:00:00", "Apple"), line("09:10:00", "unverified (ad hoc)")]);
+    assert_eq!(changed.signer(), Some(&Unverified::AdHoc.into()), "that is an answer");
 }
 
 /// Browsers open several to the same host.

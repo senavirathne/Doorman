@@ -131,9 +131,10 @@ For the menu and the window of whoever runs this. It applies at once and needs n
 
 OTHERS
   doorman about                             show the version, when it was installed, and the license
-  doorman keep-log                          show how much of the log of connections stays
-  doorman keep-log <number> days            delete connections after so many days, at most 30
-  doorman keep-log <size>                   delete the oldest once the log is larger, such as than 100 MB
+  doorman keep-log                          show how large the log of connections is, and what is deleted when
+  doorman keep-log <time>                   delete connections after any time, such as 60 days or 5 years
+  doorman keep-log <size>                   delete the oldest once the log is larger, such as than 2 GB
+  doorman keep-log forever                  delete nothing, also no data use. The log grows without end then.
   doorman reset rules                       delete all rules, profiles, limits, lists and proxies, so that
                                             every app can connect as on the first day
   doorman reset history                     delete the log of connections and the data use. Data limits start

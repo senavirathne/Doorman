@@ -7,16 +7,17 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::fd::BorrowedFd;
 use std::path::PathBuf;
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, Country, DataUse, Day, DayUse,
     Difference, Download, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
-    ListSource, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, NotChanged, Origin,
-    OwnLists, Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, Router, RulesFile, Scope,
-    Server, Signer, Site, StreamingSites, Subject, WarningKind, WayOut, summarize, uninstalled_text,
+    ListSource, ListsInUse, LogLimit, LogNotice, LogSize, LoggedConnection, Mac, Moment, Network, NewLimit, News,
+    NotChanged, Origin, OwnLists, Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, Router,
+    RulesFile, Scope, Server, Signer, Site, StreamingSites, Subject, Unverified, WarningKind, WayOut, summarize,
+    uninstalled_text,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, copy_bidirectional, duplex};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
@@ -43,8 +44,7 @@ struct FakeMac {
     blocklist: Arc<Mutex<Option<(String, u32)>>>,
     /// Those at certain addresses.
     blocklists: Arc<Mutex<BTreeMap<String, (String, u32)>>>,
-    /// None if the app has quit.
-    signer: Arc<Mutex<Option<Signer>>>,
+    signer: Arc<Mutex<Signer>>,
     /// Whether macOS takes its time to find out.
     checks_signature: Arc<AtomicBool>,
     /// Who sends each message to the firewall's socket, if it is Doorman's app.
@@ -78,6 +78,8 @@ struct FakeMac {
     other_ends: Arc<Mutex<BTreeMap<u16, SocketAddr>>>,
     /// How often Doorman has looked at the flows.
     looks: Arc<AtomicU32>,
+    /// The bytes that are left on the disk.
+    free_space: Arc<AtomicU64>,
 }
 
 /// What Doorman has told the person at the Mac, until it's over.
@@ -130,7 +132,7 @@ impl Mac for FakeMac {
         Ok(Origin { app, started_by: "/bin/zsh".into(), processes, address })
     }
 
-    fn signer(&self, _: &Origin) -> Option<Signer> {
+    fn signer(&self, _: &Origin) -> Signer {
         while self.checks_signature.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -197,6 +199,10 @@ impl Mac for FakeMac {
 
     fn tell(&self, title: &str, _: &str, is_over: Box<dyn Fn() -> bool + Send>) {
         self.notices.lock().unwrap().push(Notice { title: title.to_string(), is_over });
+    }
+
+    fn free_space(&self) -> io::Result<u64> {
+        Ok(self.free_space.load(Ordering::Relaxed))
     }
 
     fn log(&self, message: &str) {
@@ -300,7 +306,7 @@ impl Setup {
         let answers = Arc::new(Mutex::new(answers.iter().copied().collect()));
         let now = Arc::new(Mutex::new(on(LAST_OF_JANUARY)));
         let (log, routers, is_running, notices, blocklist, blocklists) = Default::default();
-        let signer = Arc::new(Mutex::new(Some(Signer::Apple)));
+        let signer = Arc::new(Mutex::new(Signer::Apple));
         let mac = FakeMac {
             app: Arc::new(Mutex::new("/usr/bin/curl")),
             server,
@@ -332,6 +338,7 @@ impl Setup {
             country: Arc::default(),
             other_ends: Arc::default(),
             looks: Arc::default(),
+            free_space: Arc::new(AtomicU64::new(100_000_000_000)),
         };
         Self::start(mac, path).await
     }
@@ -454,7 +461,7 @@ impl Setup {
 
     /// Whether curl gets through, with this signature.
     async fn passes(&self, signer: &str) -> bool {
-        *self.mac.signer.lock().unwrap() = Some(signer.parse().unwrap());
+        *self.mac.signer.lock().unwrap() = signer.parse().unwrap();
         exchange(self.connect().await, b"hello").await.is_ok()
     }
 
@@ -705,6 +712,7 @@ async fn a_rule_that_ends_ends_open_connections_too() {
 }
 
 const DROPBOX: &str = "Dropbox, Inc. (G7HH3F8CAK)";
+const UNSIGNED: &str = "unverified (unsigned)";
 
 /// Another program may have taken the app's place.
 #[tokio::test]
@@ -712,10 +720,10 @@ async fn asks_when_somebody_else_has_signed_an_app_with_a_rule() {
     let answers = [answer(Action::Block, Scope::Now), None, answer(Action::Allow, Scope::Now)];
     let setup = Setup::new("block * *\nallow /usr/bin/curl *\n", Some(echo_server().await), &answers).await;
     assert!(setup.passes(DROPBOX).await && setup.passes("Dropbox (G7HH3F8CAK)").await && setup.alerts() == 0);
-    assert!(!setup.passes("nobody").await);
-    let asked = format!("asked about /usr/bin/curl, signed by nobody instead of {DROPBOX}");
+    assert!(!setup.passes(UNSIGNED).await);
+    let asked = format!("asked about /usr/bin/curl, signed by {UNSIGNED} instead of {DROPBOX}");
     assert_eq!(setup.mac.log.lock().unwrap().iter().filter(|line| **line == asked).count(), 1);
-    assert!(!setup.passes("nobody").await && setup.alerts() == 1, "it remembers the answer");
+    assert!(!setup.passes(UNSIGNED).await && setup.alerts() == 1, "it remembers the answer");
     assert!(setup.passes(DROPBOX).await && setup.alerts() == 1);
 
     assert!(!setup.passes("Mallory (0123456789)").await && setup.alerts() == 2);
@@ -728,14 +736,49 @@ async fn asks_when_somebody_else_has_signed_an_app_with_a_rule() {
 #[tokio::test]
 async fn an_app_may_become_signed() {
     let setup = Setup::new("block * *\nallow /usr/bin/curl *\n", Some(echo_server().await), &[]).await;
-    assert!(setup.passes("nobody").await && setup.passes(DROPBOX).await && setup.passes("nobody").await);
+    assert!(setup.passes(UNSIGNED).await && setup.passes(DROPBOX).await && setup.passes(UNSIGNED).await);
+    assert_eq!(setup.alerts(), 0);
+}
+
+/// A check that macOS couldn't finish says nothing about the app. But it is no proof either, and a program could make that
+/// happen to use the rules of another one.
+#[tokio::test]
+async fn a_failed_check_is_no_other_signer() {
+    let unclear = "unverified (unavailable file -67068)";
+    let answers = [None, answer(Action::Allow, Scope::Now), answer(Action::Allow, Scope::Now), None];
+    let setup = Setup::new("block * *\nallow /usr/bin/curl *\n", Some(echo_server().await), &answers).await;
+    assert!(setup.passes(unclear).await && setup.alerts() == 0, "Doorman doesn't know the app yet");
+    assert!(setup.passes(DROPBOX).await && setup.alerts() == 0);
+    assert!(!setup.passes(unclear).await && setup.alerts() == 1, "nobody has answered");
+    assert!(setup.passes(DROPBOX).await && setup.alerts() == 1, "the next check has another chance");
+    assert!(setup.passes(unclear).await && setup.alerts() == 2);
+    assert!(setup.passes("unverified (unavailable program -67048)").await && setup.alerts() == 2, "now it may go on");
+    assert_eq!(
+        setup.questions(),
+        ["let curl (/usr/bin/curl) go on with its rules until Doorman starts again, although macOS can’t check it"]
+    );
+    let setup = setup.restart().await;
+    assert!(setup.passes(DROPBOX).await && setup.alerts() == 2);
+    assert!(setup.passes(unclear).await && setup.alerts() == 3, "that isn't for good");
+    assert!(!setup.passes("Mallory (0123456789)").await && setup.alerts() == 4, "nor for anybody else");
+}
+
+/// Versions before 0.7.3 have called all of these nobody, and people have accepted that.
+#[tokio::test]
+async fn an_old_result_accepts_nothing_new() {
+    let setup = Setup::new("block * *\nallow /usr/bin/curl *\n", Some(echo_server().await), &[None]).await;
+    fs::create_dir_all(&setup.usage).unwrap();
+    fs::write(setup.usage.join("signers"), format!("/usr/bin/curl\t{DROPBOX}\n/usr/bin/curl\tnobody\n")).unwrap();
+    let setup = setup.restart().await;
+    assert!(setup.passes(DROPBOX).await && setup.alerts() == 0);
+    assert!(!setup.passes("unverified (ad hoc)").await && setup.alerts() == 1);
 }
 
 #[tokio::test]
 async fn rules_for_many_apps_take_any_signer() {
     for rule in ["allow * *", "allow /usr *", "allow * *:443\nallow /usr/bin *"] {
         let setup = Setup::new(&format!("{rule}\n"), Some(echo_server().await), &[]).await;
-        assert!(setup.passes(DROPBOX).await && setup.passes("nobody").await, "{rule}");
+        assert!(setup.passes(DROPBOX).await && setup.passes(UNSIGNED).await, "{rule}");
     }
 }
 
@@ -771,8 +814,8 @@ async fn an_app_with_a_rule_of_its_own_waits_for_its_signature() {
     assert!(early.is_err(), "{early:?}");
     assert_eq!(reply.await.unwrap(), b"hello");
 
-    *setup.mac.signer.lock().unwrap() = None;
-    assert!(exchange(setup.connect().await, b"hello").await.is_err(), "it has quit, so nobody can tell");
+    assert!(!setup.passes("unverified (quit)").await && setup.alerts() == 0, "then nobody waits for an answer");
+    assert_eq!(setup.log(1).await.last().unwrap().signer, Some(Unverified::Quit.into()));
 }
 
 #[tokio::test]
@@ -1055,7 +1098,7 @@ async fn nothing_applies_while_doorman_is_off() {
     setup.switch(false).await;
     assert_eq!(news.recv().await, Some(News::Switched(false)));
     assert!(setup.reaches("ads.com").await && setup.reaches("tracker.com").await);
-    assert!(setup.passes("nobody").await, "nor does it ask whether somebody else may use the rules of an app");
+    assert!(setup.passes(UNSIGNED).await, "nor does it ask whether somebody else may use the rules of an app");
     setup.switch(true).await;
     assert_eq!(news.recv().await, Some(News::Switched(true)));
     assert!(!setup.reaches("ads.com").await && !setup.reaches("tracker.com").await);
@@ -1669,7 +1712,7 @@ async fn the_data_of_an_app_is_known_for_each_host() {
     let setup = setup.restart().await;
     let hosts = async |setup: &Setup| setup.activity().await.places.iter().map(host).collect::<Vec<_>>().join(" ");
     assert!(hosts(&setup).await.contains("video.example") && hosts(&setup).await.contains("old.example"));
-    LogLimit::change(&setup.rules, KeepLog::Days(7)).unwrap();
+    LogLimit::change(&setup.rules, KeepLog::days(7)).unwrap();
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     assert!(!folder.join("2027-01-20").exists(), "it stays only as long as the log");
 }
@@ -2689,52 +2732,169 @@ async fn the_log_and_the_data_use_agree() {
     assert_eq!(lines(2).await, both);
 }
 
-#[tokio::test]
-async fn the_log_goes_back_thirty_days() {
-    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
-    for (month, day) in [(1, 2), (1, 3), (1, 31), (2, 1)] {
-        *setup.mac.now.lock().unwrap() = on(Day { year: 2027, month, day });
-        exchange(setup.connect().await, b"hello").await.unwrap();
-        tokio::time::sleep(Duration::from_millis(1_100)).await; // until it is in the file
-    }
-    let days = |log: Vec<LoggedConnection>| -> Vec<u8> { log.iter().map(|line| line.start.day.day).collect() };
-    assert_eq!(days(setup.log(1).await), [1]);
-    assert_eq!(days(setup.log(2).await), [31, 1]);
-    assert_eq!(days(setup.log(100).await), [3, 31, 1], "older ones are gone");
+/// The line of a connection in the log.
+fn log_line(start: &str) -> String {
+    format!("{start}\t0\tallow\t/usr/bin/curl\t-\ta.example\t1.2.3.4:443\t-\t0\t0\n")
 }
 
-/// Otherwise it would grow without end.
-#[tokio::test]
-async fn the_log_has_a_limit_of_time_and_of_size() {
-    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
-    let folder = setup.usage.join("connections");
-    fs::create_dir_all(&folder).unwrap();
-    let line = "2027-01-01 12:00:00\t0\tallow\t/usr/bin/curl\t-\ta.example\t1.2.3.4:443\t-\t0\t0\n";
-    let write =
-        |day: u8, lines: usize| fs::write(folder.join(format!("2027-01-{day:02}")), line.repeat(lines)).unwrap();
-    let days = || {
-        let mut days: Vec<String> =
-            fs::read_dir(&folder).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+impl Setup {
+    /// Writes a log with so many lines for each of these days, such as `2027-01-02`.
+    fn write_log(&self, days: &[&str], lines: usize) {
+        let folder = self.usage.join("connections");
+        fs::create_dir_all(&folder).unwrap();
+        for day in days {
+            fs::write(folder.join(day), log_line(&format!("{day} 12:00:00")).repeat(lines)).unwrap();
+        }
+    }
+
+    /// The days that a folder has something of, and only those.
+    fn days_in(&self, folder: &str) -> String {
+        let files = fs::read_dir(self.usage.join(folder)).unwrap().map(|file| file.unwrap().path());
+        let names =
+            files.filter(|path| path.is_file()).map(|path| path.file_name().unwrap().to_str().unwrap().to_string());
+        let mut days: Vec<String> = names.filter(|name| name.parse::<Day>().is_ok()).collect();
         days.sort();
-        days.join(" ").replace("2027-01-", "")
-    };
-    let keep = async |what: &str| {
-        LogLimit::change(&setup.rules, what.parse().unwrap()).unwrap();
+        days.join(" ")
+    }
+
+    async fn keep_log(&self, what: &str) {
+        LogLimit::change(&self.rules, what.parse().unwrap()).unwrap();
         tokio::time::sleep(Duration::from_millis(1_300)).await;
+    }
+
+    async fn go_to(&self, moment: &str) {
+        *self.mac.now.lock().unwrap() = moment.parse().unwrap();
+        tokio::time::sleep(Duration::from_millis(1_300)).await;
+    }
+
+    async fn log_size(&self) -> LogSize {
+        let socket = self.socket.clone();
+        spawn_blocking(move || LogSize::read(socket)).await.unwrap().unwrap()
+    }
+}
+
+/// Otherwise it would grow without end. Whoever approves another limit has read what that deletes.
+#[tokio::test]
+async fn the_log_has_a_limit_of_time_or_of_size() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    assert_eq!(setup.log_size().await, LogSize::default());
+    let days: Vec<String> = (1..=31).map(|day| format!("2027-01-{day:02}")).collect();
+    let days: Vec<&str> = days.iter().map(String::as_str).collect();
+    setup.write_log(&days, 5_000); // 0.4 MB each
+    setup.keep_log("7 days").await;
+    assert_eq!(setup.days_in("connections"), days[24..].join(" "));
+    setup.keep_log("1 MB").await;
+    assert_eq!(setup.days_in("connections"), days[29..].join(" "), "the oldest go first");
+    assert_eq!(setup.log_size().await.0.iter().map(|(day, _)| day.day).collect::<Vec<_>>(), [30, 31]);
+    setup.write_log(&[days[30]], 20_000);
+    setup.keep_log("2 MB").await;
+    setup.keep_log("1 MB").await;
+    let text = fs::read_to_string(setup.usage.join("connections/2027-01-31")).unwrap();
+    let line = log_line("2027-01-31 12:00:00");
+    assert!((400_000..500_001).contains(&text.len()) && text == line.repeat(text.len() / line.len()), "whole lines");
+    assert_eq!(setup.log_size().await, LogSize(vec![("2027-01-31".parse().unwrap(), text.len() as u64)]));
+
+    // An hour isn't a whole day, so only a part of the day goes.
+    let lines: String =
+        ["00:30", "10:55", "11:05", "11:59"].map(|time| log_line(&format!("2027-01-31 {time}:00"))).concat();
+    fs::write(setup.usage.join("connections/2027-01-31"), &lines).unwrap();
+    setup.keep_log("1 hour").await;
+    assert_eq!(setup.log(1).await.iter().map(|line| line.start.minute).collect::<Vec<_>>(), [5, 59]);
+}
+
+/// The first time, people have a day to choose another limit, or to save the connections.
+#[tokio::test]
+async fn connections_go_a_day_after_a_notification() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    setup.write_log(&["2027-01-02", "2027-01-03", "2027-01-31"], 1); // the first is 29 days old
+    setup.go_to("2027-02-01 09:00:00").await;
+    assert!(setup.days_in("connections").starts_with("2027-01-02"), "nobody was there yet: they can log in later");
+    let mut news = setup.news().await;
+    let next = async |news: &mut mpsc::UnboundedReceiver<News>| {
+        timeout(Duration::from_secs(3), news.recv()).await.ok().flatten()
     };
-    (1..=31).for_each(|day| write(day, 5_000)); // 0.4 MB each
-    keep("7 days").await;
-    assert_eq!(days(), "25 26 27 28 29 30 31");
-    keep("1 MB").await;
-    assert_eq!(days(), "30 31", "the oldest go first");
-    write(31, 20_000);
-    keep("2 MB").await;
-    keep("1 MB").await;
-    assert_eq!(days(), "31");
-    let text = fs::read_to_string(folder.join("2027-01-31")).unwrap();
-    assert!((400_000..500_001).contains(&text.len()) && text.lines().all(|text| line.starts_with(text)), "whole lines");
-    let socket = setup.socket.clone();
-    assert_eq!(spawn_blocking(move || LogLimit::used(socket)).await.unwrap().unwrap(), text.len() as u64);
+    let tomorrow = |day: &str| Some(News::Log(LogNotice::Tomorrow(day.parse().unwrap())));
+    assert_eq!(next(&mut news).await, tomorrow("2027-01-02"), "at once, and not only the next minute");
+    setup.go_to("2027-02-01 23:00:00").await;
+    assert!(setup.days_in("connections").starts_with("2027-01-02"), "they have the whole day");
+    setup.go_to("2027-02-02 09:00:00").await;
+    assert_eq!(setup.days_in("connections"), "2027-01-31", "30 days are over for both now");
+    setup.write_log(&["2027-01-04"], 1);
+    setup.go_to("2027-02-03 09:00:00").await;
+    assert_eq!(setup.days_in("connections"), "2027-01-31");
+    let restarted = setup.restart().await;
+    let mut later_news = restarted.news().await;
+    assert!(next(&mut news).await.is_none() && next(&mut later_news).await.is_none(), "it isn't one for each day");
+
+    restarted.keep_log("90 days").await;
+    restarted.keep_log("4 days").await; // approved, so the 31st of January is still there, and nothing goes now
+    assert_eq!(next(&mut later_news).await, tomorrow("2027-01-31"), "but it is another choice");
+}
+
+/// Such as on a Mac without the icon in the menu bar.
+#[tokio::test]
+async fn connections_go_a_week_later_if_nobody_sees_notifications() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    setup.write_log(&["2027-01-02", "2027-01-31"], 1);
+    for (moment, expected) in [
+        ("2027-02-10 09:00:00", "2027-01-02 2027-01-31"), // it was off until now
+        ("2027-02-16 09:00:00", "2027-01-02 2027-01-31"),
+        ("2027-02-17 09:00:00", "2027-01-31"),
+    ] {
+        setup.go_to(moment).await;
+        assert_eq!(setup.days_in("connections"), expected, "{moment}");
+    }
+}
+
+#[tokio::test]
+async fn a_notification_says_that_the_log_is_almost_full() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let mut news = setup.news().await;
+    setup.write_log(&["2027-01-31"], 5_000);
+    let size = setup.log_size().await.bytes();
+    setup.keep_log("0.4 MB").await;
+    let expected = News::Log(LogNotice::AlmostFull { size, limit: 400_000 });
+    assert_eq!(timeout(Duration::from_secs(3), news.recv()).await.unwrap(), Some(expected));
+    setup.write_log(&["2027-01-31"], 5_010);
+    setup.go_to("2027-02-01 00:01:00").await;
+    assert!(timeout(Duration::from_secs(1), news.recv()).await.is_err(), "once is enough");
+}
+
+/// Whoever wants to keep everything gets the data use of all years too. Only a full disk is a reason to say something.
+#[tokio::test]
+async fn nothing_goes_if_someone_wants_to_keep_everything() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let mut news = setup.news().await;
+    setup.keep_log("forever").await;
+    setup.write_log(&["2024-01-01", "2027-01-31"], 1);
+    for folder in ["", "places"] {
+        fs::create_dir_all(setup.usage.join(folder)).unwrap();
+        fs::write(setup.usage.join(folder).join("2024-01-01"), "").unwrap();
+    }
+    setup.go_to("2027-02-01 09:00:00").await;
+    let has_all = |setup: &Setup| {
+        ["connections", "", "places"].iter().all(|folder| setup.days_in(folder).starts_with("2024-01-01"))
+    };
+    assert!(has_all(&setup));
+    assert!(
+        timeout(Duration::from_millis(500), news.recv()).await.is_err(),
+        "nothing goes, so there is nothing to say"
+    );
+    setup.mac.free_space.store(4_200_000_000, Ordering::Relaxed);
+    setup.go_to("2027-02-02 09:00:00").await;
+    let size = setup.log_size().await.bytes();
+    let expected = News::Log(LogNotice::DiskAlmostFull { free: 4_200_000_000, size });
+    assert_eq!(timeout(Duration::from_secs(3), news.recv()).await.unwrap(), Some(expected));
+    setup.go_to("2027-02-03 09:00:00").await;
+    assert!(timeout(Duration::from_millis(500), news.recv()).await.is_err() && has_all(&setup), "once");
+
+    setup.keep_log("1 year").await;
+    assert_eq!(
+        ["connections", "places"].map(|folder| setup.days_in(folder)),
+        ["2027-01-31", ""],
+        "until they choose again"
+    );
+    assert!(!setup.days_in("").contains("2024"));
 }
 
 #[tokio::test]
@@ -2859,7 +3019,7 @@ async fn an_icon_stays_as_long_as_the_log() {
     let file = fs::read_dir(setup.usage.join("icons")).unwrap().next().unwrap().unwrap().path();
     let two_days = Duration::from_secs(2 * 24 * 60 * 60);
     fs::File::options().write(true).open(&file).unwrap().set_modified(SystemTime::now() - two_days).unwrap();
-    LogLimit::change(&setup.rules, KeepLog::Days(1)).unwrap();
+    LogLimit::change(&setup.rules, KeepLog::days(1)).unwrap();
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     assert!(!file.exists());
 }

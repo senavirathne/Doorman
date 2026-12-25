@@ -5,9 +5,9 @@ mod fake_desktop;
 use std::fs;
 
 use doorman::{
-    AiChanges, Blocklist, BlocklistStatus, Countries, Filter, GUIDE, HELP, ISSUES, LIST_FORMAT, LoggedConnection,
-    OWN_PAGES, Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, VERSION, csv, question_for_ai,
-    summarize,
+    AiChanges, Blocklist, BlocklistStatus, Countries, Filter, GUIDE, HELP, ISSUES, LIST_FORMAT, LogLimit,
+    LoggedConnection, OWN_PAGES, Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, VERSION, csv,
+    question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -430,7 +430,7 @@ fn with_log(name: &str) -> FakeDesktop {
             1,
             "2026-12-22 09:05:07|2|allow|/usr/bin/curl|/Users/me/router.sh (/bin/bash)|-|192.168.8.1:80|/api/status|90|1200",
         ),
-        (1, "2026-12-22 09:06:00|0|block|/usr/bin/curl|/bin/zsh|x.ads.com|1.2.3.4:443|-|0|0|nobody"),
+        (1, "2026-12-22 09:06:00|0|block|/usr/bin/curl|/bin/zsh|x.ads.com|1.2.3.4:443|-|0|0|unverified (unsigned)"),
         (
             1,
             "2026-12-22 10:00:00|0+|allow|/Applications/Safari.app/Contents/MacOS/Safari|-|bank.example|1.1.1.1:443|-|5|7",
@@ -456,7 +456,7 @@ fn the_connections_page_says_who_connects_where_and_why() {
     assert_eq!(rows.len(), 3, "{page}");
     assert!(rows[0].contains("Safari") && rows[0].contains("bank.example"), "the latest comes first");
     assert!(rows[1].contains("x.ads.com") && rows[1].contains("Blocked"));
-    assert!(rows[1].contains("not signed") && !rows[2].contains("not signed"), "{}", rows[1]);
+    assert!(rows[1].contains("No signature") && !rows[2].contains("ignature"), "{}", rows[1]);
     assert!(rows[1].contains("<small>1.2.3.4</small>") && !rows[2].contains("<small>192.168.8.1</small>"), "{page}");
     for part in ["curl", "started by router.sh", "http://192.168.8.1/api/status", ">↓ 1 KB<small>↑ 90 B</small>"] {
         assert!(rows[2].contains(part), "{part} in {}", rows[2]);
@@ -481,6 +481,25 @@ fn with_blocked(name: &str) -> FakeDesktop {
     ];
     mac.listed = Blocklist::from("s-cdn.anthropic.com\nbrowser-intake-datadoghq.com\nevil.example\n");
     mac
+}
+
+/// macOS couldn't check the last connection, but it had an answer before.
+#[test]
+fn an_explanation_says_when_macos_has_confirmed_the_maker() {
+    let mut mac = with_blocked("why-signature");
+    let failed = mac.log[1].1.to_string().replace("Anthropic PBC (Q6L2SF6YDW)", "unverified (unavailable file -67068)");
+    mac.log[1].1 = failed.parse().unwrap();
+    let page = mac.open("doorman://window/?why&app=/Applications/Claude.app&to=s-cdn.anthropic.com");
+    let words = texts(&page).join("|");
+    for text in [
+        "|App by|Anthropic PBC (Q6L2SF6YDW)|macOS confirmed that today 09:06.|",
+        "|Signature not checked · macOS error -67068, today 09:07.|",
+        "Anthropic, who made the app too",
+    ] {
+        assert!(words.contains(text), "{text}: {words}");
+    }
+    mac.click(&page, "Copy a question for an AI");
+    assert!(mac.copied.borrow().contains("signed by Anthropic PBC (Q6L2SF6YDW)) from connecting"));
 }
 
 #[test]
@@ -547,8 +566,9 @@ const WEATHER: &str = "/Applications/Weather.app";
 fn with_weather(name: &str) -> FakeDesktop {
     let mut mac = FakeDesktop::new(name, "allow * *\n", &[]);
     let line = |start: &str, action: &str, host: &str, data: &str, list: &str| {
-        let line =
-            format!("{start}|0|{action}|{WEATHER}/Contents/MacOS/Weather|-|{host}|1.2.3.4:443|-|{data}|nobody|{list}");
+        let line = format!(
+            "{start}|0|{action}|{WEATHER}/Contents/MacOS/Weather|-|{host}|1.2.3.4:443|-|{data}|unverified (unsigned)|{list}"
+        );
         (30, line.replace('|', "\t").parse().unwrap())
     };
     let ads = Purpose::Ads.lists()[0].address;
@@ -571,7 +591,7 @@ fn a_report_says_whom_an_app_has_contacted() {
     let page = mac.click(&apps, "Weather");
     let words = texts(&page).join("|");
     for text in [
-        "Unknown, because nobody has signed it",
+        "No signature · publisher unknown",
         "4 hosts in the last 30 days",
         "Ads, statistics and reports of errors",
         "They got 4.0 MB from it.",
@@ -653,7 +673,7 @@ fn someone_can_block_a_site_that_imitates_another_one_for_every_app() {
     mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
     let page = mac.open("doorman://window/?privacy");
     let (imitation, unsigned) =
-        (page.find("This looks like paypal.com").unwrap(), page.find("Nobody has signed this app").unwrap());
+        (page.find("This looks like paypal.com").unwrap(), page.find("This app has no signature").unwrap());
     assert!(imitation < unsigned, "{page}");
     let page = mac.click(&page, "Block Firefox → www.paypa1.com");
     assert_eq!(mac.current_rules(), "allow * *\nblock * *.paypa1.com\n");
@@ -708,6 +728,35 @@ fn the_menu_explains_a_blocked_call() {
     assert!(words.contains(&format!("Your rule is: block {app} calls")), "{words}");
     mac.click(&page, "Allow always");
     assert_eq!(mac.current_rules(), format!("allow * *\nallow {app} calls\n"));
+}
+
+/// A check that macOS couldn't finish is no reason to doubt a program, so only the details have it.
+#[test]
+fn the_details_say_what_macos_has_found_out_about_a_signature() {
+    let mut mac = FakeDesktop::new("signatures", "allow * *\n", &[]);
+    let details = |mac: &FakeDesktop, app: &str| {
+        let page =
+            mac.open(&format!("doorman://window/?connections&days=1&view=columns&open={app}%0Aa.example%0Aa.example"));
+        let texts = texts(&page);
+        let start = texts.iter().position(|text| text == "Signed by").unwrap_or_else(|| panic!("{texts:?}"));
+        texts[start + 1..].iter().take_while(|text| !text.contains(" lines, ")).cloned().collect::<Vec<_>>()
+    };
+    let line = |time: &str, app: &str, signer: &str| {
+        let line = format!("2026-12-22 {time}|0|allow|{app}|-|a.example|1.2.3.4:443|-|0|0|{signer}");
+        (1, line.replace('|', "\t").parse().unwrap())
+    };
+    mac.log = vec![
+        line("09:00:00", "/usr/bin/nc", "Apple"),
+        line("09:10:00", "/usr/bin/nc", "unverified (quit)"),
+        line("09:00:00", "/usr/bin/tool", "unverified (ad hoc)"),
+        line("09:00:00", "/usr/bin/old", "nobody"),
+    ];
+    let nc = ["Apple", "Checked 09:00", "Signature not checked · the program had quit, 09:10"];
+    assert_eq!(details(&mac, "nc"), nc);
+    assert_eq!(details(&mac, "tool"), ["Ad hoc signature · publisher unverified", "Checked 09:00"]);
+    assert_eq!(details(&mac, "old"), ["Legacy result · reason unavailable"]);
+    let list = mac.open("doorman://window/?connections&days=1");
+    assert_eq!(list.matches("ignature").count(), 1, "only the one that is confirmed: {list}");
 }
 
 /// From an app to its sites and their hosts, as from one folder to the next.
@@ -1283,20 +1332,89 @@ fn people_can_choose_the_theme() {
     assert!(mac.questions.borrow().is_empty(), "it needs no password");
 }
 
+/// The names of all choices for old data that apply.
+fn chosen(page: &str) -> Vec<String> {
+    let choices = page.split_once("id=\"log\"").unwrap().1.split_once("<h2").unwrap().0;
+    let names = choices.split("role=\"radio\" aria-checked=\"true\"").skip(1);
+    names.map(|rest| rest.split_once('>').unwrap().1.split('<').next().unwrap().to_string()).collect()
+}
+
+/// People choose one of them: by time, by size, or never.
 #[test]
 fn the_window_limits_the_log() {
     let mac = FakeDesktop::new("keep-log", "allow * *\n", &DATA);
     let page = mac.open("doorman://window/?settings");
-    assert!(page.contains("The log has 12.3 MB now."), "{page}");
-    assert_eq!((state(&page, "30 days"), state(&page, "100 MB"), state(&page, "7 days")), ("true", "true", "false"));
+    assert_eq!(chosen(&page), ["By time", "30 days"]);
+    let state = "The log has 12.3 MB now. The oldest connections are from 1 December. They are deleted on 31 December.";
+    assert!(page.contains(state) && page.contains("The log never gets larger than 10 GB."), "{page}");
+    assert!(page.contains("doorman keep-log 60 days"), "Terminal takes any other time: {page}");
     let page = mac.click(&page, "7 days");
-    assert_eq!((state(&page, "7 days"), state(&page, "100 MB")), ("true", "true"));
-    assert_eq!(mac.questions.borrow()[0], "delete connections from its log after 7 days");
-    let page = mac.click(&page, "20 MB");
-    assert_eq!((state(&page, "7 days"), state(&page, "20 MB")), ("true", "true"));
-    let page = mac.open("doorman://window/?settings&keep-log=12+days"); // as someone can do in Terminal
-    assert_eq!((state(&page, "12 days"), state(&page, "7 days"), state(&page, "14 days")), ("true", "false", "false"));
-    assert_eq!(mac.questions.borrow()[1], "delete the oldest connections once its log is larger than 20 MB");
+    assert_eq!(chosen(&page), ["By time", "7 days"]);
+    let question = mac.questions.take();
+    assert_eq!(
+        question,
+        ["delete connections from its log after 7 days. That deletes those from 1 to 15 December now"]
+    );
+    let page = mac.click(&page, "By size");
+    assert_eq!(chosen(&page), ["By size", "100 MB"]);
+    assert!(page.contains("so it is 12% full") && page.contains("Nothing stays longer than 1 year."), "{page}");
+    assert_eq!(chosen(&mac.click(&page, "10 GB")), ["By size", "10 GB"]);
+    assert_eq!(chosen(&mac.click(&page, "By time")), ["By time", "30 days"]);
+
+    for (limit, kind) in [("5 years", "By time"), ("50 GB", "By size")] {
+        LogLimit::change(&mac.folder.join("doorman.rules"), limit.parse().unwrap()).unwrap(); // in Terminal
+        let page = mac.open("doorman://window/?settings");
+        assert_eq!(chosen(&page), [kind, limit], "next to the ready choices");
+        assert!(!page.contains("The log never gets") && !page.contains("Nothing stays longer"), "it counts alone");
+    }
+    mac.questions.take();
+    mac.click(&mac.open("doorman://window/?settings"), "50 GB");
+    assert!(mac.questions.borrow().is_empty(), "that is the choice already");
+
+    fs::write(mac.folder.join("doorman.keep-log"), "30 days\n100 MB\n").unwrap(); // from version 0.7.2
+    let page = mac.open("doorman://window/?settings");
+    assert_eq!(chosen(&page), ["By time", "30 days"]);
+    assert!(page.contains("The log never gets larger than 100 MB."), "an update changes nothing: {page}");
+    let page = mac.click(&page, "30 days");
+    assert!(page.contains("The log never gets larger than 10 GB."), "until someone chooses again: {page}");
+}
+
+/// Whoever keeps everything has read what that means.
+#[test]
+fn the_window_warns_before_it_keeps_everything() {
+    let mac = FakeDesktop::new("keep-everything", "allow * *\n", &DATA);
+    let page = mac.click(&mac.open("doorman://window/?settings"), "Never");
+    let warning = "The log then grows without end and can take a lot of disk space. It has 12.3 MB now.";
+    assert!(page.contains("role=\"alertdialog\"") && page.contains(warning), "{page}");
+    assert!(mac.questions.borrow().is_empty() && chosen(&page) == ["By time", "30 days"], "nothing has happened yet");
+    let live = page.split_once(" data-live=\"").unwrap().1.split_once('"').unwrap().0.replace("&amp;", "&");
+    assert!(mac.open(&format!("doorman://window/{live}")).contains(warning), "it stays while someone reads it");
+    let cancelled = mac.click(&page, "Cancel");
+    assert!(!cancelled.contains("alertdialog") && chosen(&cancelled) == ["By time", "30 days"], "{cancelled}");
+
+    let page = mac.click(&page, "Keep everything");
+    assert_eq!(chosen(&page), ["Never"]);
+    assert!(!page.contains("alertdialog"), "{page}");
+    let short = "Nothing is deleted. The log grows without end and can take a lot of disk space.";
+    assert!(page.contains(short) && page.contains("The log has 12.3 MB now."), "{page}");
+    let expected = "keep all connections and the data use of all apps and sites forever. \
+        The log then grows without end and can take a lot of disk space. It has 12.3 MB now";
+    assert_eq!(mac.questions.take(), [expected]);
+    mac.click(&page, "Never");
+    assert!(mac.questions.borrow().is_empty() && !mac.click(&page, "Never").contains("alertdialog"));
+    assert_eq!(chosen(&mac.click(&page, "Reset these settings")), ["By time", "30 days"]);
+}
+
+/// A notification leads here, a day before connections go.
+#[test]
+fn the_settings_lead_to_the_oldest_connections() {
+    let mac = FakeDesktop::new("oldest", "allow * *\n", &DATA);
+    for mode in ["simple", "advanced"] {
+        mac.open(&format!("doorman://window/?mode={mode}"));
+        let page = mac.open("doorman://window/?settings");
+        let expected = "?mode=advanced&connections&from=2026-12-01&to=2026-12-07";
+        assert_eq!(link(&page, "Look at the oldest ones, or save them…").as_deref(), Some(expected), "{page}");
+    }
 }
 
 #[test]
@@ -1308,13 +1426,13 @@ fn the_settings_can_be_reset() {
     assert_eq!((state(&page, "Mbit/s"), state(&page, "Today")), ("true", "true"));
     assert!(mac.questions.borrow().is_empty(), "these need no password");
 
-    let page = mac.click(&mac.click(&page, "7 days"), "20 MB");
+    let page = mac.click(&page, "500 MB");
     let page = mac.click(&page, "Reset these settings");
-    assert_eq!((state(&page, "30 days"), state(&page, "100 MB")), ("true", "true"));
-    assert_eq!(mac.questions.borrow().len(), 3, "both limits of the log are one question");
+    assert_eq!(chosen(&page), ["By time", "30 days"]);
+    assert_eq!(mac.questions.borrow().len(), 2, "the limit of the log is for the whole Mac");
     assert!(page.contains("data-mode=\"advanced\""), "that isn't on this page: {page}");
     mac.click(&page, "Reset these settings");
-    assert_eq!(mac.questions.borrow().len(), 3, "nothing is left to reset");
+    assert_eq!(mac.questions.borrow().len(), 2, "nothing is left to reset");
 }
 
 /// Whoever cancels keeps everything, also what needs no approval.

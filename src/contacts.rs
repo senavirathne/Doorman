@@ -7,14 +7,14 @@ use crate::companies::maker;
 use crate::report::cell;
 use crate::{
     Action, Advice, AppPath, Connection, Destination, Explanation, LoggedConnection, Moment, Ownership, Role, Rules,
-    Signer, Source,
+    Signatures, Signer, Source,
 };
 
 /// All connections of an app to a host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Contact {
     pub app: AppPath,
-    pub signer: Option<Signer>,
+    pub signatures: Signatures,
     /// The host with all its ports, or an address without a name.
     pub to: Destination,
     pub ownership: Ownership,
@@ -75,11 +75,17 @@ impl Contact {
     /// With the latest connection.
     fn of(app: AppPath, to: Destination, lines: &[&LoggedConnection], rules: &Rules) -> (Self, Connection) {
         let latest = *lines.iter().max_by_key(|line| line.start).expect("it has connected");
-        let signer = lines.iter().filter(|line| line.signer.is_some()).max_by_key(|line| line.start);
-        let signer = signer.and_then(|line| line.signer.clone());
+        let mut signatures = Signatures::default();
+        for (start, signer) in lines.iter().filter_map(|line| Some((line.start, line.signer.as_ref()?))) {
+            signatures.add(start, signer);
+        }
         let blocked = || lines.iter().filter(|line| line.action == Action::Block);
+        // The last answer of macOS counts, even if it couldn't check the connection that was blocked.
+        let explain = |line: &LoggedConnection| {
+            Explanation::of(&LoggedConnection { signer: signatures.signer().cloned(), ..line.clone() }, rules)
+        };
         let contact = Self {
-            ownership: Ownership::of(signer.as_ref(), latest.host.as_ref()),
+            ownership: Ownership::of(signatures.signer(), latest.host.as_ref()),
             role: latest.host.as_ref().and_then(Role::of),
             allowed: lines.len() - blocked().count(),
             blocked: blocked().count(),
@@ -87,10 +93,10 @@ impl Contact {
             received: lines.iter().map(|line| line.received).sum(),
             first: lines.iter().map(|line| line.start).min().unwrap_or(latest.start),
             latest: latest.start,
-            block: blocked().max_by_key(|line| line.start).map(|line| Explanation::of(line, rules)),
+            block: blocked().max_by_key(|line| line.start).map(|line| explain(line)),
             is_blocked: false,
             app,
-            signer,
+            signatures,
             to,
         };
         (contact, latest.connection())
@@ -107,7 +113,7 @@ impl Contact {
 
     /// Who made the app, as its certificate says.
     pub fn maker(&self) -> String {
-        maker(self.signer.as_ref())
+        maker(self.signatures.signer())
     }
 
     /// What people call whoever has the host, or the host itself.
@@ -138,7 +144,7 @@ impl Contact {
         });
         [
             self.app.to_string(),
-            self.signer.as_ref().map(ToString::to_string).unwrap_or_default(),
+            self.signatures.signer().map(Signer::label).unwrap_or_default(),
             self.to.to_string(),
             self.ownership.company().unwrap_or_default().to_string(),
             relation.to_string(),

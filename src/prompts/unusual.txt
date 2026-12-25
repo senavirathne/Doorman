@@ -3,7 +3,7 @@ Look for anything unusual or risky in what the apps on my Mac have connected to 
 {RULES}
 
 Look at
-1. Programs that nobody has signed, or that most people wouldn't know. What are they, and what started them?
+1. Programs without a verified publisher, or that most people wouldn't know. What are they, and what started them?
 2. Addresses without a name, and uncommon ports.
 3. Large uploads, and connections that stay open for hours.
 4. Names that imitate a well-known site.
