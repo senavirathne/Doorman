@@ -51,7 +51,7 @@ impl Mac for ThisMac {
         processes::origin(app_end)
     }
 
-    fn signer(&self, origin: &Origin) -> Option<Signer> {
+    fn signer(&self, origin: &Origin) -> Signer {
         processes::signer(origin)
     }
 
@@ -65,8 +65,8 @@ impl Mac for ThisMac {
         alert::ask(connection, origin, signer, is_settled)
     }
 
-    fn ask_about_signer(&self, app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action> {
-        alert::ask_about_signer(app, expected, found)
+    fn ask_about_signer(&self, app: &AppPath, before: &Signer, now: &Signer) -> Option<Action> {
+        alert::ask_about_signer(app, before, now)
     }
 
     fn approve(&self, user: Option<u32>, question: &Question, is_over: &dyn Fn() -> bool) -> Result<(), NotChanged> {

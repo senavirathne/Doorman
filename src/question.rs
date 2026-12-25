@@ -89,13 +89,17 @@ impl Question {
         Self { text: printable(&change.text()), list: None }
     }
 
-    /// For an app that somebody else has signed now.
+    /// For an app that somebody else has signed now, or that macOS can't check.
     pub(crate) fn about_signer(app: &AppPath, signer: &Signer) -> Self {
         let app = name(&App::At(app.clone()));
-        Self {
-            text: printable(&format!("let {app} go on with its rules, although it is signed by {signer} now")),
-            list: None,
-        }
+        let text = if signer.is_verified() {
+            format!("let {app} go on with its rules, although it is signed by {signer} now")
+        } else if signer.is_conclusive() {
+            format!("let {app} go on with its rules, although nobody can confirm any more who made it")
+        } else {
+            format!("let {app} go on with its rules until Doorman starts again, although macOS can’t check it")
+        };
+        Self { text: printable(&text), list: None }
     }
 
     /// For someone who has dragged the app to the Trash.

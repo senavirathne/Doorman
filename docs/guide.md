@@ -453,6 +453,22 @@ doorman log --only-blocked
 - The log says which sites you visit, so look through it before you share it.
 - It stays in `/var/db/doorman/connections` for 30 days, or [as long as you choose](#old-data). Only an administrator can read it.
 
+### Signatures
+
+macOS can tell who has made a program from its signature. The columns view and the export show the result for each connection:
+
+| What it says | What that means |
+| --- | --- |
+| A name, such as Apple or a developer | Apple confirms who has made the program. |
+| Ad hoc signature · publisher unverified | The program is complete, but it doesn't say who has made it. That is usual for tools that people build themselves. |
+| Certificate not from Apple · publisher unverified | Somebody has signed it, and Apple doesn't confirm who. |
+| No signature · publisher unknown | The program has none. |
+| Invalid signature · macOS error | The program isn't what somebody has signed, or Apple has taken the certificate back. Install the app again from its maker. |
+| Signature not checked | macOS couldn't finish the check, such as because the program had quit. That says nothing about the program. The next connection checks it again. |
+| Legacy result · reason unavailable | Version 0.7.2 and older had one word for all of these. |
+
+A check that failed never takes the place of an earlier answer. The columns view has the time of both. The numbers of the errors are [Apple's](https://developer.apple.com/documentation/security/code-signing-services-result-codes).
+
 ### Search with patterns
 
 With the filter **Search with patterns**, the search takes a [regular expression](https://docs.rs/regex-lite/latest/regex_lite/#syntax), whatever the case. A `!` in front means everything else:
@@ -552,7 +568,7 @@ The rule with the most specific destination wins, then the one with the most spe
 doorman block "/Applications/Google Chrome.app" site:facebook.com
 ```
 
-A rule for an app stays with its developer. If somebody else has signed the program at that place, Doorman asks before the rule applies, because another program may have taken the app's place. It can't tell for programs without a signature, such as most of Homebrew's.
+A rule for an app stays with its developer. If the program at that place has another [signature](#signatures), Doorman asks before the rule applies, because another program may have taken the app's place. It can't tell for programs that never had a verified publisher, such as most of Homebrew's.
 
 A rule can end. Then the one without an end for the same app and destination applies again, if there is one:
 
@@ -655,7 +671,7 @@ Everything that you can click has a command:
 | Large downloads | `doorman pause "*" "*" above 1.34 Mbit/s over 120 s for 1 h` |
 | All rules, and how often they were used | `doorman rules --uses` |
 
-An alert closes by itself when a command answers it. Two questions need someone at the screen: your approval, and whether an app may keep its rules although somebody else has signed it now.
+An alert closes by itself when a command answers it. Two questions need someone at the screen: your approval, and whether an app may keep its rules although it has another signature now.
 
 ## How it works
 
@@ -670,7 +686,7 @@ An alert closes by itself when a command answers it. Two questions need someone 
 - **Calls and games.** Most of them use UDP, which doesn't pass through Doorman. It counts their data, and stops them when it blocks their app, [its calls](#calls) or the address, also between two devices in your own network. That takes up to two seconds. It can't slow them down, and doesn't ask about them. DNS look-ups always pass, because every app needs them, and so do messages to all devices in your network, such as a search for printers. QUIC (UDP on port 443) is refused, so that apps use TCP instead.
 - **Every address seems to answer.** macOS tells an app that it is connected as soon as its connection has come to Doorman, before Doorman has reached the server. So a tool that only tests whether a port is open finds every port open, and `curl -4` can succeed over IPv6. The [log](#connections) has the address that answered. An app that doesn't name its host, such as SSH, stays at its address.
 - **An app can lie about the host.** If you don't trust an app, block it for every address.
-- **Programs that nobody signed can be replaced.** Doorman knows an app by its path, and only notices when its signature is another developer's.
+- **Programs without a verified publisher can be replaced.** Doorman knows an app by its path, and only notices another program there if Apple has confirmed who made the app.
 - **Not filtered:** connections that were open before Doorman started, devices nearby over link-local IPv6, and virtual machines and other devices that share this Mac's internet connection.
 - **Other programs can switch the packet filter off,** such as some VPN apps. Doorman checks every five seconds and takes over again. What connects in between isn't filtered.
 - **What gets past your approval:** a program that already runs as root can change everything on your Mac, and so Doorman too. "Only this time" in an alert isn't asked, so a program that you let control your Mac, in System Settings under Accessibility, could click it. And a network can pretend to have the router of another one, so don't rely on a profile for a network to protect you.

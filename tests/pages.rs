@@ -429,7 +429,7 @@ fn with_log(name: &str) -> FakeDesktop {
             1,
             "2026-12-22 09:05:07|2|allow|/usr/bin/curl|/Users/me/router.sh (/bin/bash)|-|192.168.8.1:80|/api/status|90|1200",
         ),
-        (1, "2026-12-22 09:06:00|0|block|/usr/bin/curl|/bin/zsh|x.ads.com|1.2.3.4:443|-|0|0|nobody"),
+        (1, "2026-12-22 09:06:00|0|block|/usr/bin/curl|/bin/zsh|x.ads.com|1.2.3.4:443|-|0|0|unverified (unsigned)"),
         (
             1,
             "2026-12-22 10:00:00|0+|allow|/Applications/Safari.app/Contents/MacOS/Safari|-|bank.example|1.1.1.1:443|-|5|7",
@@ -455,11 +455,40 @@ fn the_connections_page_says_who_connects_where_and_why() {
     assert_eq!(rows.len(), 3, "{page}");
     assert!(rows[0].contains("Safari") && rows[0].contains("bank.example"), "the latest comes first");
     assert!(rows[1].contains("x.ads.com") && rows[1].contains("Blocked"));
-    assert!(rows[1].contains("not signed") && !rows[2].contains("not signed"), "{}", rows[1]);
+    assert!(rows[1].contains("No signature") && !rows[2].contains("ignature"), "{}", rows[1]);
     assert!(rows[1].contains("<small>1.2.3.4</small>") && !rows[2].contains("<small>192.168.8.1</small>"), "{page}");
     for part in ["curl", "started by router.sh", "http://192.168.8.1/api/status", ">↓ 1 KB<small>↑ 90 B</small>"] {
         assert!(rows[2].contains(part), "{part} in {}", rows[2]);
     }
+}
+
+/// A check that macOS couldn't finish is no reason to doubt a program, so only the details have it.
+#[test]
+fn the_details_say_what_macos_has_found_out_about_a_signature() {
+    let mut mac = FakeDesktop::new("signatures", "allow * *\n", &[]);
+    let details = |mac: &FakeDesktop, app: &str| {
+        let page =
+            mac.open(&format!("doorman://window/?connections&days=1&view=columns&open={app}%0Aa.example%0Aa.example"));
+        let texts = texts(&page);
+        let start = texts.iter().position(|text| text == "Signed by").unwrap_or_else(|| panic!("{texts:?}"));
+        texts[start + 1..].iter().take_while(|text| !text.contains(" lines, ")).cloned().collect::<Vec<_>>()
+    };
+    let line = |time: &str, app: &str, signer: &str| {
+        let line = format!("2026-12-22 {time}|0|allow|{app}|-|a.example|1.2.3.4:443|-|0|0|{signer}");
+        (1, line.replace('|', "\t").parse().unwrap())
+    };
+    mac.log = vec![
+        line("09:00:00", "/usr/bin/nc", "Apple"),
+        line("09:10:00", "/usr/bin/nc", "unverified (quit)"),
+        line("09:00:00", "/usr/bin/tool", "unverified (ad hoc)"),
+        line("09:00:00", "/usr/bin/old", "nobody"),
+    ];
+    let nc = ["Apple", "Checked 09:00", "Signature not checked · the program had quit, 09:10"];
+    assert_eq!(details(&mac, "nc"), nc);
+    assert_eq!(details(&mac, "tool"), ["Ad hoc signature · publisher unverified", "Checked 09:00"]);
+    assert_eq!(details(&mac, "old"), ["Legacy result · reason unavailable"]);
+    let list = mac.open("doorman://window/?connections&days=1");
+    assert_eq!(list.matches("ignature").count(), 1, "only the one that is confirmed: {list}");
 }
 
 /// From an app to its sites and their hosts, as from one folder to the next.

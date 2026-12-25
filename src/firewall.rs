@@ -67,8 +67,8 @@ pub trait Mac: Send + Sync + 'static {
     /// The app that has this end of a connection, and the address it wants.
     fn origin(&self, app_end: SocketAddr) -> io::Result<Origin>;
 
-    /// Who has signed the app. None if it has quit. It can take many seconds to find out.
-    fn signer(&self, origin: &Origin) -> Option<Signer>;
+    /// Who has signed the app. It can take many seconds to find out.
+    fn signer(&self, origin: &Origin) -> Signer;
 
     /// Identifies the process that has last used the other end of this socket, if it is Doorman's own app.
     fn own_app(&self, client: BorrowedFd) -> Option<[u32; 8]>;
@@ -95,9 +95,9 @@ pub trait Mac: Send + Sync + 'static {
     /// Whether someone at the screen has moved Doorman's app away, such as to the Trash.
     fn is_app_gone(&self) -> bool;
 
-    /// Asks whether an app may go on using its rules although somebody else has signed it now. None if nobody
-    /// answers.
-    fn ask_about_signer(&self, app: &AppPath, expected: &Signer, found: &Signer) -> Option<Action>;
+    /// Asks whether an app may go on using its rules although somebody else has signed it now, or although macOS can't
+    /// say who. None if nobody answers.
+    fn ask_about_signer(&self, app: &AppPath, before: &Signer, now: &Signer) -> Option<Action>;
 
     /// Tells the person at the Mac something, without waiting. It stays until someone closes it, or until that is over.
     fn tell(&self, title: &str, text: &str, is_over: Box<dyn Fn() -> bool + Send>);
@@ -1100,7 +1100,7 @@ impl<M: Mac> Firewall<M> {
             .as_ref()
             .is_none_or(|decision| decision.action == Action::Allow && self.app_with_rule(&connection).is_some());
         let patience = if depends_on_signer { Duration::MAX } else { SIGNER_PATIENCE };
-        let signer = timeout(patience, signer).await.ok().and_then(|signer| signer.ok()?);
+        let signer = timeout(patience, signer).await.ok().and_then(Result::ok);
         let decision = match decision {
             Some(Decision { action: Action::Allow, .. }) if !self.is_genuine(&connection, signer.as_ref()).await => {
                 Decision::from(Action::Block)
@@ -1320,18 +1320,18 @@ impl<M: Mac> Firewall<M> {
         (app == connection.app || app == connection.app.bundle()).then_some(app)
     }
 
-    /// Whether the app that a rule is about is still the one that it was made for. Asks if somebody else has
-    /// signed it now.
+    /// Whether the app that a rule is about is still the one that it was made for. Asks if somebody else has signed it
+    /// now. It also asks if macOS can't say who, because a program could make that happen.
     async fn is_genuine(self: &Arc<Self>, connection: &Connection, signer: Option<&Signer>) -> bool {
         let Some(app) = self.app_with_rule(connection) else { return true };
-        let Some(signer) = signer else { return false }; // it has quit
+        let Some(signer) = signer.filter(|signer| !signer.has_quit()) else { return false };
         let verdict = self.signers.lock().unwrap().judge(&app, signer);
         let action = match verdict {
             Verdict::Genuine => Action::Allow,
             Verdict::Refused => return false,
-            Verdict::Changed(expected) => {
+            Verdict::Different(before) => {
                 let question = (app.clone(), signer.clone());
-                self.signer_questions.ask(question, self.ask_about_signer(&app, expected, signer)).await
+                self.signer_questions.ask(question, self.ask_about_signer(&app, before, signer)).await
             }
         };
         let is_genuine = action == Action::Allow;
@@ -1341,26 +1341,29 @@ impl<M: Mac> Firewall<M> {
         is_genuine
     }
 
-    async fn ask_about_signer(self: &Arc<Self>, app: &AppPath, expected: Signer, found: &Signer) -> Action {
+    async fn ask_about_signer(self: &Arc<Self>, app: &AppPath, before: Signer, now: &Signer) -> Action {
         let _turn = self.one_alert_at_a_time.lock().await;
-        self.mac.log(&format!("{app} was signed by {expected}, and now by {found}"));
-        let (firewall, about, signer) = (self.clone(), app.clone(), found.clone());
-        let ask = move || firewall.mac.ask_about_signer(&about, &expected, &signer);
+        self.mac.log(&format!("{app} was signed by {before}, and now: {now}"));
+        let (firewall, about, signer) = (self.clone(), app.clone(), now.clone());
+        let ask = move || firewall.mac.ask_about_signer(&about, &before, &signer);
         let mut answer = spawn_blocking(ask).await.ok().flatten();
         if answer == Some(Action::Allow) {
             let _turn = self.one_approval_at_a_time.lock().await;
-            if self.approve(None, &Question::about_signer(app, found), || false).await.is_err() {
+            if self.approve(None, &Question::about_signer(app, now), || false).await.is_err() {
                 answer = None;
             }
         }
-        if answer == Some(Action::Block) {
-            self.signers.lock().unwrap().refuse(app, found);
+        let mut signers = self.signers.lock().unwrap();
+        match answer {
+            Some(Action::Block) => signers.refuse(app, now),
+            Some(Action::Allow) if !now.is_conclusive() => signers.excuse(app),
+            _ => {}
         }
         answer.unwrap_or(Action::Block)
     }
 
     async fn ask(self: &Arc<Self>, connection: &Connection, origin: &Origin, signer: Option<&Signer>) -> Action {
-        let Some(signer) = signer else { return Action::Block }; // it has quit
+        let Some(signer) = signer.filter(|signer| !signer.has_quit()) else { return Action::Block };
         let question = (connection.app.bundle(), Destination::of(connection));
         self.questions.ask(question, self.show_alert(connection, origin, signer)).await
     }

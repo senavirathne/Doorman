@@ -16,7 +16,7 @@ use doorman::{
     Difference, Download, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
     ListSource, ListsInUse, LogLimit, LogNotice, LogSize, LoggedConnection, Mac, Moment, Network, NewLimit, News,
     NotChanged, Origin, OwnLists, Part, PlaceUse, Profiles, Purpose, Question, Router, RulesFile, Scope, Signer, Site,
-    StreamingSites, Subject, WayOut, summarize, uninstalled_text,
+    StreamingSites, Subject, Unverified, WayOut, summarize, uninstalled_text,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
@@ -43,8 +43,7 @@ struct FakeMac {
     blocklist: Arc<Mutex<Option<(String, u32)>>>,
     /// Those at certain addresses.
     blocklists: Arc<Mutex<BTreeMap<String, (String, u32)>>>,
-    /// None if the app has quit.
-    signer: Arc<Mutex<Option<Signer>>>,
+    signer: Arc<Mutex<Signer>>,
     /// Whether macOS takes its time to find out.
     checks_signature: Arc<AtomicBool>,
     /// Who sends each message to the firewall's socket, if it is Doorman's app.
@@ -126,7 +125,7 @@ impl Mac for FakeMac {
         Ok(Origin { app, process: 1, started_by: "/bin/zsh".into(), address })
     }
 
-    fn signer(&self, _: &Origin) -> Option<Signer> {
+    fn signer(&self, _: &Origin) -> Signer {
         while self.checks_signature.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -284,7 +283,7 @@ impl Setup {
         let answers = Arc::new(Mutex::new(answers.iter().copied().collect()));
         let now = Arc::new(Mutex::new(on(LAST_OF_JANUARY)));
         let (log, routers, is_running, notices, blocklist, blocklists) = Default::default();
-        let signer = Arc::new(Mutex::new(Some(Signer::Apple)));
+        let signer = Arc::new(Mutex::new(Signer::Apple));
         let mac = FakeMac {
             app: Arc::new(Mutex::new("/usr/bin/curl")),
             server,
@@ -436,7 +435,7 @@ impl Setup {
 
     /// Whether curl gets through, with this signature.
     async fn passes(&self, signer: &str) -> bool {
-        *self.mac.signer.lock().unwrap() = Some(signer.parse().unwrap());
+        *self.mac.signer.lock().unwrap() = signer.parse().unwrap();
         exchange(self.connect().await, b"hello").await.is_ok()
     }
 
@@ -682,6 +681,7 @@ async fn a_rule_that_ends_ends_open_connections_too() {
 }
 
 const DROPBOX: &str = "Dropbox, Inc. (G7HH3F8CAK)";
+const UNSIGNED: &str = "unverified (unsigned)";
 
 /// Another program may have taken the app's place.
 #[tokio::test]
@@ -689,10 +689,10 @@ async fn asks_when_somebody_else_has_signed_an_app_with_a_rule() {
     let answers = [answer(Action::Block, Scope::Now), None, answer(Action::Allow, Scope::Now)];
     let setup = Setup::new("block * *\nallow /usr/bin/curl *\n", Some(echo_server().await), &answers).await;
     assert!(setup.passes(DROPBOX).await && setup.passes("Dropbox (G7HH3F8CAK)").await && setup.alerts() == 0);
-    assert!(!setup.passes("nobody").await);
-    let asked = format!("asked about /usr/bin/curl, signed by nobody instead of {DROPBOX}");
+    assert!(!setup.passes(UNSIGNED).await);
+    let asked = format!("asked about /usr/bin/curl, signed by {UNSIGNED} instead of {DROPBOX}");
     assert_eq!(setup.mac.log.lock().unwrap().iter().filter(|line| **line == asked).count(), 1);
-    assert!(!setup.passes("nobody").await && setup.alerts() == 1, "it remembers the answer");
+    assert!(!setup.passes(UNSIGNED).await && setup.alerts() == 1, "it remembers the answer");
     assert!(setup.passes(DROPBOX).await && setup.alerts() == 1);
 
     assert!(!setup.passes("Mallory (0123456789)").await && setup.alerts() == 2);
@@ -705,14 +705,49 @@ async fn asks_when_somebody_else_has_signed_an_app_with_a_rule() {
 #[tokio::test]
 async fn an_app_may_become_signed() {
     let setup = Setup::new("block * *\nallow /usr/bin/curl *\n", Some(echo_server().await), &[]).await;
-    assert!(setup.passes("nobody").await && setup.passes(DROPBOX).await && setup.passes("nobody").await);
+    assert!(setup.passes(UNSIGNED).await && setup.passes(DROPBOX).await && setup.passes(UNSIGNED).await);
+    assert_eq!(setup.alerts(), 0);
+}
+
+/// A check that macOS couldn't finish says nothing about the app. But it is no proof either, and a program could make that
+/// happen to use the rules of another one.
+#[tokio::test]
+async fn a_failed_check_is_no_other_signer() {
+    let unclear = "unverified (unavailable file -67068)";
+    let answers = [None, answer(Action::Allow, Scope::Now), answer(Action::Allow, Scope::Now), None];
+    let setup = Setup::new("block * *\nallow /usr/bin/curl *\n", Some(echo_server().await), &answers).await;
+    assert!(setup.passes(unclear).await && setup.alerts() == 0, "Doorman doesn't know the app yet");
+    assert!(setup.passes(DROPBOX).await && setup.alerts() == 0);
+    assert!(!setup.passes(unclear).await && setup.alerts() == 1, "nobody has answered");
+    assert!(setup.passes(DROPBOX).await && setup.alerts() == 1, "the next check has another chance");
+    assert!(setup.passes(unclear).await && setup.alerts() == 2);
+    assert!(setup.passes("unverified (unavailable program -67048)").await && setup.alerts() == 2, "now it may go on");
+    assert_eq!(
+        setup.questions(),
+        ["let curl (/usr/bin/curl) go on with its rules until Doorman starts again, although macOS can’t check it"]
+    );
+    let setup = setup.restart().await;
+    assert!(setup.passes(DROPBOX).await && setup.alerts() == 2);
+    assert!(setup.passes(unclear).await && setup.alerts() == 3, "that isn't for good");
+    assert!(!setup.passes("Mallory (0123456789)").await && setup.alerts() == 4, "nor for anybody else");
+}
+
+/// Versions before 0.7.3 have called all of these nobody, and people have accepted that.
+#[tokio::test]
+async fn an_old_result_accepts_nothing_new() {
+    let setup = Setup::new("block * *\nallow /usr/bin/curl *\n", Some(echo_server().await), &[None]).await;
+    fs::create_dir_all(&setup.usage).unwrap();
+    fs::write(setup.usage.join("signers"), format!("/usr/bin/curl\t{DROPBOX}\n/usr/bin/curl\tnobody\n")).unwrap();
+    let setup = setup.restart().await;
+    assert!(setup.passes(DROPBOX).await && setup.alerts() == 0);
+    assert!(!setup.passes("unverified (ad hoc)").await && setup.alerts() == 1);
 }
 
 #[tokio::test]
 async fn rules_for_many_apps_take_any_signer() {
     for rule in ["allow * *", "allow /usr *", "allow * *:443\nallow /usr/bin *"] {
         let setup = Setup::new(&format!("{rule}\n"), Some(echo_server().await), &[]).await;
-        assert!(setup.passes(DROPBOX).await && setup.passes("nobody").await, "{rule}");
+        assert!(setup.passes(DROPBOX).await && setup.passes(UNSIGNED).await, "{rule}");
     }
 }
 
@@ -748,8 +783,8 @@ async fn an_app_with_a_rule_of_its_own_waits_for_its_signature() {
     assert!(early.is_err(), "{early:?}");
     assert_eq!(reply.await.unwrap(), b"hello");
 
-    *setup.mac.signer.lock().unwrap() = None;
-    assert!(exchange(setup.connect().await, b"hello").await.is_err(), "it has quit, so nobody can tell");
+    assert!(!setup.passes("unverified (quit)").await && setup.alerts() == 0, "then nobody waits for an answer");
+    assert_eq!(setup.log(1).await.last().unwrap().signer, Some(Unverified::Quit.into()));
 }
 
 #[tokio::test]
@@ -1028,7 +1063,7 @@ async fn nothing_applies_while_doorman_is_off() {
     setup.switch(false).await;
     assert_eq!(news.recv().await, Some(News::Switched(false)));
     assert!(setup.reaches("ads.com").await && setup.reaches("tracker.com").await);
-    assert!(setup.passes("nobody").await, "nor does it ask whether somebody else may use the rules of an app");
+    assert!(setup.passes(UNSIGNED).await, "nor does it ask whether somebody else may use the rules of an app");
     setup.switch(true).await;
     assert_eq!(news.recv().await, Some(News::Switched(true)));
     assert!(!setup.reaches("ads.com").await && !setup.reaches("tracker.com").await);

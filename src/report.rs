@@ -11,7 +11,7 @@ use crate::blocklists::title;
 use crate::calendar::duration;
 use crate::{
     Action, AppPath, Column, Connection, Countries, Country, Downloaded, Exported, Host, LoggedConnection, Moment,
-    OpenTimes, Order, Prompt, Range, Rule, Rules, Signer, Speed, SpeedUnit, format_for_ai, size,
+    OpenTimes, Order, Prompt, Range, Rule, Rules, Signatures, Signer, Speed, SpeedUnit, format_for_ai, size,
 };
 
 /// All connections of a program to one destination, unless something else started the program, or Doorman
@@ -25,6 +25,7 @@ pub struct Summary {
     pub ports: BTreeSet<u16>,
     /// All that the host had.
     pub addresses: BTreeSet<IpAddr>,
+    pub signatures: Signatures,
     pub count: u64,
     pub first: Moment,
     pub last: Moment,
@@ -111,7 +112,7 @@ impl Filter {
         let latest = &line.latest;
         match column {
             Column::Program => {
-                let signer = (latest.signer == Some(Signer::Nobody)).then(|| "not signed".to_string());
+                let signer = line.signatures.signer().filter(|signer| !signer.is_verified()).map(Signer::label);
                 let names = [latest.program.name().to_string(), latest.program.to_string(), latest.started_by.clone()];
                 names.into_iter().chain(signer).collect()
             }
@@ -212,6 +213,7 @@ fn lines(log: &[LoggedConnection], by_day: bool) -> Vec<Summary> {
                     place,
                     ports: BTreeSet::from([address.port()]),
                     addresses: BTreeSet::new(),
+                    signatures: Signatures::default(),
                     count: 0,
                     first,
                     last,
@@ -230,6 +232,7 @@ fn lines(log: &[LoggedConnection], by_day: bool) -> Vec<Summary> {
         }
         summary.first = summary.first.min(*start);
         summary.addresses.insert(address.ip());
+        connection.signer.iter().for_each(|signer| summary.signatures.add(*start, signer));
         summary.count += 1;
         summary.open_times.add(connection);
         summary.sent += sent;
@@ -289,6 +292,7 @@ fn by_domain(summaries: Vec<Summary>, by_day: bool) -> Vec<Summary> {
                 }
                 line.ports.extend(summary.ports);
                 line.addresses.extend(summary.addresses);
+                line.signatures.extend(&summary.signatures);
                 line.count += summary.count;
                 line.first = line.first.min(summary.first);
                 line.open_times.extend(&summary.open_times);
@@ -356,7 +360,7 @@ pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
         let row = [
             latest.program.to_string(),
             latest.started_by.clone(),
-            latest.signer.as_ref().map(ToString::to_string).unwrap_or_default(),
+            summary.signatures.signer().map(Signer::label).unwrap_or_default(),
             latest.action.to_string(),
             latest.list.clone().unwrap_or_default(),
             domain,
@@ -392,7 +396,8 @@ pub fn question_for_ai(filter: &Filter, summaries: &[Summary], countries: &Count
         "These are the connections that programs on my Mac made or tried to make, as recorded by the firewall \
         Doorman. Each line is one program and one destination. \"started by\" names the programs and scripts \
         that led to it, the nearest first, and is empty if macOS started it. \"signed by\" is the developer whose \
-        certificate the program has. \"country\" comes from public records about the address, and can be the \
+        certificate the program has, or what macOS says instead. \"Signature not checked\" and \"Legacy result\" say \
+        nothing about the program. \"country\" comes from public records about the address, and can be the \
         company's rather than the server's. \"seconds open\" is how long the program was connected there. HTTPS hides everything of a URL but the host. If a line is about several \
         hosts, such as *.example.com or 203.0.113.0/24, the other columns are about the latest.\n\n\
         1. Which connections are unusual or risky, and why? Look at what started a program, at who signed it, at \

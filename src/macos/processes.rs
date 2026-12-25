@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::ptr;
 use std::str;
 
-use doorman::{AppPath, Flow, Origin, Signer, Socket, script_of, sender, sockets};
+use doorman::{AppPath, Flow, Origin, Signer, Socket, Unverified, script_of, sender, sockets};
 
 use super::{check, read_table, signature};
 
@@ -35,11 +35,12 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
     Ok(Origin { app, process, started_by: started_by(process), address: remote })
 }
 
-/// Who has signed the app. None if it has quit, because then it seems to have no signature.
-pub fn signer(Origin { app, process, .. }: &Origin) -> Option<Signer> {
+/// Who has signed the app. If it has quit meanwhile, a failed check says nothing about it, and neither does another program
+/// with the number of its process.
+pub fn signer(Origin { app, process, .. }: &Origin) -> Signer {
     let signer = if *process == 0 { Signer::Apple } else { signature::signer(*process) };
-    let has_quit = signer == Signer::Nobody && program(*process).ok().as_ref() != Some(app);
-    (!has_quit).then_some(signer)
+    let still_runs = || program(*process).is_ok_and(|program| program == *app);
+    if signer.is_verified() || still_runs() { signer } else { Unverified::Quit.into() }
 }
 
 /// The app that sends a flow. None if its socket is closed already.

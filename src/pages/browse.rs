@@ -9,7 +9,7 @@ use maud::{Html, html};
 use super::connections::Found;
 use super::table::{list, speeds, time_open};
 use crate::blocklists::title;
-use crate::{Action, Group, GroupBy, Signer, Site, Summary, group, short_names, size};
+use crate::{Action, Group, GroupBy, Site, Summary, group, short_names, size};
 
 /// More would make the page slow. The search finds the others.
 const ENTRIES: usize = 300;
@@ -163,8 +163,15 @@ impl Found<'_> {
                 dt { "Address" } dd { (latest.address) @if !others.is_empty() { small { "also " (list(others)) } } }
                 @if latest.path.is_some() { dt { "Page" } dd { (latest.url().unwrap_or_default()) } }
                 dt { "Program" } dd { (latest.program) }
-                @if let Some(signer) = &latest.signer {
-                    dt { "Signed by" } dd { @if *signer == Signer::Nobody { "nobody" } @else { (signer) } }
+                @if let Some(signer) = line.signatures.signer() {
+                    dt { "Signed by" }
+                    dd {
+                        (signer.label())
+                        @if let Some(moment) = line.signatures.answered() { small { "Checked " (self.time_in_text(moment)) } }
+                        @if let Some((moment, failure)) = line.signatures.newer_failure() {
+                            small { (failure.label()) ", " (self.time_in_text(*moment)) }
+                        }
+                    }
                 }
                 @if !latest.started_by.is_empty() { dt { "Started by" } dd { (short_names(&latest.started_by)) } }
             }
