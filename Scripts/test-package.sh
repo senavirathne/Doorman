@@ -465,7 +465,8 @@ check "it says which version this is" within 10 page "$(doorman version)*"
 screencapture -x about.png
 check "it leads to the other licenses" page "Other licenses…" press
 folders() { osascript -e 'tell application "System Events" to get name of windows of process "Finder"'; }
-check "they are in a folder" within 30 shows "(^|, )Licenses(,|$)" folders  # Finder's first window can take a while
+# Finder's first window waits for icons, and their service is broken on GitHub's macOS 26 for Intel.
+check "they are in a folder" within 120 shows "(^|, )Licenses(,|$)" folders
 osascript -e 'tell application "Finder" to close windows'
 check "the window has a page for the connections" page Connections press
 sleep 2
