@@ -7,7 +7,7 @@ use std::io;
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
-use super::{Desktop, EVERYTHING, Listed, Off, Pages, percent};
+use super::{Desktop, EVERYTHING, Listed, Off, Pages, in_use, percent};
 use crate::data_use::CALLS;
 use crate::{
     Action, Activity, App, AppPath, DataUse, Destination, Host, LimitUse, MenuData, Moment, Period, PlaceUse, Profile,
@@ -26,6 +26,7 @@ const HIGH_SPEED: u64 = 125_000;
 /// Everything as it is at the same moment.
 pub(super) struct Overview<'a> {
     pub(super) profiles: &'a [Profile],
+    pub(super) timetable: &'a Timetable,
     pub(super) rules: &'a Rules,
     /// How fast the videos of all streaming sites may be, or as fast as they can. An error if they differ.
     pub(super) video_speed: Result<Option<Speed>, Different>,
@@ -73,12 +74,10 @@ pub(super) struct PlaceEntry {
 }
 
 impl Overview<'_> {
-    /// Until when the profile in use is there, if someone has scheduled it.
+    /// Until when the profile in use is there, or Doorman is off, if someone has scheduled that.
     pub(super) fn until(&self) -> Option<String> {
-        let timetable = Timetable::new(self.profiles);
-        let planned = timetable.profile_at(self.now)?;
-        let is_in_use = self.profiles.iter().any(|profile| profile.is_in_use && profile.name == *planned);
-        let until = timetable.next_change(self.now).filter(|_| is_in_use)?;
+        let planned = self.timetable.at(self.now)?;
+        let until = self.timetable.next_change(self.now).filter(|_| *planned == in_use(self.profiles))?;
         Some(format!("until {}", until.brief(self.now)))
     }
 
@@ -151,6 +150,7 @@ pub(super) fn is_high(speed: u64) -> bool {
 impl<D: Desktop> Pages<D> {
     pub(super) fn overview(&self, show: impl FnOnce(&Overview) -> Html) -> io::Result<Html> {
         let profiles = self.profiles.list()?;
+        let timetable = self.timetable(&profiles)?;
         let rules = self.rules(&self.profiles.current()?)?;
         let activity = self.desktop.activity();
         let has_profile = profiles.iter().any(|profile| profile.is_in_use);
@@ -175,6 +175,7 @@ impl<D: Desktop> Pages<D> {
         let (macos, apps) = entries.into_iter().partition(|entry| entry.app.is_part_of_macos());
         Ok(show(&Overview {
             profiles: &profiles,
+            timetable: &timetable,
             rules: &rules,
             video_speed: video_speed(&rules, &streaming),
             listed: &listed,

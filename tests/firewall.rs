@@ -1566,6 +1566,17 @@ async fn uses_a_profile_at_its_times_and_says_so() {
     assert_eq!(news.recv().await.unwrap().to_string(), "scheduled again Default");
     exchange(setup.connect().await, b"hello").await.unwrap();
     assert_eq!(setup.change("schedule Work never").await, Ok(String::new()));
+
+    assert_eq!(news.recv().await.unwrap().to_string(), "/usr/bin/curl", "that couldn't connect in between");
+    setup.change("block *").await.unwrap();
+    setup.change("schedule off 2027-01-31 13:00-14:00").await.unwrap();
+    assert_eq!(news.recv().await.unwrap().to_string(), "off");
+    assert_eq!(news.recv().await.unwrap().to_string(), "scheduled until 2027-01-31 14:00:00 Off");
+    exchange(setup.connect().await, b"hello").await.unwrap();
+    *setup.mac.now.lock().unwrap() = "2027-01-31 14:00:00".parse().unwrap();
+    assert_eq!(news.recv().await.unwrap().to_string(), "on");
+    assert_eq!(news.recv().await.unwrap().to_string(), "scheduled again Default");
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
     fs::remove_dir_all(setup.rules.with_extension("profiles")).unwrap();
 }
 

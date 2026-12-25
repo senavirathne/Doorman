@@ -34,12 +34,12 @@ use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::tunnel::{PATIENCE, ServerStream, Target};
 use crate::{
-    Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Command, Connection, Contact,
-    Country, Day, Days, Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress,
-    ListsInUse, LogLimit, LoggedConnection, Moment, News, NotChanged, OlderConnection, OwnLists, Part, Paused,
-    Profiles, Proxies, Proxy, ProxyName, ProxyPlace, ProxyTest, Question, Reason, RecentConnection, Router, Rule,
-    Rules, RulesFile, Signer, Site, Step, Stopped, StreamingSites, Undo, Warning, WayOut, http_path, http_request,
-    icon_in_header, image_type, proxies_text, requested_host, uninstalled_text,
+    Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Choice, Command, Connection,
+    Contact, Country, Day, Days, Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse,
+    ListAddress, ListsInUse, LogLimit, LoggedConnection, Moment, News, NotChanged, OlderConnection, OwnLists, Part,
+    Paused, Profiles, Proxies, Proxy, ProxyName, ProxyPlace, ProxyTest, Question, Reason, RecentConnection, Router,
+    Rule, Rules, RulesFile, Signer, Site, Step, Stopped, StreamingSites, Undo, Warning, WayOut, http_path,
+    http_request, icon_in_header, image_type, proxies_text, requested_host, uninstalled_text,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -1183,7 +1183,10 @@ impl<M: Mac> Firewall<M> {
         // A mistake in a profile's file shows when someone opens the window.
         let switch = self.automatic.lock().unwrap().check(self.mac.now(), &self.mac.routers());
         let Ok(Some(switch)) = switch else { return };
-        self.mac.log(&format!("uses the profile {} from now on", switch.profile));
+        self.follow_switch();
+        if let Choice::Profile(name) = &switch.to {
+            self.mac.log(&format!("uses the profile {name} from now on"));
+        }
         if switch.reason != Reason::Network {
             let _ = self.news.send(News::Scheduled(switch)); // it's fine if nobody listens
         }

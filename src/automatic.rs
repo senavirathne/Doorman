@@ -1,16 +1,16 @@
-//! Profiles that Doorman uses by itself, at set times and on chosen networks.
+//! Profiles that Doorman uses by itself, at set times and on chosen networks. It can also be off at set times.
 
 use std::fmt;
 use std::io;
 use std::str::FromStr;
 
 use crate::question::list_of;
-use crate::{Day, Invalid, Moment, Profile, ProfileName, Profiles, Router};
+use crate::{Choice, Day, Invalid, Moment, Profile, Profiles, Router};
 
 const DAY_NAMES: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const MINUTES_OF_A_DAY: u16 = 24 * 60;
 
-/// When Doorman uses a profile by itself.
+/// When Doorman uses a profile by itself, or is off.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Schedule {
     /// Such as `mon tue 09:00-17:00`. Past midnight, it goes on into the next day.
@@ -96,44 +96,50 @@ fn days_label(days: &[bool; 7]) -> String {
     }
 }
 
-/// What the times of all profiles come to.
-pub struct Timetable<'a>(&'a [Profile]);
+/// What all times come to.
+pub struct Timetable(Vec<(Choice, Schedule)>);
 
-impl<'a> Timetable<'a> {
-    pub fn new(profiles: &'a [Profile]) -> Self {
-        Self(profiles)
-    }
-
-    /// The profile whose time it is. A date comes before the days of the week. Between two of the same kind, the one that
-    /// began later wins, as a break does at work.
-    pub fn profile_at(&self, moment: Moment) -> Option<&'a ProfileName> {
-        let time = |profile: &'a Profile| {
-            let schedules = profile.schedules.iter();
-            let rank = move |schedule: &Schedule| {
-                let (began, _) = schedule.time_around(moment)?;
-                Some((matches!(schedule, Schedule::Once { .. }), began))
-            };
-            Some((schedules.filter_map(rank).max()?, &profile.name))
+impl Timetable {
+    pub fn new(profiles: &[Profile], off: &[Schedule]) -> Self {
+        let of_profile = |profile: &Profile| {
+            let choice = Choice::Profile(profile.name.clone());
+            profile.schedules.iter().map(move |schedule| (choice.clone(), schedule.clone())).collect::<Vec<_>>()
         };
-        // The first of equals, by its name
-        self.0.iter().rev().filter_map(time).max_by_key(|(rank, _)| *rank).map(|(_, name)| name)
+        let off = off.iter().map(|schedule| (Choice::Off, schedule.clone()));
+        Self(profiles.iter().flat_map(of_profile).chain(off).collect())
     }
 
-    /// When the time of another profile begins, or none's. None if that never happens.
+    /// Those of each profile, and then those at which Doorman is off.
+    pub fn times(&self) -> impl Iterator<Item = &(Choice, Schedule)> {
+        self.0.iter()
+    }
+
+    /// The choice whose time it is. A date comes before the days of the week. Between two of the same kind, the one that
+    /// began later wins, as a break does at work.
+    pub fn at(&self, moment: Moment) -> Option<&Choice> {
+        let rank = |schedule: &Schedule| {
+            let (began, _) = schedule.time_around(moment)?;
+            Some((matches!(schedule, Schedule::Once { .. }), began))
+        };
+        let ranked = self.0.iter().filter_map(|(choice, schedule)| Some((rank(schedule)?, choice)));
+        // The first of equals
+        ranked.rev().max_by_key(|(rank, _)| *rank).map(|(_, choice)| choice)
+    }
+
+    /// When the time of another choice begins, or none's. None if that never happens.
     pub fn next_change(&self, moment: Moment) -> Option<Moment> {
-        let now = self.profile_at(moment);
-        let schedules = || self.0.iter().flat_map(|profile| &profile.schedules);
-        let next = |moment: &Moment| schedules().filter_map(|schedule| schedule.next_change(*moment)).min();
-        // Every day can begin a new time of the same profile. A week later, it all begins again, except for dates.
-        let most = 14 * schedules().count() + 14;
-        std::iter::successors(next(&moment), next).take(most).find(|change| self.profile_at(*change) != now)
+        let now = self.at(moment);
+        let next = |moment: &Moment| self.0.iter().filter_map(|(_, schedule)| schedule.next_change(*moment)).min();
+        // Every day can begin a new time of the same choice. A week later, it all begins again, except for dates.
+        let most = 14 * self.0.len() + 14;
+        std::iter::successors(next(&moment), next).take(most).find(|change| self.at(*change) != now)
     }
 }
 
-/// What Doorman has just done by itself.
+/// What Doorman does by itself, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Switch {
-    pub profile: ProfileName,
+    pub to: Choice,
     pub reason: Reason,
 }
 
@@ -147,58 +153,62 @@ pub enum Reason {
     Network,
 }
 
-/// Switches between profiles when the time or the network changes.
+/// Switches between profiles, and Doorman off and on, when the time or the network changes.
 pub struct Automatic {
     profiles: Profiles,
-    /// The profile that belonged to the time or the network at the last check.
-    last: Option<ProfileName>,
-    /// Whether that was for the network.
-    was_for_network: bool,
+    /// What the time or the network asked for at the last check.
+    last: Option<Switch>,
 }
 
 impl Automatic {
     pub fn new(profiles: Profiles) -> Self {
         // The time or the network can have changed while the Mac was off.
-        let last = profiles.in_use_for_now().ok().flatten();
-        Self { profiles, last, was_for_network: false }
+        let last = profiles.last_plan().ok().flatten();
+        Self { profiles, last }
     }
 
-    /// Returns what it has done, if anything. A profile that someone picks stays until another time begins or ends, or the
-    /// network changes.
+    /// Returns what it has done, if anything. What someone chooses stays until another time begins or ends, or the network
+    /// changes.
     pub fn check(&mut self, now: Moment, routers: &[Router]) -> io::Result<Option<Switch>> {
         self.forget_past_dates(now)?;
-        let is_place = |profile: &&Profile| {
-            // Between two networks nothing can connect, so nothing has to change.
-            let stays = routers.is_empty() && self.last.as_ref() == Some(&profile.name);
-            profile.networks.iter().any(|network| stays || routers.contains(&network.router))
-        };
         let profiles = self.profiles.list()?;
-        let timetable = Timetable::new(&profiles);
-        let time = timetable.profile_at(now).map(|name| (name, Reason::Time { until: timetable.next_change(now) }));
-        let place = || profiles.iter().find(is_place).map(|profile| (&profile.name, Reason::Network));
-        let wanted = time.or_else(place);
-        let name = wanted.as_ref().map(|(name, _)| (*name).clone());
-        if name == self.last {
+        let timetable = Timetable::new(&profiles, &self.profiles.off_times()?);
+        let last = self.last.as_ref().map(|last| &last.to);
+        let time = timetable.at(now).map(|choice| {
+            let until = timetable.next_change(now);
+            Switch { to: choice.clone(), reason: Reason::Time { until } }
+        });
+        let place = profiles.iter().find_map(|profile| {
+            let choice = Choice::Profile(profile.name.clone());
+            // Between two networks nothing can connect, so nothing has to change.
+            let stays = routers.is_empty() && last == Some(&choice);
+            let is_there = profile.networks.iter().any(|network| stays || routers.contains(&network.router));
+            is_there.then_some(Switch { to: choice, reason: Reason::Network })
+        });
+        let plan = time.or(place);
+        if plan.as_ref().map(|plan| &plan.to) == last {
             return Ok(None);
         }
-        let is_time_over = self.last.is_some() && !self.was_for_network;
-        let (new, reason) = match wanted {
-            Some((name, reason @ Reason::Time { .. })) => (self.profiles.switch_for_now(name)?, reason),
-            Some((name, _)) if is_time_over => (self.profiles.switch_for_now(name)?, Reason::TimeIsOver),
-            Some((name, _)) => (self.profiles.switch_for_now(name)?, Reason::Network),
-            None if is_time_over => (self.profiles.switch_back()?, Reason::TimeIsOver),
-            None => (self.profiles.switch_back()?, Reason::Network),
+        let reason = match (&plan, &self.last) {
+            (Some(Switch { reason: reason @ Reason::Time { .. }, .. }), _) => reason.clone(),
+            (_, Some(Switch { reason: Reason::Time { .. }, .. })) => Reason::TimeIsOver,
+            _ => Reason::Network,
         };
-        self.was_for_network = reason == Reason::Network;
-        self.last = name;
-        Ok(new.map(|profile| Switch { profile, reason }))
+        let new = match &plan {
+            Some(plan) => self.profiles.switch_for_now(&plan.to)?,
+            None => self.profiles.switch_back()?,
+        };
+        self.profiles.remember(plan.as_ref())?;
+        self.last = plan;
+        Ok(new.map(|to| Switch { to, reason }))
     }
 
     fn forget_past_dates(&self, now: Moment) -> io::Result<()> {
-        for profile in self.profiles.list()? {
-            if profile.schedules.iter().any(|schedule| schedule.has_ended(now)) {
-                let rules = self.profiles.rules(&profile.name)?;
-                rules.change(|rules| rules.remove_schedules(|schedule| schedule.has_ended(now)))?;
+        let profiles = self.profiles.list()?.into_iter().map(|profile| Choice::Profile(profile.name));
+        for choice in profiles.chain([Choice::Off]) {
+            let times = self.profiles.times_of(&choice)?;
+            if times.load()?.schedules().any(|schedule| schedule.has_ended(now)) {
+                times.change(|times| times.remove_schedules(|schedule| schedule.has_ended(now)))?;
             }
         }
         Ok(())
@@ -214,7 +224,7 @@ impl fmt::Display for Switch {
             Reason::TimeIsOver => formatter.write_str("again ")?,
             Reason::Network => formatter.write_str("network ")?,
         }
-        self.profile.fmt(formatter)
+        self.to.fmt(formatter)
     }
 }
 
@@ -223,7 +233,7 @@ impl FromStr for Switch {
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
         let (reason, rest) = text.split_once(' ').ok_or(Invalid)?;
-        let (reason, profile) = match reason {
+        let (reason, choice) = match reason {
             "until" => {
                 let at = rest.match_indices(' ').nth(1).ok_or(Invalid)?.0;
                 (Reason::Time { until: Some(rest[..at].parse()?) }, &rest[at + 1..])
@@ -233,7 +243,7 @@ impl FromStr for Switch {
             "network" => (Reason::Network, rest),
             _ => return Err(Invalid),
         };
-        Ok(Self { profile: profile.parse()?, reason })
+        Ok(Self { to: choice.parse()?, reason })
     }
 }
 

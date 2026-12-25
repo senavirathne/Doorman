@@ -20,10 +20,10 @@ use doorman::{
     Contact, Countries, DayUse, Days, Destination, Dismissed, Exported, HELP, ListsInUse, Log, LogForm, LogLimit,
     LogRequest, LogSize, Moment, NotChanged, Options, OwnList, OwnLists, ProfileName, Profiles, Proxies, ProxyTest,
     Question, RULES, Reset, Router, RuleUses, Rules, RulesFile, SHORT_HELP, Settings, Status, Step, StreamingSites,
-    Tallies, VERSION, Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv,
-    coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed,
-    prompts_text, proxies_text, question_for_ai, read_list, rule_uses_text, schedule_text, streaming_sites_text,
-    uninstalled_text, user_folder, warnings_text,
+    Tallies, Timetable, VERSION, Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv,
+    countries_csv, coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group,
+    groups_csv, listed, prompts_text, proxies_text, question_for_ai, read_list, rule_uses_text, schedule_text,
+    streaming_sites_text, uninstalled_text, user_folder, warnings_text,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -161,7 +161,9 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             let but = if is_only_for_https { ", but only for port 443, which https:// uses" } else { "" };
             show(&format!("The proxy {name} works{but}. It took {:.1} s.\n", time.as_secs_f64()))
         }
-        Command::Schedules => show(&schedule_text(&profiles.list()?, Moment::now())),
+        Command::Schedules => {
+            show(&schedule_text(&Timetable::new(&profiles.list()?, &profiles.off_times()?), Moment::now()))
+        }
         Command::StreamingSites => show(&streaming_sites_text(&StreamingSites::new(rules).list()?)),
         Command::Blocklists => {
             let status = BlocklistStatus::read(ACTIVITY_SOCKET).unwrap_or_default();

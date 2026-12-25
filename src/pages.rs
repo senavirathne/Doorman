@@ -45,9 +45,9 @@ use self::settings::asks_to_keep_all;
 use self::simple::Simple;
 use crate::report::Lines;
 use crate::{
-    Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Days, Destination, Dismissed, End,
-    Host, Kind, LogSize, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, RuleUses, Rules,
-    Subject, Tallies, typed_site,
+    Action, Activity, App, AppPath, BlocklistStatus, Choice, Connection, Countries, DayUse, Days, Destination,
+    Dismissed, End, Host, Kind, LogSize, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule,
+    RuleUses, Rules, Subject, Tallies, Timetable, typed_site,
 };
 
 /// What the window needs from the Mac.
@@ -498,6 +498,11 @@ impl<D: Desktop> Pages<D> {
         let (profiles, last) = (self.profiles.list()?, self.profiles.current()?);
         let last = profiles.iter().find(|profile| profile.name == last);
         let is_off = self.profiles.is_off();
+        let (timetable, now) = (self.timetable(&profiles)?, self.desktop.now());
+        let until = timetable.next_change(now).map(|change| match timetable.at(change) {
+            Some(Choice::Profile(name)) => format!("{}, when it is time for {name}", change.brief(now)),
+            _ => change.brief(now),
+        });
         Ok(html! {
             (navigation(&profiles, &Page::Off))
             main {
@@ -511,7 +516,13 @@ impl<D: Desktop> Pages<D> {
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 @if is_off { (Off::NoProfile.note(false)) }
                 p { "Every app can connect then. Doorman blocks nothing, limits nothing and counts no data." }
-                p { "It stays off until you choose a profile again." }
+                p { (until.map_or("It stays off until you choose a profile again.".to_string(), |until| {
+                    format!("It stays off until {until}, or until you choose a profile again.")
+                })) }
+                @if profiles.iter().any(|profile| !profile.networks.is_empty()) {
+                    p { "On the networks of a profile, Doorman turns itself on." }
+                }
+                p { "You can also have it off at set times, such as every evening. Choose them in the " a.quiet href="?schedule" { "schedule" } "." }
                 h2.section { "Quit" }
                 p { "This also removes the door from the menu bar. Open Doorman or restart this Mac to get it back." }
                 div.buttons { (quit_link(false, "Quit Doorman…")) }
@@ -519,6 +530,10 @@ impl<D: Desktop> Pages<D> {
                 (mode_switch(Mode::Advanced, false))
             }
         })
+    }
+
+    fn timetable(&self, profiles: &[Profile]) -> io::Result<Timetable> {
+        Ok(Timetable::new(profiles, &self.profiles.off_times()?))
     }
 
     /// What blocklists have against connections of these apps to these destinations.
@@ -707,6 +722,12 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
             a.quiet href="?new" { "New profile" }
         }
     }
+}
+
+/// None of the profiles is in use while Doorman is off.
+fn in_use(profiles: &[Profile]) -> Choice {
+    let profile = profiles.iter().find(|profile| profile.is_in_use);
+    profile.map_or(Choice::Off, |profile| Choice::Profile(profile.name.clone()))
 }
 
 fn percent(part: u64, whole: u64) -> u64 {

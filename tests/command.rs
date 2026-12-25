@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use doorman::{
-    Action, App, AppPath, Column, Command, Day, Days, Destination, End, Filter, GroupBy, HELP, Host, KeepLog, Kind,
-    LogForm, LogRequest, Moment, Options, Part, Prompt, ProxyName, ProxyPlace, ProxyRule, Reset, SHORT_HELP, Setting,
-    SiteName, SpeedUnit, Step, Undo,
+    Action, App, AppPath, Choice, Column, Command, Day, Days, Destination, End, Filter, GroupBy, HELP, Host, KeepLog,
+    Kind, LogForm, LogRequest, Moment, Options, Part, Prompt, ProxyName, ProxyPlace, ProxyRule, Reset, SHORT_HELP,
+    Setting, SiteName, SpeedUnit, Step, Undo,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -204,12 +204,18 @@ fn reads_the_commands_for_profiles() {
     assert_eq!(command(&["schedule"]), Command::Schedules);
     assert_eq!(
         command(&["schedule", "Travel light", "mon-fri", "9:00-17:00"]),
-        Command::AddSchedule(travel(), times())
+        Command::AddSchedule(Choice::Profile(travel()), times())
     );
-    let removal = Command::RemoveSchedule(travel(), Some(times()));
+    let removal = Command::RemoveSchedule(Choice::Profile(travel()), Some(times()));
     assert_eq!(command(&["unschedule", "Travel light", "mon-fri", "9:00-17:00"]), removal);
-    assert_eq!(command(&["schedule", "Travel light", "never"]), Command::RemoveSchedule(travel(), None));
-    let journey = Command::AddSchedule(travel(), "2026-12-24 18:00 to 2026-12-27 08:00".parse().unwrap());
+    let removal = Command::RemoveSchedule(Choice::Profile(travel()), None);
+    assert_eq!(command(&["schedule", "Travel light", "never"]), removal);
+    for off in ["off", "Off"] {
+        let command = command(&["schedule", off, "mon-fri", "9:00-17:00"]);
+        assert_eq!(command, Command::AddSchedule(Choice::Off, times()));
+    }
+    let date = "2026-12-24 18:00 to 2026-12-27 08:00".parse().unwrap();
+    let journey = Command::AddSchedule(Choice::Profile(travel()), date);
     assert_eq!(command(&["schedule", "Travel light", "2026-12-24", "18:00", "to", "2026-12-27", "8:00"]), journey);
     for limit in ["1.5 GB a month", "1 GB for 24 h", "500 MB a day until 2027-01-05 12:00", "2 GB until midnight"] {
         let words = [&["limit", "Travel light"][..], &limit.split(' ').collect::<Vec<_>>()].concat();

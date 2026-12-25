@@ -7,7 +7,8 @@ use std::path::Path;
 use std::str::FromStr;
 
 use crate::{
-    AiChange, AppPath, End, Invalid, LimitUse, LogNotice, Moment, ProfileName, Reason, Rule, Switch, Warning, size,
+    AiChange, AppPath, Choice, End, Invalid, LimitUse, LogNotice, Moment, ProfileName, Reason, Rule, Switch, Warning,
+    size,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,7 +22,7 @@ pub enum News {
     ByAi(ByAi),
     /// Something that an app has just done and that is almost certainly bad.
     Warning(Warning),
-    /// Another profile is in use, because someone has scheduled that.
+    /// Another profile is in use, or Doorman is off, because someone has scheduled that.
     Scheduled(Switch),
     /// Once for each limit of the log that someone chooses.
     Log(LogNotice),
@@ -110,17 +111,21 @@ impl ByAi {
 impl Switch {
     pub fn title(&self) -> String {
         let again = if self.reason == Reason::TimeIsOver { "again" } else { "now" };
-        format!("The profile {} is in use {again}", self.profile)
+        match &self.to {
+            Choice::Profile(name) => format!("The profile {name} is in use {again}"),
+            Choice::Off => format!("Doorman is off {again}"),
+        }
     }
 
     pub fn text(&self, now: Moment) -> String {
         let why = match self.reason {
             Reason::Time { until: Some(until) } => format!("Until {}, as someone has scheduled it.", until.brief(now)),
             Reason::Time { until: None } => "Someone has scheduled it.".to_string(),
-            Reason::TimeIsOver => "The time of the other one is over.".to_string(),
+            Reason::TimeIsOver => "The scheduled time is over.".to_string(),
             Reason::Network => "That is for this network.".to_string(),
         };
-        format!("{why} Click to see the schedule.")
+        let effect = if self.to == Choice::Off { " Every app can connect." } else { "" };
+        format!("{why}{effect} Click to see the schedule.")
     }
 }
 

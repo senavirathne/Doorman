@@ -7,9 +7,9 @@ use std::str::FromStr;
 
 use crate::streaming::hosts_of;
 use crate::{
-    Action, App, AppPath, Days, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment,
-    NewLimit, Part, Pause, ProfileName, Prompt, Proxy, ProxyName, ProxyPlace, ProxyRule, Reset, Router, Rule, Schedule,
-    Setting, SiteName, Speed, SpeedLimit, Undo, settings, typed_address, typed_site,
+    Action, App, AppPath, Choice, Days, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource,
+    Moment, NewLimit, Part, Pause, ProfileName, Prompt, Proxy, ProxyName, ProxyPlace, ProxyRule, Reset, Router, Rule,
+    Schedule, Setting, SiteName, Speed, SpeedLimit, Undo, settings, typed_address, typed_site,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -82,12 +82,12 @@ pub enum Command {
     Reset(Reset),
     RemoveProfile(ProfileName),
     ChangeKind(ProfileName, Kind),
-    /// Show the times of all profiles.
+    /// Show when Doorman uses a profile or is off by itself.
     Schedules,
-    /// Have Doorman use a profile by itself at these times too.
-    AddSchedule(ProfileName, Schedule),
+    /// Have Doorman use a profile, or be off, at these times too.
+    AddSchedule(Choice, Schedule),
     /// No longer at these times, or at none.
-    RemoveSchedule(ProfileName, Option<Schedule>),
+    RemoveSchedule(Choice, Option<Schedule>),
     /// For all data, or for that of one app or site.
     Limit(ProfileName, Part, Option<NewLimit>),
     /// Use the profile on the network with this name and router. Without a router, that is the network that this

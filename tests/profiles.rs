@@ -87,6 +87,7 @@ fn no_profile_can_be_in_use() {
     profiles.switch_on().unwrap();
     assert_eq!((profiles.is_off(), folder.list()), (false, vec!["* Default (block-list)".to_string()]));
 
+    assert!(profiles.add(&name("off"), Kind::AllowList).is_err(), "nobody could tell them apart");
     profiles.add(&name("Travel"), Kind::AllowList).unwrap();
     profiles.switch_off().unwrap();
     assert!(profiles.remove(&name("Default")).is_err(), "it would have nowhere to go back to");
