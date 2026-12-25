@@ -21,6 +21,7 @@ pub use administrator::ask_administrator;
 pub use launchd::{quit, start};
 pub use uninstall::uninstall;
 
+use std::collections::BTreeSet;
 use std::ffi::{CString, c_int, c_void};
 use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
@@ -146,6 +147,10 @@ impl Mac for ThisMac {
     async fn connect_tls(&self, address: SocketAddr, name: String) -> io::Result<DuplexStream> {
         tls::connect(address, &name).await
     }
+
+    fn udp_ports(&self, app: &AppPath) -> io::Result<BTreeSet<u16>> {
+        processes::udp_ports(app)
+    }
 }
 
 /// Runs until launchd or Control-C stops it.
@@ -186,7 +191,7 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     let firewall = Arc::new(Firewall::new(ThisMac, rules, RECORDS));
     let switch = firewall.switch();
     // Only while a profile is in use. Without one, it is as if Doorman weren't there.
-    let redirect = |is_on: bool| is_on.then(|| PacketFilter::redirect(ports, firewall.stopped_ports())).transpose();
+    let redirect = |is_on: bool| is_on.then(|| PacketFilter::redirect(ports, firewall.stopped_flows())).transpose();
     let filter = redirect(*switch.borrow())?;
     log("started");
     tokio::spawn(firewall.clone().follow_app());
@@ -195,6 +200,7 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
         () = firewall.clone().guard(tcp_v6) => {}
         () = firewall.clone().answer_requests(requests) => {}
         () = firewall.clone().watch() => {}
+        () = firewall.clone().watch_flows() => {}
         () = firewall.clone().keep_blocklists() => {}
         result = refuse_quic(quic_v4) => result?,
         result = refuse_quic(quic_v6) => result?,

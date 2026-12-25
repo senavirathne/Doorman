@@ -5,9 +5,7 @@
 //! xnu, and are the same from macOS 13 to 26.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use crate::AppPath;
 use crate::rule::is_local;
@@ -16,28 +14,36 @@ use crate::sockets::{end, field};
 const LENGTH: usize = 297;
 const UDP: u8 = 17;
 const IPV4: u8 = 2;
+/// The name that pf gives to a state that belongs to no interface.
+const ALL: &str = "all";
 
 /// What an app exchanges with one address over UDP, such as in a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Flow {
     pub id: u64,
+    /// Where it leaves this Mac, such as `en0`.
+    pub interface: String,
     pub local: SocketAddr,
     pub remote: SocketAddr,
     /// In both directions, since it began. The headers of the packets are a part of it.
     pub bytes: u64,
-    /// Whether an app sends it to the internet right now. The local network costs no mobile data, and the tunnel of a VPN
-    /// carries what has counted for the apps already.
+    /// Whether its data counts. The local network costs no mobile data, and the tunnel of a VPN carries what has counted
+    /// for the apps already.
     pub counts: bool,
 }
 
-/// Reads pf's table. The ways out are the interfaces that lead to the internet, for IPv4 and for IPv6.
+/// Reads pf's table. The ways out are the interfaces that lead to the internet, for IPv4 and for IPv6. QUIC isn't there,
+/// because Doorman refuses it.
 pub fn flows(table: &[u8], [v4, v6]: [Option<&str>; 2]) -> Vec<Flow> {
     let flow = |state: &[u8; LENGTH]| {
         let [family, protocol] = [state[282], state[284]];
         if protocol != UDP {
             return None;
         }
-        let interface = state[8..24].split(|byte| *byte == 0).next()?;
+        let interface = std::str::from_utf8(state[8..24].split(|byte| *byte == 0).next()?).ok()?;
+        if interface == ALL {
+            return None;
+        }
         let end = |address| end(state, address + 16, address, family == IPV4);
         let (local, remote) = (end(24)?, end(72)?);
         // The upper half comes first, and each half is as the processor keeps it.
@@ -46,66 +52,79 @@ pub fn flows(table: &[u8], [v4, v6]: [Option<&str>; 2]) -> Vec<Flow> {
         let way_out = if family == IPV4 { v4 } else { v6 };
         Some(Flow {
             id: u64::from_ne_bytes(field(state, 0)?),
+            interface: interface.to_string(),
             local,
             remote,
             bytes: bytes(260)? + bytes(268)?,
-            counts: way_out.is_some_and(|name| name.as_bytes() == interface) && !is_local(remote.ip()),
+            counts: way_out == Some(interface) && !is_local(remote.ip()),
         })
     };
     let (states, _) = table.as_chunks();
     states.iter().filter_map(flow).collect()
 }
 
-/// Adds what is new in each flow to the data of its app.
+impl Flow {
+    pub fn is_local(&self) -> bool {
+        is_local(self.remote.ip())
+    }
+
+    /// Whether both come from the same port, and lead either to the internet or to the own network. pf stops them together.
+    pub fn shares_way_with(&self, other: &Self) -> bool {
+        self.local.port() == other.local.port() && self.is_local() == other.is_local()
+    }
+
+    /// Whether it looks for a host, or for devices nearby. Every app needs that. One part of macOS does it for most of
+    /// them, and shares its port with the others.
+    fn is_search(&self) -> bool {
+        const DNS: u16 = 53;
+        const MULTICAST_DNS: u16 = 5353;
+        let to = self.remote.ip();
+        let is_to_all_nearby = to.is_multicast() || to == IpAddr::V4(Ipv4Addr::BROADCAST);
+        let is_to_one_nearby = self.is_local() && self.local.port() == MULTICAST_DNS;
+        self.remote.port() == DNS || is_to_all_nearby || is_to_one_nearby
+    }
+}
+
+/// The flows of the last look, and whose they are.
 #[derive(Default)]
 pub(crate) struct OpenFlows {
-    /// Those of the last time, by their ID. None at first.
+    /// By their ID. None before the first look.
     last: Option<HashMap<u64, OpenFlow>>,
 }
 
 struct OpenFlow {
     flow: Flow,
-    /// The inner one is None if nobody knows it, and the outer one until the flow counts.
-    owner: Option<Option<Owner>>,
-}
-
-/// The app that a flow belongs to, and what its data adds up to.
-pub(crate) struct Owner {
-    pub(crate) app: AppPath,
-    pub(crate) counter: Arc<AtomicU64>,
-}
-
-impl Flow {
-    /// Whether it looks up the address of a host. Every app needs that, and one part of macOS does it for most of them.
-    pub(crate) fn is_look_up(&self) -> bool {
-        const DNS: u16 = 53;
-        self.remote.port() == DNS
-    }
+    /// None if nobody knows it.
+    app: Option<AppPath>,
 }
 
 impl OpenFlows {
-    pub(crate) fn follow(&mut self, flows: Vec<Flow>, owner: impl Fn(&Flow) -> Option<Owner>) {
+    /// Counts what is new in each flow for its app.
+    pub(crate) fn follow(
+        &mut self,
+        flows: Vec<Flow>,
+        app_of: impl Fn(&Flow) -> Option<AppPath>,
+        count: impl Fn(&AppPath, u64),
+    ) {
         let is_first_time = self.last.is_none();
         let mut last = self.last.take().unwrap_or_default();
         let follow = |flow: Flow| {
-            let (before, mut known) = match last.remove(&flow.id) {
-                Some(open) => (open.flow.bytes, open.owner),
-                None if is_first_time => (flow.bytes, None), // what it had used before Doorman started isn't new
-                None => (0, None),
+            let (before, app) = match last.remove(&flow.id) {
+                Some(open) => (open.flow.bytes, open.app),
+                None if is_first_time => (flow.bytes, app_of(&flow)), // what it had used before Doorman started isn't new
+                None => (0, app_of(&flow)),
             };
-            if flow.counts
-                && let Some(Owner { counter, .. }) = known.get_or_insert_with(|| owner(&flow))
-            {
-                counter.fetch_add(flow.bytes.saturating_sub(before), Ordering::Relaxed);
+            if let Some(app) = app.as_ref().filter(|_| flow.counts) {
+                count(app, flow.bytes.saturating_sub(before));
             }
-            (flow.id, OpenFlow { flow, owner: known })
+            (flow.id, OpenFlow { flow, app })
         };
         self.last = Some(flows.into_iter().map(follow).collect());
     }
 
-    /// Those that count, with their apps.
-    pub(crate) fn of_apps(&self) -> impl Iterator<Item = (&Flow, &AppPath)> {
-        let open = self.last.iter().flat_map(HashMap::values).filter(|open| open.flow.counts);
-        open.filter_map(|OpenFlow { flow, owner }| Some((flow, &owner.as_ref()?.as_ref()?.app)))
+    /// Those that rules can stop, with their apps.
+    pub(crate) fn of_apps(&self) -> impl Iterator<Item = (&AppPath, &Flow)> {
+        let open = self.last.iter().flat_map(HashMap::values).filter(|open| !open.flow.is_search());
+        open.filter_map(|OpenFlow { flow, app }| Some((app.as_ref()?, flow)))
     }
 }

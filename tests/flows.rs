@@ -33,7 +33,8 @@ fn state(id: u64, interface: &str, protocol: u8, [local, remote]: [&str; 2], byt
 }
 
 fn flow(id: u64, [local, remote]: [&str; 2], bytes: u64, counts: bool) -> Flow {
-    Flow { id, local: local.parse().unwrap(), remote: remote.parse().unwrap(), bytes, counts }
+    let (local, remote) = (local.parse().unwrap(), remote.parse().unwrap());
+    Flow { id, interface: "en0".to_string(), local, remote, bytes, counts }
 }
 
 /// The largest is more than fits in 32 bits.
@@ -69,7 +70,25 @@ fn only_what_apps_send_to_the_internet_counts() {
     assert!(!counts("en0", to("198.51.100.9:51820"), through_tunnel), "the tunnel");
     assert!(counts("en0", ["[2001:db8::5]:50001", "[2001:db8:7::7]:3479"], through_tunnel), "past the tunnel");
     assert!(!counts("en0", to("203.0.113.7:3478"), [None, None]), "no way out");
-    assert!(!counts("all", to("203.0.113.7:443"), WAYS_OUT), "Doorman refuses QUIC");
+}
+
+/// Its state belongs to no interface, and Doorman refuses it for every app.
+#[test]
+fn leaves_out_quic() {
+    let state = state(1, "all", UDP, ["192.168.1.5:50000", "203.0.113.7:443"], [1, 1]);
+    assert_eq!(flows(&state, WAYS_OUT), []);
+}
+
+/// One port can have a call to a phone nearby and another one to a server.
+#[test]
+fn says_what_blocking_a_port_stops() {
+    let flow = |local, remote| flow(1, [local, remote], 1, true);
+    let nearby = flow("192.168.1.5:50000", "192.168.1.9:37145");
+    let far = flow("192.168.1.5:50000", "203.0.113.7:3478");
+    assert!(nearby.shares_way_with(&flow("192.168.1.5:50000", "10.1.2.3:7000")));
+    assert!(far.shares_way_with(&flow("[2001:db8::5]:50000", "[2001:db8:7::7]:3479")));
+    assert!(!nearby.shares_way_with(&far) && !far.shares_way_with(&nearby));
+    assert!(!far.shares_way_with(&flow("192.168.1.5:50001", "203.0.113.7:3478")));
 }
 
 #[test]

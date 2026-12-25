@@ -164,7 +164,7 @@ This counts downloads and uploads together. [Connections](#connections) has the 
 - DNS look-ups, which are small
 - the few percent that each network adds for sending data in packets
 
-Calls and games count too. An app has one line for them, **Calls, games etc.**, because they have no site. Only the list of connections leaves them out.
+Calls and games count too. An app has one line for them, **Calls, games etc.**, because they have no site. The list of connections only has those that Doorman had to stop.
 
 The sums are in `/var/db/doorman`, in a file for each day of the last year. Those for each host stay only as long as the [log](#connections).
 
@@ -608,7 +608,7 @@ Doorman changes two network settings of macOS, and puts them back when it stops:
 
 ## Limits
 
-- **Calls and games.** Most of them use UDP, which doesn't pass through Doorman. It counts their data, and stops them when it blocks their app or the address. That takes up to two seconds. It can't slow them down, and doesn't ask about them. DNS look-ups always pass, because every app needs them. QUIC (UDP on port 443) is refused, so that apps use TCP instead.
+- **Calls and games.** Most of them use UDP, which doesn't pass through Doorman. It counts their data, and stops them when it blocks their app or the address, also between two devices in your own network. That takes up to two seconds. It can't slow them down, and doesn't ask about them. DNS look-ups always pass, because every app needs them, and so do messages to all devices in your network, such as a search for printers. QUIC (UDP on port 443) is refused, so that apps use TCP instead.
 - **Every address seems to answer.** macOS tells an app that it is connected as soon as its connection has come to Doorman, before Doorman has reached the server. So a tool that only tests whether a port is open finds every port open, and `curl -4` can succeed over IPv6. The [log](#connections) has the address that answered. An app that doesn't name its host, such as SSH, stays at its address.
 - **Some connections don't say which site they are for.** SSH never does. Some browsers can hide it, and then Doorman only sees a name such as `cloudflare-ech.com`. A rule for a site doesn't apply there. Use one for the app or the address instead.
 - **An app can lie about the host.** If you don't trust an app, block it for every address.

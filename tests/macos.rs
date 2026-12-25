@@ -348,6 +348,38 @@ fn counts_calls_and_games() {
     wait_until(|| counted() == before + 102_800);
 }
 
+/// One end of a call.
+struct Call(UdpSocket);
+
+impl Call {
+    fn to(address: &str) -> Self {
+        let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+        socket.connect(address).unwrap();
+        socket.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        Self(socket)
+    }
+
+    /// Talks for half a second. An app hears at once if it isn't allowed to.
+    fn talks(&self) -> bool {
+        let sent = (0..10).filter(|_| {
+            thread::sleep(Duration::from_millis(50));
+            self.0.send(&[7; 1000]).is_ok()
+        });
+        sent.count() == 10
+    }
+
+    /// Listens for a second.
+    fn hears_someone(&self) -> bool {
+        let start = Instant::now();
+        self.0.set_nonblocking(true).unwrap();
+        while self.0.recv(&mut [0; 2000]).is_ok() {} // what has come before
+        self.0.set_nonblocking(false).unwrap();
+        iter::repeat_with(|| self.0.recv(&mut [0; 2000]).is_ok())
+            .take_while(|_| start.elapsed() < Duration::from_secs(1))
+            .any(|has_come| has_come)
+    }
+}
+
 /// The app hears it at once. When it may connect again, the same call goes on.
 #[test]
 #[ignore = "takes over the network"]
@@ -355,23 +387,52 @@ fn a_call_of_a_blocked_app_stops() {
     let doorman = Doorman::start("");
     let program = this_program();
     let change = |action: &str| assert!(self::doorman(&[action, &program]).status().unwrap().success());
-    let call = UdpSocket::bind("0.0.0.0:0").unwrap();
-    call.connect("203.0.113.7:3478").unwrap(); // nobody has this address
-    let passes = || {
-        let sent = (0..10).filter(|_| {
-            thread::sleep(Duration::from_millis(50));
-            call.send(&[7; 1000]).is_ok()
-        });
-        sent.count() == 10
-    };
-    assert!(passes() && passes() && passes());
+    let call = Call::to("203.0.113.7:3478"); // nobody has this address
+    assert!(call.talks() && call.talks() && call.talks());
     change("block");
-    wait_until(|| !passes());
+    wait_until(|| !call.talks());
     doorman.expect(&format!("block {program} 203.0.113.7:3478"));
-    assert!(!passes(), "pf doesn't forget it");
+    assert!(!call.talks(), "pf doesn't forget it");
     assert!(run("/usr/bin/dig", &["@1.1.1.1", "+short", "example.com"]).contains('.'), "others go on");
     change("remove");
-    wait_until(passes);
+    wait_until(|| call.talks());
+}
+
+/// Apps call a phone in the same network directly. The one at the other end of the tunnel talks all the time.
+#[test]
+#[ignore = "takes over the network"]
+fn a_call_within_the_own_network_stops_in_both_directions() {
+    let doorman = Doorman::start("");
+    let _tunnel = vpn("10.99.0.1");
+    let program = this_program();
+    let change = |action: &str| assert!(self::doorman(&[action, &program]).status().unwrap().success());
+    let call = Call::to("10.99.0.1:37145");
+    wait_until(|| call.talks() && call.hears_someone());
+    thread::sleep(Duration::from_secs(2)); // so that Doorman knows it from before
+    change("block");
+    wait_until(|| !call.talks());
+    doorman.expect(&format!("block {program} 10.99.0.1:37145"));
+    assert!(!call.hears_someone());
+    assert!(!call.talks(), "pf doesn't forget it");
+    change("remove");
+    wait_until(|| call.talks() && call.hears_someone());
+}
+
+/// Some apps use every network that the Mac has, and not only the way to the internet.
+#[test]
+#[ignore = "takes over the network"]
+fn a_call_of_a_blocked_app_stops_in_and_past_a_vpn() {
+    let _doorman = Doorman::start("");
+    let _vpn = vpn("10.99.0.1");
+    let program = this_program();
+    let change = |action: &str| assert!(self::doorman(&[action, &program]).status().unwrap().success());
+    let calls = ["203.0.113.8:3478", "203.0.113.7:3478"].map(Call::to);
+    assert!(calls.iter().all(Call::talks));
+    thread::sleep(Duration::from_secs(2)); // so that Doorman knows them from before
+    change("block");
+    wait_until(|| !calls.iter().any(Call::talks));
+    change("remove");
+    wait_until(|| calls.iter().all(Call::talks));
 }
 
 /// Programs that a test needs, until it ends.

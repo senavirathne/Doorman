@@ -1,6 +1,6 @@
 //! The firewall's decisions and relaying, with real sockets on this machine and a stand-in for macOS.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::{self, ErrorKind, Read as _};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -69,6 +69,10 @@ struct FakeMac {
     servers: Arc<Mutex<BTreeMap<u16, Server>>>,
     /// Of every server.
     country: Arc<Mutex<Option<Country>>>,
+    /// The ports that can only reach one address, and that one.
+    other_ends: Arc<Mutex<BTreeMap<u16, SocketAddr>>>,
+    /// How often Doorman has looked at the flows.
+    looks: Arc<AtomicU32>,
 }
 
 /// What Doorman has told the person at the Mac, until it's over.
@@ -210,6 +214,7 @@ impl Mac for FakeMac {
     }
 
     fn flows(&self) -> io::Result<Vec<Flow>> {
+        self.looks.fetch_add(1, Ordering::Relaxed);
         self.flows.lock().unwrap().clone().ok_or_else(|| io::Error::other("no such device"))
     }
 
@@ -230,17 +235,30 @@ impl Mac for FakeMac {
     }
 
     fn app_of(&self, flow: &Flow) -> Option<AppPath> {
-        self.sockets.lock().unwrap().get(&flow.local.port()).map(|app| app.parse().unwrap())
+        let port = flow.local.port();
+        let can_reach_it = self.other_ends.lock().unwrap().get(&port).is_none_or(|end| *end == flow.remote);
+        self.sockets.lock().unwrap().get(&port).filter(|_| can_reach_it).map(|app| app.parse().unwrap())
+    }
+
+    fn udp_ports(&self, app: &AppPath) -> io::Result<BTreeSet<u16>> {
+        let sockets = self.sockets.lock().unwrap();
+        Ok(sockets.iter().filter(|(_, owner)| **owner == app.as_str()).map(|(port, _)| *port).collect())
     }
 }
 
 const CALL: Flow = Flow {
     id: 0,
+    interface: String::new(),
     local: SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5)), 50_000),
     remote: SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)), 3478),
     bytes: 0,
     counts: false,
 };
+
+/// A call to somebody on the internet.
+fn call(id: u64, port: u16, bytes: u64) -> Flow {
+    Flow { id, bytes, local: SocketAddr::new(CALL.local.ip(), port), counts: true, ..CALL }
+}
 
 const LAST_OF_JANUARY: Day = Day { year: 2027, month: 1, day: 31 };
 
@@ -295,6 +313,8 @@ impl Setup {
             processes: Arc::default(),
             servers: Arc::default(),
             country: Arc::default(),
+            other_ends: Arc::default(),
+            looks: Arc::default(),
         };
         Self::start(mac, path).await
     }
@@ -308,6 +328,7 @@ impl Setup {
         let firewall = Arc::new(Firewall::new(mac.clone(), RulesFile::new(&rules), &usage));
         tokio::spawn(firewall.clone().answer_requests(activity_listener));
         tokio::spawn(firewall.clone().watch());
+        tokio::spawn(firewall.clone().watch_flows());
         tokio::spawn(firewall.clone().follow_app());
         tokio::spawn(firewall.clone().keep_blocklists());
         tokio::spawn(firewall.clone().guard(listener));
@@ -325,6 +346,24 @@ impl Setup {
 
     fn rules(&self) -> String {
         fs::read_to_string(&self.rules).unwrap()
+    }
+
+    /// What pf counts from now on.
+    fn set_flows(&self, flows: &[Flow]) {
+        *self.mac.flows.lock().unwrap() = Some(flows.to_vec());
+    }
+
+    /// Until exactly the calls and games at these ports have to stop.
+    async fn wait_for_stopped(&self, expected: &[u16]) {
+        let stopped = self.firewall.stopped_flows();
+        let ports = || stopped.borrow().values().flatten().map(|flow| flow.local.port()).collect::<BTreeSet<_>>();
+        for _ in 0..30 {
+            if ports().iter().eq(expected) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("expected {expected:?}, got {:?}", ports());
     }
 
     /// As when someone runs `doorman` with these words.
@@ -1484,16 +1523,15 @@ async fn the_data_of_an_app_is_known_for_each_host() {
 async fn calls_and_games_count_too() {
     let setup = Setup::new("allow * *\nlimit 1 KB a day\nlimit example.com 1 KB a day\n", None, &[]).await;
     setup.mac.sockets.lock().unwrap().insert(CALL.local.port(), "/usr/bin/curl");
-    let flow = |id, bytes| Flow { id, bytes, counts: true, ..CALL };
-    let of_nobody = Flow { local: "192.168.1.5:50001".parse().unwrap(), ..flow(2, 5_000) };
-    let set = |flows: &[Flow]| *setup.mac.flows.lock().unwrap() = Some(flows.to_vec());
+    let flow = |id, bytes| call(id, CALL.local.port(), bytes);
+    let of_nobody = call(2, 50_001, 5_000);
     tokio::time::sleep(Duration::from_millis(100)).await; // what is there at the first look isn't new
-    set(&[flow(1, 300), of_nobody]);
+    setup.set_flows(&[flow(1, 300), of_nobody]);
     setup.wait_for_usage(300, 300).await;
     assert_eq!(setup.activity().await.data.len(), 1, "nobody knows whose the other one is");
-    set(&[flow(1, 500), flow(3, 50)]);
+    setup.set_flows(&[flow(1, 500), flow(3, 50)]);
     setup.wait_for_usage(550, 550).await;
-    set(&[]);
+    setup.set_flows(&[]);
     tokio::time::sleep(Duration::from_millis(1_100)).await;
     let Activity { places, limits, .. } = setup.activity().await;
     assert_eq!(places.iter().map(|place| (&place.host, place.data.today)).collect::<Vec<_>>(), [(&None, 550)]);
@@ -1501,13 +1539,13 @@ async fn calls_and_games_count_too() {
     assert_eq!(limits, [("*".to_string(), 550), ("site:example.com".to_string(), 0)]);
 
     // As when a VPN carries it for a while.
-    set(&[Flow { counts: false, ..flow(4, 9_000) }]);
+    setup.set_flows(&[Flow { counts: false, ..flow(4, 9_000) }]);
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    set(&[flow(4, 9_100)]);
+    setup.set_flows(&[flow(4, 9_100)]);
     setup.wait_for_usage(650, 650).await;
     *setup.mac.flows.lock().unwrap() = None;
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    set(&[flow(4, 9_150)]);
+    setup.set_flows(&[flow(4, 9_150)]);
     setup.wait_for_usage(700, 700).await;
     let log = setup.mac.log.lock().unwrap().join("\n");
     assert_eq!(log.matches("can't count calls and games: no such device").count(), 1, "{log}");
@@ -1515,7 +1553,7 @@ async fn calls_and_games_count_too() {
     setup.firewall.save();
     let setup = setup.restart().await;
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    *setup.mac.flows.lock().unwrap() = Some(vec![flow(4, 9_350)]);
+    setup.set_flows(&[flow(4, 9_350)]);
     setup.wait_for_usage(900, 900).await; // what it had used before the restart isn't new
 }
 
@@ -1523,50 +1561,138 @@ async fn calls_and_games_count_too() {
 #[tokio::test]
 async fn calls_and_games_of_a_blocked_app_stop() {
     let setup = Setup::new("allow * *\n", None, &[]).await;
-    let ports = setup.firewall.stopped_ports();
-    let wait_for = async |expected: &[u16]| {
-        for _ in 0..30 {
-            if ports.borrow().iter().eq(expected) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        panic!("expected {expected:?}, got {:?}", *ports.borrow());
-    };
-    let call =
-        |id, port, bytes| Flow { id, bytes, local: SocketAddr::new(CALL.local.ip(), port), counts: true, ..CALL };
-    let set = |flows: &[Flow]| *setup.mac.flows.lock().unwrap() = Some(flows.to_vec());
     let look_up = Flow { remote: "198.51.100.1:53".parse().unwrap(), ..call(3, 50_002, 60) };
     *setup.mac.sockets.lock().unwrap() =
         [(50_000, "/usr/bin/curl"), (50_001, "/opt/game"), (50_002, "/usr/bin/curl"), (50_003, "/usr/bin/curl")].into();
     tokio::time::sleep(Duration::from_millis(100)).await;
-    set(&[call(1, 50_000, 300), call(2, 50_001, 300), look_up]);
+    setup.set_flows(&[call(1, 50_000, 300), call(2, 50_001, 300), look_up]);
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    wait_for(&[]).await;
+    setup.wait_for_stopped(&[]).await;
 
     setup.change("block /usr/bin/curl").await.unwrap();
-    wait_for(&[50_000]).await; // every app needs the look-ups, and one part of macOS makes most of them
+    setup.wait_for_stopped(&[50_000]).await; // every app needs the look-ups, and one part of macOS makes most of them
     assert_eq!(setup.recent().await, ["block /usr/bin/curl 203.0.113.7:3478"], "the menu shows what happens");
-    set(&[call(2, 50_001, 600)]); // pf forgets a flow that it blocks
+    setup.set_flows(&[call(2, 50_001, 600)]); // pf forgets a flow that it blocks
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    wait_for(&[50_000]).await; // but the app can go on trying
-    set(&[call(2, 50_001, 600), call(4, 50_003, 100)]);
-    wait_for(&[50_000, 50_003]).await;
+    setup.wait_for_stopped(&[50_000]).await; // but the app can go on trying
+    setup.set_flows(&[call(2, 50_001, 600), call(4, 50_003, 100)]);
+    setup.wait_for_stopped(&[50_000, 50_003]).await;
     setup.mac.sockets.lock().unwrap().remove(&50_000);
-    wait_for(&[50_003]).await; // another app can get that port now
+    setup.wait_for_stopped(&[50_003]).await; // another app can get that port now
     setup.change("allow /usr/bin/curl").await.unwrap();
-    wait_for(&[]).await;
+    setup.wait_for_stopped(&[]).await;
 
     setup.change("limit Default /opt/game 1 KB a day").await.unwrap();
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    set(&[call(2, 50_001, 2_600)]);
-    wait_for(&[50_001]).await;
+    setup.set_flows(&[call(2, 50_001, 2_600)]);
+    setup.wait_for_stopped(&[50_001]).await;
     setup.change("limit Default /opt/game none").await.unwrap();
-    wait_for(&[]).await;
+    setup.wait_for_stopped(&[]).await;
     setup.change("block * 203.0.113.0/24").await.unwrap();
-    wait_for(&[50_001]).await;
+    setup.wait_for_stopped(&[50_001]).await;
     setup.change("off").await.unwrap();
-    wait_for(&[]).await; // Doorman is off
+    setup.wait_for_stopped(&[]).await; // Doorman is off
+}
+
+/// A phone in the same network gets a call straight from the Mac. That costs no data, and neither does one past a VPN, or
+/// over Wi-Fi while a dongle leads to the internet.
+#[tokio::test]
+async fn a_blocked_app_cant_call_in_any_network() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    *setup.mac.sockets.lock().unwrap() =
+        [(50_000, "/usr/bin/curl"), (50_001, "/usr/bin/curl"), (50_002, "/opt/game"), (50_003, "/opt/game")].into();
+    let phone = |id, port| Flow { remote: "192.168.1.9:37145".parse().unwrap(), counts: false, ..call(id, port, 300) };
+    let elsewhere = Flow { interface: "en1".into(), counts: false, ..call(2, 50_001, 300) };
+    setup.set_flows(&[phone(1, 50_000), elsewhere, phone(3, 50_002)]);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    setup.wait_for_stopped(&[]).await;
+    setup.change("block /usr/bin/curl").await.unwrap();
+    setup.wait_for_stopped(&[50_000, 50_001]).await;
+
+    // A limit is only for what costs data.
+    setup.change("limit Default /opt/game 1 KB a day").await.unwrap();
+    setup.set_flows(&[phone(3, 50_002), call(4, 50_003, 2_600)]);
+    setup.wait_for_stopped(&[50_000, 50_001, 50_003]).await;
+}
+
+/// A part of macOS gets the Mac its address there. And apps find printers and other devices.
+#[tokio::test]
+async fn an_allow_list_leaves_the_own_network_working() {
+    let setup = Setup::new("block * *\n", None, &[]).await;
+    let to = |id, port, remote: &str| Flow { remote: remote.parse().unwrap(), counts: false, ..call(id, port, 300) };
+    let music = "/Applications/Music.app/Contents/MacOS/Music";
+    *setup.mac.sockets.lock().unwrap() = [
+        (68, "/usr/libexec/configd"),
+        (5353, music), // it shares this port with the part of macOS that finds devices
+        (50_000, music),
+        (50_001, music),
+        (50_002, "/usr/libexec/timed"),
+        (50_003, "/usr/libexec/avconferenced"),
+    ]
+    .into();
+    setup.set_flows(&[
+        to(1, 68, "192.168.1.1:67"),
+        to(2, 5353, "224.0.0.251:5353"),
+        to(3, 5353, "192.168.1.9:5353"),
+        to(4, 50_000, "239.255.255.250:1900"),
+        to(5, 50_001, "192.168.1.9:37145"),
+        to(6, 50_002, "203.0.113.7:123"),
+        to(7, 50_003, "192.168.1.9:16393"),
+    ]);
+    setup.wait_for_stopped(&[50_001, 50_002]).await;
+    // It makes the calls of FaceTime.
+    setup.change("block /usr/libexec/avconferenced").await.unwrap();
+    setup.wait_for_stopped(&[50_001, 50_002, 50_003]).await;
+}
+
+/// Otherwise an app could get past its rule with the port that finds devices.
+#[tokio::test]
+async fn only_a_search_in_the_own_network_can_use_the_port_for_it() {
+    let setup = Setup::new("block /usr/bin/curl *\n", None, &[]).await;
+    setup.mac.sockets.lock().unwrap().insert(5353, "/usr/bin/curl");
+    setup.set_flows(&[call(1, 5353, 300)]);
+    setup.wait_for_stopped(&[5353]).await;
+}
+
+#[tokio::test]
+async fn the_log_has_the_calls_that_had_to_stop() {
+    let setup = Setup::new("block /usr/bin/curl *\n", None, &[]).await;
+    setup.mac.sockets.lock().unwrap().insert(50_000, "/usr/bin/curl");
+    setup.set_flows(&[call(1, 50_000, 300)]);
+    setup.wait_for_stopped(&[50_000]).await;
+    let lines: Vec<String> = setup.log(1).await.iter().map(|line| line.to_string().replace('\t', " ")).collect();
+    assert_eq!(lines, ["2027-01-31 12:00:00 0 block /usr/bin/curl - - 203.0.113.7:3478 - 0 0 - - - - 0"]);
+}
+
+/// An app can call one server after the other from the same port.
+#[tokio::test]
+async fn a_port_stays_closed_while_the_app_has_it() {
+    let setup = Setup::new("block /usr/bin/curl *\n", None, &[]).await;
+    setup.mac.sockets.lock().unwrap().insert(50_000, "/usr/bin/curl");
+    setup.set_flows(&[call(1, 50_000, 300)]);
+    setup.wait_for_stopped(&[50_000]).await;
+    setup.mac.other_ends.lock().unwrap().insert(50_000, "203.0.113.8:3478".parse().unwrap());
+    setup.set_flows(&[]);
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    setup.wait_for_stopped(&[50_000]).await;
+    setup.mac.sockets.lock().unwrap().insert(50_000, "/opt/game");
+    setup.wait_for_stopped(&[]).await;
+}
+
+/// An app that can't call tries again from other ports. Each of them works until Doorman has seen it.
+#[tokio::test]
+async fn looks_more_often_while_a_blocked_app_tries_to_call() {
+    let setup = Setup::new("block /usr/bin/curl *\n", None, &[]).await;
+    setup.mac.sockets.lock().unwrap().insert(50_000, "/usr/bin/curl");
+    let looks = async || {
+        let before = setup.mac.looks.load(Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        setup.mac.looks.load(Ordering::Relaxed) - before
+    };
+    assert!(looks().await <= 2);
+    setup.set_flows(&[call(1, 50_000, 300)]);
+    setup.wait_for_stopped(&[50_000]).await;
+    assert!(looks().await >= 4);
 }
 
 /// A SOCKS5 proxy that connects to nowhere: it notes what it was asked for, and sends everything back.
@@ -1732,22 +1858,19 @@ async fn nothing_goes_around_a_proxy() {
     setup.change(&format!("proxy add work socks5://127.0.0.1:{port}")).await.unwrap();
     setup.mac.sockets.lock().unwrap().insert(CALL.local.port(), "/usr/bin/curl");
     tokio::time::sleep(Duration::from_millis(100)).await;
-    *setup.mac.flows.lock().unwrap() = Some(vec![Flow { id: 1, bytes: 100, counts: true, ..CALL }]);
+    let nearby = Flow { remote: "192.168.1.9:37145".parse().unwrap(), counts: false, ..call(2, 50_001, 100) };
+    setup.mac.sockets.lock().unwrap().insert(50_001, "/usr/bin/curl");
+    setup.set_flows(&[call(1, CALL.local.port(), 100), nearby]);
     let mut open = setup.connect().await;
     open.write_all(&page("www.facebook.com")).await.unwrap();
-    let ports = setup.firewall.stopped_ports();
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    assert!(ports.borrow().is_empty());
+    setup.wait_for_stopped(&[]).await;
 
     setup.change("proxy use work /usr/bin/curl").await.unwrap();
     let mut rest = Vec::new();
     let end = tokio::time::timeout(Duration::from_secs(3), open.read_to_end(&mut rest)).await.expect("it ends soon");
     assert!(end.is_err(), "so that the app connects again");
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while ports.borrow().is_empty() {
-        assert!(Instant::now() < deadline, "the call goes on");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    setup.wait_for_stopped(&[CALL.local.port()]).await; // the own network needs no proxy
     exchange(setup.connect().await, &page("www.facebook.com")).await.unwrap();
     assert_eq!(setup.icon("www.facebook.com").await, b"");
     assert!(!setup.mac.log.lock().unwrap().iter().any(|line| line.starts_with("asked for")));

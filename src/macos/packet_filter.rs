@@ -1,6 +1,6 @@
 //! pf, the packet filter in macOS, sends new outgoing connections to Doorman.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::{CStr, c_int, c_ulong, c_void};
 use std::fs::File;
 use std::io::{self, Write};
@@ -9,7 +9,7 @@ use std::os::fd::AsRawFd;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use doorman::{Flow, LOCAL_NETWORKS};
+use doorman::{AppPath, Flow, LOCAL_NETWORKS};
 use tokio::net::UdpSocket;
 use tokio::select;
 use tokio::sync::watch;
@@ -50,8 +50,8 @@ pub struct Ports {
 /// The redirect lasts as long as this value.
 pub struct PacketFilter {
     ports: Ports,
-    /// The ports of calls and games that have to stop.
-    stopped: watch::Receiver<BTreeSet<u16>>,
+    /// The calls and games that have to stop.
+    stopped: watch::Receiver<HashMap<AppPath, Vec<Flow>>>,
     address_changes: AddressChanges,
     /// Only missing if pf couldn't be switched on again.
     token: Option<Token>,
@@ -65,7 +65,7 @@ pub struct PacketFilter {
 
 impl PacketFilter {
     /// Sends new connections to Doorman's ports. Open TCP connections continue as they are.
-    pub fn redirect(ports: Ports, stopped: watch::Receiver<BTreeSet<u16>>) -> io::Result<Self> {
+    pub fn redirect(ports: Ports, stopped: watch::Receiver<HashMap<AppPath, Vec<Flow>>>) -> io::Result<Self> {
         let mut filter = Self {
             ports,
             stopped,
@@ -83,7 +83,7 @@ impl PacketFilter {
     pub async fn maintain(&mut self) {
         loop {
             let result = select! {
-                Ok(()) = self.stopped.changed() => self.load().and_then(|()| end_flows()),
+                Ok(()) = self.stopped.changed() => self.load().and_then(|()| end_flows(&self.stopped.borrow())),
                 change = timeout(CHECK_INTERVAL, self.address_changes.next()) => match change {
                     Ok(()) => self.load(),
                     Err(_) if rules_apply().await => Ok(()),
@@ -136,8 +136,9 @@ impl Drop for PacketFilter {
 
 /// pf asks its rules only when a flow begins. The ones that may go on begin again with their next packet. Connections stay
 /// open, because their state belongs to no interface.
-fn end_flows() -> io::Result<()> {
-    let interfaces: BTreeSet<String> = CHECK_ADDRESSES.into_iter().filter_map(networks::interface_to).collect();
+fn end_flows(stopped: &HashMap<AppPath, Vec<Flow>>) -> io::Result<()> {
+    let has_to_stop = |flow: &Flow| stopped.values().flatten().any(|other| other.shares_way_with(flow));
+    let interfaces: BTreeSet<String> = flows()?.into_iter().filter(has_to_stop).map(|flow| flow.interface).collect();
     interfaces.iter().try_for_each(|name| pfctl(&["-i", name, "-F", "states"], "").map(drop))
 }
 
@@ -260,20 +261,21 @@ fn set(name: &CStr, mut value: c_int) -> io::Result<c_int> {
 /// interface. What comes to an IPv6 address there from anywhere else is dropped, see `answers_pass`.
 ///
 /// The last rule lets all other UDP pass, as it would without it. But pf counts only what it keeps state of, and names
-/// the interface only if the state belongs to one. Before that come the ports that can only reach the local network. The
-/// app hears it at once.
-fn rules(ports: &Ports, stopped: &BTreeSet<u16>, in_tunnels: &[OwnAddress]) -> String {
+/// the interface only if the state belongs to one. Before that come the ports that blocked apps use, either to the
+/// internet or to the local network. The app hears it at once.
+fn rules(ports: &Ports, stopped: &HashMap<AppPath, Vec<Flow>>, in_tunnels: &[OwnAddress]) -> String {
     let Ports { tcp_v4, tcp_v6, quic_v4, quic_v6 } = ports;
     let nearby = LOCAL_NETWORKS.join(", ");
-    let stop = |port: &u16| {
+    let stop = |flow: &Flow| {
+        let (port, there) = (flow.local.port(), if flow.is_local() { "<nearby>" } else { "! <nearby>" });
         format!(
             "\
-block return out quick on ! lo0 proto udp from any port {port} to ! <nearby>
-block drop in quick on ! lo0 proto udp from ! <nearby> to any port {port}
+block return out quick on ! lo0 proto udp from any port {port} to {there}
+block drop in quick on ! lo0 proto udp from {there} to any port {port}
 "
         )
     };
-    let stop: String = stopped.iter().map(stop).collect();
+    let stop: String = stopped.values().flatten().map(stop).collect();
     let in_tunnel = |OwnAddress { address, interface, .. }: &OwnAddress| {
         let (family, loopback, tcp, quic) = match address {
             IpAddr::V4(_) => ("inet", "127.0.0.1", tcp_v4, quic_v4),
