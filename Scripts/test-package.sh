@@ -169,9 +169,6 @@ can_be_changed() { find /Applications/Doorman.app \( ! -user root -o -perm +022 
 check "only root can change the installed app" refute can_be_changed
 check "the icon appears" within 10 pgrep -x Doorman
 menu_process=$(pgrep -x Doorman)
-# Finder's first window waits for icons, and their service is broken on GitHub's macOS 26 for Intel. That can take
-# minutes, so it begins now, behind everything else.
-open -g .
 log stream --style compact --predicate 'process == "doorman"' >doorman.log & log_stream=$!
 
 check "every app may connect at first" fetch https://www.iana.org
@@ -467,10 +464,13 @@ check "the log says what started a program" \
 check "the window has a page about Doorman" page About press
 check "it says which version this is" within 10 page "$(doorman version)*"
 screencapture -x about.png
-check "it leads to the other licenses" page "Other licenses…" press
 folders() { osascript -e 'tell application "System Events" to get name of windows of process "Finder"'; }
-check "they are in a folder" within 120 shows "(^|, )Licenses(,|$)" folders
-osascript -e 'tell application "Finder" to close windows'
+# Without the icon service, which mac.yml switches off on macOS 26 for Intel, Finder hangs for minutes.
+if launchctl print "gui/$UID/com.apple.iconservices.iconservicesagent" >/dev/null 2>&1; then
+    check "it leads to the other licenses" page "Other licenses…" press
+    check "they are in a folder" within 20 shows "(^|, )Licenses(,|$)" folders
+    osascript -e 'tell application "Finder" to close windows'
+fi
 report() { doorman report "The chat is offline" "$@" 2>&1; }
 check "a report says what is installed" shows "^    Doorman $(doorman version) is on$" report
 check "nothing has been sent" shows "Nothing has been sent" report
