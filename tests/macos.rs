@@ -10,6 +10,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::iter;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
@@ -81,6 +82,25 @@ fn curl(arguments: &[&str]) -> String {
 
 fn loads_with_curl(url: &str) -> bool {
     !curl(&[url]).contains("curl: (") // how its error messages start
+}
+
+/// Fails if curl doesn't get this page. If another curl, at the same time and past Doorman, doesn't get it either, the
+/// network is down for a moment, as happens on GitHub's Macs. That says nothing about Doorman, so then this tries again.
+fn assert_loads(url: &str) {
+    const DOORMANS_OWN_GROUP: u32 = 28462;
+    for _ in 0..4 {
+        let mut past_doorman = Command::new("/usr/bin/curl");
+        past_doorman.gid(DOORMANS_OWN_GROUP).args(["--silent", "--max-time", "15", "--output", "/dev/null", url]);
+        let mut past_doorman = past_doorman.spawn().unwrap();
+        let loads = loads_with_curl(url);
+        let loads_past_doorman = past_doorman.wait().unwrap().success();
+        if loads {
+            return;
+        }
+        assert!(!loads_past_doorman, "{url} only loads past Doorman");
+        eprintln!("the network is down");
+    }
+    panic!("the network is down");
 }
 
 /// nscurl uses URLSession, as most Mac apps do.
@@ -205,7 +225,7 @@ fn blocks_one_app_and_leaves_the_others_alone() {
     let doorman = Doorman::start("block /usr/bin/curl example.com");
     assert!(!loads_with_curl("https://example.com"));
     doorman.expect("block /usr/bin/curl example.com:443");
-    assert!(loads_with_curl("https://www.iana.org"));
+    assert_loads("https://www.iana.org");
     doorman.expect("allow /usr/bin/curl www.iana.org:443");
     assert!(loads_with_urlsession("https://example.com"));
     doorman.expect("allow /usr/bin/nscurl example.com:443");
@@ -328,20 +348,20 @@ fn system_log(process: &str) -> String {
 fn tells_ports_and_addresses_apart() {
     let _doorman = Doorman::start("block /usr/bin/curl example.com:80\nblock /usr/bin/curl 1.1.1.1");
     assert!(!loads_with_curl("http://example.com"));
-    assert!(loads_with_curl("https://example.com"));
+    assert_loads("https://example.com");
     assert!(!loads_with_curl("https://1.1.1.1"));
-    assert!(loads_with_curl("https://1.0.0.1"));
+    assert_loads("https://1.0.0.1");
 }
 
 #[test]
 #[ignore = "takes over the network"]
 fn a_change_applies_to_the_next_connection() {
     let _doorman = Doorman::start("");
-    assert!(loads_with_curl("https://example.com"));
+    assert_loads("https://example.com");
     assert!(doorman(&["block", "/usr/bin/curl"]).status().unwrap().success());
     assert!(!loads_with_curl("https://example.com"));
     assert!(doorman(&["remove", "/usr/bin/curl"]).status().unwrap().success());
-    assert!(loads_with_curl("https://example.com"));
+    assert_loads("https://example.com");
 }
 
 /// Apps then use TCP, where Doorman can see them.
@@ -491,8 +511,8 @@ fn a_call_of_a_blocked_app_stops_in_and_past_a_vpn() {
 fn leaves_connections_within_this_mac_alone() {
     let doorman = Doorman::start("block /usr/bin/curl *");
     let port = serve_page("0.0.0.0:0");
-    assert!(loads_with_curl(&format!("http://127.0.0.1:{port}")));
-    assert!(loads_with_curl(&format!("http://{}:{port}", own_address())));
+    assert_loads(&format!("http://127.0.0.1:{port}"));
+    assert_loads(&format!("http://{}:{port}", own_address()));
 
     // An address that the Mac gets later, as on another network, and one that it no longer has.
     let url = format!("http://198.51.100.7:{port}");
@@ -628,7 +648,7 @@ fn puts_the_network_back_when_it_stops() {
     drop(doorman);
     assert_eq!(anchor(), "");
     assert_eq!(network_settings(), before);
-    assert!(loads_with_curl("https://example.com"));
+    assert_loads("https://example.com");
 }
 
 /// Doorman's packet filter rules.
@@ -653,7 +673,7 @@ fn someone_can_switch_it_off_and_on() {
     assert!(doorman(&["off"]).status().unwrap().success());
     firewall.expect("off");
     wait_until(|| anchor().is_empty() && network_settings() == before);
-    assert!(loads_with_curl("https://example.com"));
+    assert_loads("https://example.com");
     assert!(doorman(&["on"]).status().unwrap().success());
     firewall.expect("on");
     wait_until(|| !loads_with_curl("https://example.com"));

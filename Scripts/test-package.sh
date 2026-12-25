@@ -103,11 +103,18 @@ list() {  # list <AppleScript>: for the window with many changes
     osascript -e "tell application \"System Events\" to tell (first process whose unix id is $(pgrep -f doorman-approval)) to $1"
 }
 enter_password() {  # of this Mac's user, who logs in without typing it. macOS keeps it in this file for that.
-    local password
+    local password asked try
     password=$(sudo perl -e 'open $file, "<:raw", "/etc/kcpassword"; read $file, $text, 100;
         @key = (0x7D, 0x89, 0x52, 0x23, 0xD2, 0xBC, 0xDD, 0xEA, 0xA3, 0xB9, 0x1F);
         for (split //, $text) { $letter = ord($_) ^ $key[$i++ % @key]; last unless $letter; print chr $letter }')
-    osascript -e "tell application \"System Events\" to keystroke \"$password\"" -e 'tell application "System Events" to key code 36'
+    asked=$(pgrep -f doorman-approval)
+    for try in 1 2 3; do  # on one of about 150 Macs, the window didn't get it. People would type it again.
+        osascript -e 'tell application "System Events" to keystroke "a" using command down' \
+            -e "tell application \"System Events\" to keystroke \"$password\"" \
+            -e 'tell application "System Events" to key code 36'
+        within 10 refute sudo kill -0 "$asked" 2>/dev/null && return
+        echo "macOS still asks for the password after try $try"
+    done
 }
 # Nobody sits here to answer the many questions of the other tests. Only root can change this.
 always_approve() { sudo security authorizationdb write com.local.doorman.change allow 2>/dev/null; }
