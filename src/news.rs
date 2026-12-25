@@ -6,7 +6,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::str::FromStr;
 
-use crate::{AiChange, AppPath, End, Invalid, LimitUse, Moment, ProfileName, Rule, size};
+use crate::{AiChange, AppPath, End, Invalid, LimitUse, Moment, ProfileName, Rule, Warning, size};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
@@ -17,6 +17,8 @@ pub enum News {
     Paused(Paused),
     LimitEnded(LimitEnded),
     ByAi(ByAi),
+    /// Something that an app has just done and that is almost certainly bad.
+    Warning(Warning),
 }
 
 /// Apps that can't connect because nobody has put them on the list.
@@ -131,6 +133,8 @@ impl FromStr for News {
         } else if let Some(change) = text.strip_prefix("by-ai ") {
             let (count, first) = change.split_once(' ').ok_or(Invalid)?;
             Ok(Self::ByAi(ByAi { count: count.parse().map_err(|_| Invalid)?, first: first.parse()? }))
+        } else if let Some(warning) = text.strip_prefix("warning ") {
+            warning.parse().map(Self::Warning)
         } else {
             text.parse().map(Self::Blocked)
         }
@@ -145,6 +149,7 @@ impl fmt::Display for News {
             Self::Paused(paused) => write!(formatter, "paused {paused}"),
             Self::LimitEnded(LimitEnded(usage)) => write!(formatter, "limit-ended {usage}"),
             Self::ByAi(ByAi { count, first }) => write!(formatter, "by-ai {count} {first}"),
+            Self::Warning(warning) => write!(formatter, "warning {warning}"),
         }
     }
 }

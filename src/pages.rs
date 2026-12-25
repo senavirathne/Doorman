@@ -288,7 +288,7 @@ impl<D: Desktop> Pages<D> {
             return self.change_scope(query).map(|()| Page::Terminal);
         }
         if query.has("settings") {
-            for name in ["speeds", "menu-data"] {
+            for name in ["speeds", "menu-data", "warnings"] {
                 query.text(name).map_or(Ok(()), |value| self.change_setting(name, value))?;
             }
             query.text("keep-log").map_or(Ok(()), |limit| self.limit_log(limit))?;

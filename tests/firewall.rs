@@ -16,7 +16,7 @@ use doorman::{
     Difference, Download, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
     ListSource, ListsInUse, LogLimit, LoggedConnection, Mac, Moment, Network, NewLimit, News, NotChanged, Origin,
     OwnLists, Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, Router, RulesFile, Scope,
-    Server, Signer, Site, StreamingSites, Subject, WayOut, summarize, uninstalled_text,
+    Server, Signer, Site, StreamingSites, Subject, WarningKind, WayOut, summarize, uninstalled_text,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, copy_bidirectional, duplex};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
@@ -1403,6 +1403,28 @@ async fn tells_once_a_day_about_an_app_without_a_rule() {
     assert!(!setup.reaches("example.com").await);
     assert_eq!(news.recv().await.unwrap(), curl);
     assert!(news.try_recv().is_err());
+}
+
+/// Once a day for each app and host. Whether someone sees it is up to their settings.
+#[tokio::test]
+async fn warns_at_once_only_about_what_is_almost_certain() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    let mut news = setup.news().await;
+    for host in ["www.paypal.com", "www.paypa1.com", "www.paypa1.com", "example.com"] {
+        assert!(setup.reaches(host).await);
+    }
+    let News::Warning(warning) = news.recv().await.unwrap() else { panic!("it is a warning") };
+    assert_eq!((warning.kind, warning.title().as_str()), (WarningKind::Imitation, "curl → www.paypa1.com"));
+    assert!(news.try_recv().is_err(), "nothing else");
+
+    let list = Purpose::Scams.lists()[0].address;
+    setup.mac.blocklists.lock().unwrap().insert(list.to_string(), ("evil.example\n".to_string(), 1));
+    ListsInUse::new(&setup.rules).add(&list.parse().unwrap()).unwrap();
+    while setup.reaches("evil.example").await {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let News::Warning(warning) = news.recv().await.unwrap() else { panic!("it is a warning") };
+    assert_eq!((warning.kind, warning.title().as_str()), (WarningKind::Scam, "curl → evil.example"));
 }
 
 #[tokio::test]

@@ -611,6 +611,18 @@ fn a_warning_goes_away_once_someone_has_dealt_with_it() {
     assert!(link(&list, "Why was evil.example blocked for Claude?").is_some(), "it is still blocked, and in the list");
 }
 
+/// The reports are still there.
+#[test]
+fn someone_can_switch_the_warnings_off() {
+    let mac = with_blocked("quiet");
+    let settings = mac.open("doorman://window/?settings");
+    assert_eq!(state(&settings, "Under Privacy"), "true");
+    let settings = mac.click(&settings, "No warnings");
+    assert_eq!(state(&settings, "No warnings"), "true");
+    let page = mac.open("doorman://window/?privacy");
+    assert!(!page.contains("Worth a look") && page.contains("Claude"), "{page}");
+}
+
 #[test]
 fn someone_can_block_a_site_that_imitates_another_one_for_every_app() {
     let mut mac = with_weather("imitation");

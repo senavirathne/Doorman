@@ -4,6 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::{fmt, fs};
 
 use crate::exported::hash;
@@ -11,7 +12,9 @@ use crate::question::list_of;
 use crate::reset::delete;
 use crate::rule::is_local;
 use crate::site::domain_of;
-use crate::{Action, Advice, App, AppPath, Contact, Day, Destination, Host, Rule, Signer, imitated, is_browser};
+use crate::{
+    Action, Advice, App, AppPath, Contact, Day, Destination, Host, Invalid, Rule, Signer, imitated, is_browser,
+};
 
 /// The most important ones come first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -77,6 +80,11 @@ impl Warning {
             _ => return None,
         };
         Some(Self { kind, app: contact.app.clone(), to: Some(contact.to.clone()), text })
+    }
+
+    /// Whether it may interrupt someone, because it is almost certain.
+    pub fn is_urgent(&self) -> bool {
+        matches!(self.kind, WarningKind::Imitation | WarningKind::Scam)
     }
 
     /// What it is about, such as `Claude → s-cdn.anthropic.com`.
@@ -174,15 +182,47 @@ fn is_from_homebrew(app: &AppPath) -> bool {
         .any(|folder| app.as_str().strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
 }
 
+impl WarningKind {
+    const ALL: [(Self, &str); 5] = [
+        (Self::Imitation, "imitation"),
+        (Self::Scam, "scam"),
+        (Self::Mistake, "mistake"),
+        (Self::Unsigned, "unsigned"),
+        (Self::Unusual, "unusual"),
+    ];
+}
+
 impl fmt::Display for WarningKind {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Imitation => "imitation",
-            Self::Scam => "scam",
-            Self::Mistake => "mistake",
-            Self::Unsigned => "unsigned",
-            Self::Unusual => "unusual",
-        })
+        let name = Self::ALL.iter().find(|(kind, _)| kind == self).map(|(_, name)| *name);
+        formatter.write_str(name.unwrap_or_default())
+    }
+}
+
+impl FromStr for WarningKind {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        Self::ALL.iter().find(|(_, name)| *name == text).map(|(kind, _)| *kind).ok_or(Invalid)
+    }
+}
+
+/// A line for the app in the menu bar.
+impl fmt::Display for Warning {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        let Self { kind, app, to, text } = self;
+        let to = to.as_ref().map(ToString::to_string).unwrap_or_default();
+        write!(formatter, "{kind}\t{app}\t{to}\t{text}")
+    }
+}
+
+impl FromStr for Warning {
+    type Err = Invalid;
+
+    fn from_str(line: &str) -> Result<Self, Invalid> {
+        let [kind, app, to, text] = line.splitn(4, '\t').collect::<Vec<_>>()[..] else { return Err(Invalid) };
+        let to = if to.is_empty() { None } else { Some(to.parse()?) };
+        Ok(Self { kind: kind.parse()?, app: app.parse()?, to, text: text.to_string() })
     }
 }
 

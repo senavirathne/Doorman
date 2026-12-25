@@ -641,8 +641,26 @@ is_blocked_by_list() { doorman log --search "$1" | grep -q ",block,From an AI,";
 check "a program can be on a list" within 10 is_blocked_by_list openssl
 check "the log names the list" is_blocked_by_list example.edu
 check "the command says what a list blocks" grep -Eq "^ +[0-9]+  ex\*ple.edu  # any site$" <(doorman show-blocklist "From an AI")
-sudo doorman remove /usr/bin/curl
+check "it explains the block" shows "^Blocked by  The list From an AI$" doorman explain /usr/bin/curl example.edu
 check "an own list can be deleted" sudo doorman delete-blocklist "From an AI"
+
+# A made-up name for the server of example.com. A real imitation would lead to criminals.
+printf '%s paypa1.example\n' "$answering" | sudo tee -a /etc/hosts >/dev/null
+doorman set warnings notify
+check "an app reaches a site that imitates another one" fetch http://paypa1.example/
+check "a notification warns about it" tells 20 "curl → paypa1.example" "?privacy"
+check "so does the command" shows "^  This looks like paypal.com, but it is another address" doorman warnings
+check "the window has a page for this" within 10 page Privacy press
+sleep 1
+screencapture -x privacy.png
+check "the site can be blocked there" within 10 page "Block curl → paypa1.example" press
+check "then no app reaches it" within 10 is_refused http://paypa1.example/
+check "the warning is gone" within 10 refute shows "paypa1.example" doorman warnings
+sudo doorman remove "*" "*.paypa1.example"
+sudo doorman remove /usr/bin/curl
+doorman set warnings list
+echo "--- what Doorman would warn about on this Mac"; doorman warnings
+echo "--- whom the apps have contacted"; doorman privacy; echo "--- end"
 check "the log can have one line for each domain" \
     grep -Eq "^/usr/bin/curl,.*,allow,,[*a-z.]*iana.org," <(doorman log --by-domain --no-blocked --search curl)
 check "the log leaves out what an earlier one had" test "$(doorman log --new | wc -l)" -gt "$(doorman log --new | wc -l)"
@@ -696,7 +714,7 @@ print_menu() { print_pictures 420 960 0 $((width - 960)) "$@"; }
 print_menu menu asked switched permission notification
 print_pictures 420 480 130 $(((width - 480) / 2)) question
 print_pictures 620 800 110 $(((width - 800) / 2)) list
-print_pictures 620 800 110 $(((width - 800) / 2)) window data month session speed icons columns connections map blocklists pasted import \
+print_pictures 620 800 110 $(((width - 800) / 2)) window data month session speed icons columns connections map blocklists pasted import privacy \
     settings rules limit signer
 
 # Another process, WebKit's, makes Safari's connections.

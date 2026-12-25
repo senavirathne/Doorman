@@ -122,6 +122,8 @@ For the menu and the window of whoever runs this. It applies at once and needs n
   doorman set menu-data <span>              show the data of this session, today or month below each app
   doorman set mode <mode>                   simple shows what people need every day, advanced shows everything
   doorman set pin <on or off>               keep the menu open in a small window, to watch the connections
+  doorman set warnings <where>              off, list to see them under Privacy, or notify for a notification
+                                            too, but only when a warning is almost certain
 
 OTHERS
   doorman keep-log                          show how much of the log of connections stays

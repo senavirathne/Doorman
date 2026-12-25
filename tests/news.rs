@@ -1,6 +1,6 @@
 //! What Doorman tells people while they do something else.
 
-use doorman::{BlockedApps, News, Paused};
+use doorman::{BlockedApps, News, Paused, WarningKind};
 
 #[test]
 fn many_apps_make_one_sentence() {
@@ -47,6 +47,17 @@ fn says_that_a_limit_has_ended() {
         assert_eq!(ended.title(), format!("The data limit of 1 GB for {name} has ended"));
     }
     assert_eq!(ended.text(), "It has used 640.0 MB of it. Now it has no limit any more.");
+}
+
+/// Such as a page in a browser that wants to look like another one.
+#[test]
+fn a_warning_is_news() {
+    let line = "warning imitation\t/Applications/Firefox.app\twww.paypa1.com\tThis looks like paypal.com.";
+    let Ok(News::Warning(warning)) = line.parse() else { panic!("{line}") };
+    assert_eq!((warning.kind, warning.title().as_str()), (WarningKind::Imitation, "Firefox → www.paypa1.com"));
+    assert_eq!(warning.text, "This looks like paypal.com.");
+    assert_eq!(News::Warning(warning).to_string(), line);
+    assert!("warning strange\t/usr/bin/curl\ta.example\t".parse::<News>().is_err());
 }
 
 #[test]

@@ -5,14 +5,14 @@ use std::io;
 use maud::{Html, html};
 
 use super::{Desktop, Page, Pages, mode_switch, navigation, problem_note, words};
-use crate::{KeepLog, LogLimit, MenuData, Mode, Reset, Setting, Settings, SpeedUnit, size};
+use crate::{KeepLog, LogLimit, MenuData, Mode, Reset, Setting, Settings, SpeedUnit, Warnings, size};
 
 /// Each with its title, what it is about, what a click does, and the text to click.
 const RESETS: [(Reset, &str, &str, &str, &str); 4] = [
     (
         Reset::Settings,
         "Settings",
-        "The speeds, the data in the menu, and how much of the log stays",
+        "The speeds, the data in the menu, the warnings, and how much of the log stays",
         "Reset these settings",
         "Reset",
     ),
@@ -62,8 +62,8 @@ impl<D: Desktop> Pages<D> {
 
     /// Only those on this page. The mode and the pin of the menu are elsewhere.
     fn reset_settings(&self) -> Result<(), String> {
-        let Settings { speed_unit, menu_data, .. } = Settings::default();
-        let settings = Settings { speed_unit, menu_data, ..self.settings() };
+        let Settings { speed_unit, menu_data, warnings, .. } = Settings::default();
+        let settings = Settings { speed_unit, menu_data, warnings, ..self.settings() };
         settings.save(&self.desktop.folder()).map_err(|error| error.to_string())?;
         let (now, first) = (LogLimit::load(self.profiles.file_in_use()), LogLimit::default());
         let limits = [
@@ -83,7 +83,7 @@ impl<D: Desktop> Pages<D> {
     }
 
     pub(super) fn settings_page(&self, note: Option<&str>, problem: Option<String>) -> io::Result<Html> {
-        let Settings { speed_unit, menu_data, .. } = self.settings();
+        let Settings { speed_unit, menu_data, warnings, .. } = self.settings();
         let title = |data| match data {
             MenuData::Session => "Current session",
             MenuData::Today => "Today",
@@ -121,6 +121,17 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 p { "A click on the total in the menu changes this too." }
+                h2.section { "Warnings" }
+                div.kinds role="radiogroup" aria-label="Warnings" {
+                    @for (choice, title) in [
+                        (Warnings::Off, "No warnings"),
+                        (Warnings::List, "Under Privacy"),
+                        (Warnings::Notify, "Also as notifications"),
+                    ] {
+                        a role="radio" aria-checked=(choice == warnings) href={ "?settings&warnings=" (choice) } { (title) }
+                    }
+                }
+                p { "Notifications only come for names that imitate a well-known site, and for apps that try to reach a site on a list against scams." }
                 h2.section { "Log of connections" }
                 div.controls {
                     (choices("Time that connections stay", [7, 14, 30].map(KeepLog::Days), KeepLog::Days(limit.days)))

@@ -85,6 +85,7 @@ A site's icon comes from the site itself, once a month. Doorman only asks sites 
 
 - **Speeds** in Mbit/s or in MB/s. 8 Mbit/s are 1 MB/s.
 - **Data in the menu** of the current session, of today or of this month.
+- **Warnings** of what is [worth a look](#privacy): none, under Privacy, or also as notifications. This is only in the beta.
 - **Log of connections:** how long they stay, and how large the log may get. At first that is 30 days and 100 MB. Doorman deletes what is older, and then the oldest until the rest fits. This is for the whole Mac, so it needs your approval.
 
 ```bash
@@ -93,6 +94,10 @@ doorman set speeds MB/s
 
 ```bash
 doorman set menu-data month
+```
+
+```bash
+doorman set warnings notify
 ```
 
 ```bash
@@ -488,6 +493,8 @@ Each column of the list then has a field of its own. With several, all have to m
 **Unusual** is an experiment: apps that connected to an address without a name for the first time, once Doorman has known them for a week.
 
 Doorman only warns, and changes nothing by itself. Click **Dismiss** if you know about it, and it doesn't come back. In Terminal, `doorman warnings` shows the same.
+
+Under [Settings](#settings), you can switch the warnings off. You can also get a notification for the first two kinds, because these are almost certain. That is off at first.
 
 Click an app for its report:
 

@@ -32,12 +32,12 @@ use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::tunnel::{PATIENCE, ServerStream, Target};
 use crate::{
-    Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Command, Connection, Country,
-    Day, Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse,
-    LogLimit, LoggedConnection, Moment, News, NotChanged, OwnLists, Part, Paused, Profiles, Proxies, Proxy, ProxyName,
-    ProxyPlace, ProxyTest, Question, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step,
-    StreamingSites, Undo, WayOut, http_path, http_request, icon_in_header, image_type, proxies_text, requested_host,
-    uninstalled_text,
+    Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Command, Connection, Contact,
+    Country, Day, Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress,
+    ListsInUse, LogLimit, LoggedConnection, Moment, News, NotChanged, OwnLists, Part, Paused, Profiles, Proxies, Proxy,
+    ProxyName, ProxyPlace, ProxyTest, Question, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step,
+    StreamingSites, Undo, Warning, WayOut, http_path, http_request, icon_in_header, image_type, proxies_text,
+    requested_host, uninstalled_text,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -252,7 +252,7 @@ pub struct Firewall<M> {
     icon_questions: Questions<Hostname, ()>,
     news: broadcast::Sender<News>,
     /// The apps that the news of this day were about.
-    told: Mutex<(Day, HashSet<AppPath>)>,
+    told: Mutex<Told>,
     signer_questions: Questions<(AppPath, Signer), Action>,
     rule_changes: watch::Sender<()>,
     /// Whether a profile is in use.
@@ -334,6 +334,22 @@ impl From<Action> for Decision {
     }
 }
 
+/// What Doorman has told people today, so that they hear of it once.
+#[derive(Default)]
+struct Told {
+    day: Option<Day>,
+    what: HashSet<String>,
+}
+
+impl Told {
+    fn is_new(&mut self, today: Day, what: String) -> bool {
+        if self.day != Some(today) {
+            *self = Self { day: Some(today), what: HashSet::new() };
+        }
+        self.what.insert(what)
+    }
+}
+
 impl<M: Mac> Firewall<M> {
     /// Keeps the data use and the log of connections in the folder.
     pub fn new(mac: M, file: RulesFile, records: impl Into<PathBuf>) -> Self {
@@ -348,7 +364,7 @@ impl<M: Mac> Firewall<M> {
         let streaming_sites = StreamingSites::new(file.path());
         let streaming_hosts = Mutex::new(streaming_sites.hosts().unwrap_or_default());
         let blocklists = Blocklists::new(records.join("blocklists"), own_lists);
-        let told = Mutex::new((mac.now().day, HashSet::new()));
+        let told = Mutex::default();
         let icons = Icons::new(records.join("icons"));
         let meter = Mutex::new(Meter::new(records, mac.now().day));
         let profiles = Profiles::new(file.path());
@@ -1311,6 +1327,7 @@ impl<M: Mac> Firewall<M> {
             download_seconds: Some(0),
             proxy: way.proxy.clone().filter(|_| action == Action::Allow),
         };
+        self.warn_about(&logged);
         if action == Action::Block {
             self.log.lock().unwrap().add(&logged);
             if logged.list.is_none() {
@@ -1410,13 +1427,17 @@ impl<M: Mac> Firewall<M> {
         if app.is_part_of_macos() || !self.is_only_missing_on_the_list(connection) {
             return;
         }
-        let today = self.mac.now().day;
-        let mut told = self.told.lock().unwrap();
-        if told.0 != today {
-            *told = (today, HashSet::new());
-        }
-        if told.1.insert(app.clone()) {
+        if self.told.lock().unwrap().is_new(self.mac.now().day, app.to_string()) {
             let _ = self.news.send(News::Blocked(BlockedApps(vec![app]))); // it's fine if nobody listens
+        }
+    }
+
+    /// Warns about what an app has just done, if that is almost certainly bad.
+    fn warn_about(&self, connection: &LoggedConnection) {
+        let contact = Contact::of_line(connection, &self.last_good.lock().unwrap());
+        let Some(warning) = Warning::about(&contact).filter(Warning::is_urgent) else { return };
+        if self.told.lock().unwrap().is_new(self.mac.now().day, warning.key()) {
+            let _ = self.news.send(News::Warning(warning)); // it's fine if nobody listens
         }
     }
 

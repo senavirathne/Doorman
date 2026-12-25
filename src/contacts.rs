@@ -66,6 +66,12 @@ impl Contact {
         contacts
     }
 
+    /// What Doorman has just let through or blocked.
+    pub(crate) fn of_line(line: &LoggedConnection, rules: &Rules) -> Self {
+        let (contact, _) = Self::of(line.program.bundle(), line.place(), &[line], rules);
+        Self { is_blocked: line.action == Action::Block, ..contact }
+    }
+
     /// With the latest connection.
     fn of(app: AppPath, to: Destination, lines: &[&LoggedConnection], rules: &Rules) -> (Self, Connection) {
         let latest = *lines.iter().max_by_key(|line| line.start).expect("it has connected");

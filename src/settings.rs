@@ -16,6 +16,7 @@ pub struct Settings {
     pub mode: Mode,
     /// Whether the menu stays open, in a window of its own.
     pub is_pinned: bool,
+    pub warnings: Warnings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,18 @@ pub enum Setting {
     MenuData(MenuData),
     Mode(Mode),
     Pin(bool),
+    Warnings(Warnings),
+}
+
+/// Where the user sees what is worth a look.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Warnings {
+    Off,
+    /// In the window, under Privacy.
+    #[default]
+    List,
+    /// There, and as a notification if it is almost certain. That isn't the default until few enough of them are wrong.
+    Notify,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,6 +96,7 @@ impl Settings {
             Setting::MenuData(data) => self.menu_data = data,
             Setting::Mode(mode) => self.mode = mode,
             Setting::Pin(is_pinned) => self.is_pinned = is_pinned,
+            Setting::Warnings(warnings) => self.warnings = warnings,
         }
     }
 }
@@ -95,7 +109,8 @@ impl Setting {
             "menu-data" => read(value, &MenuData::ALL).map(Self::MenuData),
             "mode" => read(value, &Mode::ALL).map(Self::Mode),
             "pin" => read(value, &ON_OR_OFF).map(|value| Self::Pin(value == ON_OR_OFF[0])),
-            _ => Err(format!("“{name}” isn’t a setting. These are: speeds, menu-data, mode, pin.")),
+            "warnings" => read(value, &Warnings::ALL).map(Self::Warnings),
+            _ => Err(format!("“{name}” isn’t a setting. These are: speeds, menu-data, mode, pin, warnings.")),
         }
     }
 }
@@ -105,6 +120,20 @@ pub(crate) fn read<T: Copy + Display>(text: &str, choices: &[T]) -> Result<T, St
     let names: Vec<String> = choices.iter().map(ToString::to_string).collect();
     let index = names.iter().position(|name| name == text);
     index.map(|index| choices[index]).ok_or_else(|| format!("“{text}” isn’t one of these: {}.", names.join(", ")))
+}
+
+impl Warnings {
+    pub(crate) const ALL: [Self; 3] = [Self::Off, Self::List, Self::Notify];
+}
+
+impl Display for Warnings {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Off => "off",
+            Self::List => "list",
+            Self::Notify => "notify",
+        })
+    }
 }
 
 impl SpeedUnit {
@@ -183,9 +212,9 @@ impl MenuData {
 
 impl Display for Settings {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let Self { speed_unit, menu_data, mode, is_pinned } = self;
+        let Self { speed_unit, menu_data, mode, is_pinned, warnings } = self;
         let pin = if *is_pinned { ON_OR_OFF[0] } else { ON_OR_OFF[1] };
-        writeln!(formatter, "speeds {speed_unit}\nmenu-data {menu_data}\nmode {mode}\npin {pin}")
+        writeln!(formatter, "speeds {speed_unit}\nmenu-data {menu_data}\nmode {mode}\npin {pin}\nwarnings {warnings}")
     }
 }
 

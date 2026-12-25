@@ -12,7 +12,7 @@ use super::why::{self, DAYS};
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note};
 use crate::{
     Action, App, AppPath, Contact, Day, Destination, Dismissed, Mode, Ownership, Relation, Rule, Signer, Source,
-    Warning, WarningKind, is_browser, size,
+    Warning, WarningKind, Warnings, is_browser, size,
 };
 
 /// So many of them fit on a page that someone still reads.
@@ -52,7 +52,10 @@ impl<D: Desktop> Pages<D> {
         let mut contacts = self.contacts(&log.unwrap_or_default(), &rules);
         contacts.retain(|contact| app.as_ref().is_none_or(|app| contact.app == *app));
         let today = self.desktop.now().day;
-        let warnings = Dismissed::new(self.desktop.folder()).leave_out(Warning::all(&contacts, today));
+        let warnings = match self.settings().warnings {
+            Warnings::Off => Vec::new(),
+            _ => Dismissed::new(self.desktop.folder()).leave_out(Warning::all(&contacts, today)),
+        };
         Ok(html! {
             (navigation(&self.profiles.list()?, &Page::Privacy))
             main {
