@@ -3,7 +3,7 @@
 use std::fs;
 
 use doorman::{
-    Action, Connection, Contact, Dismissed, Hostname, LoggedConnection, Options, Purpose, Rules, Warning, WarningKind,
+    Action, Connection, Dismissed, Hostname, LoggedConnection, Options, Purpose, Rules, Tallies, Warning, WarningKind,
     warnings_text,
 };
 
@@ -23,7 +23,7 @@ fn warnings(log: &[LoggedConnection]) -> Vec<Warning> {
     let is_blocked =
         |host: &Option<Hostname>| log.iter().any(|line| line.action == Action::Block && line.host == *host);
     let are_blocked = |all: &[Connection]| all.iter().map(|connection| is_blocked(&connection.host)).collect();
-    let contacts = Contact::all(log, &"allow * *\n".parse::<Rules>().unwrap(), are_blocked);
+    let contacts = Tallies::of(log.to_vec()).contacts(&"allow * *\n".parse::<Rules>().unwrap(), are_blocked);
     Warning::all(&contacts, "2026-12-22".parse().unwrap())
 }
 

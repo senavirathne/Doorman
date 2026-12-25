@@ -2,8 +2,8 @@
 
 use doorman::{
     Activity, BlocklistStatus, Countries, DayUse, ListSource, LoggedConnection, OwnList, Profile, Profiles, Purpose,
-    Router, Rules, SpeedUnit, Status, blocklists_text, by_country, countries_csv, coverage_text, data_of_days_csv,
-    data_of_hosts_text, data_text, rule_uses, rule_uses_text, summarize,
+    Router, RuleUses, Rules, SpeedUnit, Status, blocklists_text, by_country, countries_csv, coverage_text,
+    data_of_days_csv, data_of_hosts_text, data_text, rule_uses_text, summarize,
 };
 
 const ACTIVITY: &str = "\
@@ -126,7 +126,7 @@ country,programs,connections,bytes
 Sri Lanka,\"curl, nsurlsessiond\",3,0
 Germany,Mail,1,1200
 ";
-    assert_eq!(countries_csv(&by_country(&summarize(&log), &countries)), expected);
+    assert_eq!(countries_csv(&by_country(&summarize(log), &countries)), expected);
 }
 
 #[test]
@@ -138,7 +138,7 @@ connections  last        rule
           2  2026-12-22  allow * *
           2  2026-12-22  block /usr/bin/curl *.ads.com
 ";
-    assert_eq!(rule_uses_text(&rule_uses(&rules, &log())), expected);
+    assert_eq!(rule_uses_text(&RuleUses::of(&rules, log()).list(&rules)), expected);
 }
 
 #[test]
@@ -155,7 +155,7 @@ connections  entry
 Line 3 can't be used: https://example.com/ads
   HTTPS hides everything after the host. To block the whole site, write example.com.
 ";
-    assert_eq!(coverage_text(&list, Some(&list.coverage(&log())), 30), expected);
+    assert_eq!(coverage_text(&list, Some(&list.coverage(log())), 30), expected);
 }
 
 #[test]

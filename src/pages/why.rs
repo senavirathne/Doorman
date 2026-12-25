@@ -8,11 +8,11 @@ use maud::{Html, html};
 use super::overview::icon;
 use super::{Desktop, Page, Pages, Query, brief, mode_switch, navigation, problem_note, state};
 use crate::{
-    Action, Advice, App, AppPath, Connection, Contact, Destination, End, Explanation, LoggedConnection, Mode, Moment,
-    Rule, Rules, Source, Warning,
+    Action, Advice, App, AppPath, Connection, Contact, Days, Destination, End, Explanation, Mode, Moment, Rule, Rules,
+    Source, Tallies, Warning,
 };
 
-pub(super) const DAYS: u16 = 30;
+pub(super) const DAYS: u32 = 30;
 
 /// What to add to the address of a page, so that a warning doesn't come again.
 pub(super) fn dismissal(warning: &Warning) -> String {
@@ -46,19 +46,20 @@ impl<D: Desktop> Pages<D> {
 
     /// What was blocked, if that is in the log.
     fn blocked(&self, query: &Query, rules: &Rules) -> Option<(Contact, Explanation)> {
-        let (app, to): (AppPath, Destination) = (query.get("app")?, query.get("to")?);
-        let mut log = self.desktop.connections(DAYS).unwrap_or_default();
-        log.retain(|line| line.program.bundle() == app && line.place() == to);
-        let contact = self.contacts(&log, rules).pop()?;
+        let contact = self.contacts(&self.tallies()?.only(query.get("app")?, query.get("to")?), rules).pop()?;
         let explanation = contact.block.clone()?;
         Some((contact, explanation))
     }
 
-    /// Whom the apps have contacted, as far as this log goes.
-    pub(super) fn contacts(&self, log: &[LoggedConnection], rules: &Rules) -> Vec<Contact> {
-        Contact::all(log, rules, |connections: &[Connection]| {
-            rules.block(connections, &self.desktop.listed(connections))
-        })
+    /// Whom the apps have contacted. None if the firewall is off.
+    pub(super) fn tallies(&self) -> Option<Tallies> {
+        let tallies = self.past_and_today(&self.tallies, Days::Last(DAYS), (), |log| Tallies::of(log));
+        tallies.map(|[past, today]| past.with(today))
+    }
+
+    pub(super) fn contacts(&self, tallies: &Tallies, rules: &Rules) -> Vec<Contact> {
+        tallies
+            .contacts(rules, |connections: &[Connection]| rules.block(connections, &self.desktop.listed(connections)))
     }
 
     pub(super) fn why_page(&self, query: &Query, mode: Mode, problem: Option<String>) -> io::Result<Html> {

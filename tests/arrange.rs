@@ -30,7 +30,7 @@ fn countries() -> Countries {
 
 fn places(filter: Filter) -> Vec<String> {
     let nowhere = Exported::new(std::env::temp_dir().join("doorman-no-exports"));
-    let lines = filter.summarize(&log(), &countries(), &nowhere, |_| Vec::new());
+    let lines = filter.summarize(log(), &countries(), &nowhere, |_| Vec::new());
     lines.iter().map(|line| format!("{} {}", line.latest.program.name(), line.place)).collect()
 }
 
@@ -57,7 +57,7 @@ fn the_country_is_a_column_too() {
     let countries = Countries::from(&b"\0\0\0\x03\x8e\0\0\0US\x8e\0\0\x02LK\x8f\0\0\0\0\0"[..]);
     let nowhere = Exported::new(std::env::temp_dir().join("doorman-no-exports"));
     let places = |filter: &Filter| -> Vec<String> {
-        let lines = filter.summarize(&log(), &countries, &nowhere, |_| Vec::new());
+        let lines = filter.summarize(log(), &countries, &nowhere, |_| Vec::new());
         lines.iter().map(|line| line.place.to_string()).collect()
     };
     let sorted = |order: &str| places(&Filter { order: order.parse().unwrap(), ..Filter::default() });
@@ -73,7 +73,7 @@ fn the_country_is_a_column_too() {
 
     let filter = Filter { order: "country".parse().unwrap(), ..Filter::default() };
     let groups = |by: GroupBy| -> Vec<String> {
-        let lines = filter.summarize(&log(), &countries, &nowhere, |_| Vec::new());
+        let lines = filter.summarize(log(), &countries, &nowhere, |_| Vec::new());
         let groups = group(lines, by, &countries, &filter);
         groups
             .into_iter()
@@ -91,7 +91,7 @@ fn lines_can_be_in_groups() {
     let nowhere = Exported::new(std::env::temp_dir().join("doorman-no-exports"));
     let groups = |by: &str, order: &str| -> Vec<String> {
         let filter = Filter { order: order.parse().unwrap(), ..Filter::default() };
-        let lines = filter.summarize(&log(), &countries(), &nowhere, |_| Vec::new());
+        let lines = filter.summarize(log(), &countries(), &nowhere, |_| Vec::new());
         let groups = group(lines, by.parse().unwrap(), &countries(), &filter);
         groups.iter().map(|group| format!("{}: {} {}", group.name, group.lines.len(), group.count)).collect()
     };
@@ -107,7 +107,7 @@ fn lines_can_be_in_groups() {
     assert!("color".parse::<GroupBy>().is_err());
 
     let filter = Filter { order: "data".parse().unwrap(), ..Filter::default() };
-    let lines = filter.summarize(&log(), &countries(), &nowhere, |_| Vec::new());
+    let lines = filter.summarize(log(), &countries(), &nowhere, |_| Vec::new());
     let groups = group(lines, GroupBy::Site, &countries(), &filter);
     let table = groups_csv(&groups, GroupBy::Site);
     let expected = "\
@@ -132,7 +132,7 @@ fn each_day_can_be_a_group() {
     let nowhere = Exported::new(std::env::temp_dir().join("doorman-no-exports"));
     let groups = |by: GroupBy| -> Vec<(String, usize, u64, u64)> {
         let filter = Filter { by_day: by == GroupBy::Date, ..Filter::default() };
-        let lines = filter.summarize(&log, &countries(), &nowhere, |_| Vec::new());
+        let lines = filter.summarize(log.clone(), &countries(), &nowhere, |_| Vec::new());
         let groups = group(lines, by, &countries(), &filter);
         groups.into_iter().map(|group| (group.name, group.lines.len(), group.count, group.received)).collect()
     };

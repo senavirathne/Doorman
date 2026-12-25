@@ -7,20 +7,24 @@ use maud::{Html, html};
 
 use super::map;
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note};
+use crate::report::Lines;
 use crate::{
-    Action, Column, Connection, Countries, Country, Exported, Filter, GroupBy, Mode, Order, Profile, RulesFile,
-    SpeedUnit, Summary, csv, question_for_ai, size,
+    Action, Column, Connection, Countries, Country, Day, Days, Exported, Filter, GroupBy, Mode, Order, Profile,
+    RulesFile, SpeedUnit, Summary, csv, question_for_ai, size,
 };
 
 impl<D: Desktop> Pages<D> {
     pub(super) fn connections_page(&self, selection: &Selection, export: Option<&str>) -> io::Result<Html> {
-        let log = self.desktop.connections(selection.days);
-        let is_off = log.is_none();
+        let (by_day, now) = (selection.filter.by_day, self.desktop.now());
+        let lines = self.past_and_today(&self.lines, selection.days, by_day, |log| Lines::of(log, by_day));
+        let is_off = lines.is_none();
+        let first = self.desktop.log_size().and_then(|log| log.first());
         let countries = self.desktop.countries();
         let exported = Exported::new(self.desktop.folder());
         let rules = RulesFile::new(self.profiles.file_in_use()).load()?;
         let are_blocked = |connections: &[Connection]| rules.block(connections, &self.desktop.listed(connections));
-        let lines = selection.filter.summarize(&log.unwrap_or_default(), countries, &exported, are_blocked);
+        let lines = lines.map(|[past, today]| past.with(today)).unwrap_or_default();
+        let lines = selection.filter.select(lines, countries, &exported, are_blocked);
         let question = question_for_ai(&selection.filter, &lines, countries);
         let is_exported = match export {
             Some("copy") => {
@@ -56,7 +60,8 @@ impl<D: Desktop> Pages<D> {
                     Err(problem) => { (problem_note(problem)) }
                 }
                 @if let Some(problem) = selection.filter.problem() { (problem_note(&problem)) }
-                div.toolbar { (selection.time_choice()) (selection.view_choice()) (selection.search_field()) }
+                div.toolbar { (selection.time_choice(now.day)) (selection.view_choice()) (selection.search_field()) }
+                @if let Days::Between(..) = selection.days { (selection.dates(first, now.day)) }
                 div.arrange {
                     (selection.decision_choice()) (selection.group_choice()) (selection.order_choice()) (selection.filters())
                     @if let Some(usual) = selection.usual() {
@@ -79,6 +84,7 @@ impl<D: Desktop> Pages<D> {
                         p { "The countries come from public records. For a large company, this can be where the company is, and not its server." }
                     }
                 }
+                @if lines.is_empty() && !is_off { p { "There are no connections to show." } }
                 footer.status {
                     p {
                         (lines.len()) @if lines.len() == 1 { " line" } @else { " lines" }
@@ -133,7 +139,7 @@ impl View {
 /// The part of the log that the connections page shows and exports.
 #[derive(Clone)]
 pub(super) struct Selection {
-    pub(super) days: u16,
+    pub(super) days: Days,
     pub(super) filter: Filter,
     pub(super) group: Option<GroupBy>,
     pub(super) view: View,
@@ -165,7 +171,7 @@ impl Selection {
             by_day: group == Some(GroupBy::Date),
         };
         Self {
-            days: query.get("days").unwrap_or(1),
+            days: days(query),
             filter,
             group,
             view: query.text("view").and_then(View::of).unwrap_or_default(),
@@ -194,13 +200,33 @@ impl Selection {
         }
     }
 
-    fn time_choice(&self) -> Html {
+    fn time_choice(&self, today: Day) -> Html {
+        let choices = [(1, "Today"), (7, "7 days"), (30, "30 days")].map(|(number, title)| (Days::Last(number), title));
+        let address = |days: Days| Self { days, ..self.clone() }.address(None);
+        let is_other = !choices.iter().any(|(days, _)| *days == self.days);
         html! {
             div.kinds role="radiogroup" aria-label="Time" {
-                @for (days, title) in [(1, "Today"), (7, "7 days"), (30, "30 days")] {
-                    a role="radio" aria-checked=(days == self.days)
-                        href=(Self { days, ..self.clone() }.address(None)) { (title) }
+                @for (days, title) in choices {
+                    a role="radio" aria-checked=(days == self.days) href=(address(days)) { (title) }
                 }
+                @let days = if is_other { self.days } else { Days::between(today.previous(), today.previous()) };
+                a role="radio" aria-checked=(is_other) href=(address(days)) { "Other days…" }
+            }
+        }
+    }
+
+    /// For any days that the log has. Only these are loaded.
+    fn dates(&self, first: Option<Day>, today: Day) -> Html {
+        let range = self.days.range(today);
+        let first = first.unwrap_or(today);
+        html! {
+            form.at-once.dates {
+                @for (key, value) in self.fields() {
+                    @if !["from", "to"].contains(&key) { input type="hidden" name=(key) value=(value); }
+                }
+                label { "From " input type="date" name="from" required min=(first) max=(today) value=(range.start()); }
+                label { "to " input type="date" name="to" required min=(first) max=(today) value=(range.end()); }
+                small { "The log begins " (first.with_on(today)) "." }
             }
         }
     }
@@ -387,7 +413,11 @@ impl Selection {
     fn fields(&self) -> Vec<(&'static str, String)> {
         let Filter { search, country, faster_than, without_browsers, .. } = &self.filter;
         let Filter { only, without_exported, by_domain, is_regex, columns, order, .. } = &self.filter;
-        let mut fields = vec![("connections", String::new()), ("days", self.days.to_string())];
+        let mut fields = vec![("connections", String::new())];
+        match self.days {
+            Days::Last(number) => fields.push(("days", number.to_string())),
+            Days::Between(first, last) => fields.extend([("from", first.to_string()), ("to", last.to_string())]),
+        }
         fields.extend((!search.is_empty()).then(|| ("search", search.clone())));
         fields.extend(country.map(|country| ("country", country.to_string())));
         for (is_on, key, value) in [
@@ -428,6 +458,15 @@ impl Selection {
             query.append_pair("do", export);
         }
         format!("?{}", query.finish())
+    }
+}
+
+/// A single day needs only one of the dates.
+fn days(query: &Query) -> Days {
+    let day = |key| query.get::<Day>(key);
+    match (day("from").or(day("to")), day("to").or(day("from"))) {
+        (Some(first), Some(last)) => Days::between(first, last),
+        _ => query.text("days").and_then(|days| days.parse().ok()).unwrap_or(Days::Last(1)),
     }
 }
 

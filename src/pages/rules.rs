@@ -5,9 +5,9 @@ use std::io;
 use maud::{Html, html};
 
 use super::{Desktop, EVERYTHING, Page, Pages, brief, mode_switch, navigation, problem_note};
-use crate::{App, Mode, ProfileName, rule_uses};
+use crate::{App, Days, Mode, ProfileName, RuleUses};
 
-const DAYS_OF_LOG: u16 = 30;
+const DAYS_OF_LOG: u32 = 30;
 
 impl<D: Desktop> Pages<D> {
     pub(super) fn rules_page(&self, profile: &ProfileName, problem: Option<String>) -> io::Result<Html> {
@@ -15,7 +15,9 @@ impl<D: Desktop> Pages<D> {
         let profiles = self.profiles.list()?;
         let shown = profiles.iter().find(|other| other.name == *profile);
         let shown = shown.ok_or_else(|| io::Error::other(format!("There is no profile {profile}.")))?;
-        let log = self.desktop.connections(DAYS_OF_LOG).unwrap_or_default();
+        let uses = self
+            .past_and_today(&self.rule_uses, Days::Last(DAYS_OF_LOG), rules.clone(), |log| RuleUses::of(&rules, log));
+        let uses = uses.map(|[past, today]| past.with(today)).unwrap_or_default();
         let now = self.desktop.now();
         Ok(html! {
             (navigation(&profiles, &Page::Rules(profile.clone())))
@@ -28,7 +30,7 @@ impl<D: Desktop> Pages<D> {
                         tr { th { "App" } th { "Where to" } th { "What" } th.number { "Times" } th.number { "Last" } th {} }
                     }
                     tbody data-list="sorted" {
-                        @for (rule, count, last) in rule_uses(&rules, &log) {
+                        @for (rule, count, last) in uses.list(&rules) {
                             tr data-key=(rule) {
                                 td { strong { (rule.app.name()) } @if let App::At(path) = &rule.app { small { (path) } } }
                                 td { @if rule.destination == EVERYTHING { "every address" } @else { (rule.destination) } }

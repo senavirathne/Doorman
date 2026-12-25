@@ -49,7 +49,7 @@ fn a_connection_is_one_line_with_tabs() {
 #[test]
 fn a_failed_check_takes_no_answer_away() {
     let line = |start: &str, signer: &str| logged(&CURL.replace("09:05:07", start).replace("Apple", signer));
-    let known = |log: &[LoggedConnection]| summarize(log).remove(0).signatures;
+    let known = |log: &[LoggedConnection]| summarize(log.to_vec()).remove(0).signatures;
     let at = |time: &str| format!("2026-12-22 {time}").parse::<Moment>().unwrap();
 
     let log = [line("09:00:00", "nobody"), line("09:10:00", "Apple"), line("09:20:00", "unverified (quit)")];
@@ -57,7 +57,7 @@ fn a_failed_check_takes_no_answer_away() {
         let signatures = known(&log);
         assert_eq!((signatures.signer(), signatures.answered()), (Some(&Signer::Apple), Some(at("09:10:00"))));
         assert_eq!(signatures.newer_failure(), Some(&(at("09:20:00"), Unverified::Quit.into())), "people can see it");
-        assert!(csv(&summarize(&log), &Countries::default()).contains(",Apple,allow,"));
+        assert!(csv(&summarize(log), &Countries::default()).contains(",Apple,allow,"));
     }
     let later = known(&[line("09:20:00", "unverified (quit)"), line("09:30:00", "Apple")]);
     assert_eq!((later.answered(), later.newer_failure()), (Some(at("09:30:00")), None));
@@ -71,7 +71,7 @@ fn a_failed_check_takes_no_answer_away() {
 #[test]
 fn what_is_open_at_the_same_time_counts_once() {
     let line = |start: &str, seconds: &str| logged(&CURL.replace("09:05:07 | 12", &format!("{start} | {seconds}")));
-    let seconds = |log: &[LoggedConnection]| summarize(log)[0].open_times.seconds();
+    let seconds = |log: &[LoggedConnection]| summarize(log.to_vec())[0].open_times.seconds();
     assert_eq!(seconds(&[line("09:05:00", "30")]), Some(30));
     assert_eq!(seconds(&[line("09:05:20", "30+"), line("09:05:00", "30"), line("09:05:05", "5")]), Some(50));
     assert_eq!(seconds(&[line("09:05:00", "30"), line("23:59:50", "20")]), Some(50));
@@ -87,7 +87,7 @@ fn the_speed_is_about_the_seconds_of_a_download() {
         let line = CURL.replace("09:05:07", start).replace("| 1200 |", &format!("| {received} |"));
         logged(&(line.strip_suffix('0').unwrap().to_string() + seconds))
     };
-    let speed = |log: &[LoggedConnection]| summarize(log)[0].downloaded.speed();
+    let speed = |log: &[LoggedConnection]| summarize(log.to_vec())[0].downloaded.speed();
     let first = line("09:00:00", "3000000", "3");
     assert_eq!(speed(std::slice::from_ref(&first)), 1_000_000);
     let at_the_same_time = [first.clone(), line("09:00:00", "1500000", "0")];
@@ -174,7 +174,7 @@ fn sums_up_what_a_program_does_at_a_destination() {
     let blocked = CURL.replace("allow", "block").replace("09:05:07", "11:00:00");
     let by_hand = CURL.replace("/Users/me/router.sh (/bin/bash) < /usr/sbin/cron", "/bin/zsh");
     let log = [CURL, &second, &blocked, &by_hand, CHROME].map(logged);
-    let summaries = summarize(&log);
+    let summaries = summarize(log);
     assert_eq!(summaries.len(), 4);
     let Summary { count, first, last, sent, received, is_open, latest, .. } = &summaries[1];
     assert_eq!((*count, *sent, *received, *is_open), (2, 100, 2400, true));
@@ -190,10 +190,10 @@ fn a_line_has_the_speed_of_its_hosts() {
         logged(&CHROME.replace("www.google.com", host).replace("| 150000 |", &format!("| {speed} |")))
     };
     let log = [line("a.example.com", "50"), line("a.example.com", "50"), line("b.example.com", "200")];
-    assert_eq!(summarize(&log).iter().map(|line| line.speed).collect::<Vec<_>>(), [50, 200]);
+    assert_eq!(summarize(log.clone()).iter().map(|line| line.speed).collect::<Vec<_>>(), [50, 200]);
     let by_domain = Filter { by_domain: true, ..Filter::default() };
     let nowhere = std::env::temp_dir().join("doorman-no-exports");
-    let domain = &by_domain.summarize(&log, &countries(), &doorman::Exported::new(nowhere), |_| Vec::new())[0];
+    let domain = &by_domain.summarize(log, &countries(), &doorman::Exported::new(nowhere), |_| Vec::new())[0];
     assert_eq!(domain.speed, 250);
 }
 
@@ -210,7 +210,7 @@ fn slow_downloads_can_be_left_out() {
     ];
     let nowhere = std::env::temp_dir().join("doorman-no-exports");
     let hosts = |filter: Filter| -> Vec<String> {
-        let lines = filter.summarize(&log, &countries(), &doorman::Exported::new(&nowhere), |_| Vec::new());
+        let lines = filter.summarize(log.clone(), &countries(), &doorman::Exported::new(&nowhere), |_| Vec::new());
         lines.iter().map(|line| line.place.to_string()).collect()
     };
     let faster = |speed: &str| Filter { faster_than: Some(speed.parse().unwrap()), ..Filter::default() };
@@ -227,10 +227,10 @@ fn the_memory_of_exports_has_a_limit() {
     let (exported, file) = (doorman::Exported::new(&folder), folder.join("exported"));
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(&file, "0123456789abcdef\n".repeat(50_000)).unwrap();
-    let summaries = summarize(&[logged(CURL)]);
+    let summaries = summarize([logged(CURL)]);
     exported.add(&summaries).unwrap();
     let without_exported = Filter { without_exported: true, ..Filter::default() };
-    assert!(without_exported.summarize(&[logged(CURL)], &countries(), &exported, |_| Vec::new()).is_empty());
+    assert!(without_exported.summarize([logged(CURL)], &countries(), &exported, |_| Vec::new()).is_empty());
     assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 50_000);
     std::fs::remove_dir_all(folder).unwrap();
 }
@@ -240,8 +240,8 @@ fn a_spreadsheet_can_read_it() {
     let odd = CHROME.replace("Google Chrome.app", "It's \"Odd\", really.app").replace(" | 20+ | allow", " | 3 | allow");
     let through_proxy = LoggedConnection { proxy: Some("work".parse().unwrap()), ..logged(CURL) };
     assert_eq!(through_proxy.to_string().parse::<LoggedConnection>().unwrap(), through_proxy);
-    assert_eq!(summarize(&[logged(CURL), through_proxy.clone()]).len(), 2, "each way has a line of its own");
-    let summaries = summarize(&[through_proxy, logged(&odd)]);
+    assert_eq!(summarize([logged(CURL), through_proxy.clone()]).len(), 2, "each way has a line of its own");
+    let summaries = summarize([through_proxy, logged(&odd)]);
     let text = csv(&summaries, &countries());
     let expected = "\
 program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,seconds open,sent bytes,received bytes,Mbit/s while downloading,still open,proxy
@@ -253,7 +253,7 @@ program,started by,signed by,decision,blocklist,domain,address,country,port,URL,
 
 #[test]
 fn the_question_comes_with_the_connections() {
-    let summaries = summarize(&[logged(CURL)]);
+    let summaries = summarize([logged(CURL)]);
     let table = csv(&summaries, &countries());
     let question = question_for_ai(&Filter::default(), &summaries, &countries());
     assert!(question.contains("unusual") && question.ends_with(&table), "{question}");

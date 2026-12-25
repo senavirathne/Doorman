@@ -17,17 +17,17 @@ use std::time::Duration;
 
 use doorman::{
     ACTIVITY_SOCKET, About, Activity, AiApps, AiChanges, BlocklistStatus, COUNTRIES, Changes, Command, Connection,
-    Contact, Countries, DayUse, Destination, Dismissed, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest,
-    LogSize, LoggedConnection, Moment, NotChanged, Options, OwnList, OwnLists, ProfileName, Profiles, Proxies,
-    ProxyTest, Question, RULES, Reset, Router, Rules, RulesFile, SHORT_HELP, Settings, Status, Step, StreamingSites,
-    VERSION, Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv, coverage_text,
-    csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, prompts_text,
-    proxies_text, question_for_ai, read_list, rule_uses, rule_uses_text, schedule_text, streaming_sites_text,
+    Contact, Countries, DayUse, Days, Destination, Dismissed, Exported, HELP, ListsInUse, Log, LogForm, LogLimit,
+    LogRequest, LogSize, Moment, NotChanged, Options, OwnList, OwnLists, ProfileName, Profiles, Proxies, ProxyTest,
+    Question, RULES, Reset, Router, RuleUses, Rules, RulesFile, SHORT_HELP, Settings, Status, Step, StreamingSites,
+    Tallies, VERSION, Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv,
+    coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed,
+    prompts_text, proxies_text, question_for_ai, read_list, rule_uses_text, schedule_text, streaming_sites_text,
     uninstalled_text, user_folder, warnings_text,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
-const DAYS_OF_LOG: u16 = 30;
+const DAYS_OF_LOG: u32 = 30;
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -135,7 +135,10 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         Command::Start => start(),
         Command::Status => show_status(&profiles, &lists),
         Command::Rules => show(&file(profile)?.load()?.to_string()),
-        Command::RuleUses => show(&rule_uses_text(&rule_uses(&file(profile)?.load()?, &read_log(DAYS_OF_LOG)?))),
+        Command::RuleUses => {
+            let rules = file(profile)?.load()?;
+            show(&rule_uses_text(&RuleUses::of(&rules, read_log(Days::Last(DAYS_OF_LOG))?).list(&rules)))
+        }
         Command::AiApps => {
             let apps = AiApps::new(rules).list()?;
             show(&apps.iter().map(|app| format!("{app}\n")).collect::<String>())
@@ -281,7 +284,7 @@ fn show_log(LogRequest { days, filter, form }: &LogRequest, rules: &RulesFile) -
     let are_blocked = |connections: &[Connection]| {
         rules.block(connections, &listed(ACTIVITY_SOCKET, connections).unwrap_or_default())
     };
-    let summaries = filter.summarize(&log, &countries, &exported, are_blocked);
+    let summaries = filter.summarize(log, &countries, &exported, are_blocked);
     show(&match form {
         LogForm::Table => csv(&summaries, &countries),
         LogForm::ForAi => question_for_ai(filter, &summaries, &countries),
@@ -301,11 +304,11 @@ fn contacts(rules: &Rules) -> io::Result<Vec<Contact>> {
     let are_blocked = |connections: &[Connection]| {
         rules.block(connections, &listed(ACTIVITY_SOCKET, connections).unwrap_or_default())
     };
-    Ok(Contact::all(&read_log(DAYS_OF_LOG)?, rules, are_blocked))
+    Ok(Tallies::of(read_log(Days::Last(DAYS_OF_LOG))?).contacts(rules, are_blocked))
 }
 
-fn read_log(days: u16) -> io::Result<Vec<LoggedConnection>> {
-    LoggedConnection::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)
+fn read_log(days: Days) -> io::Result<Log> {
+    Log::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)
 }
 
 fn read_file(file: &Path) -> io::Result<OwnList> {
@@ -315,8 +318,8 @@ fn read_file(file: &Path) -> io::Result<OwnList> {
 }
 
 fn show_coverage(list: &OwnList) -> io::Result<()> {
-    let log = LoggedConnection::read(ACTIVITY_SOCKET, DAYS_OF_LOG).ok();
-    let coverage = log.as_ref().map(|log| list.coverage(log));
+    let log = Log::read(ACTIVITY_SOCKET, Days::Last(DAYS_OF_LOG)).ok();
+    let coverage = log.map(|log| list.coverage(log));
     show(&coverage_text(list, coverage.as_ref(), DAYS_OF_LOG))
 }
 

@@ -13,6 +13,7 @@ mod limit;
 mod map;
 mod menu;
 mod overview;
+mod past;
 mod pause;
 mod privacy;
 mod profile;
@@ -39,12 +40,14 @@ use maud::{DOCTYPE, Html, html};
 
 use self::blocklists::Draft;
 use self::connections::Selection;
+use self::past::Past;
 use self::settings::asks_to_keep_all;
 use self::simple::Simple;
+use crate::report::Lines;
 use crate::{
-    Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, Dismissed, End, Host,
-    Kind, LogSize, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject,
-    typed_site,
+    Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Days, Destination, Dismissed, End,
+    Host, Kind, LogSize, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, RuleUses, Rules,
+    Subject, Tallies, typed_site,
 };
 
 /// What the window needs from the Mac.
@@ -85,8 +88,8 @@ pub trait Desktop {
     /// Tells where addresses are.
     fn countries(&self) -> &Countries;
 
-    /// The log of the last days, today included. None if the firewall is off.
-    fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>>;
+    /// Goes through the log of these days. The open connections come last. None if the firewall is off.
+    fn connections(&self, days: Days) -> Option<Box<dyn Iterator<Item = LoggedConnection> + '_>>;
 
     /// What that log has for each day. None if the firewall is off.
     fn log_size(&self) -> Option<LogSize>;
@@ -124,6 +127,11 @@ pub struct Pages<D> {
     desktop: D,
     /// The blocklist that someone looks at, until they save it.
     draft: RefCell<Option<Draft>>,
+    /// The connections of the days that someone looks at, with lines for each day or without.
+    lines: RefCell<Option<Past<bool, Lines>>>,
+    rule_uses: RefCell<Option<Past<Rules, RuleUses>>>,
+    /// Whom the apps have contacted in the last 30 days.
+    tallies: RefCell<Option<Past<(), Tallies>>>,
 }
 
 /// The simple mode has these pages too. Everything else is a single one there.
@@ -156,7 +164,14 @@ enum Page {
 
 impl<D: Desktop> Pages<D> {
     pub fn new(profiles: Profiles, desktop: D) -> Self {
-        Self { profiles, desktop, draft: RefCell::default() }
+        Self {
+            profiles,
+            desktop,
+            draft: RefCell::default(),
+            lines: RefCell::default(),
+            rule_uses: RefCell::default(),
+            tallies: RefCell::default(),
+        }
     }
 
     /// Makes the change that the address asks for, and returns the page to show next. `SCRIPT_NAME` and `MODE` are the
@@ -228,8 +243,8 @@ impl<D: Desktop> Pages<D> {
         document(content, again, mode, is_menu)
     }
 
-    /// The address that loads a page again, so that it follows what happens elsewhere. It repeats no change. None for the
-    /// draft of a list, which nothing else changes.
+    /// The address that loads a page again, so that it follows what happens elsewhere. It repeats no change. None for what
+    /// nothing else changes, such as the draft of a list or the connections of last week.
     fn again(&self, page: &Page, query: &Query) -> Option<String> {
         let profile = |name: &ProfileName, keys: &[&str]| {
             let mut address = Serializer::new(String::new());
@@ -246,7 +261,11 @@ impl<D: Desktop> Pages<D> {
             Page::New => "?new".to_string(),
             Page::Off => "?off".to_string(),
             Page::Data => format!("?data={}", query.text("data").unwrap_or_default()),
-            Page::Connections => Selection::of(query, self.settings().speed_unit).address(None),
+            Page::Connections => {
+                let selection = Selection::of(query, self.settings().speed_unit);
+                let today = self.desktop.now().day;
+                return selection.days.range(today).contains(&today).then(|| selection.address(None));
+            }
             Page::Blocklists(_) => "?blocklists".to_string(),
             // The whole log takes a while, and nothing on the page changes by itself.
             Page::List | Page::Privacy | Page::Why | Page::About => return None,

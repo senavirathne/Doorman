@@ -8,11 +8,11 @@ use maud::{Html, html};
 
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note, words};
 use crate::{
-    BlocklistStatus, Coverage, Difference, LIST_FORMAT, LineCoverage, ListName, ListSource, ListsInUse, Mode, Moment,
-    OwnList, OwnLists, PublicList, Purpose, format_for_ai,
+    BlocklistStatus, Coverage, Days, Difference, LIST_FORMAT, LineCoverage, ListName, ListSource, ListsInUse, Mode,
+    Moment, OwnList, OwnLists, PublicList, Purpose, format_for_ai,
 };
 
-const DAYS_OF_LOG: u16 = 30;
+const DAYS_OF_LOG: u32 = 30;
 /// After so many days, it looks as if nobody looks after a list any more.
 const OLD: i64 = 30;
 
@@ -24,6 +24,7 @@ struct Lists {
 }
 
 /// A list on its page, before someone saves it.
+#[derive(Clone)]
 pub(super) struct Draft {
     list: OwnList,
     /// None if it is a new one.
@@ -105,7 +106,7 @@ impl<D: Desktop> Pages<D> {
             }
             draft.list.clone()
         };
-        let shown: Vec<usize> = list.coverage(&[]).lines.iter().map(|shown| shown.line.number).collect();
+        let shown: Vec<usize> = list.coverage([]).lines.iter().map(|shown| shown.line.number).collect();
         shown.into_iter().filter(|number| !query.has(&key(*number))).for_each(|number| list.remove_line(number));
         if list.lines().next().is_none() {
             return Err("Choose at least one line.".to_string());
@@ -188,19 +189,19 @@ impl<D: Desktop> Pages<D> {
 
     /// Shows the draft, and what it would have blocked.
     pub(super) fn list_page(&self, query: &Query, problem: Option<String>) -> io::Result<Html> {
-        let draft = self.draft.borrow();
-        let Some(Draft { list, saved_as }) = draft.as_ref() else {
+        // A copy, because the app shows other pages while it goes through a long log.
+        let Some(Draft { list, saved_as }) = self.draft.borrow().clone() else {
             return self.blocklists_page(query, None, problem);
         };
         let own = OwnLists::new(self.profiles.file_in_use());
-        let log = self.desktop.connections(DAYS_OF_LOG);
+        let log = self.desktop.connections(Days::Last(DAYS_OF_LOG));
         let is_off = log.is_none();
-        let Coverage { connections, covered, lines } = list.coverage(&log.unwrap_or_default());
+        let Coverage { connections, covered, lines } = list.coverage(log.into_iter().flatten());
         let count_of_lines = list.lines().count();
         Ok(html! {
             (navigation(&self.profiles.list()?, &Page::List))
             main {
-                h1 { @if let Some(name) = saved_as { (name) } @else { "Import a block list" } }
+                h1 { @if let Some(name) = &saved_as { (name) } @else { "Import a block list" } }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 p {
                     @if is_off {
@@ -212,12 +213,12 @@ impl<D: Desktop> Pages<D> {
                 form.list {
                     input type="hidden" name="blocklists" value="";
                     div.settings {
-                        @if let Some(name) = saved_as {
+                        @if let Some(name) = &saved_as {
                             input type="hidden" name="save" value=(name);
                             button.button { "Save without the lines that are off" }
                             a.quiet href=(link("delete", name)) { "Delete this list" }
                         } @else {
-                            input type="text" name="save" required maxlength="64" aria-label="Name" value=(free_name(list, &own)?);
+                            input type="text" name="save" required maxlength="64" aria-label="Name" value=(free_name(&list, &own)?);
                             button.button { "Add this list" }
                         }
                     }

@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
-    App, AppPath, Day, Destination, Host, Invalid, Limit, LogLimit, Moment, Part, Period, ProfileName, Rules, activity,
-    records,
+    App, AppPath, Day, Days, Destination, Host, Invalid, Limit, LogLimit, Moment, Part, Period, ProfileName, Rules,
+    activity, records,
 };
 
 /// A year, and the rest of the month in which it began.
@@ -408,7 +408,7 @@ impl<Name: Clone + Ord + fmt::Display + FromStr> DailySums<Name> {
     }
 
     fn earlier_files(&self, days: u16) -> Vec<(Day, PathBuf)> {
-        let mut files = records::recent(&self.folder, self.day, days);
+        let mut files = records::within(&self.folder, &Days::Last(days.into()).range(self.day));
         files.retain(|(day, _)| *day != self.day);
         files
     }

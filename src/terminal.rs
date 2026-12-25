@@ -255,7 +255,7 @@ fn state(status: &BlocklistStatus) -> String {
 }
 
 /// A list, with what each line would have blocked in the last days, and with the lines that Doorman can't use.
-pub fn coverage_text(list: &OwnList, coverage: Option<&Coverage>, days: u16) -> String {
+pub fn coverage_text(list: &OwnList, coverage: Option<&Coverage>, days: u32) -> String {
     let mut text = String::new();
     match coverage {
         None => text += "Doorman is off, so it can't say what this would have blocked.\n",

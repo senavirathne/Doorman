@@ -239,7 +239,7 @@ impl LogLimit {
         let growth = log.growth(today).filter(|growth| *growth > 0);
         let days_by_size = left.zip(growth).map(|(left, growth)| (left / growth) as i64);
         if let Some(days) = days_by_time.filter(|days| days_by_size.map_or(!is_by_size, |other| *days <= other)) {
-            return today.in_days(days.max(1)).map(|day| on(day, today));
+            return today.in_days(days.max(1)).map(|day| day.with_on(today));
         }
         let limit = self.bytes?;
         let once = if is_by_size { "once it is full".to_string() } else { format!("once it has {}", amount(limit)) };
@@ -344,11 +344,6 @@ fn seconds_at_start(day: Day) -> i64 {
 
 fn days_between(earlier: Day, later: Day) -> i64 {
     later.number() - earlier.number()
-}
-
-/// Such as `tomorrow`, or `on 26 December`.
-fn on(day: Day, today: Day) -> String {
-    if day <= today.next() { day.brief(today) } else { format!("on {}", day.brief(today)) }
 }
 
 /// Such as `1 to 10 December`, or `30 November to 10 December`.

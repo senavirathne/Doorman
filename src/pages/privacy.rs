@@ -46,10 +46,10 @@ impl<D: Desktop> Pages<D> {
 
     pub(super) fn privacy_page(&self, query: &Query, problem: Option<String>) -> io::Result<Html> {
         let rules = self.rules(&self.profiles.current()?)?;
-        let log = self.desktop.connections(DAYS);
-        let is_off = log.is_none();
+        let tallies = self.tallies();
+        let is_off = tallies.is_none();
         let app = query.get::<AppPath>("app");
-        let mut contacts = self.contacts(&log.unwrap_or_default(), &rules);
+        let mut contacts = self.contacts(&tallies.unwrap_or_default(), &rules);
         contacts.retain(|contact| app.as_ref().is_none_or(|app| contact.app == *app));
         let today = self.desktop.now().day;
         let warnings = match self.settings().warnings {

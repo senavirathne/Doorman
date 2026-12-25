@@ -7,9 +7,9 @@ use std::{fs, ptr, thread};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
 use doorman::{
-    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Connection, Countries, DayUse, Desktop, KnownHost,
-    LogSize, LoggedConnection, Moment, NotChanged, OWN_PAGES, Options, PageAnswer, Pages, Profiles, Question, RULES,
-    Router, Site, Subject, image_type, read_list,
+    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Connection, Countries, DayUse, Days, Desktop,
+    KnownHost, Log, LogSize, LoggedConnection, Moment, NotChanged, OWN_PAGES, Options, PageAnswer, Pages, Profiles,
+    Question, RULES, Router, Site, Subject, image_type, read_list,
 };
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
@@ -25,7 +25,7 @@ use objc2_foundation::{
 use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask, WKWebView, WKWebViewConfiguration};
 
 use super::administrator;
-use super::waiting::wait_for;
+use super::waiting::{InBackground, wait_for};
 
 /// Only root can change it.
 const PROGRAM: &str = "/Library/PrivilegedHelperTools/doorman";
@@ -344,8 +344,8 @@ impl Desktop for Mac {
         panel.URLs().firstObject()?.path()?.to_string().parse().ok()
     }
 
-    fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>> {
-        LoggedConnection::read(ACTIVITY_SOCKET, days).ok()
+    fn connections(&self, days: Days) -> Option<Box<dyn Iterator<Item = LoggedConnection> + '_>> {
+        Some(Box::new(InBackground::new(Log::read(ACTIVITY_SOCKET, days).ok()?, self.0)))
     }
 
     fn log_size(&self) -> Option<LogSize> {

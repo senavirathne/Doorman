@@ -23,23 +23,24 @@ pub struct LineCoverage<'a> {
 
 impl OwnList {
     /// Counts for the first lines only, because it takes too long for thousands.
-    pub fn coverage(&self, log: &[LoggedConnection]) -> Coverage<'_> {
+    pub fn coverage(&self, log: impl IntoIterator<Item = LoggedConnection>) -> Coverage<'_> {
         const LINES: usize = 500;
-        let mut counts = HashMap::<(Connection, Option<&str>), usize>::new();
-        log.iter().for_each(|logged| *counts.entry((logged.connection(), logged.path.as_deref())).or_default() += 1);
+        let mut counts = HashMap::<(Connection, Option<String>), usize>::new();
+        log.into_iter().for_each(|logged| *counts.entry((logged.connection(), logged.path)).or_default() += 1);
         let entries = self.entries();
-        let covered = counts.iter().filter(|((connection, path), _)| entries.find(connection, *path).is_some());
+        let covered =
+            counts.iter().filter(|((connection, path), _)| entries.find(connection, path.as_deref()).is_some());
         let covered = covered.map(|(_, count)| count).sum();
         let lines = self.lines().take(LINES).map(|line| LineCoverage::new(line, &counts)).collect();
-        Coverage { connections: log.len(), covered, lines }
+        Coverage { connections: counts.values().sum(), covered, lines }
     }
 }
 
 impl<'a> LineCoverage<'a> {
-    fn new(line: &'a Line, counts: &HashMap<(Connection, Option<&str>), usize>) -> Self {
+    fn new(line: &'a Line, counts: &HashMap<(Connection, Option<String>), usize>) -> Self {
         let mut coverage = Self { line, connections: 0, programs: BTreeSet::new() };
         for ((connection, path), count) in counts {
-            if line.entries.iter().any(|entry| entry.covers(connection, *path)) {
+            if line.entries.iter().any(|entry| entry.covers(connection, path.as_deref())) {
                 coverage.connections += count;
                 coverage.programs.insert(connection.app.bundle());
             }

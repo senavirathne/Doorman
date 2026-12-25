@@ -10,8 +10,8 @@ use super::{pause, why};
 use crate::blocklists::title;
 use crate::calendar::duration;
 use crate::{
-    Action, Column, Country, Destination, Downloaded, Group, GroupBy, Host, Moment, OpenTimes, Signer, SpeedUnit,
-    Summary, Unverified, group, short_names, size,
+    Action, Column, Country, Destination, Downloaded, Group, GroupBy, Host, Moment, OpenTimes, SpeedUnit, Summary,
+    group, short_names, size,
 };
 
 /// More would make the page slow. The search finds the others.
@@ -120,7 +120,7 @@ impl Found<'_> {
                             @if !latest.started_by.is_empty() {
                                 small title=(latest.started_by) { "started by " (short_names(&latest.started_by)) }
                             }
-                            @if let Some(reason) = unverified(line) { small { (reason.name()) } }
+                            @if let Some(reason) = line.signatures.unverified() { small { (reason.name()) } }
                         }
                     }
                 }
@@ -159,19 +159,15 @@ impl Found<'_> {
 
     /// For the middle of a text.
     pub(super) fn time_in_text(&self, Moment { day, hour, minute, .. }: Moment) -> String {
-        if self.selection.days > 1 { format!("{day} {hour:02}:{minute:02}") } else { format!("{hour:02}:{minute:02}") }
+        if self.selection.days.are_several() {
+            format!("{day} {hour:02}:{minute:02}")
+        } else {
+            format!("{hour:02}:{minute:02}")
+        }
     }
 
     pub(super) fn time(&self, Moment { day, hour, minute, .. }: Moment) -> Html {
-        html! { (format!("{hour:02}:{minute:02}")) @if self.selection.days > 1 { small { (day) } } }
-    }
-}
-
-/// Why nobody can say who has made the program, if macOS has found that out.
-fn unverified(line: &Summary) -> Option<Unverified> {
-    match line.signatures.signer()? {
-        signer @ Signer::Unverified(reason) if signer.is_conclusive() => Some(*reason),
-        _ => None,
+        html! { (format!("{hour:02}:{minute:02}")) @if self.selection.days.are_several() { small { (day) } } }
     }
 }
 

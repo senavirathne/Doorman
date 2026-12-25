@@ -1,4 +1,5 @@
 use std::fmt;
+use std::ops::RangeInclusive;
 use std::str::FromStr;
 
 use crate::Invalid;
@@ -18,6 +19,36 @@ pub struct Moment {
     pub hour: u8,
     pub minute: u8,
     pub second: u8,
+}
+
+/// The days of the log that someone wants to see.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Days {
+    /// The last ones, today included.
+    Last(u32),
+    /// From one day to a later one, or a single day. Both are included.
+    Between(Day, Day),
+}
+
+impl Days {
+    /// In either order.
+    pub fn between(one: Day, other: Day) -> Self {
+        Self::Between(one.min(other), one.max(other))
+    }
+
+    /// The first one and the last one.
+    pub fn range(self, today: Day) -> RangeInclusive<Day> {
+        const EARLIEST: Day = Day { year: 0, month: 1, day: 1 };
+        match self {
+            Self::Last(number) => today.in_days(1 - i64::from(number)).unwrap_or(EARLIEST)..=today,
+            Self::Between(first, last) => first..=last,
+        }
+    }
+
+    /// Whether a time needs its day to be clear.
+    pub(crate) fn are_several(self) -> bool {
+        !matches!(self, Self::Last(..=1)) && !matches!(self, Self::Between(first, last) if first == last)
+    }
 }
 
 impl Moment {
@@ -135,6 +166,12 @@ impl Day {
         }
     }
 
+    /// Such as `tomorrow`, or `on 26 December`.
+    pub(crate) fn with_on(self, today: Self) -> String {
+        let brief = self.brief(today);
+        if (-1..=1).contains(&(today.number() - self.number())) { brief } else { format!("on {brief}") }
+    }
+
     /// From 0 for Monday to 6 for Sunday.
     pub(crate) fn weekday(self) -> usize {
         (self.number() + 3).rem_euclid(7) as usize // day 0 was a Thursday
@@ -207,6 +244,29 @@ impl FromStr for Day {
 impl fmt::Display for Day {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         write!(formatter, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+/// Such as of `7`, `2026-12-01` or `2026-12-01 to 2026-12-10`.
+impl FromStr for Days {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        if let Ok(number) = text.parse::<u32>() {
+            return if number > 0 { Ok(Self::Last(number)) } else { Err(Invalid) };
+        }
+        let (first, last) = text.split_once(" to ").unwrap_or((text, text));
+        Ok(Self::between(first.parse()?, last.parse()?))
+    }
+}
+
+impl fmt::Display for Days {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Last(number) => write!(formatter, "{number}"),
+            Self::Between(first, last) if first == last => write!(formatter, "{first}"),
+            Self::Between(first, last) => write!(formatter, "{first} to {last}"),
+        }
     }
 }
 

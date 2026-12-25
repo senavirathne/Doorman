@@ -32,15 +32,29 @@ async function show(address) {
 
 // Shows what someone has clicked, however long that takes. The numbers go on counting meanwhile.
 async function follow(address) {
-    const text = await (await fetch(address)).text()
-    latest++  // what the page has asked for before can be older
-    display(text)
+    await loading(async () => {
+        const text = await (await fetch(address)).text()
+        latest++  // what the page has asked for before can be older
+        display(text)
+    })
+}
+
+// A long log can take seconds. Its page says so, or people would click again.
+async function loading(load) {
+    const isLong = main.matches(".finder")
+    const patience = setTimeout(() => { if (isLong) document.body.ariaBusy = "true" }, 400)
+    try {
+        await load()
+    } finally {
+        clearTimeout(patience)
+        document.body.ariaBusy = null
+    }
 }
 
 function display(text) {
     const page = new DOMParser().parseFromString(text, "text/html")
     if (page.body.dataset.mode !== document.body.dataset.mode) return location.replace("?")  // it has another design
-    document.body.dataset.live = page.body.dataset.live
+    document.body.dataset.live = page.body.dataset.live ?? ""
     for (const part of document.querySelectorAll("nav, main")) update(part, page.querySelector(part.localName) ?? part)
     // A list that applies at once shows what applies, also if a choice didn't work.
     for (const list of main.querySelectorAll(".at-once select")) list.value = list.querySelector("[selected]").value
@@ -55,16 +69,15 @@ function rest() {  // time to read what a click has done, or why it hasn't
 async function count() {
     const start = performance.now()
     try {
-        if (!document.hidden && start > restUntil) await show(document.body.dataset.live)
+        const live = document.body.dataset.live
+        if (!document.hidden && start > restUntil && live) await show(live)
     } finally {  // also without an answer
         const time = performance.now() - start
         setTimeout(count, Math.min(Math.max(1000, 10 * time), 3000))
     }
 }
-if (document.body.dataset.live) {
-    rest()
-    setTimeout(count, 1000)
-}
+rest()
+setTimeout(count, 1000)
 
 // The other mode has another design. It can change in the menu, or by a command.
 if (document.body.dataset.mode) setInterval(async () => {
@@ -156,8 +169,15 @@ main.addEventListener("submit", event => {
     find(event.target)
 })
 
-// So does what someone chooses from a list without a button.
-main.addEventListener("change", ({ target }) => { if (target.matches(".at-once select")) target.form.requestSubmit() })
+// So does what someone chooses from a list without a button, or a date. While they type a year, it isn't in the range yet.
+main.addEventListener("change", ({ target }) => {
+    if (target.matches(".at-once select, .at-once input[type=date]") && target.form.checkValidity()) target.form.requestSubmit()
+})
+
+// What nobody has taken care of leads to a page that takes the place of this one, once it is there.
+const leave = event => { if (!event.defaultPrevented) loading(() => new Promise(() => {})) }
+addEventListener("click", event => { if (event.target.closest("a[href^='?']")) leave(event) })
+addEventListener("submit", event => { if (event.target.matches(".at-once")) leave(event) })
 
 // Changes only what differs. A click or what someone types would get lost with an element that is replaced.
 function update(old, wanted) {

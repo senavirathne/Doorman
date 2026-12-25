@@ -17,7 +17,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use doorman::{ACTIVITY_SOCKET, Activity, AppPath, LoggedConnection, PlaceUse, Signer};
+use doorman::{ACTIVITY_SOCKET, Activity, AppPath, Days, Log, LoggedConnection, PlaceUse, Signer};
 
 const RULES: &str = "/var/run/doorman-test.rules";
 /// Almost a megabyte.
@@ -260,7 +260,7 @@ fn logs_the_script_behind_a_connection() {
     fs::write(script, "/usr/bin/curl --silent --output /dev/null 'http://example.com/page?secret'\nexit 0\n").unwrap();
     run("/bin/bash", &[script]);
     fs::remove_file(script).unwrap();
-    let log = LoggedConnection::read(ACTIVITY_SOCKET, 1).unwrap();
+    let log: Vec<LoggedConnection> = Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap().collect();
     let last = log.iter().rfind(|connection| connection.program.as_str() == "/usr/bin/curl").unwrap();
     assert!(last.started_by.starts_with(&format!("{script} (/bin/bash) < {}", this_program())), "{last}");
     assert_eq!(last.url().as_deref(), Some("http://example.com/page"));

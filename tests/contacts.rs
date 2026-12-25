@@ -1,6 +1,8 @@
 //! Whom each app has contacted, as the log tells it.
 
-use doorman::{Advice, Contact, LoggedConnection, Ownership, Purpose, Relation, Role, Rules, contacts_csv};
+use doorman::{
+    Advice, Connection, Contact, LoggedConnection, Ownership, Purpose, Relation, Role, Rules, Tallies, contacts_csv,
+};
 
 const WEATHER: &str = "/Applications/Weather.app/Contents/MacOS/Weather";
 const HELPER: &str = "/Applications/Weather.app/Contents/Helpers/Helper.app/Contents/MacOS/Helper";
@@ -15,7 +17,8 @@ fn line(time: &str, action: &str, app: &str, host: &str, port: u16) -> LoggedCon
 
 fn contacts(log: &[LoggedConnection]) -> Vec<Contact> {
     let rules = "allow * *\nblock * www.google-analytics.com\n".parse::<Rules>().unwrap();
-    Contact::all(log, &rules, |connections| rules.block(connections, &vec![None; connections.len()]))
+    let are_blocked = |connections: &[Connection]| rules.block(connections, &vec![None; connections.len()]);
+    Tallies::of(log.to_vec()).contacts(&rules, are_blocked)
 }
 
 #[test]

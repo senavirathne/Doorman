@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use crate::companies::maker;
 use crate::report::cell;
@@ -44,62 +45,131 @@ pub enum Relation {
     Unknown,
 }
 
-impl Contact {
-    /// Everything in a log, the latest contact first. The rules are those that apply now, and `are_blocked` says for each
-    /// connection whether Doorman would block it.
-    pub fn all(
-        log: &[LoggedConnection],
-        rules: &Rules,
-        are_blocked: impl FnOnce(&[Connection]) -> Vec<bool>,
-    ) -> Vec<Self> {
-        let mut places = HashMap::<(AppPath, Destination), Vec<&LoggedConnection>>::new();
+/// What the log says about each app and each host, while its connections come in one after the other. It takes little memory,
+/// however many there are.
+#[derive(Clone, Default)]
+pub struct Tallies(HashMap<(AppPath, Destination), Tally>);
+
+/// The connections of an app to a host so far.
+#[derive(Clone)]
+struct Tally {
+    latest: LoggedConnection,
+    /// The latest that Doorman has blocked.
+    block: Option<LoggedConnection>,
+    signatures: Signatures,
+    allowed: usize,
+    blocked: usize,
+    sent: u64,
+    received: u64,
+    first: Moment,
+}
+
+impl Tallies {
+    pub fn of(log: impl IntoIterator<Item = LoggedConnection>) -> Self {
+        let mut tallies = Self::default();
         for line in log {
-            places.entry((line.program.bundle(), line.place())).or_default().push(line);
+            tallies.add((line.program.bundle(), line.place()), Tally::of(line));
         }
-        let mut contacts: Vec<(Self, Connection)> =
-            places.into_iter().map(|((app, to), lines)| Self::of(app, to, &lines, rules)).collect();
+        tallies
+    }
+
+    /// Both together. The other one can be about later days.
+    pub(crate) fn with(mut self, later: Self) -> Self {
+        later.0.into_iter().for_each(|(place, tally)| self.add(place, tally));
+        self
+    }
+
+    fn add(&mut self, place: (AppPath, Destination), tally: Tally) {
+        match self.0.entry(place) {
+            Entry::Occupied(mut known) => known.get_mut().extend(tally),
+            Entry::Vacant(new) => drop(new.insert(tally)),
+        }
+    }
+
+    /// The latest contact comes first. The rules are those that apply now, and `are_blocked` says for each connection whether
+    /// Doorman would block it.
+    pub fn contacts(&self, rules: &Rules, are_blocked: impl FnOnce(&[Connection]) -> Vec<bool>) -> Vec<Contact> {
+        let contact = |((app, to), tally): (&(AppPath, Destination), &Tally)| {
+            (tally.contact(app.clone(), to.clone(), rules), tally.latest.connection())
+        };
+        let mut contacts: Vec<(Contact, Connection)> = self.0.iter().map(contact).collect();
         contacts.sort_by_key(|(contact, _)| Reverse(contact.latest));
-        let (mut contacts, connections): (Vec<Self>, Vec<Connection>) = contacts.into_iter().unzip();
+        let (mut contacts, connections): (Vec<Contact>, Vec<Connection>) = contacts.into_iter().unzip();
         for (contact, is_blocked) in contacts.iter_mut().zip(are_blocked(&connections)) {
             contact.is_blocked = is_blocked;
         }
         contacts
     }
 
-    /// What Doorman has just let through or blocked.
-    pub(crate) fn of_line(line: &LoggedConnection, rules: &Rules) -> Self {
-        let (contact, _) = Self::of(line.program.bundle(), line.place(), &[line], rules);
-        Self { is_blocked: line.action == Action::Block, ..contact }
+    /// Only this one.
+    pub(crate) fn only(mut self, app: AppPath, to: Destination) -> Self {
+        let place = (app, to);
+        Self(self.0.remove(&place).map(|tally| (place, tally)).into_iter().collect())
+    }
+}
+
+impl Tally {
+    fn of(line: LoggedConnection) -> Self {
+        let is_blocked = line.action == Action::Block;
+        let mut signatures = Signatures::default();
+        line.signer.iter().for_each(|signer| signatures.add(line.start, signer));
+        Self {
+            signatures,
+            allowed: usize::from(!is_blocked),
+            blocked: usize::from(is_blocked),
+            sent: line.sent,
+            received: line.received,
+            first: line.start,
+            block: is_blocked.then(|| line.clone()),
+            latest: line,
+        }
     }
 
-    /// With the latest connection.
-    fn of(app: AppPath, to: Destination, lines: &[&LoggedConnection], rules: &Rules) -> (Self, Connection) {
-        let latest = *lines.iter().max_by_key(|line| line.start).expect("it has connected");
-        let mut signatures = Signatures::default();
-        for (start, signer) in lines.iter().filter_map(|line| Some((line.start, line.signer.as_ref()?))) {
-            signatures.add(start, signer);
+    fn extend(&mut self, other: Self) {
+        if other.latest.start >= self.latest.start {
+            self.latest = other.latest;
         }
-        let blocked = || lines.iter().filter(|line| line.action == Action::Block);
+        if other.block.as_ref().map(|line| line.start) >= self.block.as_ref().map(|line| line.start) {
+            self.block = other.block;
+        }
+        self.signatures.extend(&other.signatures);
+        self.allowed += other.allowed;
+        self.blocked += other.blocked;
+        self.sent += other.sent;
+        self.received += other.received;
+        self.first = self.first.min(other.first);
+    }
+
+    fn contact(&self, app: AppPath, to: Destination, rules: &Rules) -> Contact {
+        let signer = self.signatures.signer();
         // The last answer of macOS counts, even if it couldn't check the connection that was blocked.
         let explain = |line: &LoggedConnection| {
-            Explanation::of(&LoggedConnection { signer: signatures.signer().cloned(), ..line.clone() }, rules)
+            Explanation::of(&LoggedConnection { signer: signer.cloned(), ..line.clone() }, rules)
         };
-        let contact = Self {
-            ownership: Ownership::of(signatures.signer(), latest.host.as_ref()),
-            role: latest.host.as_ref().and_then(Role::of),
-            allowed: lines.len() - blocked().count(),
-            blocked: blocked().count(),
-            sent: lines.iter().map(|line| line.sent).sum(),
-            received: lines.iter().map(|line| line.received).sum(),
-            first: lines.iter().map(|line| line.start).min().unwrap_or(latest.start),
-            latest: latest.start,
-            block: blocked().max_by_key(|line| line.start).map(|line| explain(line)),
+        let host = self.latest.host.as_ref();
+        Contact {
+            ownership: Ownership::of(signer, host),
+            role: host.and_then(Role::of),
+            allowed: self.allowed,
+            blocked: self.blocked,
+            sent: self.sent,
+            received: self.received,
+            first: self.first,
+            latest: self.latest.start,
+            block: self.block.as_ref().map(explain),
             is_blocked: false,
             app,
-            signatures,
+            signatures: self.signatures.clone(),
             to,
-        };
-        (contact, latest.connection())
+        }
+    }
+}
+
+impl Contact {
+    /// What Doorman has just let through or blocked.
+    pub(crate) fn of_line(line: &LoggedConnection, rules: &Rules) -> Self {
+        let contact = Tally::of(line.clone()).contact(line.program.bundle(), line.place(), rules);
+        Self { is_blocked: line.action == Action::Block, ..contact }
     }
 
     pub fn relation(&self) -> Relation {
