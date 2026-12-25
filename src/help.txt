@@ -102,6 +102,7 @@ For the menu and the window of whoever runs this. It applies at once and needs n
   doorman set speeds <unit>                 show speeds in Mbit/s, or in MB/s. 8 Mbit/s are 1 MB/s.
   doorman set menu-data <span>              show the data of this session, today or month below each app
   doorman set mode <mode>                   simple shows what people need every day, advanced shows everything
+  doorman set theme <theme>                 system, which is like the Mac, or light, or dark
   doorman set pin <on or off>               keep the menu open in a small window, to watch the connections
 
 OTHERS

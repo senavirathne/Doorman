@@ -78,11 +78,16 @@ A site's icon comes from the site itself, once a month. Doorman only asks sites 
 
 ## Settings
 
-**Settings** in the advanced window changes how things look:
+**Settings** in the window changes how things look. In the simple mode, the link is at the bottom.
 
+- **Theme:** like the Mac, light or dark.
 - **Speeds** in Mbit/s or in MB/s. 8 Mbit/s are 1 MB/s.
 - **Data in the menu** of the current session, of today or of this month.
 - **Log of connections:** how long they stay, and how large the log may get. At first that is 30 days and 100 MB. Doorman deletes what is older, and then the oldest until the rest fits. This is for the whole Mac, so it needs your approval.
+
+```bash
+doorman set theme dark
+```
 
 ```bash
 doorman set speeds MB/s
@@ -106,7 +111,7 @@ At the end of **Settings**, you can go back to how Doorman was on the first day.
 
 | What | What happens |
 | --- | --- |
-| Settings | The speeds, the data in the menu, and how much of the log stays are as at first. |
+| Settings | The theme, the speeds, the data in the menu, and how much of the log stays are as at first. |
 | Rules | All rules, profiles, limits and lists are gone. Every app can connect then. |
 | History | The log of connections and the data use are empty. Data limits start again. |
 | Everything | All of this, as if Doorman were new |

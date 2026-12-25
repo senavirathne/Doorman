@@ -1023,6 +1023,18 @@ fn any_other_site_can_have_a_speed() {
 }
 
 #[test]
+fn people_can_choose_the_theme() {
+    let mac = FakeDesktop::new("theme", "allow * *\n", &DATA);
+    let page = mac.open("doorman://window/?settings");
+    assert_eq!((state(&page, "Like the Mac"), state(&page, "Dark")), ("true", "false"));
+    let page = mac.click(&page, "Dark");
+    assert_eq!((state(&page, "Like the Mac"), state(&page, "Dark")), ("false", "true"));
+    assert!(fs::read_to_string(mac.folder.join("settings")).unwrap().contains("\ntheme dark\n"));
+    assert_eq!(state(&mac.click(&page, "Reset these settings"), "Like the Mac"), "true");
+    assert!(mac.questions.borrow().is_empty(), "it needs no password");
+}
+
+#[test]
 fn the_window_limits_the_log() {
     let mac = FakeDesktop::new("keep-log", "allow * *\n", &DATA);
     let page = mac.open("doorman://window/?settings");

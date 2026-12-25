@@ -94,7 +94,7 @@ pub use reset::Reset;
 pub use rule::{Action, App, Connection, Destination, End, Host, LOCAL_NETWORKS, Range, Rule};
 pub use rules::{InvalidLine, Rules};
 pub use rules_file::RulesFile;
-pub use settings::{MenuData, Mode, Setting, Settings, SpeedUnit};
+pub use settings::{MenuData, Mode, Setting, Settings, SpeedUnit, Theme};
 pub use signer::Signer;
 pub use site::Site;
 pub use sockets::{Socket, sender, sockets};

@@ -698,7 +698,7 @@ check "it is used there" within 10 in_use Travel
 sudo doorman remove-network Travel "GitHub's network"
 check "and only there" within 10 in_use Default
 check "the window has the profile" within 10 page Default press
-check "with its settings" within 10 page "Save these times" show
+check "with its settings" within 10 page "Use on this network" show
 sleep 1
 screencapture -x settings.png
 check "it leads to its rules" within 10 page "All rules" press
@@ -846,8 +846,24 @@ check "then no list is in use" within 10 refute grep -q "^https" /etc/doorman.bl
 memory
 check "the window has the advanced mode too" within 10 page Advanced press
 check "with its pages" within 10 page Connections press
+is_dark() {  # whether the middle of the window is
+    local start
+    screencapture -x look.png
+    sips -c 300 300 --cropOffset 300 $(((width - 300) / 2)) look.png --out spot.png >/dev/null
+    sips -z 1 1 -s format bmp spot.png --out spot.bmp >/dev/null
+    start=$(od -An -tu4 -j10 -N4 spot.bmp)
+    [ "$(od -An -tu1 -j$((start)) -N1 spot.bmp)" -lt 100 ]
+}
+check "the window is light like the Mac" refute is_dark
+check "a command can change the theme" doorman set theme dark
+check "the window follows" within 10 is_dark
+doorman set theme system
+check "then it is like the Mac again" within 10 refute is_dark
 check "a command can change the mode" doorman set mode simple
 check "the open window follows" within 20 page "Save data"
+check "it leads to the settings" within 10 page Settings press
+check "with the theme" within 10 page "Like the Mac"
+check "and back" within 10 page Done press
 sudo doorman limit Default none
 
 doorman set mode advanced

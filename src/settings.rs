@@ -16,6 +16,7 @@ pub struct Settings {
     pub mode: Mode,
     /// Whether the menu stays open, in a window of its own.
     pub is_pinned: bool,
+    pub theme: Theme,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,7 @@ pub enum Setting {
     MenuData(MenuData),
     Mode(Mode),
     Pin(bool),
+    Theme(Theme),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,6 +45,15 @@ pub enum Mode {
     Simple,
     /// Everything there is.
     Advanced,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Theme {
+    /// Like everything else on this Mac.
+    #[default]
+    System,
+    Light,
+    Dark,
 }
 
 /// The time that the menu shows the apps' data of.
@@ -83,6 +94,7 @@ impl Settings {
             Setting::MenuData(data) => self.menu_data = data,
             Setting::Mode(mode) => self.mode = mode,
             Setting::Pin(is_pinned) => self.is_pinned = is_pinned,
+            Setting::Theme(theme) => self.theme = theme,
         }
     }
 }
@@ -95,7 +107,8 @@ impl Setting {
             "menu-data" => read(value, &MenuData::ALL).map(Self::MenuData),
             "mode" => read(value, &Mode::ALL).map(Self::Mode),
             "pin" => read(value, &ON_OR_OFF).map(|value| Self::Pin(value == ON_OR_OFF[0])),
-            _ => Err(format!("“{name}” isn’t a setting. These are: speeds, menu-data, mode, pin.")),
+            "theme" => read(value, &Theme::ALL).map(Self::Theme),
+            _ => Err(format!("“{name}” isn’t a setting. These are: speeds, menu-data, mode, pin, theme.")),
         }
     }
 }
@@ -152,6 +165,10 @@ impl Mode {
     pub(crate) const ALL: [Self; 2] = [Self::Simple, Self::Advanced];
 }
 
+impl Theme {
+    pub(crate) const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+}
+
 impl MenuData {
     pub(crate) const ALL: [Self; 3] = [Self::Session, Self::Today, Self::Month];
 
@@ -183,9 +200,9 @@ impl MenuData {
 
 impl Display for Settings {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let Self { speed_unit, menu_data, mode, is_pinned } = self;
+        let Self { speed_unit, menu_data, mode, is_pinned, theme } = self;
         let pin = if *is_pinned { ON_OR_OFF[0] } else { ON_OR_OFF[1] };
-        writeln!(formatter, "speeds {speed_unit}\nmenu-data {menu_data}\nmode {mode}\npin {pin}")
+        writeln!(formatter, "speeds {speed_unit}\nmenu-data {menu_data}\nmode {mode}\npin {pin}\ntheme {theme}")
     }
 }
 
@@ -198,6 +215,16 @@ impl Display for SpeedUnit {
 impl Display for Mode {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         formatter.write_str(if *self == Self::Simple { "simple" } else { "advanced" })
+    }
+}
+
+impl Display for Theme {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        })
     }
 }
 

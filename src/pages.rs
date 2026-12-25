@@ -122,6 +122,9 @@ pub struct Pages<D> {
     draft: RefCell<Option<Draft>>,
 }
 
+/// The simple mode has these pages too. Everything else is a single one there.
+const IN_BOTH_MODES: [&str; 3] = ["about", "schedule", "settings"];
+
 enum Page {
     /// Without a name, the profile in use.
     Profile(Option<ProfileName>),
@@ -164,15 +167,7 @@ impl<D: Desktop> Pages<D> {
         let query = Query::of(address);
         let changed = query.text("mode").map_or(Ok(()), |mode| self.change_setting("mode", mode));
         let (mode, is_menu) = (self.settings().mode, query.has("menu"));
-        if !is_menu && mode == Mode::Simple && query.has("about") {
-            return document(self.about_page(&query, mode), None, mode, is_menu);
-        }
-        if !is_menu && mode == Mode::Simple && query.has("schedule") {
-            let problem = changed.and_then(|()| self.change_schedule(&query)).err();
-            let again = self.again(&Page::Schedule, &query);
-            return document(self.schedule_page(&query, mode, problem), again, mode, is_menu);
-        }
-        if is_menu || mode == Mode::Simple {
+        if is_menu || (mode == Mode::Simple && !IN_BOTH_MODES.iter().any(|page| query.has(page))) {
             let problem = changed.and_then(|()| self.change_at_once(&query)).err();
             let content = match (is_menu, mode) {
                 (true, Mode::Advanced) => self.overview(|overview| overview.menu(problem.as_deref())),
@@ -214,7 +209,7 @@ impl<D: Desktop> Pages<D> {
             Page::Streaming => self.streaming_page(&query, problem),
             Page::Schedule => self.schedule_page(&query, mode, problem),
             Page::Terminal => self.terminal_page(&query, problem),
-            Page::Settings(note) => self.settings_page(note, problem),
+            Page::Settings(note) => self.settings_page(note, mode, problem),
             Page::About => self.about_page(&query, mode),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
@@ -287,7 +282,7 @@ impl<D: Desktop> Pages<D> {
             return self.change_scope(query).map(|()| Page::Terminal);
         }
         if query.has("settings") {
-            for name in ["speeds", "menu-data"] {
+            for name in ["theme", "speeds", "menu-data"] {
                 query.text(name).map_or(Ok(()), |value| self.change_setting(name, value))?;
             }
             query.text("keep-log").map_or(Ok(()), |limit| self.limit_log(limit))?;

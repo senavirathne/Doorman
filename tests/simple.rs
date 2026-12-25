@@ -66,6 +66,16 @@ fn the_simple_mode_has_the_schedule_too() {
 }
 
 #[test]
+fn the_simple_mode_has_the_settings_too() {
+    let mac = mac("settings", "allow * *\n");
+    let page = mac.click(&mac.open("doorman://window/"), "Settings");
+    assert!(page.contains("<h1>Settings</h1>") && !page.contains("<nav"), "{page}");
+    let page = mac.click(&page, "Dark");
+    assert_eq!((state(&page, "Dark"), state(&page, "Simple")), ("true", "true"), "{page}");
+    assert_eq!(link(&page, "Done").as_deref(), Some("?"));
+}
+
+#[test]
 fn every_page_can_change_the_mode() {
     let mac = mac("mode", "allow * *\n");
     let settings = || fs::read_to_string(mac.folder.join("settings")).unwrap();
