@@ -5,6 +5,7 @@
 
 #[cfg(target_os = "macos")]
 mod macos;
+mod sending;
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, ErrorKind, Write};
@@ -16,18 +17,21 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use doorman::{
-    ACTIVITY_SOCKET, About, Activity, AiApps, AiChanges, BlocklistStatus, COUNTRIES, Changes, Command, Connection,
-    Contact, Countries, DayUse, Days, Destination, Dismissed, Exported, HELP, ListsInUse, Log, LogForm, LogLimit,
-    LogRequest, LogSize, Moment, NotChanged, Options, OwnList, OwnLists, ProfileName, Profiles, Proxies, ProxyTest,
-    Question, RULES, Reset, Router, RuleUses, Rules, RulesFile, SHORT_HELP, Settings, Status, Step, StreamingSites,
-    Tallies, Timetable, VERSION, Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv,
-    countries_csv, coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group,
-    groups_csv, listed, prompts_text, proxies_text, question_for_ai, read_list, rule_uses_text, schedule_text,
-    streaming_sites_text, uninstalled_text, user_folder, warnings_text,
+    ACTIVITY_SOCKET, About, Activity, AiApps, AiChanges, AppPath, BlocklistStatus, COUNTRIES, Changes, Command,
+    Connection, Contact, Countries, DayUse, Days, Destination, Dismissed, Exported, Facts, HELP, ListsInUse, Log,
+    LogForm, LogLimit, LogRequest, LogSize, Moment, NotChanged, Options, OwnList, OwnLists, PROBLEMS, ProblemReport,
+    Problems, ProfileName, Profiles, Proxies, ProxyTest, Question, RULES, Reset, Router, RuleUses, Rules, RulesFile,
+    SHORT_HELP, Settings, State, Status, Step, StreamingSites, Tallies, Timetable, VERSION, Warning, ai_changes_text,
+    blocklists_text, by_country, change, contacts_csv, countries_csv, coverage_text, csv, data_of_days_csv,
+    data_of_hosts_text, data_text, format_for_ai, group, groups_csv, latest_connections, listed, prompts_text,
+    proxies_text, question_for_ai, read_list, rule_uses_text, schedule_text, streaming_sites_text, uninstalled_text,
+    user_folder, warnings_text,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
 const DAYS_OF_LOG: u32 = 30;
+/// How far back it looks for the connections of an app that has a problem.
+const DAYS_OF_REPORT: u32 = 7;
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -233,6 +237,16 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             show(&LogLimit::load(rules).report(size.as_ref(), Moment::now()))
         }
         Command::About => show(&About::load(rules).to_string()),
+        Command::Report { what, app, to } => {
+            let report = ProblemReport::new(&what, &facts(&profiles, rules, app));
+            if let Some(way) = to {
+                leave_out_sudo("the browser and the mail app are yours")?;
+                return show(&sending::open(&report, way)?);
+            }
+            show(&report.to_string())?;
+            eprintln!("\nNothing has been sent. To send it yourself, add “to github” or “to mail” to the command.");
+            Ok(())
+        }
         Command::Version => show(&format!("{VERSION}\n")),
         Command::Settings => show(&Settings::load(&user_folder()).to_string()),
         Command::Set(setting) => {
@@ -269,6 +283,28 @@ fn show_status(profiles: &Profiles, lists: &ListsInUse) -> io::Result<()> {
     let status =
         Status { profile, activity: activity.as_ref(), blocklists: &lists.list()?, routers: &routers, speed_unit };
     show(&status.to_string())
+}
+
+/// What a report needs, as far as Doorman can find out right now.
+fn facts(profiles: &Profiles, rules: &Path, app: Option<AppPath>) -> Facts {
+    let state = match Activity::read(ACTIVITY_SOCKET) {
+        Err(error) if error.kind() != ErrorKind::PermissionDenied => State::NotRunning,
+        _ if profiles.is_off() => State::Off,
+        _ => State::On,
+    };
+    let networks = profiles.list().unwrap_or_default().into_iter().flat_map(|profile| profile.networks);
+    let connections = app.map(|app| {
+        let latest = read_log(Days::Last(DAYS_OF_REPORT)).map(|log| latest_connections(&app, log));
+        (app, latest)
+    });
+    Facts {
+        about: About::load(rules),
+        state,
+        problems: Problems::new(PROBLEMS).list(),
+        connections,
+        own_addresses: own_addresses(),
+        networks: networks.map(|network| network.name).collect(),
+    }
 }
 
 /// An error for root, whose files the user couldn't change later.
@@ -338,11 +374,16 @@ fn explain_if_off(error: io::Error) -> io::Error {
 }
 
 #[cfg(target_os = "macos")]
-use macos::{ask_administrator, quit, run as run_firewall, start, uninstall};
+use macos::{ask_administrator, own_addresses, quit, run as run_firewall, start, uninstall};
 
 #[cfg(not(target_os = "macos"))]
 fn run_firewall(_: RulesFile) -> io::Result<()> {
     Err(io::Error::new(ErrorKind::Unsupported, "the firewall runs only on macOS"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn own_addresses() -> Vec<std::net::IpAddr> {
+    Vec::new()
 }
 
 #[cfg(not(target_os = "macos"))]

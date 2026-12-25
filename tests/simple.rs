@@ -47,6 +47,9 @@ fn the_simple_mode_also_says_which_version_this_is() {
     assert!(texts(&page).join("|").contains(&format!("|Version|{VERSION}|")), "{page}");
     assert!(!page.contains("<nav") && link(&page, "Done").as_deref() == Some("?"), "{page}");
     assert!(page.contains("aria-checked=\"true\" href=\"?mode=simple\""), "it can change the mode: {page}");
+    let page = mac.click(&page, "Report a problem");
+    assert!(page.contains("<textarea") && !page.contains("<nav"), "{page}");
+    assert_eq!(link(&page, "Done").as_deref(), Some("?"));
 }
 
 #[test]

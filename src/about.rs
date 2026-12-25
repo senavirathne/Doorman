@@ -13,8 +13,8 @@ pub(crate) const LICENSE: &str = include_str!("../LICENSE");
 pub const GUIDE: &str = "https://github.com/senavirathne/Doorman/blob/main/docs/guide.md";
 pub const RELEASES: &str = "https://github.com/senavirathne/Doorman/releases";
 pub const ISSUES: &str = "https://github.com/senavirathne/Doorman/issues";
-/// Doorman's own pages on the web.
-pub const OWN_PAGES: [&str; 3] = [GUIDE, RELEASES, ISSUES];
+/// Those that Doorman's window leads to.
+pub const OWN_PAGES: [&str; 2] = [GUIDE, RELEASES];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct About {
@@ -36,11 +36,15 @@ impl About {
 
     /// What it knows, each with its name.
     pub(crate) fn facts(&self) -> Vec<(&'static str, String)> {
-        let time = |time: Moment| format!("{} {:02}:{:02}", time.day, time.hour, time.minute);
-        let installed = self.installed.map(|moment| ("Installed", time(moment)));
-        let updated = self.updated.map(|moment| ("Updated", time(moment)));
-        let others = [("This Mac", self.system.clone()), ("License", "MIT".to_string())];
-        installed.into_iter().chain(updated).chain(others).collect()
+        self.times().chain([("This Mac", self.system.clone()), ("License", "MIT".to_string())]).collect()
+    }
+
+    /// When someone installed and updated it, as far as it knows.
+    pub(crate) fn times(&self) -> impl Iterator<Item = (&'static str, String)> {
+        let known = |(name, time): (_, Option<Moment>)| {
+            time.map(|time| (name, format!("{} {:02}:{:02}", time.day, time.hour, time.minute)))
+        };
+        [("Installed", self.installed), ("Updated", self.updated)].into_iter().filter_map(known)
     }
 }
 
@@ -51,7 +55,6 @@ fn system() -> String {
     format!("macOS {version}, {chip}")
 }
 
-/// Something to copy into a report. It says nothing about what someone does with their Mac.
 impl fmt::Display for About {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         writeln!(formatter, "Doorman {VERSION}")?;

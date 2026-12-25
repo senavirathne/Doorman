@@ -1,6 +1,6 @@
 ---
 name: doorman
-description: Sets up and explains Doorman, the firewall on this Mac. Use it when the user wants to allow, block or slow down an app or a site, stop large downloads, block ads and trackers, save mobile data, find out which programs connect where, or fix an app that can't connect.
+description: Sets up and explains Doorman, the firewall on this Mac. Use it when the user wants to allow, block or slow down an app or a site, stop large downloads, block ads and trackers, save mobile data, find out which programs connect where, fix an app that can't connect, or report a problem with Doorman.
 ---
 
 Doorman has a command for everything. Read `doorman help all` first: it explains every command, how rules are decided, and how to write them.
@@ -17,4 +17,5 @@ Doorman has a command for everything. Read `doorman help all` first: it explains
 10. Proxies have only commands, such as `doorman proxies`, `doorman proxy use work /Applications/Slack.app` and `doorman proxy test work`. Never ask for a password. The user runs `doorman proxy add work socks5://me@proxy.example.com` in Terminal, without the password in it, and it asks for it.
 11. `doorman warnings` says what is worth a look, such as blocks that may be mistakes, and names that imitate a well-known site. Show the user what it says before you follow it. `doorman privacy /Applications/Slack.app` is a table of the companies that an app has contacted, what for, how much data they got, and what was blocked. `doorman privacy` is about all apps.
 12. For a review, `doorman prompts` has ready questions, such as whether a block was a mistake. `doorman prompt blocked` says what to look at, and how to answer.
-13. Many people who ask know little about networks. Answer in short, plain sentences: what you found, what you will change, and what they will notice.
+13. If Doorman itself has a problem, `doorman report "<what went wrong>"` shows a finished report, and sends nothing. Show the person all of it. Ask before you add an app's latest connections with `for /Applications/WhatsApp.app`, because they show which sites it contacts. Then open it with `to github` if the person has an account there, because they can follow the answer. Use `to mail` if they have none, or if the report has something that shouldn't be public. If it isn't clear, ask. They send it themselves, with the last click.
+14. Many people who ask know little about networks. Answer in short, plain sentences: what you found, what you will change, and what they will notice.

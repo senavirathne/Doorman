@@ -134,6 +134,12 @@ For the menu and the window of whoever runs this. It applies at once and needs n
 
 OTHERS
   doorman about                             show the version, when it was installed, and the license
+  doorman report "<what went wrong>"        show a report of a problem with Doorman. This sends nothing.
+  doorman report "<what went wrong>" for <app>
+                                            the same with the latest connections of an app
+  doorman report "<what went wrong>" to <github or mail>
+                                            open the report in the browser or the mail app, where you send
+                                            it yourself. For GitHub, you need an account.
   doorman keep-log                          show how large the log of connections is, and what is deleted when
   doorman keep-log <time>                   delete connections after any time, such as 60 days or 5 years
   doorman keep-log <size>                   delete the oldest once the log is larger, such as than 2 GB

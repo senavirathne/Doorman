@@ -41,7 +41,7 @@ pub struct OwnAddress {
 }
 
 /// None if the kernel doesn't tell.
-fn own_addresses() -> Vec<OwnAddress> {
+pub fn own_addresses() -> Vec<OwnAddress> {
     let mut first = ptr::null_mut();
     // SAFETY: this makes a list, which `freeifaddrs` below frees.
     if unsafe { libc::getifaddrs(&raw mut first) } != 0 {

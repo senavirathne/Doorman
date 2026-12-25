@@ -14,10 +14,10 @@ use std::time::{Duration, Instant, SystemTime};
 use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, Country, DataUse, Day, DayUse,
     Days, Difference, Download, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
-    ListSource, ListsInUse, Log, LogLimit, LogNotice, LogSize, LoggedConnection, Mac, Moment, Network, NewLimit, News,
-    NotChanged, OlderConnection, Origin, OwnLists, Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose,
-    Question, Router, RulesFile, Scope, Server, Signer, Site, Stopped, StreamingSites, Subject, Unverified,
-    WarningKind, WayOut, summarize, uninstalled_text,
+    ListSource, ListsInUse, Log, LogLimit, LogNotice, LogSize, LoggedConnection, Mac, MailAddress, Moment, Network,
+    NewLimit, News, NotChanged, OlderConnection, Origin, OwnLists, Part, PlaceUse, Profiles, Proxies, ProxyName,
+    ProxyTest, Purpose, Question, REPORT_ADDRESS, Router, RulesFile, Scope, Server, Signer, Site, Stopped,
+    StreamingSites, Subject, Unverified, WarningKind, WayOut, summarize, uninstalled_text,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, copy_bidirectional, duplex};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
@@ -35,6 +35,10 @@ struct FakeMac {
     server: Option<SocketAddr>,
     answers: Arc<Mutex<VecDeque<Option<Answer>>>>,
     log: Arc<Mutex<Vec<String>>>,
+    /// What a report has of it.
+    problems: Arc<Mutex<Vec<String>>>,
+    /// What is in the file with the mail address for reports.
+    report_address: Arc<Mutex<&'static str>>,
     now: Arc<Mutex<Moment>>,
     routers: Arc<Mutex<Vec<Router>>>,
     way_out: Arc<Mutex<Option<WayOut>>>,
@@ -192,6 +196,7 @@ impl Mac for FakeMac {
         }
         let has_image = address.ends_with(".png") || address == "https://www.facebook.com/favicon.ico";
         Ok(match address {
+            REPORT_ADDRESS => self.report_address.lock().unwrap().as_bytes().to_vec(),
             _ if has_image => [&[0x89][..], format!("PNG {address}").as_bytes()].concat(),
             "https://header.example/" => b"<head><link rel=icon href=https://cdn.example.net/a.png></head>".to_vec(),
             "https://tracker.example/" => b"<head><link rel=icon href=https://x.ads.com/a.png></head>".to_vec(),
@@ -209,6 +214,11 @@ impl Mac for FakeMac {
 
     fn log(&self, message: &str) {
         self.log.lock().unwrap().push(message.to_string());
+    }
+
+    fn log_problem(&self, problem: &str, details: &str) {
+        self.problems.lock().unwrap().push(problem.to_string());
+        self.log(&format!("{problem} ({details})"));
     }
 
     fn now(&self) -> Moment {
@@ -324,6 +334,8 @@ impl Setup {
             server,
             answers,
             log,
+            problems: Arc::default(),
+            report_address: Arc::default(),
             now,
             routers,
             way_out: Arc::default(),
@@ -2137,13 +2149,15 @@ async fn nothing_connects_directly_if_the_proxy_does_not_work() {
     setup.change("proxy use work /usr/bin/curl").await.unwrap();
     assert!(exchange(setup.connect().await, b"hello").await.is_err());
     let log = || setup.mac.log.lock().unwrap().join("\n");
-    let problem = format!("curl can't use the proxy work: nothing answers at 127.0.0.1:{closed}");
+    let problem = format!("an app can't use its proxy (curl, work: nothing answers at 127.0.0.1:{closed})");
     assert!(log().contains(&problem) && !log().contains("secret"), "{}", log());
     assert_eq!(setup.activity().await.problems, [format!("the proxy work: nothing answers at 127.0.0.1:{closed}")]);
 
     fs::write(setup.rules.with_extension("proxies"), "").unwrap();
     assert!(exchange(setup.connect().await, b"hello").await.is_err());
-    assert!(log().contains("curl can't use the proxy work: it isn't there any more"), "{}", log());
+    assert!(log().contains("an app can't use its proxy (curl, work: it isn't there any more)"), "{}", log());
+    let is_private = |problem: &String| ["curl", "work", "127.0.0.1"].iter().any(|text| problem.contains(text));
+    assert!(!setup.mac.problems.lock().unwrap().iter().any(is_private), "a report has these");
 
     let (port, _) = socks_proxy().await;
     setup.change(&format!("proxy add work socks5://127.0.0.1:{port}")).await.unwrap();
@@ -2935,6 +2949,36 @@ async fn connections_go_a_day_after_a_notification() {
     restarted.keep_log("90 days").await;
     restarted.keep_log("4 days").await; // approved, so the 31st of January is still there, and nothing goes now
     assert_eq!(next(&mut later_news).await, tomorrow("2027-01-31"), "but it is another choice");
+}
+
+/// It isn't in the app, so that it can change. Nothing asks for it until someone wants to send a mail.
+#[tokio::test]
+async fn reads_the_mail_address_for_reports_when_someone_needs_it() {
+    let setup = Setup::new("block * *\n", None, &[]).await;
+    let asked = || setup.mac.log.lock().unwrap().iter().filter(|line| line.contains(REPORT_ADDRESS)).count();
+    let read = async |text| {
+        *setup.mac.report_address.lock().unwrap() = text;
+        let socket = setup.socket.clone();
+        spawn_blocking(move || MailAddress::read(socket)).await.unwrap()
+    };
+    assert_eq!(asked(), 0);
+    assert_eq!(read("reports@example.com\n").await.unwrap().to_string(), "reports@example.com");
+    for wrong in ["", "404: Not Found", "a@example.com\nb@example.com"] {
+        assert!(read(wrong).await.is_err(), "{wrong}");
+    }
+    assert_eq!((asked(), setup.mac.problems.lock().unwrap().len()), (4, 3));
+}
+
+/// A person sends it to someone else, so it says nothing about what they do.
+#[tokio::test]
+async fn a_report_has_problems_without_the_details() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    exchange(setup.connect().await, b"hello").await.unwrap();
+    fs::write(&setup.rules, "allow * *\nblok /Applications/Secret.app secret.example\n").unwrap();
+    exchange(setup.connect().await, b"hello").await.expect("the rules from before still apply");
+    let problems = setup.mac.problems.lock().unwrap().join("\n");
+    assert!(problems.contains("line 2") && !problems.to_lowercase().contains("secret"), "{problems}");
+    assert!(setup.mac.log.lock().unwrap().iter().any(|line| line.contains("secret.example")));
 }
 
 /// Such as on a Mac without the icon in the menu bar.

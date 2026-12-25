@@ -9,7 +9,7 @@ use crate::streaming::hosts_of;
 use crate::{
     Action, App, AppPath, Choice, Days, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource,
     Moment, NewLimit, Part, Pause, ProfileName, Prompt, Proxy, ProxyName, ProxyPlace, ProxyRule, Reset, Router, Rule,
-    Schedule, Setting, SiteName, Speed, SpeedLimit, Undo, settings, typed_address, typed_site,
+    Schedule, Setting, SiteName, Speed, SpeedLimit, Undo, Way, settings, typed_address, typed_site,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -153,6 +153,12 @@ pub enum Command {
     KeepLog(KeepLog),
     /// What Doorman says about itself.
     About,
+    /// Show a report of a problem, with the latest connections of an app, or open it where someone can send it.
+    Report {
+        what: String,
+        app: Option<AppPath>,
+        to: Option<Way>,
+    },
     /// Only its number.
     Version,
     /// How the menu and the window look.
@@ -198,6 +204,7 @@ const PROXY_PLACE: &str =
     "a site such as example.com, an address such as 203.0.113.7, or a country such as country:Germany";
 const PAUSE_TIME: &str = "a time such as 30 min or 2 h";
 const PROFILE: &str = "a name for a profile";
+const WAY: &str = "a way to send it: github or mail";
 const KIND: &str = "a kind of profile: allow-list, block-list or ask";
 const SCHEDULE: &str = "a time such as mon-fri 09:00-17:00, or 2026-12-24 18:00 to 2026-12-27 08:00";
 const LIMIT: &str = "a limit such as 1 GB for 24 h or 500 MB a day";
@@ -274,6 +281,17 @@ impl Command {
             ["run"] => Self::Run,
             ["status"] => Self::Status,
             ["about"] => Self::About,
+            ["report", what, ref rest @ ..] if !what.trim().is_empty() => {
+                let (app, to) = match *rest {
+                    [] => (None, None),
+                    ["for", app] => (Some(app), None),
+                    ["to", way] => (None, Some(way)),
+                    ["for", app, "to", way] | ["to", way, "for", app] => (Some(app), Some(way)),
+                    _ => return Err(usage(&words)),
+                };
+                let app = app.map(|app| read(app, APP_PATH)).transpose()?;
+                Self::Report { what: what.to_string(), app, to: to.map(|way| read(way, WAY)).transpose()? }
+            }
             ["version" | "--version" | "-V"] => Self::Version,
             ["log", ref words @ ..] => Self::Log(LogRequest::parse(words)?),
             ["data"] => Self::Data,
@@ -427,6 +445,7 @@ impl Command {
                 | Self::Quit
                 | Self::Uninstall { .. }
                 | Self::Start
+                | Self::Report { .. }
                 | Self::Reset(_)
         )
     }
@@ -464,6 +483,7 @@ impl Command {
             | Self::AiChanges
             | Self::LogLimit
             | Self::About
+            | Self::Report { .. }
             | Self::Schedules
             | Self::Version
             | Self::Settings

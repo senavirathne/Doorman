@@ -28,6 +28,7 @@ use crate::flows::OpenFlows;
 use crate::icons::{Icons, host_of};
 use crate::limit::Stage;
 use crate::log_notice::LogNotices;
+use crate::problem_report::READ_REPORT_ADDRESS;
 use crate::reset::should_forget;
 use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
@@ -36,10 +37,11 @@ use crate::tunnel::{PATIENCE, ServerStream, Target};
 use crate::{
     Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Choice, Command, Connection,
     Contact, Country, Day, Days, Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse,
-    ListAddress, ListsInUse, LogLimit, LoggedConnection, Moment, News, NotChanged, OlderConnection, OwnLists, Part,
-    Paused, Profiles, Proxies, Proxy, ProxyName, ProxyPlace, ProxyTest, Question, Reason, RecentConnection, Router,
-    Rule, Rules, RulesFile, Signer, Site, Step, Stopped, StreamingSites, Undo, Warning, WayOut, http_path,
-    http_request, icon_in_header, image_type, proxies_text, requested_host, uninstalled_text,
+    ListAddress, ListsInUse, LogLimit, LoggedConnection, MailAddress, Moment, News, NotChanged, OlderConnection,
+    OwnLists, Part, Paused, Profiles, Proxies, Proxy, ProxyName, ProxyPlace, ProxyTest, Question, REPORT_ADDRESS,
+    Reason, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step, Stopped, StreamingSites, Undo,
+    Warning, WayOut, http_path, http_request, icon_in_header, image_type, proxies_text, requested_host,
+    uninstalled_text, without_details,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -105,6 +107,10 @@ pub trait Mac: Send + Sync + 'static {
     fn tell(&self, title: &str, text: &str, is_over: Box<dyn Fn() -> bool + Send>);
 
     fn log(&self, message: &str);
+
+    /// For what shouldn't happen. A report of a problem has the latest of it without the details, so only those may say
+    /// something about what someone does.
+    fn log_problem(&self, problem: &str, details: &str);
 
     fn now(&self) -> Moment;
 
@@ -368,7 +374,7 @@ impl<M: Mac> Firewall<M> {
         let signers = Mutex::new(KnownSigners::new(records.clone()));
         let (lists_in_use, own_lists) = (ListsInUse::new(file.path()), OwnLists::new(file.path()));
         if let Err(error) = own_lists.rename_older(&lists_in_use) {
-            mac.log(&format!("can't rename an older blocklist: {error}"));
+            mac.log_problem(&format!("can't rename an older blocklist: {error}"), "");
         }
         let (ai_changes, proxies) = (Mutex::new(AiChanges::new(file.path())), Proxies::new(file.path()));
         let streaming_sites = StreamingSites::new(file.path());
@@ -439,7 +445,7 @@ impl<M: Mac> Firewall<M> {
             match listener.accept().await {
                 Ok((app, _)) => drop(tokio::spawn(self.clone().handle(app))),
                 Err(error) => {
-                    self.mac.log(&format!("can't accept a connection: {error}"));
+                    self.mac.log_problem(&format!("can't accept a connection: {error}"), "");
                     sleep(RETRY_INTERVAL).await;
                 }
             }
@@ -478,7 +484,25 @@ impl<M: Mac> Firewall<M> {
             };
             return client.write_all(answer.as_bytes()).await;
         }
+        if request.trim_end() == READ_REPORT_ADDRESS {
+            let address = timeout(ANSWER_TIMEOUT, self.report_address()).await?;
+            return client.write_all(address.as_bytes()).await;
+        }
         timeout(ANSWER_TIMEOUT, self.answer_request(&request, client)).await?
+    }
+
+    /// Where someone can send a report as a mail, empty if Doorman can't find out. It only asks when someone wants to.
+    async fn report_address(self: &Arc<Self>) -> String {
+        let firewall = self.clone();
+        let page = spawn_blocking(move || firewall.mac.page(REPORT_ADDRESS)).await;
+        let address = page.unwrap_or_else(|error| Err(io::Error::other(error))).and_then(|page| {
+            let address = String::from_utf8_lossy(&page).parse::<MailAddress>();
+            address.map_err(|_| io::Error::other("the file has something else"))
+        });
+        address.map(|address| address.to_string()).unwrap_or_else(|error| {
+            self.mac.log_problem(&format!("can't read the mail address for reports: {error}"), "");
+            String::new()
+        })
     }
 
     /// The icon of a site, empty without one. Doorman only fetches it for a site that an app was just allowed to contact.
@@ -585,7 +609,7 @@ impl<M: Mac> Firewall<M> {
             Ok((_, Afterwards::Uninstall { everything })) => self.mac.uninstall(everything),
             _ => Ok(()),
         };
-        end.inspect_err(|error| self.mac.log(&format!("can't end: {error}")))
+        end.inspect_err(|error| self.mac.log_problem(&format!("can't end: {error}"), ""))
     }
 
     /// Returns what there is to say, and what to do once the answer is on its way. If no program asks for it, that is a
@@ -824,7 +848,7 @@ impl<M: Mac> Firewall<M> {
                 let is_new = last_log_limit.is_some_and(|(last, _)| last != log_limit);
                 let result = self.limit_log(&log_limit, is_new);
                 waits_for_someone = result.unwrap_or_else(|error| {
-                    self.mac.log(&format!("can't limit the log of connections: {error}"));
+                    self.mac.log_problem(&format!("can't limit the log of connections: {error}"), "");
                     false
                 });
                 last_log_limit = Some((log_limit, today));
@@ -858,7 +882,7 @@ impl<M: Mac> Firewall<M> {
             let result = self.count_flows().map_err(|error| format!("can't count calls and games: {error}"));
             if last_result != result {
                 if let Err(problem) = &result {
-                    self.mac.log(problem); // only once, not every second
+                    self.mac.log_problem(problem, ""); // only once, not every second
                 }
                 last_result = result;
             }
@@ -884,7 +908,7 @@ impl<M: Mac> Firewall<M> {
         if self.approve(None, &Question::about_missing_app(), || false).await.is_ok()
             && let Err(error) = self.mac.uninstall(false)
         {
-            self.mac.log(&format!("can't uninstall: {error}"));
+            self.mac.log_problem(&format!("can't uninstall: {error}"), "");
         }
     }
 
@@ -908,7 +932,7 @@ impl<M: Mac> Firewall<M> {
         for (address, known) in self.blocklists.due(now) {
             let answer = self.mac.download(&address, known.as_deref());
             if let Err(error) = self.blocklists.update(&address, answer, self.mac.now()) {
-                self.mac.log(&format!("can't update the blocklist {address}: {error}"));
+                self.mac.log_problem(&format!("can't update a blocklist: {error}"), &address.to_string());
             }
             self.rule_changes.send_replace(());
         }
@@ -1002,8 +1026,15 @@ impl<M: Mac> Firewall<M> {
             self.connect_through(name, &proxy, target).await
         };
         let result = result.await;
-        if let Err(error) = &result {
-            self.mac.log(&format!("{} can't use the proxy {name}: {error}", app.name()));
+        match &result {
+            Err(error) if error.kind() == ErrorKind::HostUnreachable => {
+                self.mac.log(&format!("{} can't use the proxy {name}: {error}", app.name()));
+            }
+            // The details name the app, the proxy and its address.
+            Err(error) => {
+                self.mac.log_problem("an app can't use its proxy", &format!("{}, {name}: {error}", app.name()))
+            }
+            Ok(_) => {}
         }
         let mut problems = self.proxy_problems.lock().unwrap();
         match &result {
@@ -1161,7 +1192,7 @@ impl<M: Mac> Firewall<M> {
         let log = self.log.lock().unwrap().forget(now);
         let data = self.meter.lock().unwrap().forget();
         if let Err(error) = log.and(data).and(self.icons.forget()) {
-            self.mac.log(&format!("can't delete all of the history: {error}"));
+            self.mac.log_problem(&format!("can't delete all of the history: {error}"), "");
         }
     }
 
@@ -1175,7 +1206,7 @@ impl<M: Mac> Firewall<M> {
             meter.tick(self.mac.now().day, &profile)
         });
         if let Err(error) = counted {
-            self.mac.log(&format!("can't save the data use: {error}"));
+            self.mac.log_problem(&format!("can't save the data use: {error}"), "");
         }
     }
 
@@ -1197,7 +1228,7 @@ impl<M: Mac> Firewall<M> {
         if rules.remove_where(|rule| self.has_ended(rule))
             && let Err(error) = self.file.change(|rules| rules.remove_where(|rule| self.has_ended(rule)))
         {
-            self.mac.log(&format!("can't remove a rule that has ended: {error}"));
+            self.mac.log_problem(&format!("can't remove a rule that has ended: {error}"), "");
         }
         rules
     }
@@ -1217,7 +1248,7 @@ impl<M: Mac> Firewall<M> {
             });
             match removed {
                 Ok(()) => drop(self.news.send(News::LimitEnded(LimitEnded(usage)))),
-                Err(error) => self.mac.log(&format!("can't remove a limit that has ended: {error}")),
+                Err(error) => self.mac.log_problem(&format!("can't remove a limit that has ended: {error}"), ""),
             }
         }
         rules
@@ -1229,10 +1260,10 @@ impl<M: Mac> Firewall<M> {
         for (rule, pause) in too_fast {
             self.mac.log(&format!("{rule}, because it downloads too fast"));
             if let Err(error) = self.file.change(|rules| rules.add(rule.clone())) {
-                self.mac.log(&format!("can't save that: {error}"));
+                self.mac.log_problem(&format!("can't save that: {error}"), "");
             }
             if let Err(error) = self.ai_changes.lock().unwrap().add_result_of(&pause, &rule) {
-                self.mac.log(&format!("can't save what an AI has caused: {error}"));
+                self.mac.log_problem(&format!("can't save what an AI has caused: {error}"), "");
             }
             self.log.lock().unwrap().forget_speed(&rule);
             let _ = self.news.send(News::Paused(Paused(rule.clone()))); // it's fine if nobody listens
@@ -1294,14 +1325,14 @@ impl<M: Mac> Firewall<M> {
 
     fn save_data_use(&self) {
         if let Err(error) = self.meter.lock().unwrap().save() {
-            self.mac.log(&format!("can't save the data use: {error}"));
+            self.mac.log_problem(&format!("can't save the data use: {error}"), "");
         }
     }
 
     fn save_log(&self, with_open_connections: bool) {
         let mut log = self.log.lock().unwrap();
         if let Err(error) = if with_open_connections { log.save_all() } else { log.save() } {
-            self.mac.log(&format!("can't save the log of connections: {error}"));
+            self.mac.log_problem(&format!("can't save the log of connections: {error}"), "");
         }
     }
 
@@ -1339,7 +1370,7 @@ impl<M: Mac> Firewall<M> {
         let app_end = app.peer_addr()?;
         let firewall = self.clone();
         let origin = spawn_blocking(move || firewall.mac.origin(app_end)).await?.inspect_err(|error| {
-            self.mac.log(&format!("block: can't tell which app is at {app_end}: {error}"));
+            self.mac.log_problem(&format!("can't tell which app has connected: {error}"), &app_end.to_string());
         })?;
         let (firewall, asked) = (self.clone(), origin.clone());
         let signer = spawn_blocking(move || firewall.mac.signer(&asked)); // it finds out while the app sends
@@ -1583,7 +1614,10 @@ impl<M: Mac> Firewall<M> {
         let mut rules = self.last_good.lock().unwrap();
         match self.file.load() {
             Ok(current) => *rules = current,
-            Err(error) => self.mac.log(&error.to_string()),
+            Err(error) => {
+                let (problem, details) = without_details(&error);
+                self.mac.log_problem(&problem, &details);
+            }
         }
         let now = self.mac.now();
         rules.remove_where(|rule| matches!(rule.until, Some(End::At(end)) if end <= now));
@@ -1613,7 +1647,7 @@ impl<M: Mac> Firewall<M> {
         };
         let is_genuine = action == Action::Allow;
         if is_genuine && let Err(error) = self.signers.lock().unwrap().accept(&app, signer) {
-            self.mac.log(&format!("can't save who signed {app}: {error}"));
+            self.mac.log_problem(&format!("can't save who has signed an app: {error}"), app.as_str());
         }
         is_genuine
     }
@@ -1666,7 +1700,7 @@ impl<M: Mac> Firewall<M> {
             return Action::Block;
         }
         if let Err(error) = self.file.change(|rules| rules.add(rule)) {
-            self.mac.log(&format!("can't save the answer: {error}"));
+            self.mac.log_problem(&format!("can't save the answer: {error}"), "");
         }
         answer.action
     }

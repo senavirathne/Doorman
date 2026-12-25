@@ -5,7 +5,7 @@
 > [!NOTE]
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 >
-> This guide is about version 0.7.4. In earlier versions, some things look different.
+> This guide is about version 0.7.5. In earlier versions, some things look different.
 
 ## Install
 
@@ -158,11 +158,34 @@ doorman reset history
 
 ## About
 
-**About** in the window says which version you have, and when Doorman was installed and updated. It leads to this guide, to what is new, and to the page where you can report a problem. **Copy for a report** copies the version, these dates and your version of macOS, and nothing about what you do. In the simple mode, the link is at the bottom.
+**About** in the window says which version you have, and when Doorman was installed and updated. It leads to this guide, to what is new, and to [a report](#report-a-problem). In the simple mode, the link is at the bottom.
 
 ```bash
 doorman about
 ```
+
+### Report a problem
+
+Choose **About → Report a problem**, and say what went wrong. Doorman shows you the whole report first. You send it yourself, in one of two ways:
+
+- **On GitHub,** with an account there. Everyone can read it, and you can follow the answer.
+- **By mail,** without an account. Only the people behind Doorman read it. It opens as a draft in your mail app.
+
+Doorman never sends anything by itself. The report has your words, the versions of Doorman and macOS, your kind of Mac, when you installed and updated Doorman, whether it is on, and the latest errors of its firewall. If you choose an app, it also has that app's 20 latest connections, with the sites. It leaves out your user name in paths, your Mac's own addresses, the names of your networks, and names and passwords for proxies.
+
+The mail address isn't in Doorman. It reads it [from GitHub](https://github.com/senavirathne/Doorman/blob/main/report-address.txt), and only when you choose the mail.
+
+```bash
+doorman report "My chat app can't connect after my Mac wakes up."
+```
+
+```bash
+doorman report "My chat app can't connect after my Mac wakes up." for /Applications/WhatsApp.app to github
+```
+
+An AI can prepare the report for you, too. It shows you all of it before you send it.
+
+This needs version 0.7.5 or later.
 
 ## Profiles
 

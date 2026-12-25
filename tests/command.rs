@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use doorman::{
     Action, App, AppPath, Choice, Column, Command, Day, Days, Destination, End, Filter, GroupBy, HELP, Host, KeepLog,
     Kind, LogForm, LogRequest, Moment, Options, Part, Prompt, ProxyName, ProxyPlace, ProxyRule, Reset, SHORT_HELP,
-    Setting, SiteName, SpeedUnit, Step, Undo,
+    Setting, SiteName, SpeedUnit, Step, Undo, Way,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -330,6 +330,29 @@ fn reads_the_command_that_limits_the_log() {
         let expected = "isn’t a time such as 60 days, a size such as 2 GB, or the word forever";
         assert!(mistake(&words).contains(expected), "{wrong}: {}", mistake(&words));
     }
+}
+
+/// Someone sends it themselves, so it needs no approval.
+#[test]
+fn a_report_can_have_the_connections_of_an_app_and_a_way_out() {
+    let (what, chat) = ("My chat can't connect", "/Applications/Chat.app");
+    let report = |app: Option<&str>, to| {
+        let app = app.map(|app| app.parse().unwrap());
+        Command::Report { what: what.to_string(), app, to }
+    };
+    assert_eq!(command(&["report", what]), report(None, None));
+    assert_eq!(command(&["report", what, "for", chat]), report(Some(chat), None));
+    assert_eq!(command(&["report", what, "to", "github"]), report(None, Some(Way::GitHub)));
+    for words in [["for", chat, "to", "mail"], ["to", "mail", "for", chat]] {
+        let command = command(&[&["report", what][..], &words].concat());
+        assert_eq!(command, report(Some(chat), Some(Way::Mail)));
+        assert!(!command.is_change());
+    }
+    for wrong in [&["report"][..], &["report", " "], &["report", "my", "chat"], &["report", what, "for"]] {
+        assert!(mistake(wrong).contains("doorman report"), "{wrong:?}");
+    }
+    assert!(mistake(&["report", what, "to", "me"]).contains("“me” isn’t"));
+    assert!(mistake(&["report", what, "for", "Chat"]).contains("“Chat” isn’t"));
 }
 
 #[test]
