@@ -496,9 +496,8 @@ sleep 2
 screencapture -x report.png
 sudo doorman allow /Applications/Safari.app
 check "it leads to GitHub" within 10 page "On GitHub ↗" press
-is_in_browser() { doorman log --search Safari.app | grep -q ",allow,,github.com,"; }
-check "the browser opens it" within 60 is_in_browser
-sleep 5
+safari_title() { osascript -e 'tell application "System Events" to get name of window 1 of process "Safari"'; }
+check "the browser opens it, and GitHub asks who it is" within 60 shows "Sign in to GitHub" safari_title
 screencapture -x browser.png
 pkill -x Safari
 sudo doorman remove /Applications/Safari.app
