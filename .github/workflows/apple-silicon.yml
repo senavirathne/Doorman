@@ -17,7 +17,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: apple-silicon
+  group: apple-silicon-${{ inputs.commit }}
   cancel-in-progress: true
 
 jobs:
