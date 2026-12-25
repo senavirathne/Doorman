@@ -8,10 +8,9 @@
 
 Free, for Macs with Apple silicon and Intel. Built for macOS 13 and later, tested on macOS 15 and 26.
 
-<a href="https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Apple-silicon.tar.gz"><img src="docs/images/download-apple-silicon.svg" height="56" alt="Download for Apple silicon, M1 and later"></a>
-<a href="https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Intel.tar.gz"><img src="docs/images/download-intel.svg" height="56" alt="Download for Intel"></a>
+<a href="https://github.com/senavirathne/Doorman/releases/latest/download/Doorman.pkg"><img src="docs/images/download.svg" height="56" alt="Download Doorman for every Mac, with Apple silicon or Intel"></a>
 
-<sub>4 MB. Which one? **Apple menu → About This Mac** names the chip or processor. Then [two more steps](#get-it-in-a-minute).</sub>
+<sub>For macOS 13 and later. Then [two more steps](#get-it-in-a-minute).</sub>
 
 [Your first day](#your-first-day) · [Fair questions](#fair-questions) · [Guide](docs/guide.md)
 
@@ -82,7 +81,7 @@ Behind it are five public lists. Doorman turns them into one, with about 745,000
 
 You set the limit once, and streaming sites pick the smaller video by themselves. Doorman knows 18 of them, and you can add others.
 
-**A limit works like a data package.** Say 1 GB for 24 hours. It counts from now on, warns you before the end, and is gone by itself when the time is over.
+**A limit works like a data package.** Say 1 GB for 24 hours, or 500 MB a day for a single app or site. It counts from now on, warns you before the end, and is gone by itself when the time is over.
 
 **Large files stop, small ones arrive.** Say how large is too large, such as 20 MB. When an app downloads more, Doorman blocks that site for half an hour, or as long as you like.
 
@@ -122,22 +121,24 @@ Every switch, rule and limit needs your fingerprint or password, whoever asks fo
 
 - **No app is blocked on the first day.** Every app may connect until you switch it off.
 - **What Doorman sees stays on your Mac.** There is no account, and it reports nothing to anyone.
-- **Nothing to approve in System Settings,** and no kernel extension.
+- **No kernel extension.** Doorman uses the packet filter that macOS already has.
 - **If something stops working,** you see what was blocked, and by which list. One switch brings it back.
 - **Off is one click away.** Choose **Off** in the list of profiles, and your Mac is as if Doorman weren't there.
-- **[One command](docs/guide.md#remove) removes it.**
+- **You can [remove it like any app](docs/guide.md#remove).** Drag it to the Trash, and it offers to remove the rest too.
 
 ## Get it in a minute
 
-1. Download Doorman for [Apple silicon](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Apple-silicon.tar.gz) or [Intel](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Intel.tar.gz).
-2. Double-click the file to unpack it. Don't open the app in the folder: macOS would stop it, because Doorman isn't registered with Apple.
-3. Paste this into Terminal, and enter your password:
-
-```bash
-bash ~/Downloads/Doorman/install.sh
-```
+1. [Download Doorman.pkg](https://github.com/senavirathne/Doorman/releases/latest/download/Doorman.pkg), and open it. macOS stops it, because Doorman isn't registered with Apple, which costs money each year. Click **Done**.
+2. Open **System Settings → Privacy & Security**, scroll down to Doorman.pkg, and click **Open Anyway**. macOS asks once more, and wants your password.
+3. Click through the installer.
 
 A door appears in your menu bar. That's all.
+
+**Or paste one line into Terminal.** It does the same, and macOS has nothing to stop:
+
+```bash
+curl -Lo /tmp/Doorman.pkg https://github.com/senavirathne/Doorman/releases/latest/download/Doorman.pkg && sudo installer -pkg /tmp/Doorman.pkg -target /
+```
 
 ## Your first day
 
@@ -149,19 +150,21 @@ A door appears in your menu bar. That's all.
 ## Fair questions
 
 **What can't it do?**<br>
-It filters TCP, which carries websites, mail and downloads. Most calls, games and DNS pass by it. iCloud Private Relay doesn't work while it runs. All of its limits are [in the guide](docs/guide.md#limits).
+It counts calls and games, and stops them with their app, but it can't slow them down. iCloud Private Relay doesn't work while it runs. All of its limits are [in the guide](docs/guide.md#limits).
+
+**Does it work with a VPN or a proxy?**<br>
+With a VPN, your apps connect as usual, and Doorman still decides which of them may. The beta version can also send single apps, sites or countries [through a proxy](docs/guide.md#proxies).
 
 **Can I trust it?**<br>
-You don't have to: the code is all here. Each version is installed on real Macs with Apple silicon and Intel, on macOS 15 and 26. It has to pass more than 300 checks on each, from blocking a site to removing itself. On macOS 13, 14 and 27, Doorman is still untested.
+You don't have to: the code is all here. Each version is installed on real Macs with Apple silicon and Intel, on macOS 15 and 26. It has to pass more than 400 checks on each, from blocking a site to removing itself. On macOS 13, 14 and 27, Doorman is still untested.
 
 <div align="center">
 
 ### Somebody should be at the door.
 
-<a href="https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Apple-silicon.tar.gz"><img src="docs/images/download-apple-silicon.svg" height="56" alt="Download for Apple silicon, M1 and later"></a>
-<a href="https://github.com/senavirathne/Doorman/releases/latest/download/Doorman-Intel.tar.gz"><img src="docs/images/download-intel.svg" height="56" alt="Download for Intel"></a>
+<a href="https://github.com/senavirathne/Doorman/releases/latest/download/Doorman.pkg"><img src="docs/images/download.svg" height="56" alt="Download Doorman for every Mac, with Apple silicon or Intel"></a>
 
-<sub>4 MB. Which one? **Apple menu → About This Mac** names the chip or processor. Then [two more steps](#get-it-in-a-minute).</sub>
+<sub>For macOS 13 and later. Then [two more steps](#get-it-in-a-minute).</sub>
 
 [Guide](docs/guide.md) · [How it works](docs/guide.md#how-it-works) · [Build it yourself](docs/guide.md#development)
 
