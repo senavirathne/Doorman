@@ -12,9 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use doorman::{
-    Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse,
+    Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse, Days,
     Difference, Download, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
-    ListSource, ListsInUse, LogLimit, LogNotice, LogSize, LoggedConnection, Mac, Moment, Network, NewLimit, News,
+    ListSource, ListsInUse, Log, LogLimit, LogNotice, LogSize, LoggedConnection, Mac, Moment, Network, NewLimit, News,
     NotChanged, Origin, OwnLists, Part, PlaceUse, Profiles, Purpose, Question, Router, RulesFile, Scope, Signer, Site,
     StreamingSites, Subject, Unverified, WayOut, summarize, uninstalled_text,
 };
@@ -393,9 +393,13 @@ impl Setup {
         self.activity().await.recent.iter().map(|recent| recent.rule.to_string()).collect()
     }
 
-    async fn log(&self, days: u16) -> Vec<LoggedConnection> {
+    async fn log(&self, days: u32) -> Vec<LoggedConnection> {
+        self.log_of(Days::Last(days)).await
+    }
+
+    async fn log_of(&self, days: Days) -> Vec<LoggedConnection> {
         let socket = self.socket.clone();
-        spawn_blocking(move || LoggedConnection::read(socket, days)).await.unwrap().unwrap()
+        spawn_blocking(move || Log::read(socket, days).unwrap().collect()).await.unwrap()
     }
 
     /// Curl's data, today and this month, once the firewall has counted this much.
@@ -2313,7 +2317,7 @@ async fn the_connections_to_a_host_share_their_speed() {
         exchange(setup.connect().await, &request).await.unwrap();
     }
     tokio::time::sleep(Duration::from_millis(1_100)).await;
-    let lines = summarize(&setup.log(1).await);
+    let lines = summarize(setup.log(1).await);
     let both = lines.iter().find(|line| line.count == 2).unwrap();
     assert!([1_000_000, 2_000_000].contains(&both.downloaded.speed()), "in one second, or in two: {both:?}");
 }
@@ -2359,7 +2363,7 @@ async fn the_log_and_the_data_use_agree() {
     send(300).await;
     setup.wait_for_usage(600, 600).await;
 
-    let lines = async |days: u16| -> Vec<(u8, u64, u64, bool)> {
+    let lines = async |days: u32| -> Vec<(u8, u64, u64, bool)> {
         let log = setup.log(days).await;
         log.iter().map(|line| (line.start.day.day, line.sent, line.received, line.is_open)).collect()
     };
@@ -2407,6 +2411,32 @@ impl Setup {
         let socket = self.socket.clone();
         spawn_blocking(move || LogSize::read(socket)).await.unwrap().unwrap()
     }
+}
+
+/// A page asks only for the days that someone looks at. The firewall sends a large day in parts.
+#[tokio::test]
+async fn the_log_has_any_days_that_are_kept() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    assert_eq!(setup.log_size().await, LogSize::default());
+    setup.keep_log("forever").await;
+    setup.write_log(&["2025-06-01", "2027-01-20", "2027-01-31"], 1);
+    setup.write_log(&["2027-01-21"], 10_000); // 0.8 MB
+    let mut open = setup.connect().await;
+    open.write_all(b"hello").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let count = async |days: &str| {
+        let log = setup.log_of(days.parse().unwrap()).await;
+        let days: BTreeSet<String> = log.iter().map(|line| line.start.day.to_string()).collect();
+        (log.len(), days.into_iter().collect::<Vec<_>>().join(" "))
+    };
+    let of = |lines: usize, days: &str| (lines, days.to_string());
+    assert_eq!(count("1").await, of(2, "2027-01-31"), "with the one that is open");
+    assert_eq!(count("2027-01-31").await, of(2, "2027-01-31"));
+    assert_eq!(count("2027-01-21").await, of(10_000, "2027-01-21"), "without it");
+    assert_eq!(count("2027-01-20 to 2027-01-21").await, of(10_001, "2027-01-20 2027-01-21"));
+    assert_eq!(count("2025-01-01 to 2026-12-31").await, of(1, "2025-06-01"));
+    assert_eq!(count("4000000000").await, of(10_004, "2025-06-01 2027-01-20 2027-01-21 2027-01-31"), "everything");
 }
 
 /// Otherwise it would grow without end. Whoever approves another limit has read what that deletes.

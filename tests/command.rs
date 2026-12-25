@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use doorman::{
-    Action, Column, Command, Destination, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment,
-    Options, Part, Prompt, Reset, SHORT_HELP, Setting, SiteName, SpeedUnit, Step, Undo,
+    Action, Column, Command, Day, Days, Destination, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm,
+    LogRequest, Moment, Options, Part, Prompt, Reset, SHORT_HELP, Setting, SiteName, SpeedUnit, Step, Undo,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -67,9 +67,23 @@ fn reads_each_command() {
 
 #[test]
 fn reads_the_filters_of_the_log() {
-    let log = |days, filter| Command::Log(LogRequest { days, filter, form: LogForm::Table });
+    let log = |days, filter| Command::Log(LogRequest { days: Days::Last(days), filter, form: LogForm::Table });
     assert_eq!(command(&["log"]), log(1, Filter::default()));
     assert_eq!(command(&["log", "7"]), log(7, Filter::default()));
+    let days = |words: &[&str]| match command(&[&["log"], words].concat()) {
+        Command::Log(LogRequest { days, .. }) => days,
+        other => panic!("{other:?}"),
+    };
+    let day = |text: &str| text.parse::<Day>().unwrap();
+    assert_eq!(days(&["2026-12-01"]), Days::Between(day("2026-12-01"), day("2026-12-01")));
+    let first_days = Days::Between(day("2026-12-01"), day("2026-12-10"));
+    assert_eq!(days(&["2026-12-01", "to", "2026-12-10", "--no-browsers"]), first_days);
+    assert_eq!(days(&["2026-12-10", "to", "2026-12-01"]), first_days, "in either order");
+    for wrong in
+        [&["log", "0"][..], &["log", "2026-13-01"], &["log", "2026-12-01", "to"], &["log", "2026-12-01", "to", "x"]]
+    {
+        assert!(mistake(wrong).contains("isn’t a number of days, a day such as 2026-12-24"), "{}", mistake(wrong));
+    }
     let search = Filter { search: "google".into(), country: Some("LK".parse().unwrap()), ..Filter::default() };
     assert_eq!(command(&["log", "--search", "google", "7", "--country", "LK"]), log(7, search));
     let filter = Filter {
@@ -82,7 +96,10 @@ fn reads_the_filters_of_the_log() {
     let words = ["log", "30", "--no-browsers", "--no-blocked", "--new", "--by-domain"];
     assert_eq!(command(&words), log(30, filter));
     for (word, form) in [("--for-ai", LogForm::ForAi), ("--by-country", LogForm::ByCountry)] {
-        assert_eq!(command(&["log", word]), Command::Log(LogRequest { days: 1, filter: Filter::default(), form }));
+        assert_eq!(
+            command(&["log", word]),
+            Command::Log(LogRequest { days: Days::Last(1), filter: Filter::default(), form })
+        );
     }
     let filter =
         Filter { search: "^ads?".into(), is_regex: true, order: "-data".parse().unwrap(), ..Filter::default() };
@@ -91,12 +108,12 @@ fn reads_the_filters_of_the_log() {
     let words = ["log", "--regex-in", "program", "Edge", "--regex-in", "site", "^static"];
     assert_eq!(command(&words), log(1, Filter { columns, ..Filter::default() }));
     let form = LogForm::Groups(GroupBy::Site);
-    let by_site = LogRequest { days: 7, filter: Filter::default(), form };
+    let by_site = LogRequest { days: Days::Last(7), filter: Filter::default(), form };
     assert_eq!(command(&["log", "7", "--group-by", "site"]), Command::Log(by_site));
     let only_blocked = Filter { only: Some(Action::Block), ..Filter::default() };
     assert_eq!(command(&["log", "--only-blocked"]), log(1, only_blocked));
     let filter = Filter { by_day: true, ..Filter::default() };
-    let by_date = LogRequest { days: 7, filter, form: LogForm::Groups(GroupBy::Date) };
+    let by_date = LogRequest { days: Days::Last(7), filter, form: LogForm::Groups(GroupBy::Date) };
     assert_eq!(command(&["log", "7", "--group-by", "date"]), Command::Log(by_date));
     let filter = Filter { faster_than: Some("5 Mbit/s".parse().unwrap()), ..Filter::default() };
     for speed in [&["5", "Mbit/s"][..], &["5"], &["5 Mbit/s"]] {
@@ -359,7 +376,7 @@ fn says_what_is_wrong() {
         (&["pause", "*", "a.com", "above", "5", "Mbit/s", "for", "ever"], "“ever” isn’t a time such as 30 min or 2 h."),
         (&["set", "speeds", "fast"], "“fast” isn’t one of these: Mbit/s, MB/s."),
         (&["do", "set speeds MB/s"], "set speeds MB/s: This only works on its own."),
-        (&["log", "week"], "“week” isn’t a number of days or a filter such as --by-domain."),
+        (&["log", "week"], "“week” isn’t a number of days, a day such as 2026-12-24, or a filter such as --by-domain."),
         (&["schedule", "Travel", "now"], "“now” isn’t a time such as mon-fri 09:00-17:00, or 2026-12-24 18:00 to"),
         (&["limit", "Travel", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 1 GB for 24 h or 500 MB a day."),
         (&["limit", "Travel", "a.com", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 1 GB for 24 h or 500 MB a day."),

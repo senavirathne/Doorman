@@ -1,6 +1,6 @@
 //! What several checks have found out about who has signed a program.
 
-use crate::{Moment, Signer};
+use crate::{Moment, Signer, Unverified};
 
 /// The last answer of macOS, and the last check that it couldn't finish. A failed check says nothing about the program, so it
 /// never takes the place of an answer.
@@ -22,6 +22,14 @@ impl Signatures {
 
     pub(crate) fn extend(&mut self, others: &Self) {
         [&others.answer, &others.failure].into_iter().flatten().for_each(|(moment, signer)| self.add(*moment, signer));
+    }
+
+    /// Why nobody can confirm who has made the program. None if someone can, or if macOS hasn't given an answer.
+    pub(crate) fn unverified(&self) -> Option<Unverified> {
+        match self.answer {
+            Some((_, Signer::Unverified(reason))) => Some(reason),
+            _ => None,
+        }
     }
 
     /// Why nobody knows it, if there was no answer yet.

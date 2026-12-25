@@ -6,6 +6,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::mem;
 use std::net::SocketAddr;
+use std::ops::RangeInclusive;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -15,8 +17,8 @@ use std::time::Instant;
 use crate::download_speed::Gauges;
 use crate::pause::too_fast;
 use crate::{
-    Action, AppPath, Connection, Day, Destination, Downloaded, Hostname, Invalid, LogLimit, LogSize, Moment, Pause,
-    Rule, Rules, Signer, activity, records,
+    Action, AppPath, Connection, Day, Days, Destination, Downloaded, Hostname, Invalid, LogLimit, LogSize, Moment,
+    Pause, Rule, Rules, Signer, activity, records,
 };
 
 /// How a line says that it is about a call.
@@ -54,13 +56,27 @@ pub struct LoggedConnection {
     pub download_seconds: Option<u64>,
 }
 
-impl LoggedConnection {
-    /// Asks a running firewall for the connections of the last days, today included. The open ones come last.
-    pub fn read(socket: impl AsRef<Path>, days: u16) -> io::Result<Vec<Self>> {
-        let log = activity::ask(socket.as_ref(), &format!("log {days}"))?;
-        Ok(log.lines().filter_map(|line| line.parse().ok()).collect())
-    }
+/// The log of some days, one connection after the other, so that a long one needs little memory. The open ones come last.
+pub struct Log(io::Lines<BufReader<UnixStream>>);
 
+impl Log {
+    /// Asks a running firewall.
+    pub fn read(socket: impl AsRef<Path>, days: Days) -> io::Result<Self> {
+        let answer = activity::ask_for_stream(socket.as_ref(), &format!("log {days}"))?;
+        Ok(Self(BufReader::with_capacity(1 << 16, answer).lines()))
+    }
+}
+
+/// Leaves out the lines that it can't read, and ends early if the firewall does.
+impl Iterator for Log {
+    type Item = LoggedConnection;
+
+    fn next(&mut self) -> Option<LoggedConnection> {
+        self.0.by_ref().map_while(Result::ok).find_map(|line| line.parse().ok())
+    }
+}
+
+impl LoggedConnection {
     pub fn connection(&self) -> Connection {
         let Self { program, host, address, is_call, .. } = self;
         Connection { app: program.clone(), host: host.clone(), address: *address, is_call: *is_call }
@@ -302,8 +318,8 @@ impl ConnectionLog {
         self.open.iter().map(|open| format!("{}\n", now(open))).collect()
     }
 
-    pub(crate) fn recent_files(&self, today: Day, days: u16) -> Vec<(Day, PathBuf)> {
-        records::recent(&self.folder, today, days)
+    pub(crate) fn files(&self, days: &RangeInclusive<Day>) -> Vec<(Day, PathBuf)> {
+        records::within(&self.folder, days)
     }
 }
 

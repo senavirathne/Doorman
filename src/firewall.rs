@@ -33,7 +33,7 @@ use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::{
-    Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Command, Connection, Day,
+    Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Command, Connection, Day, Days,
     Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress, ListsInUse, LogLimit,
     LoggedConnection, Moment, News, NotChanged, OwnLists, Part, Paused, Profiles, Question, Reason, RecentConnection,
     Router, Rule, Rules, RulesFile, Signer, Site, Step, StreamingSites, Undo, WayOut, http_path, http_request,
@@ -624,17 +624,17 @@ impl<M: Mac> Firewall<M> {
     async fn answer_request(&self, request: &str, mut client: BufReader<UnixStream>) -> io::Result<()> {
         let today = self.mac.now().day;
         let (request, arguments) = request.trim_end().split_once(' ').unwrap_or((request.trim_end(), ""));
-        let days = arguments.parse().unwrap_or(1);
         let with_day = |day: Day, text: &str| text.lines().map(|line| format!("{day} {line}\n")).collect::<String>();
         let (files, rest) = match request {
             "log" => {
                 self.save_log(false);
+                let days = arguments.parse().unwrap_or(Days::Last(1)).range(today);
                 let log = self.log.lock().unwrap();
-                (log.recent_files(today, days), log.open_connections())
+                (log.files(&days), if days.contains(&today) { log.open_connections() } else { String::new() })
             }
             "data" => {
                 let meter = self.meter.lock().unwrap();
-                (meter.earlier_files(days), with_day(today, &meter.today()))
+                (meter.earlier_files(arguments.parse().unwrap_or(1)), with_day(today, &meter.today()))
             }
             "blocklists" => {
                 let lists = self.blocklists.status();
@@ -672,11 +672,12 @@ impl<M: Mac> Firewall<M> {
             }
         };
         for (day, file) in files {
-            let mut text = spawn_blocking(|| fs::read_to_string(file)).await??;
-            if request == "data" {
-                text = with_day(day, &text);
+            if request == "log" {
+                send_file(file, &mut client).await?;
+            } else {
+                let text = spawn_blocking(|| fs::read_to_string(file)).await??;
+                client.write_all(with_day(day, &text).as_bytes()).await?;
             }
-            client.write_all(text.as_bytes()).await?;
         }
         client.write_all(rest.as_bytes()).await
     }
@@ -1392,6 +1393,24 @@ impl<M: Mac> Firewall<M> {
             self.mac.log(&format!("can't save the answer: {error}"));
         }
         answer.action
+    }
+}
+
+/// In parts, because the connections of a day can be many. The file can be gone since someone has asked for it.
+async fn send_file(file: PathBuf, client: &mut BufReader<UnixStream>) -> io::Result<()> {
+    const PART: u64 = 1 << 18;
+    let Ok(mut file) = fs::File::open(file) else { return Ok(()) };
+    loop {
+        let read = move || {
+            let mut part = Vec::new();
+            (&mut file).take(PART).read_to_end(&mut part).map(|_| (part, file))
+        };
+        let (part, rest) = spawn_blocking(read).await??;
+        if part.is_empty() {
+            return Ok(());
+        }
+        client.write_all(&part).await?;
+        file = rest;
     }
 }
 

@@ -77,14 +77,19 @@ pub(crate) fn ask(socket: &Path, request: &str) -> io::Result<String> {
 }
 
 pub(crate) fn ask_for_bytes(socket: &Path, request: &str) -> io::Result<Vec<u8>> {
+    let mut answer = Vec::new();
+    ask_for_stream(socket, request)?.read_to_end(&mut answer)?;
+    Ok(answer)
+}
+
+/// For an answer that is too long to have all of it at once.
+pub(crate) fn ask_for_stream(socket: &Path, request: &str) -> io::Result<UnixStream> {
     let mut firewall = UnixStream::connect(socket)?;
     firewall.set_read_timeout(Some(Duration::from_secs(5)))?;
     writeln!(firewall, "{request}")?;
     // The firewall can have answered and closed its end already. macOS calls that an error, but the answer is there.
     let _ = firewall.shutdown(Shutdown::Write);
-    let mut answer = Vec::new();
-    firewall.read_to_end(&mut answer)?;
-    Ok(answer)
+    Ok(firewall)
 }
 
 impl FromStr for Activity {

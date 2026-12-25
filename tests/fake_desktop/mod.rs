@@ -3,12 +3,13 @@
 #![allow(dead_code, reason = "not every test uses all of it")]
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use doorman::{
-    Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Desktop, Limit, LogSize,
+    Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Days, Desktop, Limit, LogSize,
     LoggedConnection, Moment, Options, Pages, Profiles, Question, Router, Rules, Subject, read_list,
 };
 
@@ -19,8 +20,10 @@ pub struct FakeDesktop {
     pub choice: Option<AppPath>,
     /// The text of each question.
     pub questions: RefCell<Vec<String>>,
-    /// Lines of the log, each with the days that it takes to go back to it.
+    /// Lines of the log. The number only tells whoever reads the test how many days it takes to go back to them.
     pub log: Vec<(u16, LoggedConnection)>,
+    /// Which days a page has asked for.
+    pub reads: RefCell<Vec<String>>,
     pub copied: RefCell<String>,
     pub saved: RefCell<Vec<(String, String)>>,
     pub history: Vec<DayUse>,
@@ -83,9 +86,11 @@ impl Desktop for &FakeDesktop {
         self.choice.clone()
     }
 
-    fn connections(&self, days: u16) -> Option<Vec<LoggedConnection>> {
+    fn connections(&self, days: Days) -> Option<Box<dyn Iterator<Item = LoggedConnection> + '_>> {
         self.activity.as_ref()?;
-        Some(self.log.iter().filter(|(age, _)| *age <= days).map(|(_, line)| line.clone()).collect())
+        self.reads.borrow_mut().push(days.to_string());
+        let days = days.range(self.now().day);
+        Some(Box::new(self.log.iter().map(|(_, line)| line.clone()).filter(move |line| days.contains(&line.start.day))))
     }
 
     fn data_history(&self, days: u16) -> Option<Vec<DayUse>> {
@@ -97,10 +102,15 @@ impl Desktop for &FakeDesktop {
         "2026-12-22 16:00:00".parse().unwrap()
     }
 
+    /// Of an example, unless the test has a log.
     fn log_size(&self) -> Option<LogSize> {
-        let days = [("2026-12-01", 5_000_000), ("2026-12-15", 5_000_000), ("2026-12-22", 2_300_000)];
-        let days = days.map(|(day, bytes)| (day.parse().unwrap(), bytes));
-        self.activity.as_ref().map(|_| LogSize(days.to_vec()))
+        self.activity.as_ref()?;
+        if self.log.is_empty() {
+            return "2026-12-01 5000000\n2026-12-15 5000000\n2026-12-22 2300000\n".parse().ok();
+        }
+        let mut days = BTreeMap::new();
+        self.log.iter().for_each(|(_, line)| *days.entry(line.start.day).or_default() += line.to_string().len() as u64);
+        Some(LogSize(days.into_iter().collect()))
     }
 
     fn countries(&self) -> &Countries {
@@ -178,6 +188,7 @@ impl FakeDesktop {
             choice,
             questions,
             log,
+            reads: RefCell::default(),
             copied,
             saved,
             history,

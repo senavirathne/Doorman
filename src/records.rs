@@ -2,14 +2,15 @@
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use crate::Day;
 
-/// The files of the last days, today included, from the oldest on.
-pub(crate) fn recent(folder: &Path, today: Day, days: u16) -> Vec<(Day, PathBuf)> {
+/// The files of these days, from the oldest on.
+pub(crate) fn within(folder: &Path, days: &RangeInclusive<Day>) -> Vec<(Day, PathBuf)> {
     let mut files = files(folder).unwrap_or_default();
-    files.retain(|(day, _)| (0..i64::from(days)).contains(&age(*day, today)));
+    files.retain(|(day, _)| days.contains(day));
     files.sort();
     files
 }
@@ -42,10 +43,6 @@ pub(crate) fn cut(file: &Path, bytes: u64) -> io::Result<()> {
     let new = file.with_extension("new");
     io::copy(&mut old, &mut File::create(&new)?)?;
     fs::rename(new, file)
-}
-
-fn age(day: Day, today: Day) -> i64 {
-    today.number() - day.number()
 }
 
 fn files(folder: &Path) -> io::Result<Vec<(Day, PathBuf)>> {

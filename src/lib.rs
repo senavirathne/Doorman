@@ -65,10 +65,10 @@ pub use blocklists::{
     Blocklist, BlocklistStatus, Coverage, Difference, Download, Entry, LIST_FORMAT, Line, LineCoverage, ListAddress,
     ListSource, ListsInUse, Mistake, OwnList, OwnLists, PublicList, Purpose, Subject, format_for_ai, listed,
 };
-pub use calendar::{Day, Moment};
+pub use calendar::{Day, Days, Moment};
 pub use changes::{Changes, read_list};
 pub use connect::usual_source;
-pub use connection_log::{LoggedConnection, script_of, short_names};
+pub use connection_log::{Log, LoggedConnection, script_of, short_names};
 pub use countries::{COUNTRIES, Countries, Country};
 pub use data_use::{DataUse, DayUse, PlaceUse, size};
 pub use download_speed::{AveragedOver, Downloaded};
@@ -90,7 +90,7 @@ pub use profiles::{Kind, Profile, Profiles, UnknownKind};
 pub use prompts::{Prompt, prompts_text};
 pub use question::{Ask, Question};
 pub use quic::refuse_quic;
-pub use report::{CountrySummary, Filter, Summary, by_country, csv, is_browser, question_for_ai, rule_uses, summarize};
+pub use report::{CountrySummary, Filter, RuleUses, Summary, by_country, csv, is_browser, question_for_ai, summarize};
 pub use requested_host::{Incomplete, http_path, http_request, requested_host};
 pub use reset::Reset;
 pub use rule::{Action, App, Connection, Destination, End, Host, LOCAL_NETWORKS, Range, Rule};

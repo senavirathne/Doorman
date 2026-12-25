@@ -10,7 +10,7 @@ use crate::arrange::sort;
 use crate::blocklists::title;
 use crate::calendar::duration;
 use crate::{
-    Action, AppPath, Column, Connection, Countries, Country, Downloaded, Exported, Host, LoggedConnection, Moment,
+    Action, AppPath, Column, Connection, Countries, Country, Day, Downloaded, Exported, Host, LoggedConnection, Moment,
     OpenTimes, Order, Prompt, Range, Rule, Rules, Signatures, Signer, Speed, SpeedUnit, format_for_ai, size,
 };
 
@@ -137,13 +137,23 @@ impl Filter {
     /// The report's lines in the filter's order. `are_blocked` says for each connection whether Doorman would block it.
     pub fn summarize(
         &self,
-        log: &[LoggedConnection],
+        log: impl IntoIterator<Item = LoggedConnection>,
+        countries: &Countries,
+        exported: &Exported,
+        are_blocked: impl FnOnce(&[Connection]) -> Vec<bool>,
+    ) -> Vec<Summary> {
+        self.select(Lines::of(log, self.by_day).in_order(), countries, exported, are_blocked)
+    }
+
+    /// The same for lines that are there already.
+    pub(crate) fn select(
+        &self,
+        mut summaries: Vec<Summary>,
         countries: &Countries,
         exported: &Exported,
         are_blocked: impl FnOnce(&[Connection]) -> Vec<bool>,
     ) -> Vec<Summary> {
         let (Ok(search), Ok(searches)) = (self.search(), self.searches()) else { return Vec::new() };
-        let mut summaries = lines(log, self.by_day);
         summaries.retain(|summary| self.includes(&summary.latest, &search, countries));
         if self.without_exported {
             exported.leave_out(&mut summaries);
@@ -178,69 +188,120 @@ impl Filter {
     }
 }
 
-/// How many connections each rule decided, and when the last of them was. The least used come first.
-pub fn rule_uses<'a>(rules: &'a Rules, log: &[LoggedConnection]) -> Vec<(&'a Rule, u64, Option<Moment>)> {
-    let mut uses: Vec<(&Rule, u64, Option<Moment>)> = rules.iter().map(|rule| (rule, 0, None)).collect();
-    for logged in log {
-        let Some(rule) = rules.deciding_rule(&logged.connection()) else { continue };
-        if let Some((_, count, last)) = uses.iter_mut().find(|(other, ..)| std::ptr::eq(*other, rule)) {
-            *count += 1;
-            *last = (*last).max(Some(logged.start));
+/// How many connections each rule has decided, and when the last of them was.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RuleUses(Vec<(u64, Option<Moment>)>);
+
+impl RuleUses {
+    pub fn of(rules: &Rules, log: impl IntoIterator<Item = LoggedConnection>) -> Self {
+        let mut uses = vec![(0, None); rules.iter().count()];
+        for logged in log {
+            let Some(deciding) = rules.deciding_rule(&logged.connection()) else { continue };
+            if let Some(index) = rules.iter().position(|rule| std::ptr::eq(rule, deciding)) {
+                let (count, last) = &mut uses[index];
+                (*count, *last) = (*count + 1, (*last).max(Some(logged.start)));
+            }
         }
+        Self(uses)
     }
-    uses.sort_by_key(|(_, count, _)| *count);
-    uses
+
+    /// Both together. They are about the same rules.
+    pub(crate) fn with(self, other: Self) -> Self {
+        let none = |uses: &Self, index: usize| uses.0.get(index).copied().unwrap_or_default();
+        let both = |index| {
+            let ((count, last), (more, latest)) = (none(&self, index), none(&other, index));
+            (count + more, last.max(latest))
+        };
+        Self((0..self.0.len().max(other.0.len())).map(both).collect())
+    }
+
+    /// With the rules that they are about. The least used come first.
+    pub fn list<'a>(&self, rules: &'a Rules) -> Vec<(&'a Rule, u64, Option<Moment>)> {
+        let of = |(index, rule)| {
+            let (count, last) = self.0.get(index).copied().unwrap_or_default();
+            (rule, count, last)
+        };
+        let mut uses: Vec<_> = rules.iter().enumerate().map(of).collect();
+        uses.sort_by_key(|(_, count, _)| *count);
+        uses
+    }
 }
 
 /// The latest comes first.
-pub fn summarize(log: &[LoggedConnection]) -> Vec<Summary> {
-    lines(log, false)
+pub fn summarize(log: impl IntoIterator<Item = LoggedConnection>) -> Vec<Summary> {
+    Lines::of(log, false).in_order()
 }
 
-fn lines(log: &[LoggedConnection], by_day: bool) -> Vec<Summary> {
-    let mut places = HashMap::new();
-    let mut summaries: Vec<Summary> = Vec::new();
-    for connection in log {
-        let LoggedConnection { start, action, program, started_by, host, address, sent, received, .. } = connection;
-        // A host can have many addresses.
-        let place = host.clone().map_or(Host::Address(address.ip()), Host::Name);
-        let day = by_day.then_some(start.day);
-        let index =
-            places.entry((day, action, program, started_by, place.clone(), address.port())).or_insert_with(|| {
-                let (first, last) = (*start, *start);
-                summaries.push(Summary {
-                    latest: connection.clone(),
-                    place,
-                    ports: BTreeSet::from([address.port()]),
-                    addresses: BTreeSet::new(),
-                    signatures: Signatures::default(),
-                    count: 0,
-                    first,
-                    last,
-                    open_times: OpenTimes::default(),
-                    sent: 0,
-                    received: 0,
-                    downloaded: Downloaded::default(),
-                    speed: 0,
-                    is_open: false,
-                });
-                summaries.len() - 1
-            });
-        let summary = &mut summaries[*index];
-        if *start >= summary.last {
-            (summary.latest, summary.last) = (connection.clone(), *start);
-        }
-        summary.first = summary.first.min(*start);
-        summary.addresses.insert(address.ip());
-        connection.signer.iter().for_each(|signer| summary.signatures.add(*start, signer));
-        summary.count += 1;
-        summary.open_times.add(connection);
-        summary.sent += sent;
-        summary.received += received;
-        summary.downloaded += connection.downloaded();
-        summary.speed = summary.speed.max(connection.speed); // each has that of all connections to the host
-        summary.is_open |= connection.is_open;
+/// A report while connections come in, one after the other. It takes little memory, however many there are.
+#[derive(Clone, Default)]
+pub(crate) struct Lines {
+    by_day: bool,
+    /// Where each line is.
+    places: HashMap<Key, usize>,
+    summaries: Vec<Summary>,
+}
+
+/// Connections for which all of this is the same are one line.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Key {
+    /// None if the lines aren't for single days.
+    day: Option<Day>,
+    action: Action,
+    program: AppPath,
+    started_by: String,
+    /// The host, which can have many addresses, or else the address.
+    place: Host,
+    port: u16,
+}
+
+impl Lines {
+    pub(crate) fn of(log: impl IntoIterator<Item = LoggedConnection>, by_day: bool) -> Self {
+        let mut lines = Self { by_day, ..Self::default() };
+        log.into_iter().for_each(|connection| lines.add(connection));
+        lines
     }
+
+    fn add(&mut self, connection: LoggedConnection) {
+        let LoggedConnection { start, action, program, started_by, host, address, .. } = &connection;
+        let (ip, port) = (address.ip(), address.port());
+        let key = Key {
+            day: self.by_day.then_some(start.day),
+            action: *action,
+            program: program.clone(),
+            started_by: started_by.clone(),
+            place: host.clone().map_or(Host::Address(ip), Host::Name),
+            port,
+        };
+        match self.places.get(&key) {
+            Some(index) => self.summaries[*index].add(connection),
+            None => {
+                self.summaries.push(Summary::new(key.place.clone(), connection));
+                self.places.insert(key, self.summaries.len() - 1);
+            }
+        }
+    }
+
+    /// The same as if the connections of the other one had come after these.
+    pub(crate) fn with(&self, later: Self) -> Vec<Summary> {
+        let mut summaries = self.summaries.clone();
+        let mut places: Vec<(usize, Key)> = later.places.into_iter().map(|(key, index)| (index, key)).collect();
+        places.sort_by_key(|(index, _)| *index);
+        for ((_, key), summary) in places.into_iter().zip(later.summaries) {
+            match self.places.get(&key) {
+                Some(index) => summaries[*index].extend(summary),
+                None => summaries.push(summary),
+            }
+        }
+        in_order(summaries)
+    }
+
+    pub(crate) fn in_order(self) -> Vec<Summary> {
+        in_order(self.summaries)
+    }
+}
+
+/// The latest comes first.
+fn in_order(mut summaries: Vec<Summary>) -> Vec<Summary> {
     summaries.sort_by_key(|summary| Reverse(summary.last));
     summaries
 }
@@ -290,17 +351,7 @@ fn by_domain(summaries: Vec<Summary>, by_day: bool) -> Vec<Summary> {
                 if line.place != summary.place {
                     line.place = key.0;
                 }
-                line.ports.extend(summary.ports);
-                line.addresses.extend(summary.addresses);
-                line.signatures.extend(&summary.signatures);
-                line.count += summary.count;
-                line.first = line.first.min(summary.first);
-                line.open_times.extend(&summary.open_times);
-                line.sent += summary.sent;
-                line.received += summary.received;
-                line.downloaded += summary.downloaded;
-                line.speed += summary.speed;
-                line.is_open |= summary.is_open;
+                line.extend(summary);
             }
         }
     }
@@ -323,6 +374,63 @@ pub(crate) fn surroundings(place: &Host) -> Host {
 }
 
 impl Summary {
+    fn new(place: Host, connection: LoggedConnection) -> Self {
+        let mut summary = Self {
+            place,
+            ports: BTreeSet::from([connection.address.port()]),
+            addresses: BTreeSet::new(),
+            signatures: Signatures::default(),
+            count: 0,
+            first: connection.start,
+            last: connection.start,
+            open_times: OpenTimes::default(),
+            sent: 0,
+            received: 0,
+            downloaded: Downloaded::default(),
+            speed: 0,
+            is_open: false,
+            latest: connection.clone(),
+        };
+        summary.add(connection);
+        summary
+    }
+
+    /// Another connection of the same program to the same port there.
+    fn add(&mut self, connection: LoggedConnection) {
+        let start = connection.start;
+        self.first = self.first.min(start);
+        self.addresses.insert(connection.address.ip());
+        connection.signer.iter().for_each(|signer| self.signatures.add(start, signer));
+        self.count += 1;
+        self.open_times.add(&connection);
+        self.sent += connection.sent;
+        self.received += connection.received;
+        self.downloaded += connection.downloaded();
+        self.speed = self.speed.max(connection.speed); // each has that of all connections to the host
+        self.is_open |= connection.is_open;
+        if start >= self.last {
+            (self.latest, self.last) = (connection, start);
+        }
+    }
+
+    /// What belongs to the same line of a report.
+    fn extend(&mut self, other: Self) {
+        self.ports.extend(other.ports);
+        self.addresses.extend(other.addresses);
+        self.signatures.extend(&other.signatures);
+        self.count += other.count;
+        self.first = self.first.min(other.first);
+        self.open_times.extend(&other.open_times);
+        self.sent += other.sent;
+        self.received += other.received;
+        self.downloaded += other.downloaded;
+        self.speed += other.speed;
+        self.is_open |= other.is_open;
+        if other.last > self.last {
+            (self.latest, self.last) = (other.latest, other.last);
+        }
+    }
+
     /// The one that the latest connection went to.
     pub(crate) fn country(&self, countries: &Countries) -> Option<Country> {
         countries.find(self.latest.address.ip())

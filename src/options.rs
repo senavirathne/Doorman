@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use crate::streaming::hosts_of;
 use crate::{
-    Action, App, AppPath, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment,
+    Action, App, AppPath, Days, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment,
     NewLimit, Part, Pause, ProfileName, Prompt, Reset, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit,
     Undo, settings, typed_address, typed_site,
 };
@@ -148,8 +148,7 @@ pub enum Command {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogRequest {
-    /// Today included.
-    pub days: u16,
+    pub days: Days,
     pub filter: Filter,
     pub form: LogForm,
 }
@@ -190,7 +189,7 @@ const CHANGE: &str = "a line that doorman ai-changes shows";
 const LIST: &str = "the purpose, the https address or the name of a list";
 const LIST_NAME: &str = "a name for a list";
 const DAYS: &str = "a number of days";
-const DAYS_OR_FILTER: &str = "a number of days or a filter such as --by-domain";
+const DAYS_OR_FILTER: &str = "a number of days, a day such as 2026-12-24, or a filter such as --by-domain";
 const COLUMN: &str = "a column: program, site, country, times, duration, data, speed or last";
 const GROUP: &str = "a kind of group: app, site, host, country, date or decision";
 const KEEP_LOG: &str = "a time such as 60 days, a size such as 2 GB, or the word forever";
@@ -448,7 +447,7 @@ const EVERYTHING: Destination = Destination::EVERYTHING;
 
 impl LogRequest {
     fn parse(words: &[&str]) -> Result<Self> {
-        let (mut days, mut filter, mut form) = (1, Filter::default(), LogForm::default());
+        let (mut days, mut filter, mut form) = (Days::Last(1), Filter::default(), LogForm::default());
         let mut words = words.iter().peekable();
         while let Some(&word) = words.next() {
             let mut value = || words.next().copied().ok_or_else(|| needs_value(word));
@@ -480,7 +479,10 @@ impl LogRequest {
                 }
                 "--for-ai" => form = LogForm::ForAi,
                 "--by-country" => form = LogForm::ByCountry,
-                _ => days = read(word, DAYS_OR_FILTER)?,
+                _ => {
+                    let last = words.next_if(|word| **word == "to").map(|_| words.next().copied().unwrap_or_default());
+                    days = read(&last.map_or(word.to_string(), |last| format!("{word} to {last}")), DAYS_OR_FILTER)?;
+                }
             }
         }
         filter.problem().map_or(Ok(()), |problem| Err(WrongArguments(problem)))?;

@@ -405,7 +405,7 @@ This needs version 0.7.3 or later.
 
 ## Connections
 
-**Connections** in the advanced window shows where your apps connect to: today, or in the last 7 or 30 days. It works like Finder:
+**Connections** in the advanced window shows where your apps connect to: today, in the last 7 or 30 days, or on any other days that [Doorman keeps](#old-data). Only these days are loaded, so a large log doesn't slow the page down. It works like Finder:
 
 - **View** it as icons, as a list, in columns or on a map. ⌘1 to ⌘4 switch between them. As icons and in columns, an app or a site opens like a folder.
 - **Show** only what was allowed, or only what was blocked.
@@ -437,6 +437,16 @@ In Terminal, here for the last 7 days:
 
 ```bash
 doorman log 7 --by-domain --no-blocked --new
+```
+
+A single day, or from one day to another:
+
+```bash
+doorman log 2026-12-24
+```
+
+```bash
+doorman log 2026-12-01 to 2026-12-10 --group-by app
 ```
 
 Which site used the most data, and what was blocked:

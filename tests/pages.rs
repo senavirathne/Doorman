@@ -491,6 +491,71 @@ fn the_details_say_what_macos_has_found_out_about_a_signature() {
     assert_eq!(list.matches("ignature").count(), 1, "only the one that is confirmed: {list}");
 }
 
+/// Only these are loaded. The days before today don't change, so a page that looks again asks only for today's connections.
+#[test]
+fn the_connections_page_shows_any_days_that_are_kept() {
+    let mut mac = FakeDesktop::new("days", "allow * *\n", &[]);
+    let line = |day: &str, host: &str| {
+        let line = format!("{day} 09:00:00|0|allow|/usr/bin/curl|-|{host}|1.2.3.4:443|-|5|1000|Apple");
+        (0, line.replace('|', "\t").parse().unwrap())
+    };
+    mac.log = vec![
+        line("2025-07-20", "old.example"),
+        line("2026-12-20", "a.example"),
+        line("2026-12-21", "a.example"),
+        line("2026-12-22", "a.example"),
+    ];
+    let open = |address: &str| mac.open(&format!("doorman://window/?connections{address}"));
+    let page = open("&days=1");
+    assert_eq!((state(&page, "Today"), state(&page, "Other days…")), ("true", "false"));
+    assert_eq!(link(&page, "Other days…").as_deref(), Some("?connections=&from=2026-12-21&to=2026-12-21"));
+    mac.reads.take();
+
+    let page = mac.click(&page, "Other days…");
+    assert_eq!((state(&page, "Today"), state(&page, "Other days…"), rows(&page).len()), ("false", "true", 1));
+    assert!(
+        page.contains("name=\"from\" required min=\"2025-07-20\" max=\"2026-12-22\" value=\"2026-12-21\""),
+        "{page}"
+    );
+    assert!(page.contains("The log begins on 20 July 2025.") && !page.contains("data-live"), "nothing changes: {page}");
+    assert!(open("&from=2026-01-01&to=2026-01-31").contains("There are no connections to show."));
+    let page = open("&from=2025-07-01&to=2025-07-31&search=old");
+    assert!(rows(&page)[0].contains("old.example") && rows(&page)[0].contains("2025-07-20"), "{page}");
+    assert_eq!(
+        open("&from=2025-07-20").matches("old.example").count(),
+        page.matches("old.example").count(),
+        "a single day"
+    );
+    assert_eq!(mac.reads.take(), ["2026-12-21", "2025-07-20", "2025-07-20"], "nothing else");
+
+    let (pages, lines) = (mac.pages(), |body: &str| body.matches("<td class=\"number\">3</td>").count());
+    let week = || pages.open("doorman://window/?connections&days=7").body;
+    assert_eq!((lines(&week()), mac.reads.take()), (1, vec!["2026-12-20 to 2026-12-21".to_string(), "1".to_string()]));
+    assert_eq!((lines(&week()), mac.reads.take()), (1, vec!["1".to_string()]), "it knows the others");
+    pages.open("doorman://window/?connections&days=7&group=date");
+    assert_eq!(mac.reads.take(), ["2026-12-20 to 2026-12-21", "1"], "lines for each day are others");
+}
+
+/// The rules page looks at 30 days each second.
+#[test]
+fn the_rules_page_counts_finished_days_once() {
+    let mut mac = FakeDesktop::new("rule-uses", "block * *.a.com\n", &[]);
+    let line = |time: &str| {
+        let line = format!("2026-12-{time}|0|block|/usr/bin/curl|-|x.a.com|1.2.3.4:443|-|0|0|Apple");
+        (0, line.replace('|', "\t").parse().unwrap())
+    };
+    mac.log = vec![line("20 09:00:00"), line("21 09:00:00"), line("22 10:00:00")];
+    let pages = mac.pages();
+    for reads in [&["2026-12-20 to 2026-12-21", "1"][..], &["1"]] {
+        let page = pages.open("doorman://window/?profile=Default&rules").body;
+        assert!(page.contains("<td class=\"number\">3</td><td class=\"number\">2026-12-22</td>"), "{page}");
+        assert_eq!(mac.reads.take(), reads);
+    }
+    let rule = "block * *.a.com";
+    pages.open(&format!("doorman://window/?profile=Default&rules&unrule={rule}"));
+    assert_eq!(mac.reads.take(), ["2026-12-20 to 2026-12-21", "1"], "other rules have other uses");
+}
+
 /// From an app to its sites and their hosts, as from one folder to the next.
 #[test]
 fn the_connections_can_be_browsed_as_in_finder() {
@@ -739,7 +804,7 @@ fn exports_exactly_the_connections_on_the_page() {
     let mac = with_log("export");
     let page = mac.open("doorman://window/?connections&days=7&browsers=no&search=curl");
     let curl: Vec<LoggedConnection> = mac.log[..2].iter().map(|(_, line)| line.clone()).collect();
-    let summaries = summarize(&curl);
+    let summaries = summarize(curl);
     let copied = mac.click(&page, "Copy for an AI");
     assert_eq!(*mac.copied.borrow(), question_for_ai(&Filter::default(), &summaries, &mac.countries));
     assert!(copied.contains("Paste it into a chat") && rows(&copied).len() == 2, "{copied}");
