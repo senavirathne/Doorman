@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use doorman::{
     Action, Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment, Options,
-    Part, SHORT_HELP, Setting, SiteName, SpeedUnit, Step, Undo,
+    Part, Reset, SHORT_HELP, Setting, SiteName, SpeedUnit, Step, Undo,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -145,6 +145,17 @@ fn reads_the_commands_for_profiles() {
     assert_eq!((command(&["quit"]), command(&["start"])), (Command::Quit, Command::Start));
     assert_eq!(command(&["uninstall"]), Command::Uninstall { everything: false });
     assert_eq!(command(&["uninstall", "everything"]), Command::Uninstall { everything: true });
+    for (name, what, is_change) in [
+        ("settings", Reset::Settings, false), // only how it looks for this user
+        ("rules", Reset::Rules, true),
+        ("history", Reset::History, true),
+        ("everything", Reset::Everything, true),
+    ] {
+        let command = command(&["reset", name]);
+        assert_eq!((command.is_change(), command), (is_change, Command::Reset(what)));
+    }
+    let choices = "“all” isn’t one of these: settings, rules, history, everything.\n";
+    assert!(mistake(&["reset", "all"]).starts_with(choices), "{}", mistake(&["reset", "all"]));
     assert_eq!(command(&["add-profile", "Travel light", "allow-list"]), Command::AddProfile(travel(), Kind::AllowList));
     assert_eq!(command(&["remove-profile", "Travel light"]), Command::RemoveProfile(travel()));
     assert_eq!(command(&["kind", "Travel light", "ask"]), Command::ChangeKind(travel(), Kind::Ask));

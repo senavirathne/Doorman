@@ -126,6 +126,7 @@ impl Changes<'_> {
                 expect(lists.forget(&source)? || has_file, || format!("there is no list {source}"))
             }
             Command::KeepLog(change) => LogLimit::change(rules, change),
+            Command::Reset(what) => what.for_mac(rules),
             Command::Do(steps) => {
                 let make = |(index, step)| self.make(step).map_err(|error| in_step(index + 1, &error));
                 return steps.into_iter().enumerate().map(make).collect();

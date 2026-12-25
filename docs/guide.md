@@ -84,8 +84,6 @@ A site's icon comes from the site itself, once a month. Doorman only asks sites 
 - **Data in the menu** of the current session, of today or of this month.
 - **Log of connections:** how long they stay, and how large the log may get. At first that is 30 days and 100 MB. Doorman deletes what is older, and then the oldest until the rest fits. This is for the whole Mac, so it needs your approval.
 
-**Reset these settings** goes back to how they were at first.
-
 ```bash
 doorman set speeds MB/s
 ```
@@ -100,6 +98,21 @@ doorman keep-log 14 days
 
 ```bash
 doorman keep-log 50 MB
+```
+
+### Reset
+
+At the end of **Settings**, you can go back to how Doorman was on the first day. macOS asks you before anything is deleted, because nobody can take that back.
+
+| What | What happens |
+| --- | --- |
+| Settings | The speeds, the data in the menu, and how much of the log stays are as at first. |
+| Rules | All rules, profiles, limits and lists are gone. Every app can connect then. |
+| History | The log of connections and the data use are empty. Data limits start again. |
+| Everything | All of this, as if Doorman were new |
+
+```bash
+doorman reset history
 ```
 
 ## Profiles
@@ -533,6 +546,7 @@ Everything that you can click has a command:
 | Speed limits | `doorman slow "*" example.com to 1.1 Mbit/s`, or `doorman slow /Applications/Dropbox.app to 2 Mbit/s` |
 | Apps for an AI, and what it has changed | `doorman ai-apps`, `doorman add-ai-app`, `doorman ai-changes`, `doorman undo` |
 | Settings, and the pin | `doorman set speeds MB/s`, `doorman set pin on` |
+| Reset | `doorman reset settings`, `doorman reset rules`, `doorman reset history`, `doorman reset everything` |
 | Large downloads | `doorman pause "*" "*" above 1.34 Mbit/s over 120 s for 1 h` |
 | All rules, and how often they were used | `doorman rules --uses` |
 

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::report::surroundings;
+use crate::reset::delete;
 use crate::{Host, Summary};
 
 /// Where Doorman keeps files for the current user.
@@ -46,6 +47,10 @@ impl Exported {
         let is_known = |summary: &Summary, place: &Host| known.contains(&line(summary, place));
         summaries
             .retain(|summary| !is_known(summary, &summary.place) && !is_known(summary, &surroundings(&summary.place)));
+    }
+
+    pub(crate) fn forget(&self) -> io::Result<()> {
+        delete(&self.file)
     }
 
     fn lines(&self) -> HashSet<String> {

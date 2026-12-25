@@ -6,7 +6,7 @@ use std::fs;
 
 use doorman::{
     AiChanges, BlocklistStatus, Countries, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList, Period, Purpose,
-    Rules, csv, question_for_ai, summarize,
+    Rules, Settings, csv, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -977,7 +977,6 @@ fn the_window_limits_the_log() {
 fn the_settings_can_be_reset() {
     let mac = FakeDesktop::new("reset-settings", "allow * *\n", &DATA);
     let page = mac.open("doorman://window/?settings");
-    assert!(link(&page, "Reset these settings").is_none(), "{page}");
     let page = mac.click(&mac.click(&page, "MB/s"), "This month");
     let page = mac.click(&page, "Reset these settings");
     assert_eq!((state(&page, "Mbit/s"), state(&page, "Today")), ("true", "true"));
@@ -987,7 +986,34 @@ fn the_settings_can_be_reset() {
     let page = mac.click(&page, "Reset these settings");
     assert_eq!((state(&page, "30 days"), state(&page, "100 MB")), ("true", "true"));
     assert_eq!(mac.questions.borrow().len(), 3, "both limits of the log are one question");
-    assert!(link(&page, "Reset these settings").is_none() && page.contains("data-mode=\"advanced\""), "{page}");
+    assert!(page.contains("data-mode=\"advanced\""), "that isn't on this page: {page}");
+    mac.click(&page, "Reset these settings");
+    assert_eq!(mac.questions.borrow().len(), 3, "nothing is left to reset");
+}
+
+/// Whoever cancels keeps everything, also what needs no approval.
+#[test]
+fn the_whole_app_can_be_reset() {
+    let mac = FakeDesktop::new("reset-app", "block * *\n", &DATA);
+    let page = mac.open("doorman://window/?settings&speeds=MB%2Fs");
+    let exported = mac.folder.join("exported");
+    fs::write(&exported, "0123456789abcdef\n").unwrap();
+    mac.cancels.set(true);
+    let page = mac.click(&page, "Reset everything");
+    assert_eq!((state(&page, "MB/s"), mac.current_rules().as_str()), ("true", "block * *\n"));
+    assert!(exported.exists() && !page.contains("role=\"status\""), "{page}");
+    mac.cancels.set(false);
+
+    let first_rules = include_str!("../Resources/doorman.rules");
+    let page = mac.click(&page, "Reset the rules");
+    assert!(page.contains("Every app can connect now.") && mac.current_rules() == first_rules, "{page}");
+    assert!(exported.exists() && state(&page, "MB/s") == "true", "the rest stays");
+    let page = mac.click(&page, "Delete the history");
+    assert!(page.contains("The log and the data use are empty now.") && !exported.exists(), "{page}");
+    let page = mac.click(&page, "Reset everything");
+    assert_eq!(fs::read_to_string(mac.folder.join("settings")).unwrap(), Settings::default().to_string());
+    assert!(page.contains("Doorman is as on the first day."), "{page}");
+    assert_eq!(mac.questions.borrow().len(), 4);
 }
 
 #[test]

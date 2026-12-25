@@ -10,7 +10,7 @@ use crate::ai::SHELLS;
 use crate::firewall::random_code;
 use crate::{
     Action, App, AppPath, Command, Destination, End, Host, KeepLog, Kind, Moment, NotChanged, OwnList, Part, Pause,
-    ProfileName, Rule, Signer, SpeedLimit, Step, short_names, size,
+    ProfileName, Reset, Rule, Signer, SpeedLimit, Step, short_names, size,
 };
 
 /// So much of the text macOS shows. It drops the rest without a word.
@@ -351,6 +351,15 @@ impl Change {
                 Self::plain(format!("delete the address {host} of {site}", site = quoted(site)))
             }
             Command::ResetStreamingSites => Self::plain("go back to its own list of streaming sites"),
+            Command::Reset(Reset::Rules) => {
+                Self::plain("delete all your rules, profiles and lists, so that every app can connect")
+            }
+            Command::Reset(Reset::History) => {
+                Self::plain("delete the log of connections and the data use, so that data limits start again")
+            }
+            Command::Reset(Reset::Everything) => {
+                Self::plain("delete your rules, profiles and lists, its log and the data use, as if it were new")
+            }
             Command::AddBlocklist(source) => {
                 Self::plain(format!("block what is on the list {source}", source = quoted(source)))
             }

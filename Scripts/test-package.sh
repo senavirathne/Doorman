@@ -1050,6 +1050,17 @@ kill "$menu_process"
 is_restarted() { pgrep -x Doorman | grep -qvx "$menu_process"; }
 check "launchd brings the icon back" within 20 is_restarted
 
+# As on the first day, without installing it again.
+always_approve
+sudo doorman add-profile Another ask
+check "it can be reset" doorman reset everything
+check "the rules are those of the first day" diff "$rules" "$package/doorman.rules"
+has_logged() { doorman log 30 | grep -q "^/usr/bin/curl,"; }
+check "its log is empty" within 5 refute has_logged
+check "it looks as on the first day" shows "^mode simple" doorman settings
+check "it goes on" redirects
+ask_again
+
 # macOS can install a package, but not remove it. So Doorman does that itself.
 doorman uninstall everything >answer.txt 2>&1 &
 check "macOS asks before Doorman goes" \

@@ -8,8 +8,8 @@ use std::str::FromStr;
 use crate::streaming::hosts_of;
 use crate::{
     Action, App, AppPath, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource, Moment,
-    NewLimit, Part, Pause, ProfileName, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit, Undo,
-    typed_address, typed_site,
+    NewLimit, Part, Pause, ProfileName, Reset, Router, Rule, Schedule, Setting, SiteName, Speed, SpeedLimit, Undo,
+    settings, typed_address, typed_site,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -69,6 +69,8 @@ pub enum Command {
     },
     /// Start the firewall again.
     Start,
+    /// Go back to how it was on the first day.
+    Reset(Reset),
     RemoveProfile(ProfileName),
     ChangeKind(ProfileName, Kind),
     Schedule(ProfileName, Option<Schedule>),
@@ -281,6 +283,7 @@ impl Command {
             ["uninstall"] => Self::Uninstall { everything: false },
             ["uninstall", "everything"] => Self::Uninstall { everything: true },
             ["start"] => Self::Start,
+            ["reset", what] => Self::Reset(settings::read(what, &Reset::ALL).map_err(WrongArguments)?),
             ["add-profile", name, kind] => Self::AddProfile(read(name, PROFILE)?, read(kind, KIND)?),
             ["remove-profile", name] => Self::RemoveProfile(read(name, PROFILE)?),
             ["kind", name, kind] => Self::ChangeKind(read(name, PROFILE)?, read(kind, KIND)?),
@@ -355,6 +358,7 @@ impl Command {
                 | Self::Quit
                 | Self::Uninstall { .. }
                 | Self::Start
+                | Self::Reset(_)
         )
     }
 
@@ -384,6 +388,7 @@ impl Command {
             | Self::LogLimit
             | Self::Settings
             | Self::Set(_)
+            | Self::Reset(Reset::Settings)
             | Self::Log(_) => false,
             _ => true,
         }

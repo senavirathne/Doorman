@@ -99,6 +99,12 @@ OTHERS
   doorman keep-log                          show how much of the log of connections stays
   doorman keep-log <number> days            delete connections after so many days, at most 30
   doorman keep-log <size>                   delete the oldest once the log is larger, such as than 100 MB
+  doorman reset rules                       delete all rules, profiles, limits and lists, so that every app
+                                            can connect as on the first day
+  doorman reset history                     delete the log of connections and the data use. Data limits start
+                                            again then.
+  doorman reset settings                    let the menu and the window look as on the first day
+  doorman reset everything                  all of this, as if Doorman were new
   doorman do "<command>" ["<command>"...]   do several things, so that macOS asks only once
   doorman run                               run the firewall (macOS does this by itself)
   doorman help                              show the commands that people need most

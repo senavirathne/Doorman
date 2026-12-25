@@ -131,7 +131,8 @@ enum Page {
     List,
     Streaming,
     Terminal,
-    Settings,
+    /// With a note about what was done.
+    Settings(Option<&'static str>),
     Rules(ProfileName),
 }
 
@@ -174,7 +175,7 @@ impl<D: Desktop> Pages<D> {
             Err(problem) if query.has("terminal") => (Page::Terminal, Some(problem)),
             Err(problem) if query.has("add") => (Page::New, Some(problem)),
             Err(problem) if query.has("off") => (Page::Off, Some(problem)),
-            Err(problem) if query.has("settings") => (Page::Settings, Some(problem)),
+            Err(problem) if query.has("settings") => (Page::Settings(None), Some(problem)),
             Err(problem) if query.has("save") => (Page::List, Some(problem)),
             Err(problem) if query.has("blocklists") => (Page::Blocklists(None), Some(problem)),
             Err(problem) if query.has("rules") => {
@@ -196,7 +197,7 @@ impl<D: Desktop> Pages<D> {
             Page::List => self.list_page(&query, problem),
             Page::Streaming => self.streaming_page(&query, problem),
             Page::Terminal => self.terminal_page(&query, problem),
-            Page::Settings => self.settings_page(problem),
+            Page::Settings(note) => self.settings_page(note, problem),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
         document(content, again, mode, is_menu)
@@ -225,7 +226,7 @@ impl<D: Desktop> Pages<D> {
             Page::List => return None,
             Page::Streaming => "?streaming".to_string(),
             Page::Terminal => "?terminal".to_string(),
-            Page::Settings => "?settings".to_string(),
+            Page::Settings(_) => "?settings".to_string(),
         })
     }
 
@@ -264,13 +265,11 @@ impl<D: Desktop> Pages<D> {
                 query.text(name).map_or(Ok(()), |value| self.change_setting(name, value))?;
             }
             query.text("keep-log").map_or(Ok(()), |limit| self.limit_log(limit))?;
-            if query.has("reset") {
-                self.reset_settings()?;
-            }
             if query.has("uninstall") {
                 self.uninstall(query.has("everything"))?;
             }
-            return Ok(Page::Settings);
+            let note = query.get("reset").map_or(Ok(None), |what| self.reset(what))?;
+            return Ok(Page::Settings(note));
         }
         if let Some(name) = query.text("add") {
             let name: ProfileName = name.parse().map_err(|_| format!("“{name}” can’t be the name of a profile."))?;
@@ -644,7 +643,7 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
             a aria-current=[matches!(page, Page::Blocklists(_) | Page::List).then_some("page")] href="?blocklists" { "Blocklists" }
             a aria-current=[matches!(page, Page::Streaming).then_some("page")] href="?streaming" { "Streaming sites" }
             a aria-current=[matches!(page, Page::Terminal).then_some("page")] href="?terminal" { "Terminal and AI" }
-            a aria-current=[matches!(page, Page::Settings).then_some("page")] href="?settings" { "Settings" }
+            a aria-current=[matches!(page, Page::Settings(_)).then_some("page")] href="?settings" { "Settings" }
             h2 { "Profiles" }
             @for profile in profiles {
                 a.in-use[profile.is_in_use] aria-current=[(shown == Some(&profile.name)).then_some("page")] href=(profile.link(&[])) {

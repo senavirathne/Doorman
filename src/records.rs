@@ -21,6 +21,11 @@ pub(crate) fn tidy(folder: &Path, today: Day, days: u16) -> io::Result<()> {
     old.into_iter().try_for_each(|(_, file)| fs::remove_file(file))
 }
 
+/// Removes all files.
+pub(crate) fn forget(folder: &Path) -> io::Result<()> {
+    files(folder).unwrap_or_default().into_iter().try_for_each(|(_, file)| fs::remove_file(file))
+}
+
 /// Removes the files that are too old, and then the oldest until the others are small enough. Of the last one, the end
 /// stays.
 pub(crate) fn limit(folder: &Path, today: Day, days: u16, bytes: u64) -> io::Result<()> {

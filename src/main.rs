@@ -16,8 +16,8 @@ use std::time::Duration;
 use doorman::{
     ACTIVITY_SOCKET, Activity, AiApps, AiChanges, BlocklistStatus, COUNTRIES, Changes, Command, Connection, Countries,
     DayUse, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Moment, NotChanged, Options,
-    OwnList, OwnLists, ProfileName, Profiles, Question, RULES, Router, RulesFile, SHORT_HELP, Settings, Status, Step,
-    StreamingSites, ai_changes_text, blocklists_text, by_country, change, countries_csv, coverage_text, csv,
+    OwnList, OwnLists, ProfileName, Profiles, Question, RULES, Reset, Router, RulesFile, SHORT_HELP, Settings, Status,
+    Step, StreamingSites, ai_changes_text, blocklists_text, by_country, change, countries_csv, coverage_text, csv,
     data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, question_for_ai,
     read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text, user_folder,
 };
@@ -44,8 +44,9 @@ fn run(options: Options, arguments: &[String]) -> io::Result<()> {
     if is_root() || rules != Path::new(RULES) || !step.command.is_change() {
         return perform(step, &rules);
     }
+    let reset = if let Command::Reset(what) = step.command { Some(what) } else { None };
     match change(ACTIVITY_SOCKET, arguments) {
-        Ok(text) => show(&text),
+        Ok(text) => show(&text)?,
         // There is no firewall that could ask, or this user isn't an administrator, so macOS asks for the password of one.
         Err(NotChanged::Unheard(_)) => {
             let question = Question::new(&step.real(), &read_file, "", Moment::now()).map_err(io::Error::other)?;
@@ -54,10 +55,11 @@ fn run(options: Options, arguments: &[String]) -> io::Result<()> {
             show(&answer.map_err(|problem| match problem.kind() {
                 ErrorKind::Unsupported => io::Error::other("the firewall is off. Put sudo in front of the command."),
                 _ => problem,
-            })?)
+            })?)?;
         }
-        Err(problem) => Err(io::Error::other(problem)),
+        Err(problem) => return Err(io::Error::other(problem)),
     }
+    reset.map_or(Ok(()), |what| what.for_user(&user_folder()))
 }
 
 fn is_root() -> bool {
@@ -130,6 +132,10 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             let mut settings = Settings::load(&user_folder());
             settings.set(setting);
             settings.save(&user_folder())
+        }
+        Command::Reset(Reset::Settings) => {
+            leave_out_sudo("each user has settings of their own")?;
+            Reset::Settings.for_user(&user_folder())
         }
         command => {
             let changes = Changes { rules, now: Moment::now(), router: &current_router, list: &read_file };

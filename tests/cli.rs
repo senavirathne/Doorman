@@ -1,5 +1,6 @@
 //! The commands that read and change the rules file. They work on any platform.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
@@ -48,6 +49,48 @@ fn says_when_there_is_nothing_to_remove() {
     let output = Folder::new("nothing").doorman(&["remove", "/usr/bin/curl"]);
     assert!(!output.status.success());
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "doorman: there is no rule for /usr/bin/curl *\n");
+}
+
+/// Everything that Doorman keeps next to the rules. The firewall finds rules there all the time.
+#[test]
+fn goes_back_to_how_it_was_on_the_first_day() {
+    let folder = Folder::new("reset");
+    let list = folder.0.join("list.txt");
+    fs::write(&list, "ads.example.com\n").unwrap();
+    let doorman = |command: &str| {
+        let output = folder.doorman(&command.split(' ').collect::<Vec<_>>());
+        assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
+    };
+    let files = || {
+        let names = fs::read_dir(&folder.0).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names.filter(|name| name != "list.txt").collect::<BTreeSet<_>>()
+    };
+    fs::write(folder.rules(), "").unwrap();
+    for command in [
+        "block /usr/bin/curl",
+        "add-profile Travel ask",
+        "profile Travel",
+        "add-blocklist Gambling",
+        &format!("import-blocklist Mine {}", list.display()),
+        "remove-streaming-site YouTube",
+        "add-ai-app /usr/bin/curl",
+        "keep-log 7 days",
+        "off",
+    ] {
+        doorman(command);
+    }
+    AiChanges::new(folder.rules())
+        .make(Options::parse(["block", "/usr/bin/curl", "a.com"]).unwrap().step, "claude", Moment::now())
+        .unwrap();
+    assert_eq!(files().len(), 9, "each kind of file: {:?}", files());
+    let backup = folder.0.join("rules.backup");
+    fs::write(&backup, "mine").unwrap();
+
+    doorman("reset rules");
+    assert_eq!(files(), ["rules", "rules.backup"].map(String::from).into(), "nobody else's files");
+    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), include_str!("../Resources/doorman.rules"));
+    assert!(!fs::symlink_metadata(folder.rules()).unwrap().is_symlink());
+    doorman("rules"); // they have no mistake
 }
 
 /// Homebrew's commands are links, and macOS reports the program they lead to.
