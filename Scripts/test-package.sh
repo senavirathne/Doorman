@@ -900,6 +900,13 @@ goes_on() {
 check "the icon has never crashed" goes_on
 check "the icon can be hidden" launchctl bootout "gui/$(id -u)/com.local.doorman.menu"
 check "it is hidden" within 10 refute pgrep -x Doorman
+# The beta version writes the proxies of apps into the rules. Without them, these apps would connect directly.
+echo "proxy work /usr/bin/nc *" | sudo tee -a "$rules" >/dev/null
+check "it doesn't install over rules with proxies" shows "which only the beta version has" bash "$package/install.sh"
+check "it shows them" shows "^proxy work /usr/bin/nc " bash "$package/install.sh"
+check "nor does the installer" refute install
+check "the version before goes on" redirects
+sudo sed -i '' '/^proxy /d' /etc/doorman.profiles/Default.rules
 check "a newer version installs over it" bash "$package/install.sh"
 check "the rules stay" grep -qx "allow /usr/bin/curl example.com" "$rules"
 check "it runs again" within 10 redirects

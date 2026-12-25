@@ -27,6 +27,15 @@ if [ -e "$app" ] && [ "$(defaults read "$app/Contents/Info" CFBundleIdentifier 2
     exit 1
 fi
 
+# This version can't read them. Without them, the apps would connect directly.
+proxies=$(cat "$rules" /etc/doorman.profiles/*.rules 2>/dev/null | grep "^proxy " | sort -u) || true
+if [ -n "$proxies" ]; then
+    echo "Your rules use proxies, which only the beta version has:"
+    echo "$proxies"
+    echo "So nothing has changed. Take them out first, such as with: doorman proxy forget /Applications/Slack.app"
+    exit 1
+fi
+
 stop() {  # stop <service>
     launchctl bootout "$1" 2>/dev/null || true
     while launchctl print "$1" >/dev/null 2>&1; do sleep 0.2; done
