@@ -11,9 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2, 3]
+        service: ["off", "on"]
+        copy: [1, 2]
     runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-      - run: bash .github/trial.sh
+      - run: bash .github/trial.sh ${{ matrix.service }}

@@ -16,9 +16,16 @@ show() {  # show <folder>
     echo "RESULT $1: after $((SECONDS - start)) s"
 }
 sw_vers; uptime
+if [ "$1" = off ]; then
+    launchctl bootout "gui/$UID/com.apple.iconservices.iconservicesagent"
+    launchctl disable "gui/$UID/com.apple.iconservices.iconservicesagent"
+fi
+echo "the icon service: $(pgrep -lf iconservicesagent | tr '\n' ' ')"
 mkdir -p "$HOME/Trial one" "$HOME/Trial two"; touch "$HOME/Trial one/a.txt" "$HOME/Trial two/b.html"
 show "$HOME/Trial one"
 top -l 2 -n 8 -o cpu -stats pid,command,cpu | tail -9
 show "$HOME/Trial two"
 uptime
 log show --last 5m --style compact --predicate 'process == "Finder" OR process CONTAINS "iconservices"' 2>/dev/null | grep -i "error\|fail\|timed out\|icon" | cut -c1-230 | tail -15
+ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null | grep -i icon
+echo "the icon service: $(pgrep -lf iconservicesagent | tr '\n' ' ')"
