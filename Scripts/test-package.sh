@@ -461,7 +461,7 @@ check "nothing is faster than it was" refute grep /usr/bin/curl <(doorman log --
 check "the log says what started a program" \
     grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,,www.iana.org," <(doorman log)
 check "the window has a page about Doorman" page About press
-check "it says which version this is" within 10 page "$(doorman version)"
+check "it says which version this is" within 10 page "$(doorman version)*"
 screencapture -x about.png
 check "it leads to the other licenses" page "Other licenses…" press
 check "they are in a folder" within 10 is_shown 'window "Licenses" of process "Finder"'
@@ -719,7 +719,7 @@ print_menu() { print_pictures 420 960 0 $((width - 960)) "$@"; }
 print_menu menu asked switched permission notification
 print_pictures 420 480 130 $(((width - 480) / 2)) question
 print_pictures 620 800 110 $(((width - 800) / 2)) list
-print_pictures 620 800 110 $(((width - 800) / 2)) window data month session speed icons columns connections map blocklists pasted import \
+print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about speed icons columns connections map schedule blocklists pasted import \
     settings rules limit signer
 
 # Another process, WebKit's, makes Safari's connections.
@@ -850,9 +850,9 @@ is_dark() {  # whether the middle of the window is
     local start
     screencapture -x look.png
     sips -c 300 300 --cropOffset 300 $(((width - 300) / 2)) look.png --out spot.png >/dev/null
-    sips -z 1 1 -s format bmp spot.png --out spot.bmp >/dev/null
+    sips -z 8 8 -s format bmp spot.png --out spot.bmp >/dev/null
     start=$(od -An -tu4 -j10 -N4 spot.bmp)
-    [ "$(od -An -tu1 -j$((start)) -N1 spot.bmp)" -lt 100 ]
+    od -An -v -tu1 -j$((start)) spot.bmp | tr -s ' ' '\n' | awk 'NF { all++; dark += $1 < 100 } END { exit !(dark * 2 > all) }'
 }
 check "the window is light like the Mac" refute is_dark
 check "a command can change the theme" doorman set theme dark
