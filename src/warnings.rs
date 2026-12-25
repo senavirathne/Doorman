@@ -43,8 +43,16 @@ pub struct Warning {
 
 /// Doorman has to know an app for so many days before anything about it is unusual.
 const DAYS_TO_LEARN: i64 = 7;
-/// Where Homebrew has its programs, on Macs with Apple silicon and with Intel.
-const HOMEBREW: [&str; 2] = ["/opt/homebrew", "/usr/local/Cellar"];
+/// Folders with many programs that nobody has signed. Each has one warning, or people would stop reading.
+const FOLDERS: [(&str, &str); 4] = [
+    ("/opt/homebrew", HOMEBREW),
+    ("/usr/local/Cellar", HOMEBREW),
+    // Installers unpack their programs there, with other names each time.
+    ("/private/var/folders", TEMPORARY),
+    ("/private/tmp", TEMPORARY),
+];
+const HOMEBREW: &str = "Homebrew";
+const TEMPORARY: &str = "Temporary programs";
 
 impl Warning {
     /// For each kind, what happens most often comes first.
@@ -89,7 +97,7 @@ impl Warning {
 
     /// What it is about, such as `Claude → s-cdn.anthropic.com`.
     pub fn title(&self) -> String {
-        let app = if self.is_about_homebrew() { "Homebrew" } else { self.app.name() };
+        let app = self.folder().unwrap_or(self.app.name());
         self.to.as_ref().map_or(app.to_string(), |to| format!("{app} → {to}"))
     }
 
@@ -103,14 +111,14 @@ impl Warning {
             (WarningKind::Imitation, Some(Host::Name(host))) => {
                 block(App::Any, Host::Domain(domain_of(host).parse().ok()?))
             }
-            (WarningKind::Unsigned, _) if !self.is_about_homebrew() => block(App::At(self.app.clone()), Host::Any),
+            (WarningKind::Unsigned, _) if self.folder().is_none() => block(App::At(self.app.clone()), Host::Any),
             _ => None,
         }
     }
 
-    /// Rather than about one of its programs.
-    fn is_about_homebrew(&self) -> bool {
-        HOMEBREW.contains(&self.app.as_str())
+    /// What people call the folder that it is about. None if it is about a single app.
+    fn folder(&self) -> Option<&'static str> {
+        FOLDERS.iter().find(|(folder, _)| *folder == self.app.as_str()).map(|(_, name)| *name)
     }
 
     /// What someone dismisses. The same app and host can be worth another look for another reason.
@@ -120,7 +128,7 @@ impl Warning {
     }
 }
 
-/// Nobody can say who made these apps. Those of Homebrew come together, because that is usual there.
+/// Nobody can say who made these apps.
 fn unsigned(contacts: &[&Contact]) -> Vec<Warning> {
     let is_unsigned = |contact: &&&Contact| contact.signer == Some(Signer::Nobody) && !contact.is_blocked;
     let mut apps: Vec<&AppPath> = Vec::new();
@@ -131,11 +139,12 @@ fn unsigned(contacts: &[&Contact]) -> Vec<Warning> {
     }
     let warning = |app: AppPath, text: String| Warning { kind: WarningKind::Unsigned, app, to: None, text };
     let mut warnings = Vec::new();
-    for folder in HOMEBREW.iter().filter_map(|folder| folder.parse::<AppPath>().ok()) {
+    for (folder, name) in FOLDERS {
+        let Ok(folder) = folder.parse::<AppPath>() else { continue };
         let (inside, others): (Vec<_>, Vec<_>) = apps.into_iter().partition(|app| folder.contains(app));
         apps = others;
         if !inside.is_empty() {
-            warnings.push(warning(folder, about_homebrew(&inside)));
+            warnings.push(warning(folder, about_folder(name, &inside)));
         }
     }
     let text =
@@ -143,16 +152,27 @@ fn unsigned(contacts: &[&Contact]) -> Vec<Warning> {
     apps.into_iter().map(|app| warning(app.clone(), text.to_string())).chain(warnings).collect()
 }
 
-fn about_homebrew(programs: &[&AppPath]) -> String {
+fn about_folder(name: &str, programs: &[&AppPath]) -> String {
     const MOST: usize = 6;
     let mut names: Vec<String> = programs.iter().take(MOST).map(|app| app.name().to_string()).collect();
     names.sort();
-    format!(
-        "Homebrew has installed {} that nobody has signed, such as {}. That is usual there. If you don’t know Homebrew, \
-         find out who has installed it.",
-        if programs.len() == 1 { "a program".to_string() } else { format!("{} programs", programs.len()) },
-        list_of(&names),
-    )
+    let names = list_of(&names);
+    let programs = match programs.len() {
+        1 => format!("{names}, which nobody has signed"),
+        number @ ..=MOST => format!("{number} programs that nobody has signed: {names}"),
+        number => format!("{number} programs that nobody has signed, such as {names}"),
+    };
+    if name == HOMEBREW {
+        format!(
+            "Homebrew has installed {programs}. That is usual there. If you don’t know Homebrew, find out who has \
+             installed it."
+        )
+    } else {
+        format!(
+            "A folder for temporary files has {programs}. Installers use such folders, but harmful programs do too. If \
+             you haven’t installed anything lately, find out where this comes from."
+        )
+    }
 }
 
 /// The first address without a name that an app connects to, once Doorman knows the app for a while.

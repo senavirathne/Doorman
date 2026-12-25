@@ -66,6 +66,24 @@ fn an_app_that_wants_to_reach_criminals_is_worth_a_look() {
     assert_eq!(kinds(&[blocked(FIREFOX, MAKER)]), []);
 }
 
+/// Installers use a folder with another name each time, so these come together too. Otherwise nobody could dismiss them.
+#[test]
+fn temporary_programs_come_together() {
+    let run = |app: &str| line("2026-12-22 09:00:00", "allow", app, "a.example", "nobody", "-");
+    let first = run("/private/var/folders/kl/lhh6k5f5/T/provjobd1317217882");
+    let one = warnings(std::slice::from_ref(&first));
+    assert_eq!(one[0].title(), "Temporary programs");
+    assert!(one[0].text.starts_with("A folder for temporary files has provjobd1317217882, which nobody has signed."));
+    let more = warnings(&[first, run("/private/var/folders/kl/lhh6k5f5/T/AppTranslocation/updater")]);
+    assert_eq!((more.len(), more[0].key()), (1, one[0].key()), "the same to dismiss");
+    assert!(
+        more[0].text.contains("2 programs that nobody has signed: provjobd1317217882 and updater."),
+        "{}",
+        more[0].text
+    );
+    assert_eq!(rule_for(&one[0]), None);
+}
+
 /// Most programs of Homebrew have no signature, so they get one line. Leaving them out would hide a bad one.
 #[test]
 fn apps_that_nobody_has_signed_are_worth_a_look_once() {
@@ -80,7 +98,8 @@ fn apps_that_nobody_has_signed_are_worth_a_look_once() {
     let expected = [(WarningKind::Unsigned, "Weather".to_string()), (WarningKind::Unsigned, "Homebrew".to_string())];
     assert_eq!(kinds(&log), expected);
     let warnings = warnings(&log);
-    assert!(warnings[1].text.contains("git and node"), "{}", warnings[1].text);
+    let text = "Homebrew has installed 2 programs that nobody has signed: git and node. That is usual there.";
+    assert!(warnings[1].text.starts_with(text), "{}", warnings[1].text);
     let rules: Vec<_> = warnings.iter().map(rule_for).collect();
     assert_eq!(rules, [Some("block /Applications/Weather.app *".to_string()), None]);
     let imitation = kinds(&[allow("/opt/homebrew/Cellar/curl/8.19.0/bin/curl", "www.paypa1.com", "nobody")]);

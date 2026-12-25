@@ -490,7 +490,7 @@ Each column of the list then has a field of its own. With several, all have to m
 - **A name that imitates a well-known site,** such as `paypa1.com` with a 1, or with letters of another alphabet that look the same. Someone may have wanted your password there. You can block it for every app.
 - **An app that tried to reach a site on a list against phishing and scams.** Doorman has stopped it. In a browser, a page can lead there, so that isn't shown.
 - **A block that [may be a mistake](#why-was-this-blocked).**
-- **Apps that nobody has signed.** Nobody can say who made them. The programs of Homebrew come in one line, because that is usual there.
+- **Apps that nobody has signed.** Nobody can say who made them. The programs of Homebrew come in one line, because that is usual there. So do programs in folders for temporary files, where installers put them.
 
 **Unusual** is an experiment: apps that connected to an address without a name for the first time, once Doorman has known them for a week.
 

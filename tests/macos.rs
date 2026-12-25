@@ -562,7 +562,7 @@ fn chosen_apps_connect_through_a_proxy() {
     change(&["proxy", "add", "tls", "https://me:secret@localhost:18443"]);
     assert!(change(&["proxy", "test", "tls"]).starts_with("The proxy tls works."));
     change(&["proxy", "use", "tls", "/usr/bin/curl"]);
-    assert!(loads_with_curl("https://example.com"));
+    assert_loads("https://example.com");
     assert_eq!(asked(), "captive.apple.com:80\nexample.com:443\n");
     assert!(loads_with_urlsession("https://example.com"));
     assert_eq!(asked().lines().count(), 2, "another app connects directly");
@@ -596,7 +596,7 @@ fn chosen_apps_connect_through_a_proxy() {
     change(&["proxy", "add", "ssh", "socks5://127.0.0.1:18080"]);
     change(&["proxy", "use", "ssh", "/usr/bin/curl"]);
     assert!(change(&["proxy", "test", "ssh"]).starts_with("The proxy ssh works."));
-    assert!(loads_with_curl("https://example.com"));
+    assert_loads("https://example.com");
     let log = change(&["log"]);
     assert!(log.lines().any(|line| line.starts_with("/usr/bin/curl,") && line.ends_with(",ssh")), "{log}");
 
@@ -626,7 +626,8 @@ fn chosen_apps_connect_through_a_proxy() {
             change(&["proxy", "add", "ssh", &address]);
             assert!(change(&["proxy", "test", "ssh"]).starts_with("The proxy ssh works."));
             change(&["proxy", "use", "ssh", "*"]);
-            assert!(loads_with_curl("https://example.com") && loads_with_urlsession("https://example.com"));
+            assert_loads("https://example.com");
+            assert!(loads_with_urlsession("https://example.com"));
             let large = curl(&["--output", "/dev/null", "--write-out", "%{size_download}", LARGE_FILE]);
             assert!(large.trim().parse::<u64>().unwrap() > 900_000, "{large}");
         }

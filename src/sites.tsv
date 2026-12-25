@@ -33,10 +33,10 @@ Spotify	open.spotify.com	spotify.com scdn.co spotifycdn.com
 Twitch	www.twitch.tv	twitch.tv ttvnw.net jtvnw.net twitchcdn.net
 Vimeo	vimeo.com	vimeo.com vimeocdn.com
 Amazon	www.amazon.com	amazon.com amazon.ae amazon.ca amazon.co.jp amazon.co.uk amazon.com.au amazon.com.br amazon.de amazon.es amazon.fr amazon.in amazon.it amazon.nl amazon.sg media-amazon.com ssl-images-amazon.com
-Apple	www.apple.com	apple.com cdn-apple.com mzstatic.com
+Apple	www.apple.com	apple.com cdn-apple.com mzstatic.com apple-cloudkit.com apple
 iCloud	www.icloud.com	icloud.com icloud-content.com
 Dropbox	www.dropbox.com	dropbox.com dropboxapi.com dropboxstatic.com dropboxusercontent.com
-GitHub	github.com	github.com githubusercontent.com githubassets.com
+GitHub	github.com	github.com githubusercontent.com githubassets.com githubapp.com
 Stack Overflow	stackoverflow.com	stackoverflow.com sstatic.net
 Wikipedia	www.wikipedia.org	wikipedia.org wikimedia.org
 Yahoo	www.yahoo.com	yahoo.com yimg.com

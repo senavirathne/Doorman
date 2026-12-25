@@ -66,7 +66,10 @@ fn knows_which_hosts_belong_to_the_maker_of_an_app() {
     assert_eq!(ownership("App Store (57T9237FN3)", "media.fcmb1-2.fna.whatsapp.net"), Ownership::Same("Meta"));
     assert_eq!(ownership("WhatsApp Inc. (57T9237FN3)", "static.xx.fbcdn.net"), Ownership::Same("Meta"));
     assert_eq!(ownership("Anthropic PBC (Q6L2SF6YDW)", "browser-intake-datadoghq.com"), Ownership::Other("Datadog"));
-    assert_eq!(ownership("Apple", "www.icloud.com"), Ownership::Same("Apple"));
+    for host in ["www.icloud.com", "api.apple-cloudkit.com", "token.safebrowsing.apple"] {
+        assert_eq!(ownership("Apple", host), Ownership::Same("Apple"), "{host}");
+    }
+    assert_eq!(ownership("nobody", "watchdog-prod-eus-01.githubapp.com"), Ownership::Other("GitHub"));
     assert_eq!(ownership("nobody", "www.google.com"), Ownership::Other("Google"));
     assert_eq!(ownership("nobody", "d1a2b3.cloudfront.net"), Ownership::Rented("Amazon"));
 
