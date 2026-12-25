@@ -1,0 +1,32 @@
+name: One Mac
+
+# Tests the package of a Build again on a single Mac, such as after a mistake in the test itself. The others don't have to
+# be built and tested once more for that.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The number of the Build run with the package
+        required: true
+      commit:
+        description: The commit that has the test
+        required: true
+      mac:
+        description: Such as macos-26-intel
+        required: true
+      chip:
+        description: Intel or Apple-silicon
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/mac.yml
+    with:
+      chip: ${{ inputs.chip }}
+      mac: ${{ inputs.mac }}
+      run: ${{ inputs.run }}
+      commit: ${{ inputs.commit }}
