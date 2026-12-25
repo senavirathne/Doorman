@@ -327,7 +327,7 @@ doorman pause /Applications/WhatsApp.app "*" never
 ## Proxies
 
 > [!NOTE]
-> Proxies are only in the [beta version 0.8](https://github.com/senavirathne/Doorman/releases/tag/v0.8.0-beta.1), and not in the main version.
+> Proxies are only in the [beta version 0.8](https://github.com/senavirathne/Doorman/releases), and not in the main version.
 
 Doorman can send the connections of chosen apps, sites or countries through a proxy. This works only [in Terminal](#terminal-and-ai). There is nothing about it in the menu or the window.
 
