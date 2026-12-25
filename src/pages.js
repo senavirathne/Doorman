@@ -39,10 +39,9 @@ async function follow(address) {
     })
 }
 
-// A long log can take seconds. Its page says so, or people would click again.
+// A long log can take seconds. The page says so, or people would click again.
 async function loading(load) {
-    const isLong = main.matches(".finder")
-    const patience = setTimeout(() => { if (isLong) document.body.ariaBusy = "true" }, 400)
+    const patience = setTimeout(() => { document.body.ariaBusy = "true" }, 400)
     try {
         await load()
     } finally {
@@ -174,10 +173,15 @@ main.addEventListener("change", ({ target }) => {
     if (target.matches(".at-once select, .at-once input[type=date]") && target.form.checkValidity()) target.form.requestSubmit()
 })
 
-// What nobody has taken care of leads to a page that takes the place of this one, once it is there.
+// What nobody has taken care of leads to a page that takes the place of this one, once it is there. Other pages than these
+// don't need the log, but some wait until someone has approved a change.
 const leave = event => { if (!event.defaultPrevented) loading(() => new Promise(() => {})) }
-addEventListener("click", event => { if (event.target.closest("a[href^='?']")) leave(event) })
-addEventListener("submit", event => { if (event.target.matches(".at-once")) leave(event) })
+const needsLog = link => main.matches(".finder") || link.matches("[href$=connections], [href$=privacy], [href$='rules=']")
+addEventListener("click", event => {
+    const link = event.target.closest("a[href^='?']")
+    if (link && needsLog(link)) leave(event)
+})
+addEventListener("submit", event => { if (event.target.matches(".finder .at-once")) leave(event) })
 
 // Changes only what differs. A click or what someone types would get lost with an element that is replaced.
 function update(old, wanted) {
