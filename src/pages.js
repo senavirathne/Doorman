@@ -85,8 +85,8 @@ if (main.matches(".menu, .simple")) {
         if (!link) return
         event.preventDefault()
         const address = link.getAttribute("href")
-        // An explanation is a page of its own, which nothing else changes.
-        const isAlone = address.startsWith("?why") || !document.body.dataset.live
+        // Some pages stand on their own, because nothing else changes them.
+        const isAlone = /^\?(why|about)/.test(address) || !document.body.dataset.live
         if (address.startsWith("?")) return isAlone ? location.assign(address) : change(address)
         // The app does what the others say: it opens its window, or gives the menu one of its own.
         if (link.ariaPressed) link.ariaPressed = link.ariaPressed === "false"

@@ -480,6 +480,26 @@ fn a_call_of_a_blocked_app_stops() {
     }
 }
 
+/// Its other connections go on, except to the server of the call, where it could go on over TCP.
+#[test]
+#[ignore = "takes over the network"]
+fn only_the_calls_of_an_app_stop() {
+    let doorman = Doorman::start("");
+    let program = this_program();
+    let change = |action: &str| assert!(self::doorman(&[action, &program, "calls"]).status().unwrap().success());
+    let call = Call::to("203.0.113.7:3478"); // nobody has this address
+    assert!(call.talks() && call.talks() && call.talks());
+    change("block");
+    wait_until(|| !call.talks());
+    doorman.expect(&format!("block {program} 203.0.113.7:3478"));
+    request("1.1.1.1:80").unwrap();
+    doorman.expect(&format!("allow {program} 1.1.1.1:80"));
+    assert!(request("203.0.113.7:80").is_err());
+    doorman.expect(&format!("block {program} 203.0.113.7:80"));
+    change("remove");
+    wait_until(|| call.talks());
+}
+
 /// Some apps use every network that the Mac has. One call is with the other end of the tunnel, the next goes through the
 /// VPN, and the last one goes past it.
 #[test]

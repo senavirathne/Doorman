@@ -1,11 +1,11 @@
 # Doorman's guide
 
-[Install](#install) · [Simple and advanced](#simple-and-advanced) · [Your approval](#your-approval) · [Menu bar](#menu-bar) · [Settings](#settings) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Proxies](#proxies) · [Connections](#connections) · [Privacy](#privacy) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
+[Install](#install) · [Simple and advanced](#simple-and-advanced) · [Your approval](#your-approval) · [Menu bar](#menu-bar) · [Settings](#settings) · [About](#about) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Calls](#calls) · [Proxies](#proxies) · [Connections](#connections) · [Privacy](#privacy) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
 
 > [!NOTE]
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 >
-> This guide is about version 0.7.2. Older versions don't have everything in it.
+> This guide is about version 0.7.3. In earlier versions, some things look different.
 
 ## Install
 
@@ -123,6 +123,14 @@ At the end of **Settings**, you can go back to how Doorman was on the first day.
 
 ```bash
 doorman reset history
+```
+
+## About
+
+**About** in the window says which version you have, and when Doorman was installed and updated. It leads to this guide, to what is new, and to the page where you can report a problem. **Copy for a report** copies the version, these dates and your version of macOS, and nothing about what you do. In the simple mode, the link is at the bottom.
+
+```bash
+doorman about
 ```
 
 ## Profiles
@@ -323,6 +331,27 @@ If you name sites instead of `"*"`, such as `"media*.example.net"`, they are mea
 ```bash
 doorman pause /Applications/WhatsApp.app "*" never
 ```
+
+## Calls
+
+You can stop the calls of an app while its messages go on. Open the app in the menu, and switch off **Calls, games etc.** This line is there once the app has made a call. The command works before that, too:
+
+```bash
+doorman block /Applications/WhatsApp.app calls
+```
+
+```bash
+doorman block /Applications/WhatsApp.app calls until 17:00
+```
+
+- **A call that is going on** loses its sound and picture within about two seconds. The app can go on showing it for a while.
+- **The app still rings,** because the invitation comes with the messages. If you answer, you can hear each other for a second at most.
+- **Everything else goes on:** messages, photos and voice messages.
+- **How Doorman tells them apart:** calls use UDP, and messages use TCP. If nothing gets through with UDP, WhatsApp [tries the same servers with TCP](https://github.com/KaiserV2/RTC_relay_server_infra). So Doorman remembers the servers of an app's calls, and stops that too. It also knows how most calls begin.
+- **What it can't tell apart goes through,** so that no message gets lost. Some apps, such as web browsers, can move a call to a connection that looks like any other. If a call goes on, block the whole app or site, and [tell us](https://github.com/senavirathne/Doorman/issues).
+- **Games, VPNs and the like** use UDP too. So you can only do this for one app at a time, and a game stops completely.
+
+This needs version 0.7.3 or later.
 
 ## Proxies
 
@@ -719,7 +748,7 @@ Doorman changes two network settings of macOS, and puts them back when it stops:
 
 ## Limits
 
-- **Calls and games.** Most of them use UDP, which doesn't pass through Doorman. It counts their data, and stops them when it blocks their app or the address, also between two devices in your own network. That takes up to two seconds. It can't slow them down, and doesn't ask about them. DNS look-ups always pass, because every app needs them, and so do messages to all devices in your network, such as a search for printers. QUIC (UDP on port 443) is refused, so that apps use TCP instead.
+- **Calls and games.** Most of them use UDP, which doesn't pass through Doorman. It counts their data, and stops them when it blocks their app, [its calls](#calls) or the address, also between two devices in your own network. That takes up to two seconds. It can't slow them down, and doesn't ask about them. DNS look-ups always pass, because every app needs them, and so do messages to all devices in your network, such as a search for printers. QUIC (UDP on port 443) is refused, so that apps use TCP instead.
 - **Every address seems to answer.** macOS tells an app that it is connected as soon as its connection has come to Doorman, before Doorman has reached the server. So a tool that only tests whether a port is open finds every port open, and `curl -4` can succeed over IPv6. The [log](#connections) has the address that answered. An app that doesn't name its host, such as SSH, stays at its address.
 - **Some connections don't say which site they are for.** SSH never does. Some browsers can hide it, and then Doorman only sees a name such as `cloudflare-ech.com`. A rule for a site doesn't apply there. Use one for the app or the address instead.
 - **An app can lie about the host.** If you don't trust an app, block it for every address.

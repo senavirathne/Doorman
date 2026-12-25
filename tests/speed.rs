@@ -3,7 +3,12 @@
 use doorman::{Action, Connection, Host, Rules, Speed, SpeedLimit};
 
 fn connection(app: &str, host: &str) -> Connection {
-    Connection { app: app.parse().unwrap(), host: Some(host.parse().unwrap()), address: "1.2.3.4:443".parse().unwrap() }
+    Connection {
+        app: app.parse().unwrap(),
+        host: Some(host.parse().unwrap()),
+        address: "1.2.3.4:443".parse().unwrap(),
+        is_call: false,
+    }
 }
 
 #[test]
@@ -26,7 +31,14 @@ fn a_limit_is_a_line_in_the_file() {
     assert_eq!(rules.to_string(), file);
     let limits: Vec<String> = rules.speed_limits().map(ToString::to_string).collect();
     assert_eq!(limits, ["* *.googlevideo.com to 1.1 Mbit/s", "/Applications/My Sync.app * to 2 Mbit/s"]);
-    for wrong in ["slow *", "slow * *.a.com", "slow * *.a.com to", "slow * *.a.com to 5", "slow *.a.com to 5 Mbit/s"] {
+    for wrong in [
+        "slow *",
+        "slow * *.a.com",
+        "slow * *.a.com to",
+        "slow * *.a.com to 5",
+        "slow *.a.com to 5 Mbit/s",
+        "slow /Applications/WhatsApp.app calls to 5 Mbit/s", // they don't pass through Doorman
+    ] {
         assert!(wrong.parse::<Rules>().is_err(), "{wrong:?}");
     }
 

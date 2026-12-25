@@ -164,6 +164,7 @@ has_licenses() {  # has_licenses <folder>
 check "the download has the licenses" has_licenses "$package/Licenses"
 check "the letters that look alike have theirs" grep -q 'UNICODE LICENSE V3' "$package/Licenses/Unicode.txt"
 check "the installed app has them too" has_licenses /Applications/Doorman.app/Contents/Resources/Licenses
+check "it says when it was installed" shows "^Installed: $(date +%Y-%m-%d) " doorman about
 can_be_changed() { find /Applications/Doorman.app \( ! -user root -o -perm +022 \) | grep .; }
 check "only root can change the installed app" refute can_be_changed
 check "the icon appears" within 10 pgrep -x Doorman
@@ -460,7 +461,13 @@ check "the log can leave out what is slower" shows "^/usr/bin/curl,.*github" doo
 check "nothing is faster than it was" refute grep /usr/bin/curl <(doorman log --faster-than 15 Mbit/s)
 check "the log says what started a program" \
     grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,,www.iana.org," <(doorman log)
-check "the window has a page for it" page Connections press
+check "the window has a page about Doorman" page About press
+check "it says which version this is" within 10 page "$(doorman version)"
+screencapture -x about.png
+check "it leads to the other licenses" page "Other licenses…" press
+check "they are in a folder" within 10 is_shown 'window "Licenses" of process "Finder"'
+osascript -e 'tell application "Finder" to close windows'
+check "the window has a page for the connections" page Connections press
 sleep 2
 check "it has the connections of all apps" within 10 page "openssl*"
 check "it can be searched" within 10 page "Search for an app or a site" focus
@@ -930,7 +937,9 @@ goes_on() {
 check "the icon has never crashed" goes_on
 check "the icon can be hidden" launchctl bootout "gui/$(id -u)/com.local.doorman.menu"
 check "it is hidden" within 10 refute pgrep -x Doorman
+check "it isn't an update yet" refute shows "^Updated: " doorman about
 check "a newer version installs over it" bash "$package/install.sh"
+check "it says when that was" shows "^Updated: $(date +%Y-%m-%d) " doorman about
 check "the rules stay" grep -qx "allow /usr/bin/curl example.com" "$rules"
 check "it runs again" within 10 redirects
 check "the icon is back" within 10 pgrep -x Doorman
@@ -1081,6 +1090,7 @@ check "the rules are those of the first day" diff "$rules" "$package/doorman.rul
 has_logged() { doorman log 30 | grep -q "^/usr/bin/curl,"; }
 check "its log is empty" within 5 refute has_logged
 check "it looks as on the first day" shows "^mode simple" doorman settings
+check "it still knows since when it is here" shows "^Installed: 20" doorman about
 check "it goes on" redirects
 ask_again
 
@@ -1126,6 +1136,7 @@ fetch https://www.iana.org
 check "it counts data" within 10 shows "[KM]B today .* /usr/bin/curl$" doorman data
 check "it has the public list" within 60 shows "StevenBlack/hosts/master/hosts: [0-9]{5,} entries" doorman blocklists
 check "an update installs over it" install
+check "it finds out since when there was an earlier one" shows "^$(date +%Y-%m-%d) .* earlier$" cat /etc/doorman.installed
 check "it runs then" within 10 redirects
 check "its icon appears" within 10 pgrep -x Doorman
 check "the rules are still there" grep -qx "block /usr/bin/nc old.example" "$rules"

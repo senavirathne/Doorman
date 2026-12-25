@@ -9,6 +9,7 @@ use super::{
     DAYS, Desktop, EVERYTHING, KINDS, Listed, Off, Page, Pages, Query, brief, explanation, limit, mode_switch,
     navigation, opposite, pause, problem_note, speed, state, title,
 };
+use crate::data_use::CALLS;
 use crate::{
     Action, Activity, App, DataUse, Destination, Kind, Mode, Moment, Network, Profile, ProfileName, RecentConnection,
     Rules, size,
@@ -201,9 +202,13 @@ impl List<'_> {
                         summary { (destinations.len()) @if destinations.len() == 1 { " site" } @else { " sites" } }
                         ul data-list="sorted" {
                             @for destination in destinations {
+                                @let is_calls = *destination == Destination::CALLS;
                                 li data-key=(destination) {
-                                    (self.switch(app, destination, &format!("{name} to {destination}")))
-                                    (destination)
+                                    @if is_calls {
+                                        (self.switch(app, destination, &format!("{CALLS} of {name}"))) (CALLS)
+                                    } @else {
+                                        (self.switch(app, destination, &format!("{name} to {destination}"))) (destination)
+                                    }
                                     @if self.is_listed(app, destination) { span.until { "on a blocklist" } }
                                 }
                             }

@@ -5,7 +5,7 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::overview::{
-    Calls, Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, blinking_dot, calls_icon, icon, is_high, marked, usage,
+    Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, blinking_dot, calls_icon, icon, is_high, marked, usage,
 };
 use super::speed::QUALITIES;
 use super::{EVERYTHING, brief, example, mode_switch, opposite, problem_note, quit_link, state, why};
@@ -92,9 +92,7 @@ impl Overview<'_> {
                     (self.place(&app, "All connections", &whole(EVERYTHING), false))
                     @for site in sites { (self.site(&app, site)) }
                     @for place in addresses { (self.place(&app, &place.to.to_string(), place, false)) }
-                    @if let Some(Calls { bytes, speed }) = calls {
-                        div.calls data-key="calls" { (calls_icon()) span { (CALLS) } (self.facts("", *bytes, *speed)) }
-                    }
+                    @if let Some(calls) = calls { (self.place(&app, CALLS, calls, false)) }
                 }
             }
         }
@@ -135,11 +133,12 @@ impl Overview<'_> {
         html! { @if !facts.is_empty() { small.busy[is_high(speed)] { (facts.join(" · ")) } } }
     }
 
-    /// A host, a whole site or everything, with what someone can do about it: allow or block it, or change its speed.
+    /// A host, a whole site, the calls or everything, with what someone can do about it: allow or block it, or change its
+    /// speed.
     fn place(&self, app: &App, name: &str, place: &PlaceEntry, is_open: bool) -> Html {
         let PlaceEntry { to, bytes, speed: now, is_trying } = place;
-        let is_everything = *to == EVERYTHING;
-        let label = if is_everything { format!("{name} of {}", app.name()) } else { name.to_string() };
+        let (is_everything, is_calls) = (*to == EVERYTHING, *to == Destination::CALLS);
+        let label = if is_everything || is_calls { format!("{name} of {}", app.name()) } else { name.to_string() };
         let is_blocked = state(self.rules, self.listed, app, to) == Some(Action::Block);
         let (action, verb) = if is_blocked { (Action::Allow, "Allow") } else { (Action::Block, "Block") };
         let rule = |app: &App, until| Rule { action, app: app.clone(), destination: to.clone(), until }.to_string();
@@ -161,9 +160,11 @@ impl Overview<'_> {
         };
         let slow = |speed: &str| shell_words::join(["slow", &app.to_string(), &to.to_string()]) + " " + speed;
         html! {
-            details.place open[is_open] data-key=(to) {
+            details.place.calls[is_calls] open[is_open] data-key=(to) {
                 summary aria-label=(label) {
-                    @if *is_trying { (blinking_dot()) } @else { span.dot.blocked-dot[is_blocked] {} }
+                    @if is_calls { (marked(calls_icon(), *is_trying)) }
+                    @else if *is_trying { (blinking_dot()) }
+                    @else { span.dot.blocked-dot[is_blocked] {} }
                     (name)
                     (self.facts(&note, *bytes, if note.is_empty() { *now } else { 0 }))
                 }
@@ -174,12 +175,14 @@ impl Overview<'_> {
                         a href=(link("rule", &rule(app, Some(End::At(self.now.in_an_hour()))))) { "For an hour" }
                         a href=(link("rule", &rule(app, Some(End::Quit)))) { "Until it quits" }
                         a href=(link("rule", &rule(app, Some(End::Restart)))) { "Until restart" }
-                        @if !is_paused && !is_everything { a href=(link("rule", &rule(&App::Any, None))) { "For every app" } }
+                        @if !is_paused && !is_everything && !is_calls {
+                            a href=(link("rule", &rule(&App::Any, None))) { "For every app" }
+                        }
                     }
                     @if is_blocked && !is_everything && let App::At(app) = app {
                         a.quiet href={ "open" (why::link(app, to)) } { "Why is it blocked?" }
                     }
-                    @if !is_blocked {
+                    @if !is_blocked && !is_calls {
                         small { "Speed, in " (unit) }
                         div {
                             a aria-pressed=(speed.is_none()) href=(link("slow", &slow("never"))) { "Full" }

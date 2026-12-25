@@ -124,7 +124,9 @@ fn the_first_address_without_a_name_is_unusual() {
     assert_eq!(first, [(WarningKind::Unusual, "Claude → 203.0.113.9".to_string())]);
     assert_eq!(kinds(&[to("2026-12-20", "claude.ai"), to("2026-12-21", "203.0.113.9")]), [], "it is too new");
     assert_eq!(kinds(&[to("2026-12-10", "203.0.113.1"), to("2026-12-21", "203.0.113.9")]), [], "it does that often");
-    assert_eq!(kinds(&[old, to("2026-12-21", "192.168.1.7")]), [], "that is at home");
+    assert_eq!(kinds(&[old.clone(), to("2026-12-21", "192.168.1.7")]), [], "that is at home");
+    let call = to("2026-12-21", "203.0.113.9");
+    assert_eq!(kinds(&[old, LoggedConnection { is_call: true, ..call }]), [], "every call has another server");
 }
 
 #[test]

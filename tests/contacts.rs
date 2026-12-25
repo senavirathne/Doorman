@@ -56,6 +56,21 @@ fn an_address_without_a_name_is_a_contact_too() {
     assert_eq!((contact.to.to_string(), contact.allowed), ("192.0.2.7".to_string(), 2));
 }
 
+/// A call has a few servers, and the next one has others.
+#[test]
+fn all_calls_of_an_app_are_one_contact() {
+    let call = |address: &str| {
+        let line = format!("2026-12-22 09:00:00|0|block|{WEATHER}|-|-|{address}|-|0|0|-|-|call|-|0");
+        line.replace('|', "\t").parse::<LoggedConnection>().unwrap()
+    };
+    let contacts = contacts(&[call("203.0.113.7:3478"), call("203.0.113.8:3478"), call("192.168.1.9:37145")]);
+    let [contact] = &contacts[..] else { panic!("{contacts:?}") };
+    assert_eq!(
+        (contact.to.to_string(), contact.name(), contact.blocked),
+        ("calls".into(), "Calls, games etc.".into(), 3)
+    );
+}
+
 /// Most people care about those who collect data, and it doesn't matter whose host it is.
 #[test]
 fn says_what_a_host_is_to_the_app() {

@@ -20,6 +20,7 @@ use tokio::time::{Instant, sleep, timeout};
 use crate::activity::Recent;
 use crate::approval::Request;
 use crate::blocklists::{Blocklists, Listed};
+use crate::calls::CallServers;
 use crate::connect::{Route, connect, usual_source};
 use crate::connection_log::{ConnectionLog, Traffic};
 use crate::data_use::Meter;
@@ -226,6 +227,7 @@ pub struct Firewall<M> {
     recent: Mutex<Recent>,
     meter: Mutex<Meter>,
     open_flows: Mutex<OpenFlows>,
+    call_servers: Mutex<CallServers>,
     /// Those of blocked apps. pf blocks their ports.
     stopped_flows: watch::Sender<HashMap<AppPath, Vec<Flow>>>,
     proxies: Proxies,
@@ -381,6 +383,7 @@ impl<M: Mac> Firewall<M> {
             recent: Mutex::default(),
             meter,
             open_flows: Mutex::default(),
+            call_servers: Mutex::default(),
             stopped_flows: watch::Sender::default(),
             proxies,
             proxy_addresses: Mutex::default(),
@@ -525,7 +528,7 @@ impl<M: Mac> Firewall<M> {
     fn is_blocked_for_all(&self, address: &str) -> bool {
         let Some(host) = host_of(address) else { return true };
         let (Ok(app), address) = ("/usr/bin/curl".parse(), SocketAddr::from(([0, 0, 0, 0], 443))) else { return true };
-        let connection = Connection { app, host: Some(host), address };
+        let connection = Connection { app, host: Some(host), address, is_call: false };
         let is_listed = self.blocklists.find(&connection, None).is_some();
         let rules = self.last_good.lock().unwrap();
         let blocks = |rule: &Rule| {
@@ -919,7 +922,9 @@ impl<M: Mac> Firewall<M> {
             let counter = self.meter.lock().unwrap().counter(app.bundle(), None);
             counter.fetch_add(bytes, Ordering::Relaxed);
         };
-        self.open_flows.lock().unwrap().follow(flows, |flow| self.mac.app_of(flow), count);
+        let mut open = self.open_flows.lock().unwrap();
+        open.follow(flows, |flow| self.mac.app_of(flow), count);
+        self.call_servers.lock().unwrap().note(open.of_apps());
         Ok(())
     }
 
@@ -1060,7 +1065,7 @@ impl<M: Mac> Firewall<M> {
         let rules = self.rules_in_force().clone();
         let ways = self.ways(&rules);
         let block = |app: &AppPath, flow: &Flow| {
-            let connection = Connection { app: app.clone(), host: None, address: flow.remote };
+            let connection = Connection { app: app.clone(), host: None, address: flow.remote, is_call: true };
             if self.way(&ways, &connection, &[]).proxy.is_some() {
                 return Some((connection, None)); // it would go around it
             }
@@ -1103,6 +1108,7 @@ impl<M: Mac> Firewall<M> {
             signer: None,
             host: None,
             address: connection.address,
+            is_call: connection.is_call,
             path: None,
             proxy: None,
             sent: 0,
@@ -1288,7 +1294,9 @@ impl<M: Mac> Firewall<M> {
         let (firewall, asked) = (self.clone(), origin.clone());
         let signer = spawn_blocking(move || firewall.mac.signer(&asked)); // it finds out while the app sends
         let (first_bytes, host) = first_bytes(app).await?;
-        let connection = Connection { app: origin.app.clone(), host, address: origin.address };
+        let Origin { app: program, address, .. } = &origin;
+        let is_call = self.call_servers.lock().unwrap().have(program, *address, &first_bytes);
+        let connection = Connection { app: program.clone(), host, address: *address, is_call };
         let rule_changes = self.rule_changes.subscribe(); // before the decision, so none goes unnoticed
         let decision = self.decide(&connection, http_request(&first_bytes).as_deref());
         let depends_on_signer = decision
@@ -1319,6 +1327,7 @@ impl<M: Mac> Firewall<M> {
             signer,
             host: connection.host.clone(),
             address: connection.address,
+            is_call,
             path: http_path(&first_bytes),
             sent: 0,
             received: 0,
@@ -1453,6 +1462,8 @@ impl<M: Mac> Firewall<M> {
     fn report(&self, action: Action, connection: &Connection, started_by: &str) {
         let destination = Destination::of(connection);
         self.mac.log(&format!("{action} {} {destination}", connection.app));
+        // The menu has one line for the calls of an app, wherever they go.
+        let destination = if connection.is_call { Destination::CALLS } else { destination };
         let rule = Rule { action, app: App::At(connection.app.bundle()), destination, until: None };
         self.recent.lock().unwrap().add(rule, self.mac.now(), started_by);
     }

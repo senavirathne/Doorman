@@ -6,7 +6,7 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::blocklists::grouped;
-use super::overview::{Calls, Entry, Overview, SiteEntry, calls_icon, icon, is_high, marked, usage};
+use super::overview::{Entry, Overview, PlaceEntry, SiteEntry, calls_icon, icon, is_high, marked, usage};
 use super::speed::QUALITIES;
 use super::terminal::undo;
 use super::{
@@ -87,6 +87,7 @@ impl Simple<'_> {
                 (self.notes())
                 (ai_changes)
                 @if self.overview.off.is_none() { (self.parts(ads)) }
+                p.about { a.quiet href="?about" { "About Doorman" } }
                 (mode_switch(Mode::Simple, false))
             }
         }
@@ -157,7 +158,11 @@ impl Simple<'_> {
         let state = |to: &Destination| state(self.overview.rules, self.overview.listed, &app, to);
         let is_on = |entry: &&SiteEntry| entry.hosts.iter().any(|place| state(&place.to) == Some(Action::Allow));
         let exceptions: Vec<&str> = match state(&EVERYTHING) {
-            Some(Action::Block) => sites.iter().filter(is_on).map(|entry| entry.site.name.as_str()).collect(),
+            Some(Action::Block) => {
+                let calls =
+                    calls.iter().filter(|calls| state(&calls.to) == Some(Action::Allow)).map(|_| "calls and games");
+                sites.iter().filter(is_on).map(|entry| entry.site.name.as_str()).chain(calls).collect()
+            }
             _ => Vec::new(),
         };
         html! {
@@ -186,7 +191,7 @@ impl Simple<'_> {
                 }
                 ul data-list {
                     @for site in sites { (self.site(&app, site)) }
-                    @if let Some(calls) = calls { (self.calls(calls)) }
+                    @if let Some(calls) = calls { (self.calls(&app, calls)) }
                 }
                 @if sites.is_empty() && addresses.is_empty() && calls.is_none() {
                     p { "No sites lately." }
@@ -197,13 +202,22 @@ impl Simple<'_> {
         }
     }
 
-    fn calls(&self, Calls { bytes, speed }: &Calls) -> Html {
+    fn calls(&self, app: &App, PlaceEntry { to, bytes, speed, is_trying }: &PlaceEntry) -> Html {
+        let Overview { rules, listed, now, .. } = self.overview;
+        let until = rules.find(app, to).filter(|rule| rule.action == Action::Block).and_then(|rule| rule.until);
+        let place = [("app", app.to_string()), ("to", to.to_string())];
         html! {
             li data-key="calls" {
-                (calls_icon())
+                (marked(calls_icon(), *is_trying))
                 span.app { (CALLS) }
+                @if let Some(end) = until { small { "blocked until " (brief(end, *now)) } }
                 @if let Some(speed) = self.high_speed(*speed) { small.busy { (speed) } }
-                small.amount { (size(*bytes)) }
+                @if *bytes > 0 { small.amount { (size(*bytes)) } }
+                (self.switch(
+                    &format!("{CALLS} of {}", app.name()),
+                    state(rules, listed, app, to),
+                    &place.each_ref().map(|(key, value)| (*key, value.as_str())),
+                ))
             }
         }
     }

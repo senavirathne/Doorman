@@ -520,6 +520,21 @@ fn echo(listener: TcpListener) -> SocketAddr {
     address
 }
 
+/// Answers at once, rather than when all is there.
+async fn parrot() -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let (mut from, mut to) = stream.split();
+                tokio::io::copy(&mut from, &mut to).await
+            });
+        }
+    });
+    address
+}
+
 async fn exchange(mut stream: TcpStream, bytes: &[u8]) -> io::Result<Vec<u8>> {
     let mut received = Vec::new();
     stream.write_all(bytes).await?;
@@ -1696,7 +1711,7 @@ async fn calls_and_games_of_a_blocked_app_stop() {
 
     setup.change("block /usr/bin/curl").await.unwrap();
     setup.wait_for_stopped(&[50_000]).await; // every app needs the look-ups, and one part of macOS makes most of them
-    assert_eq!(setup.recent().await, ["block /usr/bin/curl 203.0.113.7:3478"], "the menu shows what happens");
+    assert_eq!(setup.recent().await, ["block /usr/bin/curl calls"], "the menu shows what happens");
     setup.set_flows(&[call(2, 50_001, 600)]); // pf forgets a flow that it blocks
     tokio::time::sleep(Duration::from_millis(1_100)).await;
     setup.wait_for_stopped(&[50_000]).await; // but the app can go on trying
@@ -1786,7 +1801,89 @@ async fn the_log_has_the_calls_that_had_to_stop() {
     setup.set_flows(&[call(1, 50_000, 300)]);
     setup.wait_for_stopped(&[50_000]).await;
     let lines: Vec<String> = setup.log(1).await.iter().map(|line| line.to_string().replace('\t', " ")).collect();
-    assert_eq!(lines, ["2027-01-31 12:00:00 0 block /usr/bin/curl - - 203.0.113.7:3478 - 0 0 - - - - 0"]);
+    assert_eq!(lines, ["2027-01-31 12:00:00 0 block /usr/bin/curl - - 203.0.113.7:3478 - 0 0 - - call - 0"]);
+}
+
+/// As with WhatsApp: its calls use UDP, and where that fails, TCP to the same servers. Its messages go to others.
+#[tokio::test]
+async fn only_the_calls_of_an_app_stop() {
+    let server = parrot().await;
+    let setup = Setup::new("allow * *\nblock /usr/bin/curl calls\n", Some(server), &[]).await;
+    *setup.mac.sockets.lock().unwrap() =
+        [(50_000, "/usr/bin/curl"), (50_001, "/opt/game"), (50_002, "/usr/bin/curl")].into();
+    setup.set_flows(&[call(1, 50_000, 300), call(2, 50_001, 300)]);
+    setup.wait_for_stopped(&[50_000]).await;
+    assert_eq!(setup.recent().await, ["block /usr/bin/curl calls"]);
+    let mut messages = setup.connect().await;
+    let mut answer = [0; 5];
+    messages.write_all(b"hello").await.unwrap();
+    messages.read_exact(&mut answer).await.unwrap();
+
+    setup.set_flows(&[Flow { remote: SocketAddr::new(server.ip(), 3478), ..call(3, 50_002, 300) }]);
+    setup.wait_for_stopped(&[50_000, 50_002]).await;
+    assert!(exchange(setup.connect().await, b"hello").await.is_err(), "the call tries it over TCP");
+    messages.write_all(b"again").await.unwrap();
+    messages.read_exact(&mut answer).await.unwrap();
+    assert_eq!(&answer, b"again", "what was there before the call isn't a part of it");
+    *setup.mac.app.lock().unwrap() = "/opt/game";
+    exchange(setup.connect().await, b"hello").await.unwrap();
+
+    *setup.mac.app.lock().unwrap() = "/usr/bin/curl";
+    setup.change("remove /usr/bin/curl calls").await.unwrap();
+    setup.wait_for_stopped(&[]).await;
+    exchange(setup.connect().await, b"hello").await.unwrap();
+    let calls = setup.log(1).await.iter().map(|logged| (logged.address, logged.is_call)).collect::<BTreeSet<_>>();
+    assert!(calls.contains(&(server, true)) && calls.contains(&(server, false)), "{calls:?}");
+}
+
+/// Such as one that goes over TCP because the network lets nothing else through. The way to find it out is the same for
+/// all apps that use STUN.
+#[tokio::test]
+async fn a_call_over_tcp_stops_too() {
+    const STUN: [u8; 20] = *b"\0\x03\0\0\x21\x12\xa4\x42twelve bytes";
+    let setup = Setup::new("allow * *\n", Some(parrot().await), &[]).await;
+    let framed = [&[0, 20], &STUN[..]].concat(); // behind its length, as in RFC 4571
+    let mut open = Vec::new();
+    for (begin, is_call) in [(&STUN[..], true), (&framed, true), (b"\0\x03\0\0twelve bytes", false), (b"hi", false)] {
+        let mut connection = setup.connect().await;
+        connection.write_all(begin).await.unwrap();
+        connection.read_exact(&mut vec![0; begin.len()]).await.unwrap();
+        open.push((connection, is_call));
+    }
+    setup.change("block /usr/bin/curl calls").await.unwrap();
+    for (mut connection, is_call) in open {
+        let answer = async {
+            connection.write_all(b"hello").await?;
+            connection.read_exact(&mut [0; 5]).await
+        };
+        assert_eq!(answer.await.is_err(), is_call);
+    }
+    assert!(
+        exchange(setup.connect().await, &STUN).await.is_err() && exchange(setup.connect().await, b"hi").await.is_ok()
+    );
+
+    // Nobody answers there, but Doorman decides before that.
+    let relay =
+        Setup::new("allow * *\nblock /usr/bin/curl calls\n", Some("127.0.0.1:3478".parse().unwrap()), &[]).await;
+    assert!(exchange(relay.connect().await, b"hello").await.is_err());
+    assert_eq!(relay.log(1).await[0].action, Action::Block);
+}
+
+/// A program that talks to very many others would fill the memory.
+#[tokio::test]
+async fn it_remembers_the_latest_servers_of_calls() {
+    let server = echo_server().await;
+    let setup = Setup::new("allow * *\nblock /opt/game calls\n", Some(server), &[]).await;
+    setup.mac.sockets.lock().unwrap().insert(50_000, "/opt/game");
+    *setup.mac.app.lock().unwrap() = "/opt/game";
+    let to = |id: u64, ip: IpAddr| Flow { remote: SocketAddr::new(ip, 3478), ..call(id, 50_000, 300) };
+    setup.set_flows(&[to(1, server.ip())]);
+    setup.wait_for_stopped(&[50_000]).await;
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
+    let others = |id: u64| to(id, Ipv4Addr::from_bits(0xcb00_7100 + id as u32).into());
+    setup.set_flows(&(2..200).map(others).collect::<Vec<_>>());
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    exchange(setup.connect().await, b"hello").await.unwrap();
 }
 
 /// An app can call one server after the other from the same port.

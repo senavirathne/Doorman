@@ -66,7 +66,7 @@ fn knows_the_time() {
 fn tells_the_local_network_from_the_internet() {
     let is_local = |address: &str| {
         let app = "/usr/bin/curl".parse().unwrap();
-        Connection { app, host: None, address: address.parse().unwrap() }.is_local()
+        Connection { app, host: None, address: address.parse().unwrap(), is_call: false }.is_local()
     };
     for address in
         ["192.168.8.1:80", "10.0.0.2:445", "172.16.3.4:22", "169.254.1.1:80", "[fe80::1]:80", "[fd12::1]:445"]

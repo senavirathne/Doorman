@@ -146,6 +146,10 @@ pub enum Command {
     Undo(Undo),
     LogLimit,
     KeepLog(KeepLog),
+    /// What Doorman says about itself.
+    About,
+    /// Only its number.
+    Version,
     /// How the menu and the window look.
     Settings,
     Set(Setting),
@@ -182,7 +186,7 @@ type Result<T> = std::result::Result<T, WrongArguments>;
 
 /// What each argument should have been.
 const APP: &str = "an app. Write its full path, such as /Applications/Slack.app, or \"*\" for every app";
-const DESTINATION: &str = "a destination such as example.com, \"*.example.com\", 203.0.113.7 or example.com:443";
+const DESTINATION: &str = "a destination such as example.com, \"*.example.com\", 203.0.113.7, example.com:443 or calls";
 const TIME: &str = "a time such as 18:00 or 2026-12-24 18:00, quit or restart";
 const SPEED: &str = "a speed such as 1.1 Mbit/s";
 const PROXY: &str = "a name for a proxy, such as work";
@@ -265,6 +269,8 @@ impl Command {
             ["help", "all"] => Self::AllHelp,
             ["run"] => Self::Run,
             ["status"] => Self::Status,
+            ["about"] => Self::About,
+            ["version" | "--version" | "-V"] => Self::Version,
             ["log", ref words @ ..] => Self::Log(LogRequest::parse(words)?),
             ["data"] => Self::Data,
             ["data", "hosts"] => Self::DataOfHosts,
@@ -449,6 +455,8 @@ impl Command {
             | Self::AiApps
             | Self::AiChanges
             | Self::LogLimit
+            | Self::About
+            | Self::Version
             | Self::Settings
             | Self::Set(_)
             | Self::Reset(Reset::Settings)
@@ -545,7 +553,11 @@ fn read_address(text: &str) -> Result<Host> {
 /// Destinations, or sites whose hosts Doorman knows.
 fn read_places(places: &[&str]) -> Result<Vec<Destination>> {
     let hosts = places.iter().flat_map(|place| hosts_of(place).map_or(vec![*place], <[_]>::to_vec));
-    hosts.map(|host| read(host, DESTINATION)).collect()
+    let places: Vec<Destination> = hosts.map(|host| read(host, DESTINATION)).collect::<Result<_>>()?;
+    if places.contains(&Destination::CALLS) {
+        return Err(WrongArguments("Doorman can block calls, but not slow them down.".to_string()));
+    }
+    Ok(places)
 }
 
 /// A whole site can have any of its web addresses, as for a data limit. Nothing stands for everywhere.
@@ -582,6 +594,10 @@ fn parse_rule(words: &[&str]) -> Result<Option<Rule>> {
     let app = read(app, APP)?;
     if app == App::Any && until == Some(End::Quit) {
         return Err(WrongArguments("Which app should quit? “*” stands for all of them.".to_string()));
+    }
+    if app == App::Any && destination == Destination::CALLS {
+        let problem = "Whose calls? “*” stands for every app, and so for VPNs and the Mac’s clock too.";
+        return Err(WrongArguments(problem.to_string()));
     }
     Ok(Some(Rule { action: read(action, "allow or block")?, app, destination, until }))
 }

@@ -3,6 +3,7 @@
 //! The window works like a web browser. Each click opens an address, which may ask for a change, and the
 //! answer is the page to show next.
 
+mod about;
 mod at_once;
 mod blocklists;
 mod browse;
@@ -142,6 +143,7 @@ enum Page {
     Terminal,
     /// With a note about what was done.
     Settings(Option<&'static str>),
+    About,
     Rules(ProfileName),
 }
 
@@ -169,6 +171,9 @@ impl<D: Desktop> Pages<D> {
         if !is_menu && mode == Mode::Simple && query.has("why") {
             let problem = changed.and_then(|()| self.change_why(&query)).err();
             return document(self.why_page(&query, mode, problem), None, mode, is_menu);
+        }
+        if !is_menu && mode == Mode::Simple && query.has("about") {
+            return document(self.about_page(&query, mode), None, mode, is_menu);
         }
         if is_menu || mode == Mode::Simple {
             let problem = changed.and_then(|()| self.change_at_once(&query)).err();
@@ -215,6 +220,7 @@ impl<D: Desktop> Pages<D> {
             Page::Streaming => self.streaming_page(&query, problem),
             Page::Terminal => self.terminal_page(&query, problem),
             Page::Settings(note) => self.settings_page(note, problem),
+            Page::About => self.about_page(&query, mode),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
         document(content, again, mode, is_menu)
@@ -241,7 +247,7 @@ impl<D: Desktop> Pages<D> {
             Page::Connections => Selection::of(query, self.settings().speed_unit).address(None),
             Page::Blocklists(_) => "?blocklists".to_string(),
             // The whole log takes a while, and nothing on the page changes by itself.
-            Page::List | Page::Privacy | Page::Why => return None,
+            Page::List | Page::Privacy | Page::Why | Page::About => return None,
             Page::Streaming => "?streaming".to_string(),
             Page::Terminal => "?terminal".to_string(),
             Page::Settings(_) => "?settings".to_string(),
@@ -280,6 +286,9 @@ impl<D: Desktop> Pages<D> {
         }
         if query.has("blocklists") {
             return self.change_blocklists(query);
+        }
+        if query.has("about") {
+            return Ok(Page::About);
         }
         if query.has("streaming") {
             return self.change_streaming_sites(query).map(|()| Page::Streaming);
@@ -629,15 +638,15 @@ fn decide(rules: &Rules, listed: &Listed, connection: &Connection) -> Option<Act
 fn example(app: &App, to: &Destination) -> Option<Connection> {
     let App::At(app) = app else { return None };
     let (host, address) = match &to.host {
-        Host::Any => (None, None),
+        Host::Any | Host::Calls => (None, None),
         Host::Site(site) => (Some(site.home.clone()), None),
         Host::Name(name) | Host::Domain(name) => (Some(name.clone()), None),
         Host::Pattern(pattern) => (pattern.as_str().replace('*', "0").parse().ok(), None),
         Host::Range(range) => (None, Some(range.start())),
         Host::Address(address) => (None, Some(*address)),
     };
-    let address = address.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-    Some(Connection { app: app.clone(), host, address: SocketAddr::new(address, to.port.unwrap_or_default()) })
+    let address = SocketAddr::new(address.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)), to.port.unwrap_or_default());
+    Some(Connection { app: app.clone(), host, address, is_call: to.host == Host::Calls })
 }
 
 impl Profile {
@@ -672,6 +681,7 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
             a aria-current=[matches!(page, Page::Streaming).then_some("page")] href="?streaming" { "Streaming sites" }
             a aria-current=[matches!(page, Page::Terminal).then_some("page")] href="?terminal" { "Terminal and AI" }
             a aria-current=[matches!(page, Page::Settings(_)).then_some("page")] href="?settings" { "Settings" }
+            a aria-current=[matches!(page, Page::About).then_some("page")] href="?about" { "About" }
             h2 { "Profiles" }
             @for profile in profiles {
                 a.in-use[profile.is_in_use] aria-current=[(shown == Some(&profile.name)).then_some("page")] href=(profile.link(&[])) {

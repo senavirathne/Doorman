@@ -48,6 +48,19 @@ fn a_host_of_the_maker_is_not_harmless_for_that_alone() {
     assert_eq!((telemetry.advice, telemetry.role), (Advice::Fine, Some((Role::Statistics, Source::Name))));
 }
 
+/// Which server it was says nothing.
+#[test]
+fn a_blocked_call_stands_for_all_calls_of_the_app() {
+    let app = "/Applications/WhatsApp.app/Contents/MacOS/WhatsApp";
+    let line = format!("2026-12-22 09:06:00|0|block|{app}|-|-|203.0.113.7:3478|-|0|0|-|-|call|-|0").replace('|', "\t");
+    let rules = "allow * *\nblock /Applications/WhatsApp.app calls\n".parse().unwrap();
+    let explanation = Explanation::of(&line.parse().unwrap(), &rules);
+    assert_eq!(explanation.advice, Advice::OwnChoice);
+    let text = explanation.to_string();
+    assert!(text.contains("Your rule is: block /Applications/WhatsApp.app calls"), "{text}");
+    assert!(text.contains("Calls, games etc.") && !text.contains("203.0.113.7"), "{text}");
+}
+
 /// Even if the name looks as if it belonged to the app.
 #[test]
 fn never_advises_to_allow_what_a_list_against_scams_has_blocked() {

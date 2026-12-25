@@ -173,10 +173,12 @@ impl Display for Cause {
 impl Display for Explanation {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let Self { blocked, role, cause, ownership, .. } = self;
-        let (app, to) = (self.app(), blocked.place());
+        let (app, to) = (self.app(), blocked.place().label());
         writeln!(formatter, "{app} couldn’t connect to {to}.\n\n{} {}\n", self.headline(), self.reason())?;
         writeln!(formatter, "App by      {}", self.maker())?;
-        writeln!(formatter, "Host of     {ownership}")?;
+        if !blocked.is_call {
+            writeln!(formatter, "Host of     {ownership}")?;
+        }
         if let Some((role, source)) = role {
             writeln!(formatter, "What for    {}\n            {source}", role.purpose())?;
         }

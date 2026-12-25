@@ -36,7 +36,10 @@ impl<D: Desktop> Pages<D> {
             let profile = self.profiles.current().map_err(error)?;
             match query.text("site").and_then(|host| host.parse().ok()) {
                 Some(host) => self.switch_site(&self.rules(&profile).map_err(error)?, app, &Site::of(&host), wanted),
-                None => self.setting(&profile, app, &EVERYTHING, Some(wanted))?.into_iter().collect(),
+                None => {
+                    let to = to.as_ref().unwrap_or(&EVERYTHING);
+                    self.setting(&profile, app, to, Some(wanted))?.into_iter().collect()
+                }
             }
         } else if let Some(quality) = query.text("quality") {
             let speed = match quality {

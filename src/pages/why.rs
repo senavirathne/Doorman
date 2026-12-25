@@ -124,7 +124,7 @@ fn heading(app: &AppPath, explanation: &Explanation) -> Html {
     html! {
         p.ways {
             img src=(icon("app", app.as_str())) alt="" width="32" height="32";
-            strong { (app.name()) } " → " strong { (explanation.blocked.place()) }
+            strong { (app.name()) } " → " strong { (explanation.blocked.place().label()) }
         }
         p class={ "advice " (level) } { strong { (explanation.headline()) } " " (explanation.reason()) }
     }
@@ -136,8 +136,8 @@ fn facts(contact: &Contact, explanation: &Explanation, now: Moment) -> Html {
         dl.facts {
             dt { "App by" }
             dd { (explanation.maker()) }
-            dt { "Host of" }
-            dd { (ownership) }
+            @if blocked.is_call { dt { "What for" } dd { "A call, a game or something else over UDP" } }
+            @else { dt { "Host of" } dd { (ownership) } }
             @if let Some((role, source)) = role {
                 dt { "What for" }
                 dd {

@@ -481,7 +481,8 @@ proxy home * 203.0.113.7:22
     let germany = Some("DE".parse().unwrap());
     let way = |app: &str, host: &str, address: &str, country| {
         let host = (host != "-").then(|| host.parse().unwrap());
-        let connection = Connection { app: app.parse().unwrap(), host, address: address.parse().unwrap() };
+        let connection =
+            Connection { app: app.parse().unwrap(), host, address: address.parse().unwrap(), is_call: false };
         let rule = rules.proxy_rule_for(&connection, country)?;
         Some(rule.proxy.as_ref().map_or("none".to_string(), ProxyName::to_string))
     };
@@ -499,8 +500,12 @@ proxy home * 203.0.113.7:22
         "/usr/sbin/mDNSResponder",
         "/System/Library/CoreServices/Captive Network Assistant.app/Contents/MacOS/Captive Network Assistant",
     ] {
-        let connection =
-            Connection { app: app.parse().unwrap(), host: None, address: "192.0.2.1:443".parse().unwrap() };
+        let connection = Connection {
+            app: app.parse().unwrap(),
+            host: None,
+            address: "192.0.2.1:443".parse().unwrap(),
+            is_call: false,
+        };
         let proxy = |rules: &str| {
             let rules: Rules = rules.parse().unwrap();
             rules.proxy_rule_for(&connection, None).is_some()

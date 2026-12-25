@@ -112,7 +112,7 @@ impl Contact {
 
     /// What people call whoever has the host, or the host itself.
     pub fn name(&self) -> String {
-        self.ownership.company().map_or_else(|| self.to.to_string(), str::to_string)
+        self.ownership.company().map_or_else(|| self.to.label(), str::to_string)
     }
 
     /// Its cells in the table for a spreadsheet or an AI.

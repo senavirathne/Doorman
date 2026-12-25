@@ -6,7 +6,7 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use doorman::{AiChanges, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP};
+use doorman::{AiChanges, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP, VERSION};
 
 /// A folder of its own for each test, removed afterwards.
 struct Folder(PathBuf);
@@ -80,6 +80,16 @@ fn adds_shows_and_removes_rules() {
     assert_eq!(String::from_utf8(shown).unwrap(), "block /usr/bin/curl example.com\nallow /usr/bin/curl *\n");
     assert!(folder.doorman(&["remove", "/usr/bin/curl"]).status.success());
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "block /usr/bin/curl example.com\n");
+}
+
+#[test]
+fn says_which_version_it_is() {
+    let folder = Folder::new("version");
+    let text = |arguments: &[&str]| String::from_utf8(folder.doorman(arguments).stdout).unwrap();
+    assert_eq!(text(&["version"]), format!("{VERSION}\n"));
+    fs::write(folder.0.join("rules.installed"), "2026-12-22 23:10:05 0.7.3\n").unwrap();
+    let about = text(&["about"]);
+    assert!(about.starts_with(&format!("Doorman {VERSION}\nInstalled: 2026-12-22 23:10\nThis Mac: ")), "{about}");
 }
 
 #[test]

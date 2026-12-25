@@ -19,6 +19,9 @@ use crate::{
     Rule, Rules, Signer, activity, records,
 };
 
+/// How a line says that it is about a call.
+const CALL: &str = "call";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoggedConnection {
     pub start: Moment,
@@ -34,6 +37,9 @@ pub struct LoggedConnection {
     pub signer: Option<Signer>,
     pub host: Option<Hostname>,
     pub address: SocketAddr,
+    /// Whether it carries a call, or a game or something else over UDP. The log has only those that had to stop, and calls
+    /// over TCP.
+    pub is_call: bool,
     /// The path of the first page, in plain HTTP.
     pub path: Option<String>,
     pub sent: u64,
@@ -57,13 +63,17 @@ impl LoggedConnection {
         Ok(log.lines().filter_map(|line| line.parse().ok()).collect())
     }
 
-    /// Where it went, without the port.
+    /// Where it went, without the port. All calls of an app are one place, wherever their servers are.
     pub(crate) fn place(&self) -> Destination {
+        if self.is_call {
+            return Destination::CALLS;
+        }
         Destination { port: None, ..Destination::of(&self.connection()) }
     }
 
     pub fn connection(&self) -> Connection {
-        Connection { app: self.program.clone(), host: self.host.clone(), address: self.address }
+        let Self { program, host, address, is_call, .. } = self;
+        Connection { app: program.clone(), host: host.clone(), address: *address, is_call: *is_call }
     }
 
     /// Nothing if nobody has counted the seconds.
@@ -347,7 +357,7 @@ impl FromStr for LoggedConnection {
             started_by: optional(started_by).unwrap_or_default(),
             signer: rest.first().copied().and_then(optional).map(|signer| read(&signer)).transpose()?,
             list: rest.get(1).copied().and_then(optional),
-            // Version 0.6 has written its highest averages before this.
+            is_call: rest.get(2) == Some(&CALL), // version 0.6 has written its highest averages there
             speed: rest.get(3).copied().and_then(optional).map(|speed| read(&speed)).transpose()?.unwrap_or_default(),
             download_seconds: rest.get(4).copied().and_then(optional).map(|seconds| read(&seconds)).transpose()?,
             proxy: rest.get(5).copied().and_then(optional).map(|name| read(&name)).transpose()?,
@@ -371,11 +381,12 @@ impl fmt::Display for LoggedConnection {
         let path = self.path.as_deref().unwrap_or("-");
         let signer = self.signer.as_ref().map_or("-".to_string(), Signer::to_string);
         let list = self.list.as_deref().unwrap_or("-");
+        let kind = if self.is_call { CALL } else { "-" };
         let speed = if self.speed == 0 { "-".to_string() } else { self.speed.to_string() };
         let download_seconds = self.download_seconds.map_or("-".to_string(), |seconds| seconds.to_string());
         write!(
             formatter,
-            "{start}\t{seconds}{more}\t{action}\t{program}\t{started_by}\t{host}\t{address}\t{path}\t{sent}\t{received}\t{signer}\t{list}\t-\t{speed}\t{download_seconds}"
+            "{start}\t{seconds}{more}\t{action}\t{program}\t{started_by}\t{host}\t{address}\t{path}\t{sent}\t{received}\t{signer}\t{list}\t{kind}\t{speed}\t{download_seconds}"
         )?;
         self.proxy.iter().try_for_each(|proxy| write!(formatter, "\t{proxy}"))
     }

@@ -81,13 +81,14 @@ fn an_ai_can_make_an_app_connect_less() {
         "block /Applications/WhatsApp.app/Contents/PlugIns/Share.appex *",
         "slow /Applications/WhatsApp.app *.whatsapp.net to 1.1 Mbit/s",
         "pause /Applications/WhatsApp.app * above 5 Mbit/s over 10 s for 30 min",
+        "block /Applications/WhatsApp.app calls",
     ] {
         assert_eq!(folder.run(line, 5).map(|changes| changes.len()), Ok(1), "{line}");
         assert!(folder.rules().starts_with(RULES) && folder.rules().ends_with(&format!("\n{line}\n")), "{line}");
     }
-    assert_eq!(folder.changes().len(), 5);
+    assert_eq!(folder.changes().len(), 6);
     assert!(folder.run("slow /Applications/WhatsApp.app *.whatsapp.net to 3 Mbit/s", 6).is_ok(), "that was its own");
-    assert_eq!(folder.changes().len(), 5);
+    assert_eq!(folder.changes().len(), 6);
     assert!(!folder.rules().contains("1.1 Mbit/s"));
 }
 
@@ -179,6 +180,10 @@ fn a_change_says_what_it_does_and_who_made_it() {
         (
             "block /Applications/WhatsApp.app a.com until 2026-12-22 18:00",
             "WhatsApp is blocked at a.com until 2026-12-22 18:00",
+        ),
+        (
+            "block /Applications/WhatsApp.app calls until 2026-12-22 18:00",
+            "Calls and games in WhatsApp are blocked until 2026-12-22 18:00",
         ),
         ("slow /Applications/WhatsApp.app b.com to 1.1 Mbit/s", "WhatsApp gets at most 1.1 Mbit/s at b.com"),
         (

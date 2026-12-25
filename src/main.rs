@@ -16,11 +16,11 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, AiApps, AiChanges, BlocklistStatus, COUNTRIES, Changes, Command, Connection, Contact,
-    Countries, DayUse, Destination, Dismissed, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest,
+    ACTIVITY_SOCKET, About, Activity, AiApps, AiChanges, BlocklistStatus, COUNTRIES, Changes, Command, Connection,
+    Contact, Countries, DayUse, Destination, Dismissed, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest,
     LoggedConnection, Moment, NotChanged, Options, OwnList, OwnLists, ProfileName, Profiles, Proxies, ProxyTest,
-    Question, RULES, Reset, Router, Rules, RulesFile, SHORT_HELP, Settings, Status, Step, StreamingSites, Warning,
-    ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv, coverage_text, csv,
+    Question, RULES, Reset, Router, Rules, RulesFile, SHORT_HELP, Settings, Status, Step, StreamingSites, VERSION,
+    Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv, coverage_text, csv,
     data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, prompts_text,
     proxies_text, question_for_ai, read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text,
     user_folder, warnings_text,
@@ -222,6 +222,8 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         }
         Command::Log(request) => show_log(&request, &file(profile)?),
         Command::LogLimit => show(&LogLimit::load(rules).to_string()),
+        Command::About => show(&About::load(rules).to_string()),
+        Command::Version => show(&format!("{VERSION}\n")),
         Command::Settings => show(&Settings::load(&user_folder()).to_string()),
         Command::Set(setting) => {
             leave_out_sudo("each user has settings of their own")?;

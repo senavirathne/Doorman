@@ -50,15 +50,10 @@ pub(super) struct Entry {
     pub(super) sites: Vec<SiteEntry>,
     /// Those without a name.
     pub(super) addresses: Vec<PlaceEntry>,
-    pub(super) calls: Option<Calls>,
+    /// All of its calls, games and everything else over UDP.
+    pub(super) calls: Option<PlaceEntry>,
     /// Whether it keeps trying to connect somewhere, and Doorman keeps blocking it.
     pub(super) is_trying: bool,
-}
-
-/// What an app has used for calls, games and everything else over UDP. Doorman only blocks it with the whole app.
-pub(super) struct Calls {
-    pub(super) bytes: u64,
-    pub(super) speed: u64,
 }
 
 pub(super) struct SiteEntry {
@@ -162,7 +157,7 @@ impl<D: Desktop> Pages<D> {
         let apps: Vec<App> = entries.iter().map(|entry| App::At(entry.app.clone())).collect();
         let places = |entry: &'_ Entry| -> Vec<Destination> {
             let hosts = entry.sites.iter().flat_map(|site| &site.hosts).chain(&entry.addresses);
-            hosts.map(|place| place.to.clone()).chain([EVERYTHING]).collect()
+            hosts.map(|place| place.to.clone()).chain([EVERYTHING, Destination::CALLS]).collect()
         };
         let places: Vec<Vec<Destination>> = entries.iter().map(places).collect();
         let listed =
@@ -201,7 +196,7 @@ fn entries(rules: &Rules, activity: &Activity, time: MenuData) -> Vec<Entry> {
     }
     let entry = |(app, (bytes, speed)): (AppPath, (u64, u64))| {
         let (sites, addresses) = by_site(places(activity, &app, time));
-        let calls = calls(activity, &app, time);
+        let calls = calls(rules, activity, &app, time);
         let is_trying = recent_of(activity, &app).any(RecentConnection::is_trying);
         Entry { app, bytes, speed, sites, addresses, calls, is_trying }
     };
@@ -224,21 +219,26 @@ pub(super) fn places(activity: &Activity, app: &AppPath, time: MenuData) -> Vec<
     places.sort_by_key(|place| Reverse(place.bytes));
     for recent in recent_of(activity, app) {
         let host = &recent.rule.destination.host;
-        if !places.iter().any(|place| place.to.host == *host) {
+        if *host != Host::Calls && !places.iter().any(|place| place.to.host == *host) {
             places.push(place(host, 0, 0));
         }
     }
     places
 }
 
-/// None if the app has used nothing for them in this time.
-pub(super) fn calls(activity: &Activity, app: &AppPath, time: MenuData) -> Option<Calls> {
+/// None if nobody knows of any, and no rule is about them.
+pub(super) fn calls(rules: &Rules, activity: &Activity, app: &AppPath, time: MenuData) -> Option<PlaceEntry> {
     let is_theirs = |place: &&PlaceUse| place.data.app == *app && place.host.is_none();
-    let data: &DataUse = &activity.places.iter().find(is_theirs)?.data;
-    Some(Calls { bytes: time.of(data), speed: data.speed }).filter(|calls| calls.bytes > 0)
+    let data: Option<&DataUse> = activity.places.iter().find(is_theirs).map(|place| &place.data);
+    let mut recent = recent_of(activity, app).filter(|recent| recent.rule.destination.host == Host::Calls);
+    let is_trying = recent.clone().any(RecentConnection::is_trying);
+    let has_rule = rules.find(&App::At(app.clone()), &Destination::CALLS).is_some();
+    let (bytes, speed) = data.map(|data| (time.of(data), data.speed)).unwrap_or_default();
+    let is_known = data.is_some() || has_rule || recent.next().is_some();
+    is_known.then_some(PlaceEntry { to: Destination::CALLS, bytes, speed, is_trying })
 }
 
-fn recent_of<'a>(activity: &'a Activity, app: &AppPath) -> impl Iterator<Item = &'a RecentConnection> {
+fn recent_of<'a>(activity: &'a Activity, app: &AppPath) -> impl Iterator<Item = &'a RecentConnection> + Clone {
     activity.recent.iter().filter(move |recent| matches!(&recent.rule.app, App::At(other) if other == app))
 }
 

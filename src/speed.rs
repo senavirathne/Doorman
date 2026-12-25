@@ -50,7 +50,11 @@ impl FromStr for SpeedLimit {
     fn from_str(text: &str) -> Result<Self, Invalid> {
         let (place, speed) = text.trim().rsplit_once(" to ").ok_or(Invalid)?;
         let (app, destination) = place.rsplit_once(char::is_whitespace).ok_or(Invalid)?;
-        Ok(Self { app: app.trim().parse()?, destination: destination.parse()?, speed: speed.parse()? })
+        Ok(Self {
+            app: app.trim().parse()?,
+            destination: destination.parse::<Destination>()?.but_calls()?,
+            speed: speed.parse()?,
+        })
     }
 }
 
