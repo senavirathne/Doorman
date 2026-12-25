@@ -31,6 +31,7 @@ licenses="$folder/Licenses"
 mkdir -p "$licenses"
 cp LICENSE "$licenses/Doorman.txt"
 Scripts/licenses.py >"$licenses/Libraries.txt"
+cp App/Unicode-license.txt "$licenses/Unicode.txt"  # for the letters that look alike
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$licenses/Rust.html"
 cp -R "$licenses" "$app/Contents/Resources/"
 

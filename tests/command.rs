@@ -35,6 +35,11 @@ fn reads_each_command() {
     let mail = "/Applications/Mail.app".parse::<AppPath>().unwrap();
     assert_eq!(command(&["privacy"]), Command::Privacy(None));
     assert_eq!(command(&["privacy", "/Applications/Mail.app"]), Command::Privacy(Some(mail)));
+    assert_eq!(command(&["warnings"]), Command::Warnings);
+    let mail = "/Applications/Mail.app".parse::<AppPath>().unwrap();
+    assert_eq!(command(&["dismiss", "/Applications/Mail.app"]), Command::Dismiss(mail.clone(), None));
+    let dismiss = Command::Dismiss(mail, Some("example.com".parse().unwrap()));
+    assert_eq!(command(&["dismiss", "/Applications/Mail.app", "example.com"]), dismiss);
     let explain = Command::Explain("/Applications/Mail.app".parse().unwrap(), "example.com".parse().unwrap());
     assert_eq!(command(&["explain", "/Applications/Mail.app", "example.com"]), explain);
     assert!(!command(&["new-session"]).is_change(), "it changes no rule and no limit");

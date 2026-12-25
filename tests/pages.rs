@@ -597,6 +597,39 @@ fn what_is_worth_a_look_comes_first() {
     assert!(!mac.open("doorman://window/?privacy").contains("Why was s-cdn.anthropic.com blocked"), "that is settled");
 }
 
+#[test]
+fn a_warning_goes_away_once_someone_has_dealt_with_it() {
+    let mac = with_blocked("dealt");
+    let page = mac.open("doorman://window/?privacy");
+    let why = mac.click(&page, "Why was evil.example blocked for Claude?");
+    let back = mac.click(&why, "Leave it blocked");
+    assert!(back.contains("<h1>Privacy</h1>") && link(&back, "Why was evil.example blocked for Claude?").is_none());
+    assert!(link(&back, "Why was s-cdn.anthropic.com blocked for Claude?").is_some(), "the other one is still there");
+    let page = mac.click(&back, "Dismiss: Claude → s-cdn.anthropic.com");
+    assert!(!page.contains("Worth a look") && mac.current_rules() == "allow * *\n", "{page}");
+    let list = mac.open("doorman://window/?connections&days=30&only=blocked");
+    assert!(link(&list, "Why was evil.example blocked for Claude?").is_some(), "it is still blocked, and in the list");
+}
+
+#[test]
+fn someone_can_block_a_site_that_imitates_another_one_for_every_app() {
+    let mut mac = with_weather("imitation");
+    let line = "2026-12-22 08:00:00|0|allow|/Applications/Firefox.app/Contents/MacOS/firefox|-|www.paypa1.com|1.2.3.4:443|-|1|1|-|-";
+    mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
+    let page = mac.open("doorman://window/?privacy");
+    let (imitation, unsigned) =
+        (page.find("This looks like paypal.com").unwrap(), page.find("Nobody has signed this app").unwrap());
+    assert!(imitation < unsigned, "{page}");
+    let page = mac.click(&page, "Block Firefox → www.paypa1.com");
+    assert_eq!(mac.current_rules(), "allow * *\nblock * *.paypa1.com\n");
+    assert!(!page.contains("This looks like paypal.com"), "{page}");
+    let page = mac.click(&page, "Block Weather");
+    assert!(
+        mac.current_rules().ends_with("block /Applications/Weather.app *\n") && !page.contains("Worth a look"),
+        "{page}"
+    );
+}
+
 /// Most people use that mode. The menu opens the window for it.
 #[test]
 fn the_simple_mode_explains_a_block_too() {

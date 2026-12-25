@@ -13,7 +13,8 @@ fn line(time: &str, action: &str, app: &str, host: &str, port: u16) -> LoggedCon
 }
 
 fn contacts(log: &[LoggedConnection]) -> Vec<Contact> {
-    Contact::all(log, &"allow * *\n".parse::<Rules>().unwrap())
+    let rules = "allow * *\nblock * www.google-analytics.com\n".parse::<Rules>().unwrap();
+    Contact::all(log, &rules, |connections| rules.block(connections, &vec![None; connections.len()]))
 }
 
 #[test]
@@ -40,6 +41,7 @@ fn a_contact_is_all_that_an_app_has_with_a_host() {
     assert_eq!((api.block.as_ref(), api.role, api.ownership), (None, None, Ownership::Unknown));
 
     assert_eq!((analytics.allowed, analytics.blocked, analytics.sent), (0, 2, 0));
+    assert!(analytics.is_blocked && !api.is_blocked);
     assert_eq!((analytics.role.unwrap().0, analytics.ownership), (Role::Statistics, Ownership::Other("Google")));
     let block = analytics.block.as_ref().unwrap();
     assert_eq!((block.advice, block.blocked.start.to_string()), (Advice::Fine, "2026-12-22 09:30:00".into()));

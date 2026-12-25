@@ -478,7 +478,16 @@ Each column of the list then has a field of its own. With several, all have to m
 
 **Privacy** in the advanced window shows whom your apps have contacted in the last 30 days.
 
-**Worth a look** comes first. It has blocks that [may be a mistake](#why-was-this-blocked), and apps that tried to reach a site on a list against phishing and scams.
+**Worth a look** comes first, as long as there is something:
+
+- **A name that imitates a well-known site,** such as `paypa1.com` with a 1, or with letters of another alphabet that look the same. Someone may have wanted your password there. You can block it for every app.
+- **An app that tried to reach a site on a list against phishing and scams.** Doorman has stopped it. In a browser, a page can lead there, so that isn't shown.
+- **A block that [may be a mistake](#why-was-this-blocked).**
+- **Apps that nobody has signed.** Nobody can say who made them. The programs of Homebrew come in one line, because that is usual there.
+
+**Unusual** is an experiment: apps that connected to an address without a name for the first time, once Doorman has known them for a week.
+
+Doorman only warns, and changes nothing by itself. Click **Dismiss** if you know about it, and it doesn't come back. In Terminal, `doorman warnings` shows the same.
 
 Click an app for its report:
 
@@ -670,7 +679,7 @@ Everything that you can click has a command:
 | Allow or block, always or for a while | `doorman allow`, `doorman block`, `doorman remove` |
 | Data use | `doorman data`, `doorman data hosts`, `doorman data 30`, `doorman new-session` |
 | Connections, with their groups and filters | `doorman log 7 --group-by app --no-browsers` |
-| [Privacy](#privacy), only in the beta | `doorman privacy`, `doorman privacy /Applications/Slack.app` |
+| [Privacy](#privacy), only in the beta | `doorman warnings`, `doorman dismiss /Applications/Slack.app`, `doorman privacy`, `doorman privacy /Applications/Slack.app` |
 | [Why something was blocked](#why-was-this-blocked), only in the beta | `doorman explain /Applications/Claude.app s-cdn.anthropic.com` |
 | Copy for an AI | `doorman log --for-ai` |
 | Map | `doorman log --by-country` |
@@ -765,6 +774,7 @@ doorman uninstall everything
 - Doorman has the [MIT license](../LICENSE). Its folder has the licenses of all the libraries that are built into it, under `Licenses`. The installed app has them too, in `/Applications/Doorman.app/Contents/Resources/Licenses`.
 - The list of public suffixes is [Mozilla's](https://publicsuffix.org), under the Mozilla Public License 2.0.
 - The table of countries is from [ip-location-db](https://github.com/sapics/ip-location-db), and the map from [Natural Earth](https://www.naturalearthdata.com). Both are in the public domain.
+- The letters that look alike are from Unicode's [table](https://www.unicode.org/reports/tr39/), under the [Unicode license](../App/Unicode-license.txt). © 1991-2026 Unicode, Inc.
 - The ready-made blocklists come from [hBlock](https://hblock.molinero.dev) (MIT license), [HaGeZi](https://github.com/hagezi/dns-blocklists) (GPL 3), [OISD](https://oisd.nl) (GPL 3), [1Hosts](https://github.com/badmojr/1Hosts) (Mozilla Public License 2.0), the [Block List Project](https://github.com/blocklistproject/Lists) (public domain) and [Steven Black](https://github.com/StevenBlack/hosts) (MIT license). Doorman doesn't contain them. It downloads them from their authors when you switch them on.
 
 ## Development

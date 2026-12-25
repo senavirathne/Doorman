@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use crate::companies::maker;
 use crate::report::cell;
 use crate::{
-    Action, Advice, AppPath, Destination, Explanation, LoggedConnection, Moment, Ownership, Role, Rules, Signer, Source,
+    Action, Advice, AppPath, Connection, Destination, Explanation, LoggedConnection, Moment, Ownership, Role, Rules,
+    Signer, Source,
 };
 
 /// All connections of an app to a host.
@@ -28,6 +29,8 @@ pub struct Contact {
     pub latest: Moment,
     /// Of the latest connection that Doorman has blocked. None if it hasn't blocked any.
     pub block: Option<Explanation>,
+    /// Whether Doorman would block it now.
+    pub is_blocked: bool,
 }
 
 /// What a host is to an app.
@@ -42,24 +45,34 @@ pub enum Relation {
 }
 
 impl Contact {
-    /// Everything in a log, the latest contact first. The rules are those that apply now.
-    pub fn all(log: &[LoggedConnection], rules: &Rules) -> Vec<Self> {
+    /// Everything in a log, the latest contact first. The rules are those that apply now, and `are_blocked` says for each
+    /// connection whether Doorman would block it.
+    pub fn all(
+        log: &[LoggedConnection],
+        rules: &Rules,
+        are_blocked: impl FnOnce(&[Connection]) -> Vec<bool>,
+    ) -> Vec<Self> {
         let mut places = HashMap::<(AppPath, Destination), Vec<&LoggedConnection>>::new();
         for line in log {
             places.entry((line.program.bundle(), line.place())).or_default().push(line);
         }
-        let mut contacts: Vec<Self> =
+        let mut contacts: Vec<(Self, Connection)> =
             places.into_iter().map(|((app, to), lines)| Self::of(app, to, &lines, rules)).collect();
-        contacts.sort_by_key(|contact| Reverse(contact.latest));
+        contacts.sort_by_key(|(contact, _)| Reverse(contact.latest));
+        let (mut contacts, connections): (Vec<Self>, Vec<Connection>) = contacts.into_iter().unzip();
+        for (contact, is_blocked) in contacts.iter_mut().zip(are_blocked(&connections)) {
+            contact.is_blocked = is_blocked;
+        }
         contacts
     }
 
-    fn of(app: AppPath, to: Destination, lines: &[&LoggedConnection], rules: &Rules) -> Self {
+    /// With the latest connection.
+    fn of(app: AppPath, to: Destination, lines: &[&LoggedConnection], rules: &Rules) -> (Self, Connection) {
         let latest = *lines.iter().max_by_key(|line| line.start).expect("it has connected");
         let signer = lines.iter().filter(|line| line.signer.is_some()).max_by_key(|line| line.start);
         let signer = signer.and_then(|line| line.signer.clone());
         let blocked = || lines.iter().filter(|line| line.action == Action::Block);
-        Self {
+        let contact = Self {
             ownership: Ownership::of(signer.as_ref(), latest.host.as_ref()),
             role: latest.host.as_ref().and_then(Role::of),
             allowed: lines.len() - blocked().count(),
@@ -69,10 +82,12 @@ impl Contact {
             first: lines.iter().map(|line| line.start).min().unwrap_or(latest.start),
             latest: latest.start,
             block: blocked().max_by_key(|line| line.start).map(|line| Explanation::of(line, rules)),
+            is_blocked: false,
             app,
             signer,
             to,
-        }
+        };
+        (contact, latest.connection())
     }
 
     pub fn relation(&self) -> Relation {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::{fs, process};
 
-use crate::{Exported, Invalid, Settings, settings};
+use crate::{Dismissed, Exported, Invalid, Settings, settings};
 
 /// What someone wants to be as it was at first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +51,7 @@ impl Reset {
         }
         if matches!(self, Self::History | Self::Everything) {
             Exported::new(folder).forget()?;
+            Dismissed::new(folder).forget()?;
         }
         Ok(())
     }

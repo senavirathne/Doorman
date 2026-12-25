@@ -22,6 +22,7 @@ mod exported;
 mod firewall;
 mod flows;
 mod icons;
+mod imitation;
 mod limit;
 mod log_limit;
 mod names;
@@ -54,6 +55,7 @@ mod streaming;
 mod terminal;
 mod throttle;
 mod tunnel;
+mod warnings;
 
 pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
 pub use administrator::{administrator_answer, administrator_script};
@@ -79,6 +81,7 @@ pub use exported::{Exported, user_folder};
 pub use firewall::{Answer, Firewall, Mac, Origin, Scope, Server};
 pub use flows::{Flow, flows};
 pub use icons::{icon_in_header, image_type};
+pub use imitation::imitated;
 pub use limit::{Limit, LimitUse, NewLimit, Part, Period};
 pub use log_limit::{KeepLog, LogLimit};
 pub use names::{AppPath, Hostname, Invalid, ListName, ProfileName, ProxyName, SiteName};
@@ -111,3 +114,4 @@ pub use terminal::{
     data_text, proxies_text, rule_uses_text, streaming_sites_text, uninstalled_text,
 };
 pub use tunnel::{ServerStream, Target};
+pub use warnings::{Dismissed, Warning, WarningKind, warnings_text};

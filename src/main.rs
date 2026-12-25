@@ -17,12 +17,13 @@ use std::time::Duration;
 
 use doorman::{
     ACTIVITY_SOCKET, Activity, AiApps, AiChanges, BlocklistStatus, COUNTRIES, Changes, Command, Connection, Contact,
-    Countries, DayUse, Destination, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection,
-    Moment, NotChanged, Options, OwnList, OwnLists, ProfileName, Profiles, Proxies, ProxyTest, Question, RULES, Reset,
-    Router, RulesFile, SHORT_HELP, Settings, Status, Step, StreamingSites, ai_changes_text, blocklists_text,
-    by_country, change, contacts_csv, countries_csv, coverage_text, csv, data_of_days_csv, data_of_hosts_text,
-    data_text, format_for_ai, group, groups_csv, listed, prompts_text, proxies_text, question_for_ai, read_list,
-    rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text, user_folder,
+    Countries, DayUse, Destination, Dismissed, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest,
+    LoggedConnection, Moment, NotChanged, Options, OwnList, OwnLists, ProfileName, Profiles, Proxies, ProxyTest,
+    Question, RULES, Reset, Router, Rules, RulesFile, SHORT_HELP, Settings, Status, Step, StreamingSites, Warning,
+    ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv, coverage_text, csv,
+    data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, prompts_text,
+    proxies_text, question_for_ai, read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text,
+    user_folder, warnings_text,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -174,14 +175,25 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         Command::CheckBlocklist(list) => show_coverage(&read_file(&list)?),
         Command::ShowBlocklist(name) => show_coverage(&own_lists.read(&name)?),
         Command::Privacy(app) => {
-            let mut contacts = Contact::all(&read_log(DAYS_OF_LOG)?, &file(profile)?.load()?);
+            let mut contacts = contacts(&file(profile)?.load()?)?;
             contacts.retain(|contact| app.as_ref().is_none_or(|app| contact.app == app.bundle()));
             show(&contacts_csv(&contacts))
         }
+        Command::Warnings => show(&warnings_text(&warnings(&file(profile)?.load()?)?)),
+        Command::Dismiss(app, to) => {
+            leave_out_sudo("each user has dismissed other warnings")?;
+            let is_meant = |to_of_warning: Option<&Destination>| to.is_none() || to_of_warning == to.as_ref();
+            let mut warnings = warnings(&file(profile)?.load()?)?;
+            warnings.retain(|warning| warning.app == app.bundle() && is_meant(warning.to.as_ref()));
+            if warnings.is_empty() {
+                return Err(io::Error::other("there is no such warning. To see all: doorman warnings"));
+            }
+            warnings.iter().try_for_each(|warning| Dismissed::new(user_folder()).add(&warning.key()))
+        }
         Command::Explain(app, to) => {
             let (app, to) = (app.bundle(), Destination { port: None, ..to });
-            let contacts = Contact::all(&read_log(DAYS_OF_LOG)?, &file(profile)?.load()?);
-            let contact = contacts.into_iter().find(|contact| contact.app == app && contact.to == to);
+            let contact =
+                contacts(&file(profile)?.load()?)?.into_iter().find(|contact| contact.app == app && contact.to == to);
             match contact.and_then(|contact| contact.block) {
                 Some(block) => show(&block.to_string()),
                 None => show(&format!(
@@ -270,6 +282,19 @@ fn show_log(LogRequest { days, filter, form }: &LogRequest, rules: &RulesFile) -
         LogForm::Groups(by) => groups_csv(&group(summaries.clone(), *by, &countries, filter), *by),
     })?;
     if filter.without_exported { exported.add(&summaries) } else { Ok(()) }
+}
+
+/// Those that this user hasn't dismissed.
+fn warnings(rules: &Rules) -> io::Result<Vec<Warning>> {
+    Ok(Dismissed::new(user_folder()).leave_out(Warning::all(&contacts(rules)?, Moment::now().day)))
+}
+
+/// Whom the apps have contacted.
+fn contacts(rules: &Rules) -> io::Result<Vec<Contact>> {
+    let are_blocked = |connections: &[Connection]| {
+        rules.block(connections, &listed(ACTIVITY_SOCKET, connections).unwrap_or_default())
+    };
+    Ok(Contact::all(&read_log(DAYS_OF_LOG)?, rules, are_blocked))
 }
 
 fn read_log(days: u16) -> io::Result<Vec<LoggedConnection>> {

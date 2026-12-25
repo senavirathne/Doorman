@@ -60,6 +60,10 @@ impl Exported {
 
 fn line(summary: &Summary, place: &Host) -> String {
     let (app, started_by) = summary.origin();
-    let hash = Sha256::digest(format!("{app}\t{started_by}\t{place}"));
-    hash.iter().take(8).map(|byte| format!("{byte:02x}")).collect()
+    hash(&format!("{app}\t{started_by}\t{place}"))
+}
+
+/// Stands for a text in a file that others can read.
+pub(crate) fn hash(text: &str) -> String {
+    Sha256::digest(text).iter().take(8).map(|byte| format!("{byte:02x}")).collect()
 }

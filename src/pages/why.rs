@@ -7,9 +7,17 @@ use maud::{Html, html};
 
 use super::overview::icon;
 use super::{Desktop, Page, Pages, Query, brief, mode_switch, navigation, problem_note, state};
-use crate::{Action, Advice, App, AppPath, Contact, Destination, End, Explanation, Mode, Moment, Rule, Rules, Source};
+use crate::{
+    Action, Advice, App, AppPath, Connection, Contact, Destination, End, Explanation, LoggedConnection, Mode, Moment,
+    Rule, Rules, Source, Warning,
+};
 
 pub(super) const DAYS: u16 = 30;
+
+/// What to add to the address of a page, so that a warning doesn't come again.
+pub(super) fn dismissal(warning: &Warning) -> String {
+    format!("&{}", Serializer::new(String::new()).append_pair("dismiss", &warning.key()).finish())
+}
 
 /// Leads to the page.
 pub(super) fn link(app: &AppPath, to: &Destination) -> String {
@@ -41,17 +49,29 @@ impl<D: Desktop> Pages<D> {
         let (app, to): (AppPath, Destination) = (query.get("app")?, query.get("to")?);
         let mut log = self.desktop.connections(DAYS).unwrap_or_default();
         log.retain(|line| line.program.bundle() == app && line.place() == to);
-        let contact = Contact::all(&log, rules).pop()?;
+        let contact = self.contacts(&log, rules).pop()?;
         let explanation = contact.block.clone()?;
         Some((contact, explanation))
     }
 
+    /// Whom the apps have contacted, as far as this log goes.
+    pub(super) fn contacts(&self, log: &[LoggedConnection], rules: &Rules) -> Vec<Contact> {
+        Contact::all(log, rules, |connections: &[Connection]| {
+            rules.block(connections, &self.desktop.listed(connections))
+        })
+    }
+
     pub(super) fn why_page(&self, query: &Query, mode: Mode, problem: Option<String>) -> io::Result<Html> {
         let (is_simple, now) = (mode == Mode::Simple, self.desktop.now());
-        let back = if is_simple { "?" } else { "?connections&days=30&only=blocked" };
+        let (page, back) = match query.text("from") {
+            _ if is_simple => (Page::Connections, "?"),
+            Some("privacy") => (Page::Privacy, "?privacy"),
+            _ => (Page::Connections, "?connections&days=30&only=blocked"),
+        };
+        let from = query.text("from").map(|from| format!("&from={from}")).unwrap_or_default();
         let rules = self.rules(&self.profiles.current()?)?;
         Ok(html! {
-            @if !is_simple { (navigation(&self.profiles.list()?, &Page::Connections)) }
+            @if !is_simple { (navigation(&self.profiles.list()?, &page)) }
             main.simple[is_simple] {
                 h1 { "Why was this blocked?" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
@@ -59,7 +79,7 @@ impl<D: Desktop> Pages<D> {
                 @if let Some((contact, explanation)) = self.blocked(query, &rules) {
                     @let Contact { app: path, to, .. } = &contact;
                     @let app = App::At(path.clone());
-                    @let link = |key, value| format!("{}&{key}={value}", link(path, to));
+                    @let link = |key, value| format!("{}&{key}={value}{from}", link(path, to));
                     (heading(path, &explanation))
                     (facts(&contact, &explanation, now))
                     @if state(&rules, &self.listed([(&app, to)]), &app, to) == Some(Action::Allow) {
@@ -74,7 +94,9 @@ impl<D: Desktop> Pages<D> {
                         }
                     } @else {
                         div.buttons {
-                            a.button href=(back) { "Leave it blocked" }
+                            // Then it isn't worth a look any more.
+                            @let warning = Warning::about(&contact).filter(|_| !is_simple);
+                            a.button href={ (back) (warning.map(|warning| dismissal(&warning)).unwrap_or_default()) } { "Leave it blocked" }
                             @if explanation.advice != Advice::Keep {
                                 a.button href=(link("allow", "hour")) { "Allow for an hour" }
                                 a.button href=(link("allow", "always")) { "Allow always" }

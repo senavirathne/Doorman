@@ -39,8 +39,8 @@ use self::blocklists::Draft;
 use self::connections::Selection;
 use self::simple::Simple;
 use crate::{
-    Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, End, Host, Kind,
-    LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject, typed_site,
+    Action, Activity, App, AppPath, BlocklistStatus, Connection, Countries, DayUse, Destination, Dismissed, End, Host,
+    Kind, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule, Rules, Subject, typed_site,
 };
 
 /// What the window needs from the Mac.
@@ -251,6 +251,9 @@ impl<D: Desktop> Pages<D> {
     /// Without a change to make, this only says which page the address is for.
     fn change(&self, query: &Query) -> Result<Page, String> {
         self.quit_or_start(query)?;
+        if let Some(key) = query.text("dismiss") {
+            Dismissed::new(self.desktop.folder()).add(key).map_err(|error| error.to_string())?;
+        }
         if query.has("new") {
             return Ok(Page::New);
         }

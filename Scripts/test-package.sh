@@ -155,6 +155,7 @@ has_licenses() {  # has_licenses <folder>
     cmp "$1/Doorman.txt" LICENSE && grep -q "^objc2 " "$1/Libraries.txt" && grep -q "Rust Standard Library" "$1/Rust.html"
 }
 check "the download has the licenses" has_licenses "$package/Licenses"
+check "the letters that look alike have theirs" grep -q 'UNICODE LICENSE V3' "$package/Licenses/Unicode.txt"
 check "the installed app has them too" has_licenses /Applications/Doorman.app/Contents/Resources/Licenses
 can_be_changed() { find /Applications/Doorman.app \( ! -user root -o -perm +022 \) | grep .; }
 check "only root can change the installed app" refute can_be_changed

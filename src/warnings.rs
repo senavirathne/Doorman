@@ -1,0 +1,247 @@
+//! What is worth a look among all that the apps have contacted, and what someone has dismissed. Doorman only warns.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashSet};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::{fmt, fs};
+
+use crate::exported::hash;
+use crate::question::list_of;
+use crate::reset::delete;
+use crate::rule::is_local;
+use crate::site::domain_of;
+use crate::{Action, Advice, App, AppPath, Contact, Day, Destination, Host, Rule, Signer, imitated, is_browser};
+
+/// The most important ones come first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum WarningKind {
+    /// The name of a host looks like a well-known site.
+    Imitation,
+    /// An app wanted to reach a host on a list against phishing and scams.
+    Scam,
+    /// A list blocks what an app probably needs.
+    Mistake,
+    /// Nobody has signed an app.
+    Unsigned,
+    /// An app does something for the first time. This is an experiment.
+    Unusual,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Warning {
+    pub kind: WarningKind,
+    /// The app, or the folder of the apps, that it is about.
+    pub app: AppPath,
+    /// None if it is about everything that the app does.
+    pub to: Option<Destination>,
+    pub text: String,
+}
+
+/// Doorman has to know an app for so many days before anything about it is unusual.
+const DAYS_TO_LEARN: i64 = 7;
+/// Where Homebrew has its programs, on Macs with Apple silicon and with Intel.
+const HOMEBREW: [&str; 2] = ["/opt/homebrew", "/usr/local/Cellar"];
+
+impl Warning {
+    /// For each kind, what happens most often comes first.
+    pub fn all(contacts: &[Contact], today: Day) -> Vec<Self> {
+        let mut contacts: Vec<&Contact> = contacts.iter().collect();
+        contacts.sort_by_key(|contact| Reverse(contact.allowed + contact.blocked));
+        let single = contacts.iter().filter_map(|contact| Self::about(contact));
+        let mut warnings: Vec<Self> = single.chain(unsigned(&contacts)).chain(unusual(&contacts, today)).collect();
+        warnings.sort_by_key(|warning| warning.kind);
+        warnings
+    }
+
+    /// About an app's connections to a host alone. None for most of them.
+    pub fn about(contact: &Contact) -> Option<Self> {
+        let host = if let Host::Name(host) = &contact.to.host { Some(host) } else { None };
+        let site = host.and_then(imitated).filter(|_| !contact.is_blocked && contact.allowed > 0);
+        let block = contact.block.as_ref().filter(|_| contact.is_blocked);
+        let (kind, text) = match (site, block) {
+            (Some(site), _) => (
+                WarningKind::Imitation,
+                format!(
+                    "This looks like {site}, but it is another address. Enter nothing there. If you already have, change \
+                     that password at {site}."
+                ),
+            ),
+            // A page can lead a browser there, and Doorman has stopped it.
+            (_, Some(block)) if block.advice == Advice::Keep && !is_browser(&contact.app) => {
+                (WarningKind::Scam, format!("{} {}", block.headline(), block.reason()))
+            }
+            (_, Some(block)) if block.advice == Advice::Review => {
+                (WarningKind::Mistake, format!("{} {}", block.headline(), block.reason()))
+            }
+            _ => return None,
+        };
+        Some(Self { kind, app: contact.app.clone(), to: Some(contact.to.clone()), text })
+    }
+
+    /// What it is about, such as `Claude → s-cdn.anthropic.com`.
+    pub fn title(&self) -> String {
+        let app = if is_from_homebrew(&self.app) { "Homebrew" } else { self.app.name() };
+        self.to.as_ref().map_or(app.to_string(), |to| format!("{app} → {to}"))
+    }
+
+    /// What would stop it. None if Doorman does that already, or if nobody can say.
+    pub fn rule(&self) -> Option<Rule> {
+        let block = |app: App, host: Host| {
+            Some(Rule { action: Action::Block, app, destination: Destination { host, port: None }, until: None })
+        };
+        match (self.kind, self.to.as_ref().map(|to| &to.host)) {
+            // For every app and the whole site
+            (WarningKind::Imitation, Some(Host::Name(host))) => {
+                block(App::Any, Host::Domain(domain_of(host).parse().ok()?))
+            }
+            (WarningKind::Unsigned, _) if !is_from_homebrew(&self.app) => block(App::At(self.app.clone()), Host::Any),
+            _ => None,
+        }
+    }
+
+    /// What someone dismisses. The same app and host can be worth another look for another reason.
+    pub fn key(&self) -> String {
+        let to = self.to.as_ref().map(ToString::to_string).unwrap_or_default();
+        format!("{} {} {to}", self.kind, self.app)
+    }
+}
+
+/// Nobody can say who made these apps. Those of Homebrew come together, because that is usual there.
+fn unsigned(contacts: &[&Contact]) -> Vec<Warning> {
+    let mut apps: Vec<&AppPath> = Vec::new();
+    let is_unsigned = |contact: &&&Contact| contact.signer == Some(Signer::Nobody) && !contact.is_blocked;
+    for contact in contacts.iter().filter(is_unsigned) {
+        if !apps.contains(&&contact.app) {
+            apps.push(&contact.app);
+        }
+    }
+    let (homebrew, others): (Vec<_>, Vec<_>) = apps.into_iter().partition(|app| is_from_homebrew(app));
+    let warning = |app: AppPath, text: String| Warning { kind: WarningKind::Unsigned, app, to: None, text };
+    let mut warnings: Vec<Warning> = others
+        .into_iter()
+        .map(|app| {
+            let text = "Nobody has signed this app, so nobody can say who made it. If you don’t know where it is from, \
+                        block it.";
+            warning(app.clone(), text.to_string())
+        })
+        .collect();
+    if let [first, ..] = homebrew[..] {
+        const MOST: usize = 6;
+        let folder = HOMEBREW.into_iter().find(|folder| first.as_str().starts_with(folder)).unwrap_or_default();
+        let mut names: Vec<String> = homebrew.iter().take(MOST).map(|app| app.name().to_string()).collect();
+        names.sort();
+        let text = format!(
+            "Homebrew has installed {} programs that nobody has signed, such as {}. That is usual there. If you don’t \
+             know Homebrew, find out who has installed it.",
+            homebrew.len(),
+            list_of(&names),
+        );
+        warnings.extend(folder.parse().ok().map(|folder| warning(folder, text)));
+    }
+    warnings
+}
+
+/// The first address without a name that an app connects to, once Doorman knows the app for a while.
+fn unusual(contacts: &[&Contact], today: Day) -> Vec<Warning> {
+    let age = |contact: &Contact| today.number() - contact.first.day.number();
+    let is_nameless = |contact: &Contact| matches!(contact.to.host, Host::Address(address) if !is_local(address));
+    let mut apps = BTreeMap::<&AppPath, Vec<&Contact>>::new();
+    for contact in contacts {
+        apps.entry(&contact.app).or_default().push(contact);
+    }
+    let warning = |(app, contacts): (&AppPath, Vec<&Contact>)| {
+        let is_known = contacts.iter().any(|contact| age(contact) >= DAYS_TO_LEARN);
+        let first = contacts.into_iter().filter(|contact| is_nameless(contact)).min_by_key(|contact| contact.first)?;
+        let is_new = is_known && age(first) < DAYS_TO_LEARN && !app.is_part_of_macos() && !is_browser(app);
+        is_new.then(|| Warning {
+            kind: WarningKind::Unusual,
+            app: app.clone(),
+            to: Some(first.to.clone()),
+            text: format!(
+                "{} has connected to an address without a name for the first time. That is often harmless, such as for a \
+                 call or a game.",
+                app.name()
+            ),
+        })
+    };
+    apps.into_iter().filter_map(warning).collect()
+}
+
+fn is_from_homebrew(app: &AppPath) -> bool {
+    HOMEBREW
+        .iter()
+        .any(|folder| app.as_str().strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+}
+
+impl fmt::Display for WarningKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Imitation => "imitation",
+            Self::Scam => "scam",
+            Self::Mistake => "mistake",
+            Self::Unsigned => "unsigned",
+            Self::Unusual => "unusual",
+        })
+    }
+}
+
+/// For Terminal, with the commands that help.
+pub fn warnings_text(warnings: &[Warning]) -> String {
+    if warnings.is_empty() {
+        return "Nothing is worth a look right now.\n".to_string();
+    }
+    let command = |name: &str, warning: &Warning| {
+        let to = warning.to.as_ref().map(ToString::to_string);
+        shell_words::join([name.to_string(), warning.app.to_string()].into_iter().chain(to))
+    };
+    let text = |warning: &Warning| {
+        let more = match warning.kind {
+            WarningKind::Scam | WarningKind::Mistake => {
+                Some(format!("  More about it:  doorman {}\n", command("explain", warning)))
+            }
+            _ => warning.rule().map(|rule| format!("  To stop it:     doorman {}\n", shell_words::join(rule.words()))),
+        };
+        let Warning { text, .. } = warning;
+        format!(
+            "{}\n  {text}\n{}  To dismiss it:  doorman {}\n",
+            warning.title(),
+            more.unwrap_or_default(),
+            command("dismiss", warning)
+        )
+    };
+    warnings.iter().map(text).collect::<Vec<_>>().join("\n")
+}
+
+/// The warnings that someone doesn't want to see again. The file holds only their hashes, because every program of the
+/// user can read it.
+pub struct Dismissed {
+    file: PathBuf,
+}
+
+impl Dismissed {
+    pub fn new(folder: impl AsRef<Path>) -> Self {
+        Self { file: folder.as_ref().join("dismissed") }
+    }
+
+    pub fn add(&self, key: &str) -> io::Result<()> {
+        let mut lines = self.lines();
+        lines.insert(hash(key));
+        self.file.parent().map_or(Ok(()), fs::create_dir_all)?;
+        fs::write(&self.file, lines.iter().map(|line| format!("{line}\n")).collect::<String>())
+    }
+
+    pub fn leave_out(&self, mut warnings: Vec<Warning>) -> Vec<Warning> {
+        let lines = self.lines();
+        warnings.retain(|warning| !lines.contains(&hash(&warning.key())));
+        warnings
+    }
+
+    pub fn forget(&self) -> io::Result<()> {
+        delete(&self.file)
+    }
+
+    fn lines(&self) -> HashSet<String> {
+        fs::read_to_string(&self.file).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+}

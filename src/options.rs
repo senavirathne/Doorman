@@ -123,6 +123,10 @@ pub enum Command {
     NewSession,
     /// Show whom all apps have contacted, or only this one.
     Privacy(Option<AppPath>),
+    /// Show what is worth a look.
+    Warnings,
+    /// No longer show the warnings about an app, or only about its connections to a host.
+    Dismiss(AppPath, Option<Destination>),
     /// Say why the app was blocked there.
     Explain(AppPath, Destination),
     /// Show the ready questions for an AI.
@@ -364,6 +368,9 @@ impl Command {
             ["new-session"] => Self::NewSession,
             ["privacy"] => Self::Privacy(None),
             ["privacy", app] => Self::Privacy(Some(read(app, APP_PATH)?)),
+            ["warnings"] => Self::Warnings,
+            ["dismiss", app] => Self::Dismiss(read(app, APP_PATH)?, None),
+            ["dismiss", app, to] => Self::Dismiss(read(app, APP_PATH)?, Some(read(to, DESTINATION)?)),
             ["explain", app, to] => Self::Explain(read(app, APP_PATH)?, read(to, DESTINATION)?),
             ["prompts"] => Self::Prompts,
             ["prompt", name] => Self::Prompt { prompt: read_prompt(name)?, with_data: false },
@@ -434,6 +441,8 @@ impl Command {
             | Self::DataOfDays(_)
             | Self::NewSession
             | Self::Privacy(_)
+            | Self::Warnings
+            | Self::Dismiss(..)
             | Self::Explain(..)
             | Self::Prompts
             | Self::Prompt { .. }
