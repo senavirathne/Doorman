@@ -399,7 +399,7 @@ doorman block /Applications/WhatsApp.app calls until 17:00
 ```
 
 - **A call that is going on** loses its sound and picture within about two seconds. The app can go on showing it for a while.
-- **The app still rings,** because the invitation comes with the messages. If you answer, you can hear each other for a second at most.
+- **The app still rings,** because the invitation comes with the messages. If you answer, you can hear each other for a second at most, and after a while the app ends the call.
 - **Everything else goes on:** messages, photos and voice messages.
 - **How Doorman tells them apart:** calls use UDP, and messages use TCP. If nothing gets through with UDP, WhatsApp [tries the same servers with TCP](https://github.com/KaiserV2/RTC_relay_server_infra). So Doorman remembers the servers of an app's calls, and stops that too. It also knows how most calls begin.
 - **What it can't tell apart goes through,** so that no message gets lost. Some apps, such as web browsers, can move a call to a connection that looks like any other. If a call goes on, block the whole app or site, and [tell us](https://github.com/senavirathne/Doorman/issues).
