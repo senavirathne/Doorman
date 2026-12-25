@@ -22,8 +22,9 @@ pub const REPORT_ADDRESS: &str = "https://raw.githubusercontent.com/senavirathne
 pub(crate) const READ_REPORT_ADDRESS: &str = "report-address";
 /// So many connections of an app are in a report.
 const MOST_CONNECTIONS: usize = 20;
-/// GitHub has people sign in first, and passes the link on as a part of another one. If that is longer, it gets lost.
-const LONGEST_LINK: usize = 8_000;
+/// GitHub has people sign in first, and passes the link on as a part of another one. Tries have shown that it gets lost
+/// if that is longer than about 7,600 characters.
+const LONGEST_LINK: usize = 7_500;
 const LONGEST_TITLE: usize = 80;
 
 pub struct ProblemReport {

@@ -143,7 +143,12 @@ fn a_long_report_has_no_place_in_a_link() {
         let [(_, title)] = &fields(&link.address)[..] else { panic!("only the title: {}", link.address) };
         assert!(!link.has_text && title.ends_with("connect. My chat…") && title.chars().count() < 95, "{title}");
     }
-    assert!(ProblemReport::new(&"word ".repeat(400), &facts()).issue().has_text);
+    let longest = |text: &str| {
+        let fits = |count: &usize| ProblemReport::new(&text.repeat(*count), &facts()).issue().has_text;
+        ProblemReport::new(&text.repeat((1..).take_while(fits).last().unwrap()), &facts()).issue().address.len()
+    };
+    let [spaces, letters] = ["a b ".repeat(10), "abcdefghij".repeat(5)].map(|text| longest(&text));
+    assert!((4_800..5_100).contains(&spaces) && (7_100..7_500).contains(&letters), "{spaces} {letters}");
 }
 
 /// Whatever else is in the file, the mail goes nowhere else.
