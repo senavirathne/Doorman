@@ -1,4 +1,4 @@
-Tell me which companies the apps on my Mac talk to, and which of these collect data about me. Doorman, my firewall, has recorded the connections of the last 30 days.
+Tell me which companies the apps on my Mac talk to, and which of these collect data about me. Doorman, my firewall, has recorded the connections of the last 30 days, and says what it knows about each host. The column "who says so" tells you whether that is proven or a guess.
 
 {RULES}
 

@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use doorman::{
-    Action, App, Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest, Moment,
-    Options, Part, Prompt, ProxyName, ProxyPlace, ProxyRule, Reset, SHORT_HELP, Setting, SiteName, SpeedUnit, Step,
-    Undo,
+    Action, App, AppPath, Column, Command, End, Filter, GroupBy, HELP, Host, KeepLog, Kind, LogForm, LogRequest,
+    Moment, Options, Part, Prompt, ProxyName, ProxyPlace, ProxyRule, Reset, SHORT_HELP, Setting, SiteName, SpeedUnit,
+    Step, Undo,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -32,6 +32,9 @@ fn reads_each_command() {
     assert_eq!(command(&["prompt", prompt.name]), Command::Prompt { prompt, with_data: false });
     assert_eq!(command(&["prompt", prompt.name, "--with-data"]), Command::Prompt { prompt, with_data: true });
     assert!(mistake(&["prompt", "all"]).starts_with("“all” isn’t one of these: blocked, unusual, "));
+    let mail = "/Applications/Mail.app".parse::<AppPath>().unwrap();
+    assert_eq!(command(&["privacy"]), Command::Privacy(None));
+    assert_eq!(command(&["privacy", "/Applications/Mail.app"]), Command::Privacy(Some(mail)));
     let explain = Command::Explain("/Applications/Mail.app".parse().unwrap(), "example.com".parse().unwrap());
     assert_eq!(command(&["explain", "/Applications/Mail.app", "example.com"]), explain);
     assert!(!command(&["new-session"]).is_change(), "it changes no rule and no limit");

@@ -4,9 +4,9 @@
 use std::fmt::{self, Display};
 
 use crate::blocklists::title;
+use crate::companies::maker;
 use crate::{
-    Action, App, Destination, ListSource, LoggedConnection, Ownership, Purpose, Role, Rule, Rules, Signer, Source,
-    is_browser,
+    Action, App, Destination, ListSource, LoggedConnection, Ownership, Purpose, Role, Rule, Rules, Source, is_browser,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,11 +116,7 @@ impl Explanation {
 
     /// Who made the app, as its certificate says.
     pub fn maker(&self) -> String {
-        match &self.blocked.signer {
-            Some(Signer::Nobody) => "Unknown, because nobody has signed it".to_string(),
-            Some(signer) => signer.to_string(),
-            None => "Unknown".to_string(),
-        }
+        maker(self.blocked.signer.as_ref())
     }
 
     /// What someone notices while it is blocked. None if nobody can say.

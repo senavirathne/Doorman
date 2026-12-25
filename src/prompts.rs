@@ -49,7 +49,7 @@ impl Prompt {
             name: "privacy",
             title: "Who do my apps talk to?",
             purpose: "Finds trackers, and what an app loses without them",
-            commands: &["log 30 --by-domain --no-browsers"],
+            commands: &["privacy"],
             text: include_str!("prompts/privacy.txt"),
         },
         Self {

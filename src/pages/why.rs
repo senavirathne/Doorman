@@ -9,7 +9,7 @@ use super::overview::icon;
 use super::{Desktop, Page, Pages, Query, brief, mode_switch, navigation, problem_note, state};
 use crate::{Action, Advice, App, AppPath, Contact, Destination, End, Explanation, Mode, Moment, Rule, Rules, Source};
 
-const DAYS: u16 = 30;
+pub(super) const DAYS: u16 = 30;
 
 /// Leads to the page.
 pub(super) fn link(app: &AppPath, to: &Destination) -> String {
@@ -137,7 +137,7 @@ fn facts(contact: &Contact, explanation: &Explanation, now: Moment) -> Html {
     }
 }
 
-fn times(number: usize) -> String {
+pub(super) fn times(number: usize) -> String {
     if number == 1 { "once".to_string() } else { format!("{number} times") }
 }
 

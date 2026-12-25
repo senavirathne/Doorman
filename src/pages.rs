@@ -13,6 +13,7 @@ mod map;
 mod menu;
 mod overview;
 mod pause;
+mod privacy;
 mod profile;
 mod rules;
 mod settings;
@@ -129,6 +130,8 @@ enum Page {
     Off,
     Data,
     Connections,
+    /// Whom the apps have contacted.
+    Privacy,
     /// Why Doorman has blocked something.
     Why,
     /// With a note about what was done.
@@ -181,6 +184,7 @@ impl<D: Desktop> Pages<D> {
         }
         let (page, problem) = match changed.and_then(|()| self.change(&query)) {
             Ok(page) => (page, None),
+            Err(problem) if query.has("privacy") => (Page::Privacy, Some(problem)),
             Err(problem) if query.has("why") => (Page::Why, Some(problem)),
             Err(problem) if query.has("streaming") => (Page::Streaming, Some(problem)),
             Err(problem) if query.has("terminal") => (Page::Terminal, Some(problem)),
@@ -204,6 +208,7 @@ impl<D: Desktop> Pages<D> {
             Page::Connections => {
                 self.connections_page(&Selection::of(&query, self.settings().speed_unit), query.text("do"))
             }
+            Page::Privacy => self.privacy_page(&query, problem),
             Page::Why => self.why_page(&query, mode, problem),
             Page::Blocklists(note) => self.blocklists_page(&query, note, problem),
             Page::List => self.list_page(&query, problem),
@@ -236,7 +241,7 @@ impl<D: Desktop> Pages<D> {
             Page::Connections => Selection::of(query, self.settings().speed_unit).address(None),
             Page::Blocklists(_) => "?blocklists".to_string(),
             // The whole log takes a while, and nothing on the page changes by itself.
-            Page::List | Page::Why => return None,
+            Page::List | Page::Privacy | Page::Why => return None,
             Page::Streaming => "?streaming".to_string(),
             Page::Terminal => "?terminal".to_string(),
             Page::Settings(_) => "?settings".to_string(),
@@ -263,6 +268,9 @@ impl<D: Desktop> Pages<D> {
         }
         if query.has("connections") {
             return Ok(Page::Connections);
+        }
+        if query.has("privacy") {
+            return self.change_contact(query).map(|()| Page::Privacy);
         }
         if query.has("why") {
             return self.change_why(query).map(|()| Page::Why);
@@ -656,6 +664,7 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
         nav {
             a aria-current=[matches!(page, Page::Data).then_some("page")] href="?data" { "Data use" }
             a aria-current=[matches!(page, Page::Connections).then_some("page")] href="?connections" { "Connections" }
+            a aria-current=[matches!(page, Page::Privacy).then_some("page")] href="?privacy" { "Privacy" }
             a aria-current=[matches!(page, Page::Blocklists(_) | Page::List).then_some("page")] href="?blocklists" { "Blocklists" }
             a aria-current=[matches!(page, Page::Streaming).then_some("page")] href="?streaming" { "Streaming sites" }
             a aria-current=[matches!(page, Page::Terminal).then_some("page")] href="?terminal" { "Terminal and AI" }

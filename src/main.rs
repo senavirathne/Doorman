@@ -20,9 +20,9 @@ use doorman::{
     Countries, DayUse, Destination, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection,
     Moment, NotChanged, Options, OwnList, OwnLists, ProfileName, Profiles, Proxies, ProxyTest, Question, RULES, Reset,
     Router, RulesFile, SHORT_HELP, Settings, Status, Step, StreamingSites, ai_changes_text, blocklists_text,
-    by_country, change, countries_csv, coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text,
-    format_for_ai, group, groups_csv, listed, prompts_text, proxies_text, question_for_ai, read_list, rule_uses,
-    rule_uses_text, streaming_sites_text, uninstalled_text, user_folder,
+    by_country, change, contacts_csv, countries_csv, coverage_text, csv, data_of_days_csv, data_of_hosts_text,
+    data_text, format_for_ai, group, groups_csv, listed, prompts_text, proxies_text, question_for_ai, read_list,
+    rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text, user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -173,6 +173,11 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         Command::BlocklistFormat => show(&format!("{}\n", format_for_ai())),
         Command::CheckBlocklist(list) => show_coverage(&read_file(&list)?),
         Command::ShowBlocklist(name) => show_coverage(&own_lists.read(&name)?),
+        Command::Privacy(app) => {
+            let mut contacts = Contact::all(&read_log(DAYS_OF_LOG)?, &file(profile)?.load()?);
+            contacts.retain(|contact| app.as_ref().is_none_or(|app| contact.app == app.bundle()));
+            show(&contacts_csv(&contacts))
+        }
         Command::Explain(app, to) => {
             let (app, to) = (app.bundle(), Destination { port: None, ..to });
             let contacts = Contact::all(&read_log(DAYS_OF_LOG)?, &file(profile)?.load()?);

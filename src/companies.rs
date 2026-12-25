@@ -120,6 +120,16 @@ impl Ownership {
     }
 }
 
+impl Ownership {
+    /// Whoever has the host. None if nobody has written that down.
+    pub fn company(&self) -> Option<&'static str> {
+        match self {
+            Self::Same(company) | Self::Other(company) => Some(company),
+            Self::Probably | Self::Rented(_) | Self::Unknown => None,
+        }
+    }
+}
+
 /// Whose host it is.
 impl Display for Ownership {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -163,6 +173,15 @@ impl Maker {
             }
             Signer::Nobody => false,
         })
+    }
+}
+
+/// Who made an app, for people.
+pub(crate) fn maker(signer: Option<&Signer>) -> String {
+    match signer {
+        Some(Signer::Nobody) => "Unknown, because nobody has signed it".to_string(),
+        Some(signer) => signer.to_string(),
+        None => "Unknown".to_string(),
     }
 }
 

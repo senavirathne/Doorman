@@ -1,6 +1,6 @@
 //! Whom each app has contacted, as the log tells it.
 
-use doorman::{Advice, Contact, LoggedConnection, Ownership, Purpose, Role, Rules};
+use doorman::{Advice, Contact, LoggedConnection, Ownership, Purpose, Relation, Role, Rules, contacts_csv};
 
 const WEATHER: &str = "/Applications/Weather.app/Contents/MacOS/Weather";
 const HELPER: &str = "/Applications/Weather.app/Contents/Helpers/Helper.app/Contents/MacOS/Helper";
@@ -52,4 +52,44 @@ fn an_address_without_a_name_is_a_contact_too() {
         contacts(&[line("09:00:00", "allow", WEATHER, "-", 3478), line("09:01:00", "allow", WEATHER, "-", 443)]);
     let [contact] = &contacts[..] else { panic!("{contacts:?}") };
     assert_eq!((contact.to.to_string(), contact.allowed), ("192.0.2.7".to_string(), 2));
+}
+
+/// Most people care about those who collect data, and it doesn't matter whose host it is.
+#[test]
+fn says_what_a_host_is_to_the_app() {
+    let of = |host: &str| {
+        let line =
+            format!("2026-12-22 09:00:00|1|allow|/Applications/Slack.app|-|{host}|192.0.2.7:443|-|1|1|{}|-", SLACK);
+        contacts(&[line.replace('|', "\t").parse().unwrap()])[0].relation()
+    };
+    assert_eq!(of("www.google-analytics.com"), Relation::Collector);
+    assert_eq!(of("telemetry.slack.com"), Relation::Collector, "also if it is the maker's");
+    assert_eq!(of("ads.example.com"), Relation::Collector, "also if only the name says so");
+    assert_eq!(of("wss-primary.slack.com"), Relation::Maker);
+    assert_eq!(of("api.stripe.com"), Relation::Other);
+    assert_eq!(
+        (of("d1.cloudfront.net"), of("example.com"), of("-")),
+        (Relation::Unknown, Relation::Unknown, Relation::Unknown)
+    );
+}
+
+const SLACK: &str = "Slack Technologies, Inc. (BQR82RBBHL)";
+
+/// For a spreadsheet or an AI.
+#[test]
+fn the_table_has_a_line_for_each_contact() {
+    let log = [
+        line("09:00:00", "allow", WEATHER, "api.example.com", 443),
+        line("09:20:00", "block", WEATHER, "www.google-analytics.com", 443),
+    ];
+    let table = contacts_csv(&contacts(&log));
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "app,signed by,host,company,relation,purpose,who says so,connections,sent bytes,received bytes,blocked,blocked by,advice,first,last",
+            "/Applications/Weather.app,nobody,www.google-analytics.com,Google,collects data,Statistics about how people use apps,public lists,0,0,0,1,\"The list Ads, trackers and malware (hBlock)\",fine,2026-12-22 09:20:00,2026-12-22 09:20:00",
+            "/Applications/Weather.app,nobody,api.example.com,,unknown,,,1,100,1000,0,,,2026-12-22 09:00:00,2026-12-22 09:00:00",
+        ]
+    );
 }

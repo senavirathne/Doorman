@@ -1,6 +1,6 @@
 # Doorman's guide
 
-[Install](#install) · [Simple and advanced](#simple-and-advanced) · [Your approval](#your-approval) · [Menu bar](#menu-bar) · [Settings](#settings) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Proxies](#proxies) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
+[Install](#install) · [Simple and advanced](#simple-and-advanced) · [Your approval](#your-approval) · [Menu bar](#menu-bar) · [Settings](#settings) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Proxies](#proxies) · [Connections](#connections) · [Privacy](#privacy) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
 
 > [!NOTE]
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
@@ -471,6 +471,36 @@ Each column of the list then has a field of its own. With several, all have to m
 | Data | `GB$` | A gigabyte or more |
 | Last | `^(22\|23\|0[0-5]):` | From 22:00 until 6:00 |
 
+## Privacy
+
+> [!NOTE]
+> This is only in the [beta version 0.8](https://github.com/senavirathne/Doorman/releases), and not in the main version.
+
+**Privacy** in the advanced window shows whom your apps have contacted in the last 30 days.
+
+**Worth a look** comes first. It has blocks that [may be a mistake](#why-was-this-blocked), and apps that tried to reach a site on a list against phishing and scams.
+
+Click an app for its report:
+
+- **Ads, statistics and reports of errors.** The app should work without these, so you can block them here.
+- **The maker of the app.** A company can collect data on its own hosts too.
+- **Other companies,** such as for signing in, for payments or for files.
+- **Those that Doorman doesn't know.** Nobody says whose they are, or what they are for.
+
+Each line says how often the app connected there, how much data it sent and received, and how often Doorman blocked it. What the app has contacted for the first time in the last 7 days is marked as new.
+
+Doorman knows about 200 hosts by what the companies say themselves, or by public lists. For others it goes by words in their names, such as `telemetry`, and says so. It can't see what is inside encrypted connections.
+
+As a table, for all apps or for one:
+
+```bash
+doorman privacy
+```
+
+```bash
+doorman privacy "/Applications/Google Chrome.app"
+```
+
 ## Blocklists
 
 **Blocklists** in the window has a ready-made list for each purpose: ads, trackers and malware, phishing and scams, gambling, adult sites, social networks, piracy, and fake news. Doorman blocks what is on a list for every app and in every profile.
@@ -640,6 +670,7 @@ Everything that you can click has a command:
 | Allow or block, always or for a while | `doorman allow`, `doorman block`, `doorman remove` |
 | Data use | `doorman data`, `doorman data hosts`, `doorman data 30`, `doorman new-session` |
 | Connections, with their groups and filters | `doorman log 7 --group-by app --no-browsers` |
+| [Privacy](#privacy), only in the beta | `doorman privacy`, `doorman privacy /Applications/Slack.app` |
 | [Why something was blocked](#why-was-this-blocked), only in the beta | `doorman explain /Applications/Claude.app s-cdn.anthropic.com` |
 | Copy for an AI | `doorman log --for-ai` |
 | Map | `doorman log --by-country` |

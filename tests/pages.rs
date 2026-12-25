@@ -517,6 +517,86 @@ fn an_explanation_never_offers_to_allow_a_host_of_criminals() {
     assert!(gone.contains("Doorman’s log says nothing about this in the last 30 days."), "{gone}");
 }
 
+const WEATHER: &str = "/Applications/Weather.app";
+
+/// An app that nobody has signed: it has contacted two companies that collect data, one that takes payments, and a host
+/// that nobody knows.
+fn with_weather(name: &str) -> FakeDesktop {
+    let mut mac = FakeDesktop::new(name, "allow * *\n", &[]);
+    let line = |start: &str, action: &str, host: &str, data: &str, list: &str| {
+        let line =
+            format!("{start}|0|{action}|{WEATHER}/Contents/MacOS/Weather|-|{host}|1.2.3.4:443|-|{data}|nobody|{list}");
+        (30, line.replace('|', "\t").parse().unwrap())
+    };
+    let ads = Purpose::Ads.lists()[0].address;
+    mac.log = vec![
+        line("2026-12-01 08:00:00", "allow", "api.stripe.com", "1000|2000", "-"),
+        line("2026-12-02 08:00:00", "allow", "app-measurement.com", "3000000|1000", "-"),
+        line("2026-12-22 08:00:00", "allow", "app-measurement.com", "1000000|1000", "-"),
+        line("2026-12-03 08:00:00", "block", "api.mixpanel.com", "0|0", ads),
+        line("2026-12-22 09:00:00", "block", "api.mixpanel.com", "0|0", ads),
+        line("2026-12-22 10:00:00", "allow", "x1.example", "10|10", "-"),
+    ];
+    mac.listed = Blocklist::from("api.mixpanel.com\n");
+    mac
+}
+
+#[test]
+fn a_report_says_whom_an_app_has_contacted() {
+    let mac = with_weather("privacy");
+    let apps = mac.click(&mac.open("doorman://window/?connections"), "Privacy");
+    let page = mac.click(&apps, "Weather");
+    let words = texts(&page).join("|");
+    for text in [
+        "Unknown, because nobody has signed it",
+        "4 hosts in the last 30 days",
+        "Ads, statistics and reports of errors",
+        "They got 4.0 MB from it.",
+        "Google",
+        "Mixpanel",
+        "blocked 2 times",
+        "Other companies",
+        "Payments and subscriptions",
+        "Doorman doesn’t know these",
+        "x1.example",
+        "new today",
+    ] {
+        assert!(words.contains(text), "{text}: {words}");
+    }
+    assert_eq!(words.matches("|new ").count(), 1, "the others have been there for longer: {words}");
+
+    let why = mac.click(&page, "Why was api.mixpanel.com blocked?");
+    assert!(why.contains("This block is fine."), "{why}");
+    let blocked = mac.click(&page, "Block app-measurement.com");
+    assert_eq!(mac.current_rules(), format!("allow * *\nblock {WEATHER} app-measurement.com\n"));
+    assert!(blocked.contains("<h1>Weather</h1>") && link(&blocked, "Block app-measurement.com").is_none(), "{blocked}");
+    let allowed = mac.click(&blocked, "Allow app-measurement.com");
+    assert!(mac.current_rules() == "allow * *\n", "{allowed}");
+}
+
+/// The rest is there too, but nobody has to read it.
+#[test]
+fn what_is_worth_a_look_comes_first() {
+    let mut mac = with_blocked("look");
+    mac.log.extend(with_weather("look-2").log.clone());
+    let cloudd = "2026-12-22 08:00:00|0|allow|/usr/libexec/cloudd|-|gateway.icloud.com|1.2.3.4:443|-|1|1|Apple|-";
+    mac.log.push((1, cloudd.replace('|', "\t").parse().unwrap()));
+    let page = mac.open("doorman://window/?privacy");
+    let (first, apps) = page.split_once("<h2 class=\"section\">Apps</h2>").unwrap();
+    let (apps, macos) = apps.split_once("<h2 class=\"section\">Parts of macOS</h2>").unwrap();
+    assert!(first.contains("Worth a look") && first.contains("s-cdn.anthropic.com") && first.contains("evil.example"));
+    assert!(!first.contains("browser-intake-datadoghq.com") && !first.contains("api.mixpanel.com"), "{first}");
+    assert!(apps.find("Weather").unwrap() < apps.find("Claude").unwrap(), "it has contacted more of those: {apps}");
+    assert!(
+        apps.contains("2 companies for ads, statistics or errors") && apps.contains("3 hosts, 3 blocked"),
+        "{apps}"
+    );
+    assert!(macos.contains("cloudd") && !apps.contains("cloudd"), "{macos}");
+    let why = mac.click(&page, "Why was s-cdn.anthropic.com blocked for Claude?");
+    mac.click(&why, "Allow always");
+    assert!(!mac.open("doorman://window/?privacy").contains("Why was s-cdn.anthropic.com blocked"), "that is settled");
+}
+
 /// Most people use that mode. The menu opens the window for it.
 #[test]
 fn the_simple_mode_explains_a_block_too() {

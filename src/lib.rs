@@ -70,7 +70,7 @@ pub use changes::{Changes, read_list};
 pub use companies::{KnownHost, Ownership, Role, Source};
 pub use connect::usual_source;
 pub use connection_log::{LoggedConnection, script_of, short_names};
-pub use contacts::Contact;
+pub use contacts::{Contact, Relation, contacts_csv};
 pub use countries::{COUNTRIES, Countries, Country};
 pub use data_use::{DataUse, DayUse, PlaceUse, size};
 pub use download_speed::{AveragedOver, Downloaded};
