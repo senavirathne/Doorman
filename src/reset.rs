@@ -23,8 +23,8 @@ pub enum Reset {
 /// What the installer puts there.
 const FIRST_RULES: &str = include_str!("../Resources/doorman.rules");
 /// How the names of all other files end that Doorman keeps next to the rules.
-const OTHERS: [&str; 8] =
-    ["ai-apps", "ai-changes", "blocklists", "keep-log", "lists", "off", "profiles", "streaming-sites"];
+const OTHERS: [&str; 9] =
+    ["ai-apps", "ai-changes", "blocklists", "keep-log", "lists", "off", "off-times", "profiles", "streaming-sites"];
 
 impl Reset {
     pub(crate) const ALL: [Self; 4] = [Self::Settings, Self::Rules, Self::History, Self::Everything];

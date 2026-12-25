@@ -1,20 +1,20 @@
-//! The page with all times at which Doorman uses a profile by itself, in both modes.
+//! The page with all times at which Doorman uses a profile by itself or is off, in both modes.
 
 use std::io;
 
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
-use super::{DAYS, Desktop, Page, Pages, Query, mode_switch, navigation, problem_note, words};
-use crate::{Mode, Moment, Profile, ProfileName, Schedule, Timetable};
+use super::{DAYS, Desktop, Page, Pages, Query, in_use, mode_switch, navigation, problem_note, words};
+use crate::{Choice, Mode, Moment, Profile, Schedule, Timetable};
 
 impl<D: Desktop> Pages<D> {
     /// Adds a time or removes one, if someone has asked for that.
     pub(super) fn change_schedule(&self, query: &Query) -> Result<(), String> {
-        let Some(profile) = query.get::<ProfileName>("profile") else { return Ok(()) };
+        let Some(choice) = query.get::<Choice>("profile") else { return Ok(()) };
         let command = |command: &str, times: String| {
             let times = times.split(' ').map(str::to_string);
-            self.request_all(&[words(&[&command, &profile]).into_iter().chain(times).collect()])
+            self.request_all(&[words(&[&command, &choice]).into_iter().chain(times).collect()])
         };
         if let Some(times) = query.text("remove") {
             return command("unschedule", times.to_string());
@@ -40,22 +40,17 @@ impl<D: Desktop> Pages<D> {
 
     pub(super) fn schedule_page(&self, query: &Query, mode: Mode, problem: Option<String>) -> io::Result<Html> {
         let (profiles, now, is_simple) = (self.profiles.list()?, self.desktop.now(), mode == Mode::Simple);
-        let timetable = Timetable::new(&profiles);
+        let (timetable, in_use) = (self.timetable(&profiles)?, in_use(&profiles));
         Ok(html! {
             @if !is_simple { (navigation(&profiles, &Page::Schedule)) }
             main.simple[is_simple] {
                 h1 { "Schedule" }
-                p { "Doorman can use a profile by itself, at the times that you choose here. When a time is over, it goes back to the profile from before." }
+                p { "At the times that you choose here, Doorman uses a profile by itself, or turns itself off. When a time is over, it goes back to what was in use before." }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
-                @if profiles.len() < 2 {
-                    p.note { "You have only one profile, so there is nothing to switch to yet. Add another one first, such as one for work or for a journey." }
-                    div.buttons { a.button href={ "?" @if is_simple { "mode=advanced&" } "new" } { "New profile" } }
-                } @else {
-                    @if let Some(state) = state(&profiles, &timetable, now) { p.note { (state) } }
-                    (times(&profiles, &timetable, now))
-                    h2.section { "Add a time" }
-                    (form(&profiles, query.has("once"), now))
-                }
+                @if let Some(state) = state(&in_use, &timetable, now) { p.note { (state) } }
+                (times(&timetable, now))
+                h2.section { "Add a time" }
+                (form(&profiles, &in_use, query.has("once"), now))
                 @if is_simple { div.buttons { a.button href="?" { "Done" } } }
                 (mode_switch(mode, false))
             }
@@ -64,61 +59,55 @@ impl<D: Desktop> Pages<D> {
 }
 
 /// What the schedule does right now, or next.
-fn state(profiles: &[Profile], timetable: &Timetable, now: Moment) -> Option<String> {
-    let in_use = profiles.iter().find(|profile| profile.is_in_use).map(|profile| &profile.name);
-    let (planned, change) = (timetable.profile_at(now), timetable.next_change(now));
+fn state(in_use: &Choice, timetable: &Timetable, now: Moment) -> Option<String> {
+    let change = timetable.next_change(now);
+    let Some(planned) = timetable.at(now) else {
+        let change = change?;
+        return Some(format!("Next: {}, {}.", timetable.at(change)?, change.with_date(now)));
+    };
     let until = change.map(|change| format!(" until {}", change.brief(now))).unwrap_or_default();
-    match (in_use, planned) {
-        (None, _) if planned.is_some() || change.is_some() => {
-            Some("Doorman is off, so it doesn’t follow the schedule.".to_string())
+    Some(match in_use {
+        in_use if in_use != planned => {
+            format!("It is time for {planned}, but someone has chosen {in_use}. That stays{until}.")
         }
-        (Some(in_use), Some(planned)) if in_use == planned => Some(format!("{planned} is in use{until}.")),
-        (Some(in_use), Some(planned)) => {
-            Some(format!("It is time for {planned}, but someone has chosen {in_use}. That stays{until}."))
-        }
-        (_, None) => {
-            let change = change?;
-            Some(format!("Next: {}, {}.", timetable.profile_at(change)?, change.with_date(now)))
-        }
-        _ => None,
-    }
+        Choice::Profile(name) => format!("{name} is in use{until}."),
+        Choice::Off => format!("Doorman is off{until}."),
+    })
 }
 
-fn times(profiles: &[Profile], timetable: &Timetable, now: Moment) -> Html {
-    let all =
-        || profiles.iter().flat_map(|profile| profile.schedules.iter().map(move |schedule| (&profile.name, schedule)));
-    let is_now =
-        |name: &ProfileName, schedule: &Schedule| timetable.profile_at(now) == Some(name) && schedule.includes(now);
-    let remove = |name: &ProfileName, schedule: &Schedule| {
-        let pairs = [("schedule", String::new()), ("profile", name.to_string()), ("remove", schedule.to_string())];
+fn times(timetable: &Timetable, now: Moment) -> Html {
+    let is_now = |choice: &Choice, schedule: &Schedule| timetable.at(now) == Some(choice) && schedule.includes(now);
+    let remove = |choice: &Choice, schedule: &Schedule| {
+        let pairs = [("schedule", String::new()), ("profile", choice.to_string()), ("remove", schedule.to_string())];
         format!("?{}", Serializer::new(String::new()).extend_pairs(pairs).finish())
     };
     html! {
-        @if all().next().is_none() {
+        @if timetable.times().next().is_none() {
             p.empty { "There are no times yet." }
         } @else {
             ul data-list {
-                @for (name, schedule) in all() {
+                @for (choice, schedule) in timetable.times() {
                     @let label = schedule.label(now);
-                    li data-key={ (name) " " (schedule) } {
-                        span.app { strong { (name) } small { (label) } }
-                        @if is_now(name, schedule) { span.in-use { "Now" } }
-                        a.quiet aria-label={ "Remove " (name) ", " (label) } href=(remove(name, schedule)) { "Remove" }
+                    li data-key={ (choice) " " (schedule) } {
+                        span.app { strong { (choice) } small { (label) } }
+                        @if is_now(choice, schedule) { span.in-use { "Now" } }
+                        a.quiet aria-label={ "Remove " (choice) ", " (label) } href=(remove(choice, schedule)) { "Remove" }
                     }
                 }
             }
         }
-        @if all().count() > 1 {
+        @if timetable.times().count() > 1 {
             p { "If two times overlap, a date comes before the days of the week. Otherwise, the one that began later counts." }
         }
     }
 }
 
-fn form(profiles: &[Profile], is_once: bool, now: Moment) -> Html {
+fn form(profiles: &[Profile], in_use: &Choice, is_once: bool, now: Moment) -> Html {
     let field = |moment: Moment| format!("{}T{:02}:{:02}", moment.day, moment.hour, moment.minute);
     let next_hour = Moment { minute: 0, second: 0, ..now.in_an_hour() };
-    let is_other = |profile: &&Profile| !profile.is_in_use;
-    let suggested = profiles.iter().find(is_other).map(|profile| &profile.name);
+    let choices = profiles.iter().map(|profile| Choice::Profile(profile.name.clone())).chain([Choice::Off]);
+    let choices: Vec<Choice> = choices.collect();
+    let suggested = choices.iter().find(|choice| *choice != in_use);
     html! {
         div.kinds role="radiogroup" aria-label="How often" {
             a role="radio" aria-checked=(!is_once) href="?schedule" { "Every week" }
@@ -129,7 +118,7 @@ fn form(profiles: &[Profile], is_once: bool, now: Moment) -> Html {
             label {
                 "Profile "
                 select name="profile" aria-label="Profile" {
-                    @for profile in profiles { option value=(profile.name) selected[suggested == Some(&profile.name)] { (profile.name) } }
+                    @for choice in &choices { option value=(choice) selected[suggested == Some(choice)] { (choice) } }
                 }
             }
             @if is_once {
@@ -153,5 +142,6 @@ fn form(profiles: &[Profile], is_once: bool, now: Moment) -> Html {
             }
             button.button { "Add…" }
         }
+        p { "While Doorman is off, every app can connect." }
     }
 }

@@ -35,7 +35,13 @@ fn says_when_a_scheduled_profile_begins_and_ends() {
             "Until 17:00, as someone has scheduled it.",
         ),
         ("always Work", "The profile Work is in use now", "Someone has scheduled it."),
-        ("again Default", "The profile Default is in use again", "The time of the other one is over."),
+        ("again Default", "The profile Default is in use again", "The scheduled time is over."),
+        (
+            "until 2026-12-21 17:00:00 Off",
+            "Doorman is off now",
+            "Until 17:00, as someone has scheduled it. Every app can connect.",
+        ),
+        ("again Off", "Doorman is off again", "The scheduled time is over. Every app can connect."),
     ] {
         let line = format!("scheduled {line}");
         let Ok(News::Scheduled(switch)) = line.parse() else { panic!("{line}") };

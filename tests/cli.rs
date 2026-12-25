@@ -209,7 +209,10 @@ fn adds_uses_and_removes_profiles() {
     assert!(doorman(&["rules"]).ends_with("allow /usr/bin/curl *\n"));
     doorman(&["profile", "Default"]);
     assert_eq!(doorman(&["rules"]), "allow * *\n");
-    assert!(doorman(&["schedule"]).starts_with("No profile has times yet."));
+    assert!(doorman(&["schedule"]).starts_with("There are no times yet."));
+    doorman(&["schedule", "off", "2126-12-24", "10:00-11:00"]);
+    assert_eq!(doorman(&["schedule"]), "  Off: 2126-12-24 10:00 to 2126-12-24 11:00\nNext: 2126-12-24 10:00, Off\n");
+    doorman(&["schedule", "Off", "never"]);
     doorman(&["schedule", "Travel", "sat-sun", "08:00-20:00"]);
     doorman(&["schedule", "Travel", "2126-12-24", "18:00", "to", "2126-12-27", "08:00"]);
     let times = "sat sun 08:00-20:00, 2126-12-24 18:00 to 2126-12-27 08:00";

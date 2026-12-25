@@ -9,8 +9,8 @@ use form_urlencoded::Serializer;
 use crate::ai::SHELLS;
 use crate::firewall::random_code;
 use crate::{
-    Action, App, AppPath, Command, Destination, End, Host, Kind, LogLimit, LogSize, Moment, NotChanged, OwnList, Part,
-    Pause, ProfileName, Reset, Rule, Signer, SpeedLimit, Step, short_names, size,
+    Action, App, AppPath, Choice, Command, Destination, End, Host, Kind, LogLimit, LogSize, Moment, NotChanged,
+    OwnList, Part, Pause, ProfileName, Reset, Rule, Signer, SpeedLimit, Step, short_names, size,
 };
 
 /// So much of the text macOS shows. It drops the rest without a word.
@@ -330,17 +330,25 @@ impl Change {
             Command::Limit(profile, part, None) => {
                 Self::plain(format!("remove the limit of {}", limited(profile, part)))
             }
-            Command::AddSchedule(name, times) => {
+            Command::AddSchedule(Choice::Profile(name), times) => {
                 let times = times.label(now);
                 Self::plain(format!("use the profile {name} by itself, {times}", name = quoted(name)))
             }
-            Command::RemoveSchedule(name, Some(times)) => {
+            Command::AddSchedule(Choice::Off, times) => {
+                let times = times.label(now);
+                Self::plain(format!("turn itself off, so that every app can connect, {times}"))
+            }
+            Command::RemoveSchedule(Choice::Profile(name), Some(times)) => {
                 let times = times.label(now);
                 Self::plain(format!("no longer use the profile {name} by itself, {times}", name = quoted(name)))
             }
-            Command::RemoveSchedule(name, None) => {
+            Command::RemoveSchedule(Choice::Profile(name), None) => {
                 Self::plain(format!("no longer use the profile {name} at set times", name = quoted(name)))
             }
+            Command::RemoveSchedule(Choice::Off, Some(times)) => {
+                Self::plain(format!("no longer turn itself off, {}", times.label(now)))
+            }
+            Command::RemoveSchedule(Choice::Off, None) => Self::plain("no longer turn itself off at set times"),
             Command::AddNetwork(name, network, router) => {
                 let network = match router {
                     Some(router) => {

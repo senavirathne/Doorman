@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use doorman::{
-    Automatic, Kind, Moment, Network, Profile, ProfileName, Profiles, Reason, Router, Rules, Schedule, Switch,
+    Automatic, Choice, Kind, Moment, Network, Profile, ProfileName, Profiles, Reason, Router, Rules, Schedule, Switch,
     Timetable,
 };
 
@@ -103,25 +103,30 @@ struct Folder(PathBuf);
 impl Folder {
     /// With the profiles Default, in use, Work on weekdays from 9 to 17 and Night from 22 to 6.
     fn new(name: &str) -> Self {
-        let folder = Self(std::env::temp_dir().join(format!("doorman-automatic-{name}-{}", std::process::id())));
-        fs::create_dir_all(&folder.0).unwrap();
-        fs::write(folder.0.join("doorman.rules"), "allow * *\n").unwrap();
+        let folder = Self::with_one_profile(name);
         for (name, schedule) in [("Work", "mon-fri 09:00-17:00"), ("Night", "daily 22:00-06:00")] {
             folder.profiles().add(&profile(name), Kind::AllowList).unwrap();
-            let rules = folder.profiles().rules(&profile(name)).unwrap();
-            rules.change(|rules| rules.add_schedule(schedule.parse().unwrap())).unwrap();
+            folder.add(name, schedule);
         }
         folder
     }
 
-    fn add(&self, name: &str, schedule: &str) {
-        let rules = self.profiles().rules(&profile(name)).unwrap();
-        rules.change(|rules| rules.add_schedule(schedule.parse().unwrap())).unwrap();
+    /// As on the first day.
+    fn with_one_profile(name: &str) -> Self {
+        let folder = Self(std::env::temp_dir().join(format!("doorman-automatic-{name}-{}", std::process::id())));
+        fs::create_dir_all(&folder.0).unwrap();
+        fs::write(folder.0.join("doorman.rules"), "allow * *\n").unwrap();
+        folder
     }
 
-    fn schedules(&self, name: &str) -> Vec<String> {
-        let rules = self.profiles().rules(&profile(name)).unwrap().load().unwrap();
-        rules.schedules().map(ToString::to_string).collect()
+    fn add(&self, choice: &str, schedule: &str) {
+        let times = self.profiles().times_of(&choice.parse().unwrap()).unwrap();
+        times.change(|times| times.add_schedule(schedule.parse().unwrap())).unwrap();
+    }
+
+    fn schedules(&self, choice: &str) -> Vec<String> {
+        let times = self.profiles().times_of(&choice.parse().unwrap()).unwrap().load().unwrap();
+        times.schedules().map(ToString::to_string).collect()
     }
 
     fn profiles(&self) -> Profiles {
@@ -129,7 +134,11 @@ impl Folder {
     }
 
     fn in_use(&self) -> String {
-        self.profiles().list().unwrap().into_iter().find(|profile| profile.is_in_use).unwrap().name.to_string()
+        let (profiles, is_off) = (self.profiles().list().unwrap(), self.profiles().is_off());
+        let in_use: Vec<String> =
+            profiles.iter().filter(|profile| profile.is_in_use).map(|profile| profile.name.to_string()).collect();
+        assert_eq!(in_use.len(), usize::from(!is_off), "{in_use:?}");
+        in_use.into_iter().next().unwrap_or("Off".to_string())
     }
 
     /// What is in use after a check at each of these times.
@@ -152,6 +161,10 @@ fn profile(name: &str) -> ProfileName {
     name.parse().unwrap()
 }
 
+fn choice(name: &str) -> Choice {
+    name.parse().unwrap()
+}
+
 #[test]
 fn a_profile_is_in_use_at_its_times_and_the_one_before_comes_back() {
     let folder = Folder::new("times");
@@ -160,10 +173,10 @@ fn a_profile_is_in_use_at_its_times_and_the_one_before_comes_back() {
     let expected = ["Default", "Work", "Work", "Default", "Night", "Night", "Default", "Work"];
     assert_eq!(folder.check(&mut automatic, &times), expected);
     let mut check = |time: &str| automatic.check(at(&format!("2026-12-{time}")), &[]).unwrap();
-    assert_eq!(check("22 17:00"), Some(Switch { profile: profile("Default"), reason: Reason::TimeIsOver }));
+    assert_eq!(check("22 17:00"), Some(Switch { to: choice("Default"), reason: Reason::TimeIsOver }));
     assert_eq!(check("22 17:01"), None);
     let until = Some(at("2026-12-23 06:00"));
-    assert_eq!(check("22 22:00"), Some(Switch { profile: profile("Night"), reason: Reason::Time { until } }));
+    assert_eq!(check("22 22:00"), Some(Switch { to: choice("Night"), reason: Reason::Time { until } }));
 }
 
 #[test]
@@ -177,15 +190,68 @@ fn a_choice_by_hand_stays_until_the_next_change() {
     assert_eq!(folder.check(&mut automatic, &["22 06:00", "22 12:00"]), ["Work", "Work"]);
 }
 
+/// So one profile is enough for a schedule.
 #[test]
-fn doorman_stays_off_when_a_time_begins() {
-    let folder = Folder::new("off");
+fn doorman_can_be_off_at_set_times() {
+    let folder = Folder::with_one_profile("off-times");
+    folder.add("off", "mon-fri 12:00-13:00");
     let mut automatic = Automatic::new(folder.profiles());
-    folder.profiles().switch_off().unwrap();
-    automatic.check(at("2026-12-21 09:00"), &[]).unwrap();
-    assert!(folder.profiles().is_off());
+    let times = ["21 11:59", "21 12:00", "21 12:59", "21 13:00", "22 12:30"];
+    assert_eq!(folder.check(&mut automatic, &times), ["Default", "Off", "Off", "Default", "Off"]);
+    assert_eq!(folder.profiles().current().unwrap(), profile("Default"), "that is the one to go back to");
+    let mut check = |time: &str| automatic.check(at(&format!("2026-12-{time}")), &[]).unwrap();
+    assert_eq!(check("22 13:00"), Some(Switch { to: choice("Default"), reason: Reason::TimeIsOver }));
+    let until = Some(at("2026-12-23 13:00"));
+    assert_eq!(check("23 12:00"), Some(Switch { to: Choice::Off, reason: Reason::Time { until } }));
     folder.profiles().switch_on().unwrap();
-    assert_eq!(folder.profiles().current().unwrap(), profile("Work"), "it is time for that now");
+    assert_eq!((check("23 12:30"), folder.in_use()), (None, "Default".to_string()), "someone has chosen that");
+    assert_eq!((check("23 13:00"), folder.in_use()), (None, "Default".to_string()));
+}
+
+/// Someone who has only one profile can also have it just for work.
+#[test]
+fn off_by_hand_stays_until_the_next_change_too() {
+    let folder = Folder::with_one_profile("off-by-hand");
+    folder.add("Default", "mon-fri 09:00-17:00");
+    folder.profiles().switch_off().unwrap();
+    let mut automatic = Automatic::new(folder.profiles());
+    assert_eq!(folder.check(&mut automatic, &["21 08:59", "21 09:00", "21 17:00"]), ["Off", "Default", "Off"]);
+    let mut check = |time: &str| automatic.check(at(&format!("2026-12-{time}")), &[]).unwrap();
+    let until = Some(at("2026-12-22 17:00"));
+    assert_eq!(check("22 09:00"), Some(Switch { to: choice("Default"), reason: Reason::Time { until } }));
+    assert_eq!(check("22 17:00"), Some(Switch { to: Choice::Off, reason: Reason::TimeIsOver }));
+
+    check("23 09:00");
+    folder.profiles().switch_off().unwrap();
+    assert_eq!((check("23 12:00"), folder.in_use()), (None, "Off".to_string()));
+    assert_eq!((check("23 17:00"), folder.in_use()), (None, "Off".to_string()));
+    assert_eq!(check("24 09:00").map(|switch| switch.to), Some(choice("Default")));
+}
+
+/// Off is no profile, so another one waits behind it.
+#[test]
+fn doorman_goes_on_with_the_right_profile_after_off() {
+    let folder = Folder::new("after-off");
+    let mut automatic = Automatic::new(folder.profiles());
+    assert_eq!(folder.check(&mut automatic, &["21 09:00"]), ["Work"]);
+    folder.profiles().switch_off().unwrap();
+    folder.profiles().switch_on().unwrap();
+    assert_eq!(folder.in_use(), "Work", "it is still time for that");
+    folder.profiles().switch_off().unwrap();
+    assert_eq!(folder.check(&mut automatic, &["21 17:00"]), ["Off"]);
+    folder.profiles().switch_on().unwrap();
+    assert_eq!(folder.in_use(), "Default", "the time for the other one is over");
+
+    folder.add("off", "tue 12:00-13:00");
+    folder.add("off", "tue 17:00-18:00");
+    let times = ["22 09:00", "22 12:00", "22 13:00", "22 17:00"];
+    assert_eq!(folder.check(&mut automatic, &times), ["Work", "Off", "Work", "Off"]);
+    assert_eq!(folder.profiles().current().unwrap(), profile("Default"));
+    assert_eq!(folder.check(&mut automatic, &["22 18:00", "22 22:00"]), ["Default", "Night"]);
+    folder.profiles().switch_off().unwrap();
+    assert_eq!(folder.check(&mut automatic, &["23 06:00", "23 09:00", "23 17:00"]), ["Off", "Work", "Off"]);
+    folder.profiles().switch_to(&profile("Night")).unwrap();
+    assert_eq!(folder.check(&mut automatic, &["23 18:00", "24 09:00", "24 17:00"]), ["Night", "Work", "Night"]);
 }
 
 /// The Mac can be off when a time ends.
@@ -195,6 +261,34 @@ fn a_restart_changes_nothing() {
     assert_eq!(folder.check(&mut Automatic::new(folder.profiles()), &["21 16:00"]), ["Work"]);
     assert_eq!(folder.check(&mut Automatic::new(folder.profiles()), &["21 16:30"]), ["Work"]);
     assert_eq!(folder.check(&mut Automatic::new(folder.profiles()), &["21 19:00"]), ["Default"]);
+
+    folder.add("off", "tue 12:00-13:00");
+    for (time, expected) in [("22 12:00", "Off"), ("22 12:30", "Off"), ("22 14:00", "Work")] {
+        assert_eq!(folder.check(&mut Automatic::new(folder.profiles()), &[time]), [expected]);
+    }
+    folder.profiles().switch_off().unwrap();
+    for (time, expected) in [("22 15:00", "Off"), ("22 18:00", "Off"), ("22 23:00", "Night"), ("23 07:00", "Off")] {
+        assert_eq!(folder.check(&mut Automatic::new(folder.profiles()), &[time]), [expected], "{time}");
+    }
+}
+
+/// So the Mac can restart, or Doorman can update itself, in the middle of a time.
+#[test]
+fn a_choice_by_hand_stays_after_a_restart_too() {
+    let folder = Folder::new("choice-and-restart");
+    folder.add("Default", "sat 09:00-17:00");
+    folder.add("off", "sun 09:00-17:00");
+    let check = |time: &str| folder.check(&mut Automatic::new(folder.profiles()), &[time]).remove(0);
+    assert_eq!(check("22 09:00"), "Work");
+    folder.profiles().switch_to(&profile("Default")).unwrap();
+    assert_eq!([check("22 10:00"), check("22 17:00"), check("23 09:00")], ["Default", "Default", "Work"]);
+    assert_eq!([check("23 17:00"), check("26 09:00")], ["Default", "Default"], "that is in use already");
+    folder.profiles().switch_off().unwrap();
+    assert_eq!([check("26 10:00"), check("26 17:00")], ["Off", "Off"]);
+    folder.profiles().switch_on().unwrap();
+    assert_eq!(check("27 09:00"), "Off");
+    folder.profiles().switch_on().unwrap();
+    assert_eq!([check("27 10:00"), check("27 17:00")], ["Default", "Default"]);
 }
 
 /// Then the one that began later wins, as a break does at work, and the other one follows if it still has time.
@@ -223,6 +317,10 @@ fn a_date_comes_before_the_days_of_the_week() {
     assert_eq!(folder.schedules("Travel"), ["2026-12-24 10:00 to 2026-12-24 11:00"], "the first one is over");
     assert_eq!(folder.check(&mut automatic, &["24 10:30", "25 23:00"]), ["Travel", "Night"]);
     assert!(folder.schedules("Travel").is_empty() && folder.schedules("Work").len() == 1);
+
+    folder.add("off", "2026-12-26 10:00-11:00");
+    assert_eq!(folder.check(&mut automatic, &["26 10:30", "26 11:00"]), ["Off", "Default"]);
+    assert!(folder.schedules("off").is_empty());
 }
 
 /// It names the time at which something changes, rather than the end of a day.
@@ -231,11 +329,11 @@ fn says_until_when_a_profile_is_in_use_and_what_comes_next() {
     let folder = Folder::new("plan");
     folder.add("Work", "sat-sun 00:00-24:00");
     let profiles = folder.profiles().list().unwrap();
-    let plan = Timetable::new(&profiles);
+    let plan = Timetable::new(&profiles, &[]);
     let at_time = |time: &str| {
         let time = at(&format!("2026-12-{time}"));
         let change = plan.next_change(time).map(|time| time.to_string()[8..16].to_string());
-        (plan.profile_at(time).map(ToString::to_string), change)
+        (plan.at(time).map(ToString::to_string), change)
     };
     let some = |text: &str| Some(text.to_string());
     assert_eq!(at_time("21 08:00"), (None, some("21 09:00")));
@@ -243,22 +341,21 @@ fn says_until_when_a_profile_is_in_use_and_what_comes_next() {
     assert_eq!(at_time("25 23:00"), (some("Night"), some("26 00:00")), "Work begins later");
     assert_eq!(at_time("26 10:00"), (some("Work"), some("26 22:00")));
     assert_eq!(at_time("27 01:00"), (some("Work"), some("27 22:00")), "a new day of the same profile changes nothing");
-    let default = &profiles[..1];
-    assert_eq!(
-        (
-            Timetable::new(default).profile_at(at("2026-12-21 12:00")),
-            Timetable::new(default).next_change(at("2026-12-21 12:00"))
-        ),
-        (None, None)
-    );
+    let nothing = Timetable::new(&profiles[..1], &[]);
+    assert_eq!((nothing.at(at("2026-12-21 12:00")), nothing.next_change(at("2026-12-21 12:00"))), (None, None));
     let always = ["mon-sun 00:00-24:00"].map(|text| text.parse().unwrap()).to_vec();
     let always = [Profile { schedules: always, ..profiles[0].clone() }];
-    assert_eq!(Timetable::new(&always).next_change(at("2026-12-21 12:00")), None, "nothing ever changes");
+    assert_eq!(Timetable::new(&always, &[]).next_change(at("2026-12-21 12:00")), None, "nothing ever changes");
+    let off = ["mon-sun 00:00-24:00", "mon 12:00-13:00"].map(|text| text.parse().unwrap());
+    let with_off = Timetable::new(&always, &off);
+    let monday = |time: &str| with_off.at(at(&format!("2026-12-21 {time}"))).map(ToString::to_string);
+    assert_eq!([monday("11:00"), monday("12:00")], [some("Default"), some("Off")], "a profile comes before Off");
 }
 
 #[test]
 fn a_switch_is_one_line() {
-    for line in ["until 2026-12-21 17:00:00 Travel light", "always Work", "again Default", "network Hotel"] {
+    for line in ["until 2026-12-21 17:00:00 Travel light", "always Work", "again Default", "network Hotel", "again Off"]
+    {
         assert_eq!(line.parse::<Switch>().unwrap().to_string(), line);
     }
     for wrong in ["", "Work", "until 17:00 Work", "until 2026-12-21 17:00:00", "later Work"] {
@@ -326,6 +423,8 @@ fn a_profile_is_in_use_on_its_networks() {
     assert_eq!(check(&[]), "Travel", "nothing can connect between two networks, so nothing changes");
     assert_eq!(check(&[hotel, home]), "Travel", "a Mac can be on two networks");
     assert_eq!(check(&[home]), "Default");
+    folder.profiles().switch_off().unwrap();
+    assert_eq!([check(&[]), check(&[home]), check(&[hotel]), check(&[home])], ["Off", "Off", "Travel", "Off"]);
 }
 
 #[test]

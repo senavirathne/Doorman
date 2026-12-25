@@ -2,6 +2,9 @@
 //!
 //! Each is a rules file in a folder, such as `/etc/doorman.profiles/Travel.rules`. `/etc/doorman.rules` is a
 //! link to the one in use, so whatever reads or changes the rules works on that one.
+//!
+//! People can also choose Off, by hand or for set times. Then `/etc/doorman.off` is there, and the link leads to the
+//! profile to go back to.
 
 use std::error::Error;
 use std::fmt;
@@ -11,10 +14,15 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use crate::{End, Limit, Network, ProfileName, Rule, Rules, RulesFile, Schedule};
+use crate::{End, Invalid, Limit, Network, ProfileName, Rule, Rules, RulesFile, Schedule, Switch};
 
 /// What the rules are before anyone adds a profile.
 const DEFAULT: &str = "Default";
+/// What the marker has while Doorman is off by itself.
+const OFF_FOR_NOW: &str = "for now\n";
+/// Files in the folder. No profile can have these names.
+const BEFORE: &str = ".before";
+const PLAN: &str = ".plan";
 
 /// What a profile does with a connection that no other rule covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,11 +47,26 @@ pub struct Profile {
     pub limit: Option<Limit>,
 }
 
+/// What people choose from in the list of profiles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Profile(ProfileName),
+    /// No profile, so that Doorman does nothing.
+    Off,
+}
+
 impl Profile {
     fn new(name: ProfileName, rules: &Rules, is_in_use: bool) -> Self {
         let (schedules, networks) = (rules.schedules().cloned().collect(), rules.networks().cloned().collect());
         Self { name, kind: rules.kind(), is_in_use, schedules, networks, limit: rules.limit() }
     }
+}
+
+/// What was in use before Doorman switched by itself.
+struct Before {
+    /// If Doorman was off, the one behind it.
+    profile: ProfileName,
+    is_off: bool,
 }
 
 pub struct Profiles {
@@ -88,6 +111,19 @@ impl Profiles {
         &self.in_use
     }
 
+    /// The file with the times of a choice. A profile has them among its rules.
+    pub fn times_of(&self, choice: &Choice) -> io::Result<RulesFile> {
+        match choice {
+            Choice::Profile(name) => self.rules(name),
+            Choice::Off => Ok(RulesFile::new(self.in_use.with_extension("off-times"))),
+        }
+    }
+
+    /// When Doorman switches itself off.
+    pub fn off_times(&self) -> io::Result<Vec<Schedule>> {
+        Ok(self.times_of(&Choice::Off)?.load()?.schedules().cloned().collect())
+    }
+
     /// A profile's rules.
     pub fn rules(&self, name: &ProfileName) -> io::Result<RulesFile> {
         self.find(name)?;
@@ -96,6 +132,9 @@ impl Profiles {
     }
 
     pub fn add(&self, name: &ProfileName, kind: Kind) -> io::Result<()> {
+        if name.to_string().parse() == Ok(Choice::Off) {
+            return Err(io::Error::other(format!("{name} stands for no profile, so choose another name")));
+        }
         self.adopt_rules()?;
         let file = File::create_new(self.path(name)).map_err(|error| match error.kind() {
             ErrorKind::AlreadyExists => io::Error::new(error.kind(), format!("there already is a profile {name}")),
@@ -113,60 +152,84 @@ impl Profiles {
         self.switch_on()
     }
 
+    fn choice_now(&self) -> io::Result<Choice> {
+        Ok(if self.is_off() { Choice::Off } else { Choice::Profile(self.current()?) })
+    }
+
     /// Whether no profile is in use. Then Doorman does nothing.
     pub fn is_off(&self) -> bool {
         self.off_marker().exists()
     }
 
-    /// Uses no profile, until someone chooses one.
+    /// Uses no profile, until someone chooses one, or the time or the network changes.
     pub fn switch_off(&self) -> io::Result<()> {
         fs::write(self.off_marker(), "")
     }
 
     /// Goes back to a profile: the one from before, or the one that belongs to the time or the network now.
     pub fn switch_on(&self) -> io::Result<()> {
-        match fs::remove_file(self.off_marker()) {
-            Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
+        remove(&self.off_marker())
+    }
+
+    /// Whether someone has chosen Off. The marker says so if Doorman has done it by itself.
+    fn is_off_by_hand(&self) -> bool {
+        fs::read_to_string(self.off_marker()).is_ok_and(|text| text != OFF_FOR_NOW)
+    }
+
+    /// Uses this until `switch_back`, or until someone chooses. Returns it if that is a change.
+    pub(crate) fn switch_for_now(&self, choice: &Choice) -> io::Result<Option<Choice>> {
+        let now = self.choice_now()?;
+        if now == *choice {
+            return Ok(None);
         }
-    }
-
-    /// Uses a profile until `switch_back`, or until someone picks one. Returns it if that is a change.
-    pub(crate) fn switch_for_now(&self, name: &ProfileName) -> io::Result<Option<ProfileName>> {
-        let in_use = self.in_use()?.filter(|in_use| in_use != name);
-        let Some(in_use) = in_use else { return Ok(None) };
-        let before = self.file_with_one_before();
-        if !before.exists() {
-            fs::write(before, in_use.to_string())?;
+        let (known, is_off) = (self.before()?, self.is_off_by_hand());
+        let profile = known.as_ref().map_or_else(|| self.current(), |before| Ok(before.profile.clone()))?;
+        let before = Before { profile, is_off: is_off || known.is_some_and(|before| before.is_off) };
+        fs::create_dir_all(&self.folder)?;
+        fs::write(self.folder.join(BEFORE), before.to_string())?;
+        match choice {
+            Choice::Profile(name) => {
+                self.link(name)?;
+                self.switch_on()?;
+            }
+            Choice::Off => {
+                fs::write(self.off_marker(), OFF_FOR_NOW)?;
+                self.link(&before.profile)?; // someone can switch it on meanwhile
+            }
         }
-        self.link(name)?;
-        Ok(Some(name.clone()))
+        Ok(Some(choice.clone()))
     }
 
-    /// Returns the profile that is in use again, if there is one to go back to.
-    pub(crate) fn switch_back(&self) -> io::Result<Option<ProfileName>> {
-        let Some(before) = self.take_one_before()?.filter(|name| self.path(name).exists()) else { return Ok(None) };
-        self.link(&before)?;
-        Ok(Some(before))
-    }
-
-    /// The profile in use, if Doorman switched to it by itself.
-    pub(crate) fn in_use_for_now(&self) -> io::Result<Option<ProfileName>> {
-        if self.file_with_one_before().exists() { self.in_use() } else { Ok(None) }
-    }
-
-    /// Holds the name of the profile to go back to. No profile can have the file's name.
-    fn file_with_one_before(&self) -> PathBuf {
-        self.folder.join(".before")
-    }
-
-    fn take_one_before(&self) -> io::Result<Option<ProfileName>> {
-        let file = self.file_with_one_before();
-        match fs::read_to_string(&file) {
-            Ok(name) => fs::remove_file(file).map(|()| name.parse().ok()),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
+    /// Returns what is in use again, if that is a change.
+    pub(crate) fn switch_back(&self) -> io::Result<Option<Choice>> {
+        let is_there = |before: &Before| self.find(&before.profile).is_ok();
+        let Some(Before { profile, is_off }) = self.take_one_before()?.filter(is_there) else { return Ok(None) };
+        let last = self.choice_now()?;
+        self.link(&profile)?;
+        if !self.is_off_by_hand() {
+            if is_off { self.switch_off() } else { self.switch_on() }?;
         }
+        Ok(Some(self.choice_now()?).filter(|now| *now != last))
+    }
+
+    /// What the time or the network has asked for, until `remember` says something else. A restart doesn't matter.
+    pub(crate) fn last_plan(&self) -> io::Result<Option<Switch>> {
+        read(&self.folder.join(PLAN))
+    }
+
+    pub(crate) fn remember(&self, plan: Option<&Switch>) -> io::Result<()> {
+        let Some(plan) = plan else { return remove(&self.folder.join(PLAN)) };
+        fs::create_dir_all(&self.folder)?;
+        fs::write(self.folder.join(PLAN), plan.to_string())
+    }
+
+    fn before(&self) -> io::Result<Option<Before>> {
+        read(&self.folder.join(BEFORE))
+    }
+
+    fn take_one_before(&self) -> io::Result<Option<Before>> {
+        let before = self.before()?;
+        remove(&self.folder.join(BEFORE)).map(|()| before)
     }
 
     /// In all profiles.
@@ -252,6 +315,9 @@ impl Profiles {
 
     /// Takes one step, so the firewall never finds the rules missing.
     fn link(&self, name: &ProfileName) -> io::Result<()> {
+        if self.current()? == *name && !self.path(name).exists() {
+            return Ok(()); // it is the only one, and still a file of its own
+        }
         let new = self.in_use.with_extension(format!("new-{}", std::process::id()));
         let _ = fs::remove_file(&new);
         symlink(self.path(name), &new)?;
@@ -292,6 +358,56 @@ allow /usr/libexec *
 allow /usr/sbin *
 "
             }
+        }
+    }
+}
+
+/// None if there is no such file, or nothing that makes sense.
+fn read<T: FromStr>(file: &Path) -> io::Result<Option<T>> {
+    match fs::read_to_string(file) {
+        Ok(text) => Ok(text.parse().ok()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// It doesn't have to be there.
+fn remove(file: &Path) -> io::Result<()> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// The name of the profile, and a second line if Doorman was off.
+impl FromStr for Before {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let (profile, is_off) = text.strip_suffix("\noff").map_or((text, false), |profile| (profile, true));
+        Ok(Self { profile: profile.parse()?, is_off })
+    }
+}
+
+impl fmt::Display for Before {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        write!(formatter, "{}{}", self.profile, if self.is_off { "\noff" } else { "" })
+    }
+}
+
+impl FromStr for Choice {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        if text.trim().eq_ignore_ascii_case("off") { Ok(Self::Off) } else { text.parse().map(Self::Profile) }
+    }
+}
+
+impl fmt::Display for Choice {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Profile(name) => name.fmt(formatter),
+            Self::Off => formatter.write_str("Off"),
         }
     }
 }

@@ -86,7 +86,7 @@ pub use options::{Command, HELP, LogForm, LogRequest, Options, RULES, SHORT_HELP
 pub use pages::{Desktop, PageAnswer, Pages};
 pub use pattern::Pattern;
 pub use pause::{Pause, PauseTime};
-pub use profiles::{Kind, Profile, Profiles, UnknownKind};
+pub use profiles::{Choice, Kind, Profile, Profiles, UnknownKind};
 pub use prompts::{Prompt, prompts_text};
 pub use question::{Ask, Question};
 pub use quic::refuse_quic;

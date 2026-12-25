@@ -7,9 +7,9 @@ use std::fmt;
 use crate::data_use::CALLS;
 use crate::report::cell;
 use crate::{
-    Action, Activity, AiChange, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Destination, Difference,
-    Host, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Purpose, RecentConnection,
-    Router, Rule, Schedule, SpeedUnit, StreamingAddress, Timetable, short_names, size,
+    Action, Activity, AiChange, BlocklistStatus, Choice, CountrySummary, Coverage, DataUse, DayUse, Destination,
+    Difference, Host, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Purpose,
+    RecentConnection, Router, Rule, Schedule, SpeedUnit, StreamingAddress, Timetable, short_names, size,
 };
 
 /// What is in use, and what has just happened.
@@ -86,21 +86,20 @@ fn list_or(items: &[impl ToString], nothing: &str) -> String {
     if items.is_empty() { nothing.to_string() } else { items.join(", ") }
 }
 
-/// The times of all profiles, with a star at those that count now.
-pub fn schedule_text(profiles: &[Profile], now: Moment) -> String {
-    let timetable = Timetable::new(profiles);
-    let in_use = timetable.profile_at(now);
-    let line = |profile: &Profile, schedule: &Schedule| {
-        let star = if in_use == Some(&profile.name) && schedule.includes(now) { '*' } else { ' ' };
-        format!("{star} {}: {schedule}\n", profile.name)
+/// All times, with a star at those that count now.
+pub fn schedule_text(timetable: &Timetable, now: Moment) -> String {
+    let planned = timetable.at(now);
+    let line = |(choice, schedule): &(Choice, Schedule)| {
+        let star = if planned == Some(choice) && schedule.includes(now) { '*' } else { ' ' };
+        format!("{star} {choice}: {schedule}\n")
     };
-    let times = profiles.iter().flat_map(|profile| profile.schedules.iter().map(move |schedule| (profile, schedule)));
-    let lines: String = times.map(|(profile, schedule)| line(profile, schedule)).collect();
+    let lines: String = timetable.times().map(line).collect();
     if lines.is_empty() {
-        return "No profile has times yet. This adds some: doorman schedule <name> mon-fri 09:00-17:00\n".to_string();
+        return "There are no times yet. This adds some, for a profile or for off: doorman schedule <name> mon-fri 09:00-17:00\n"
+            .to_string();
     }
     let next = timetable.next_change(now).map(|next| {
-        let after = timetable.profile_at(next).map_or("the profile from before".to_string(), ToString::to_string);
+        let after = timetable.at(next).map_or("what was in use before".to_string(), ToString::to_string);
         format!("Next: {} {:02}:{:02}, {after}\n", next.day, next.hour, next.minute)
     });
     lines + &next.unwrap_or_default()

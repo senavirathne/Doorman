@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "doorman"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "aes-gcm",
  "block2",

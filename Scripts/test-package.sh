@@ -570,6 +570,13 @@ check "it has that time" within 10 page "Remove Travel, today*"
 screencapture -x schedule.png
 sudo doorman schedule Travel never
 check "without it, the one before is back" within 10 in_use Default
+sudo doorman schedule off daily 00:00-24:00
+check "Doorman can be off at set times too" within 10 refute redirects
+check "a notification says so then" tells 20 "Doorman is off now" "?schedule"
+check "the window says until when" within 10 page "Remove Off, Every day, all day"
+sudo doorman schedule off never
+check "afterwards it is on again" within 10 redirects
+check "with the profile from before" in_use Default
 sudo doorman limit Travel 1 KB a day
 sudo doorman profile Travel
 fetch https://www.iana.org  # because it counts from now on

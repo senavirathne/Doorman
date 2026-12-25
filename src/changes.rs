@@ -69,14 +69,14 @@ impl Changes<'_> {
             Command::On => profiles.switch_on(),
             Command::RemoveProfile(name) => profiles.remove(&name),
             Command::ChangeKind(name, kind) => profiles.rules(&name)?.change(|rules| rules.set_kind(kind)),
-            Command::AddSchedule(name, schedule) => {
+            Command::AddSchedule(choice, schedule) => {
                 expect(!schedule.has_ended(self.now), || "that time is over already".to_string())?;
-                profiles.rules(&name)?.change(|rules| rules.add_schedule(schedule))
+                profiles.times_of(&choice)?.change(|times| times.add_schedule(schedule))
             }
-            Command::RemoveSchedule(name, which) => {
+            Command::RemoveSchedule(choice, which) => {
                 let is_unwanted = |schedule: &Schedule| which.as_ref().is_none_or(|which| which == schedule);
-                let is_removed = profiles.rules(&name)?.change(|rules| rules.remove_schedules(is_unwanted))?;
-                expect(is_removed || which.is_none(), || format!("{name} has no such time"))
+                let is_removed = profiles.times_of(&choice)?.change(|times| times.remove_schedules(is_unwanted))?;
+                expect(is_removed || which.is_none(), || format!("{choice} has no such time"))
             }
             Command::Limit(name, part, limit) => {
                 let limit = limit.map(|limit| limit.starting(self.now));

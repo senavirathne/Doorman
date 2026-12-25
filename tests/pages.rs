@@ -827,12 +827,10 @@ fn exports_exactly_the_connections_on_the_page() {
 fn a_page_has_the_times_of_all_profiles() {
     let mac = FakeDesktop::new("schedule", "allow * *\n", &[]);
     let page = mac.click(&mac.open("doorman://window/"), "Schedule");
-    assert!(page.contains("You have only one profile") && !page.contains("<form"), "{page}");
-    assert_eq!(link(&page, "New profile").as_deref(), Some("?new"));
+    assert!(page.contains("There are no times yet."), "{page}");
     for name in ["Travel", "Work"] {
         mac.open(&format!("doorman://window/?add={name}&kind=allow-list"));
     }
-    assert!(mac.open("doorman://window/?schedule").contains("There are no times yet."));
 
     let add = "doorman://window/?schedule&profile=Work&from=09:00&to=17:00";
     let page = mac.open(&format!("{add}&mon=on&tue=on"));
@@ -868,6 +866,38 @@ fn a_page_has_the_times_of_all_profiles() {
     ] {
         assert!(mac.open(&wrong).contains(problem), "{wrong}");
     }
+}
+
+/// So one profile is enough for a schedule.
+#[test]
+fn doorman_can_be_off_at_set_times_too() {
+    let mac = FakeDesktop::new("off-times", "allow * *\n", &[]);
+    let page = mac.open("doorman://window/?schedule");
+    let choices = "<option value=\"Default\">Default</option><option value=\"Off\" selected>Off</option>";
+    assert!(page.contains(choices), "Default is in use already: {page}");
+    let page = mac.open("doorman://window/?schedule&profile=Off&tue=on&from=09:00&to=17:00");
+    let question = "turn itself off, so that every app can connect, Tuesday, 09:00 to 17:00";
+    assert_eq!(mac.questions.take(), [question]);
+    let words = texts(&page).join("|");
+    assert!(words.contains("|Off|Tuesday, 09:00 to 17:00|Now|Remove|"), "{words}");
+    assert!(words.contains("It is time for Off, but someone has chosen Default. That stays until 17:00."), "{words}");
+
+    let page = mac.open("doorman://window/?off&use");
+    assert!(page.contains("It stays off until 17:00, or until you choose a profile again."), "{page}");
+    let page = mac.click(&page, "schedule");
+    assert!(texts(&page).contains(&"Doorman is off until 17:00.".into()), "{page}");
+    assert!(page.contains("<option value=\"Default\" selected>"), "{page}");
+    assert_eq!(link(&mac.open("doorman://window/?menu"), "until 17:00").as_deref(), Some("open?schedule"));
+    mac.open("doorman://window/?schedule&profile=Default&wed=on&from=09:00&to=17:00");
+    let page = mac.click(&page, "Remove Off, Tuesday, 09:00 to 17:00");
+    assert!(texts(&page).contains(&"Next: Default, tomorrow 09:00.".into()), "{page}");
+    let page = mac.open("doorman://window/?off");
+    let end = "It stays off until tomorrow 09:00, when it is time for Default, or until you choose a profile again.";
+    assert!(page.contains(end), "{page}");
+    let about_networks = "On the networks of a profile, Doorman turns itself on.".to_string();
+    assert!(!texts(&page).contains(&about_networks));
+    mac.open("doorman://window/?profile=Default&network=Home&router=a4:91:b1:00:11:22");
+    assert!(texts(&mac.open("doorman://window/?off")).contains(&about_networks));
 }
 
 /// Otherwise nobody would know why another one is in use, and for how long.
