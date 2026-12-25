@@ -1,0 +1,19 @@
+name: Trial
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  finder:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3]
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - run: bash .github/trial.sh
