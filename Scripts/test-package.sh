@@ -170,6 +170,9 @@ can_be_changed() { find /Applications/Doorman.app \( ! -user root -o -perm +022 
 check "only root can change the installed app" refute can_be_changed
 check "the icon appears" within 10 pgrep -x Doorman
 menu_process=$(pgrep -x Doorman)
+# Finder's first window waits for icons, and their service is broken on GitHub's macOS 26 for Intel. That can take
+# minutes, so it begins now, behind everything else.
+open -g .
 log stream --style compact --predicate 'process == "doorman"' >doorman.log & log_stream=$!
 
 check "every app may connect at first" fetch https://www.iana.org
@@ -467,7 +470,6 @@ check "it says which version this is" within 10 page "$(doorman version)*"
 screencapture -x about.png
 check "it leads to the other licenses" page "Other licenses…" press
 folders() { osascript -e 'tell application "System Events" to get name of windows of process "Finder"'; }
-# Finder's first window waits for icons, and their service is broken on GitHub's macOS 26 for Intel.
 check "they are in a folder" within 120 shows "(^|, )Licenses(,|$)" folders
 osascript -e 'tell application "Finder" to close windows'
 report() { doorman report "The chat is offline" "$@" 2>&1; }
@@ -480,7 +482,7 @@ echo "nonsense about secret.example" | sudo tee -a $rules >/dev/null
 check "it has the firewall's errors" within 10 shows "^    20.* $rules: line [0-9]+: " report
 check "but not what someone has written there" refute grep -q secret.example <(report)
 sudo cp rules.before $rules
-if curl --fail --silent https://raw.githubusercontent.com/senavirathne/Doorman/main/report-address.txt | grep -q @; then
+if past_doorman /usr/bin/curl --fail --silent https://raw.githubusercontent.com/senavirathne/Doorman/main/report-address.txt | grep -q @; then
     check "it can go by mail" shows "The report is open in your mail app, for .*@" report to mail
     sleep 2
     pkill -x Mail
@@ -493,11 +495,14 @@ osascript -e 'tell application "System Events" to keystroke "The chat is offline
 check "then it shows the report" page "Show the report" press
 sleep 2
 screencapture -x report.png
+sudo doorman allow /Applications/Safari.app
 check "it leads to GitHub" within 10 page "On GitHub ↗" press
-is_in_browser() { doorman log | grep -v "^/usr/bin/curl," | grep -q ",allow,,github.com,"; }
+is_in_browser() { doorman log --search Safari.app | grep -q ",allow,,github.com,"; }
 check "the browser opens it" within 60 is_in_browser
+sleep 5
 screencapture -x browser.png
 pkill -x Safari
+sudo doorman remove /Applications/Safari.app
 check "the window says that nothing is sent yet" within 10 page "The report is open in your browser*"
 check "the window has a page for the connections" page Connections press
 sleep 2
