@@ -25,6 +25,8 @@ fn reads_each_command() {
     assert_eq!((command(&["data"]), command(&["data", "30"])), (Command::Data, Command::DataOfDays(30)));
     assert_eq!(command(&["data", "hosts"]), Command::DataOfHosts);
     assert_eq!(command(&["update-blocklists"]), Command::UpdateBlocklists);
+    assert_eq!(command(&["new-session"]), Command::NewSession);
+    assert!(!command(&["new-session"]).is_change(), "it changes no rule and no limit");
     let (site, host) = (|name: &str| name.parse::<SiteName>().unwrap(), "*.example.com".parse::<Host>().unwrap());
     let app = || "/Applications/WhatsApp.app".parse().unwrap();
     assert_eq!((command(&["ai-apps"]), command(&["ai-changes"])), (Command::AiApps, Command::AiChanges));

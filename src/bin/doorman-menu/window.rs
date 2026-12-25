@@ -339,6 +339,10 @@ impl Desktop for Mac {
         let _ = BlocklistStatus::update(ACTIVITY_SOCKET); // the page says it if Doorman is off
     }
 
+    fn begin_session(&self) {
+        let _ = Activity::begin_session(ACTIVITY_SOCKET); // the page says it if Doorman is off
+    }
+
     fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>> {
         doorman::listed(ACTIVITY_SOCKET, connections).unwrap_or_default()
     }

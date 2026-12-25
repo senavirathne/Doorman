@@ -108,6 +108,8 @@ pub enum Command {
     DataOfHosts,
     /// On each of so many days, today included.
     DataOfDays(u16),
+    /// Count the data of the session from zero.
+    NewSession,
     /// Show how much of the log of connections stays.
     /// Show the apps that an AI may restrict without an approval.
     AiApps,
@@ -314,6 +316,7 @@ impl Command {
             ["add-blocklist", list] => Self::AddBlocklist(read(list, LIST)?),
             ["remove-blocklist", list] => Self::RemoveBlocklist(read(list, LIST)?),
             ["update-blocklists"] => Self::UpdateBlocklists,
+            ["new-session"] => Self::NewSession,
             ["blocklist-format"] => Self::BlocklistFormat,
             ["check-blocklist", file] => Self::CheckBlocklist(file.into()),
             ["import-blocklist", name, file] => Self::ImportBlocklist(read(name, LIST_NAME)?, file.into()),
@@ -375,6 +378,7 @@ impl Command {
             | Self::Data
             | Self::DataOfHosts
             | Self::DataOfDays(_)
+            | Self::NewSession
             | Self::AiApps
             | Self::AiChanges
             | Self::LogLimit

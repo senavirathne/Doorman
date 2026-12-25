@@ -28,6 +28,8 @@ pub struct FakeDesktop {
     pub blocklists: Vec<BlocklistStatus>,
     /// Whether someone has looked for new versions of them.
     pub has_updated: Cell<bool>,
+    /// Whether someone has begun another session.
+    pub has_new_session: Cell<bool>,
     /// What is on them.
     pub listed: Blocklist,
     pub countries: Countries,
@@ -109,6 +111,10 @@ impl Desktop for &FakeDesktop {
         self.has_updated.set(true);
     }
 
+    fn begin_session(&self) {
+        self.has_new_session.set(true);
+    }
+
     fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>> {
         connections.iter().map(|connection| self.listed.find(connection, None)).collect()
     }
@@ -170,6 +176,7 @@ impl FakeDesktop {
             routers,
             blocklists,
             has_updated: Cell::default(),
+            has_new_session: Cell::default(),
             listed,
             countries,
             clipboard,

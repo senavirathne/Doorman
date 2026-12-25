@@ -1419,6 +1419,13 @@ async fn a_session_lasts_as_long_as_the_network() {
     let wifi_with_the_same_address = WayOut { interface: 4, ..dongle };
     connect_to(Some(wifi_with_the_same_address));
     setup.wait_for_session(Some(at(14)), [0, 1_500, 1_500]).await;
+
+    app.write_all(&[7; 200]).await.unwrap();
+    setup.wait_for_session(Some(at(14)), [200, 1_700, 1_700]).await;
+    set_time(at(15));
+    let socket = setup.socket.clone();
+    spawn_blocking(move || Activity::begin_session(socket)).await.unwrap().unwrap();
+    setup.wait_for_session(Some(at(15)), [0, 1_700, 1_700]).await; // someone wants to count from now on
 }
 
 /// macOS can take the network away for a moment, such as when it sets it up again.

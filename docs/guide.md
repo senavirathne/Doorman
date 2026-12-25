@@ -84,6 +84,8 @@ A site's icon comes from the site itself, once a month. Doorman only asks sites 
 - **Data in the menu** of the current session, of today or of this month.
 - **Log of connections:** how long they stay, and how large the log may get. At first that is 30 days and 100 MB. Doorman deletes what is older, and then the oldest until the rest fits. This is for the whole Mac, so it needs your approval.
 
+**Reset these settings** goes back to how they were at first.
+
 ```bash
 doorman set speeds MB/s
 ```
@@ -141,7 +143,7 @@ doorman add-network Travel "Hotel Zur Post"
 
 The menu shows how much data your apps have used today. **Data use** in the advanced window has each app's share and its speed right now. Click an app to see which sites and hosts it has used the data for. The busiest are orange. **This month** and **12 months** show a chart: point at a column for its amount, and click it for the apps of that day or month.
 
-**Current session** counts from the moment your Mac connects to a network, such as when you plug in a dongle, until it disconnects. Sleep can disconnect it, too. The numbers stay until the next session begins. It also starts again when Doorman does, such as after an update.
+**Current session** counts from the moment your Mac connects to a network, such as when you plug in a dongle, until it disconnects. Sleep can disconnect it, too. The numbers stay until the next session begins, or until you click **Reset** to count from now on. It also starts again when Doorman does, such as after an update.
 
 The numbers in Terminal, for each app and for each host:
 
@@ -216,7 +218,7 @@ The page knows where the videos of 18 sites come from, such as YouTube, Facebook
 - Click **2 addresses** below a site to see them, and to switch off one that slows down too much. The switch in front of a site is for all of them.
 - **These use a lot of data too** has other sites that send videos and aren't on the list yet. One click adds them.
 - **Another site:** play a video there, and look under **Connections** for the host with the most data. You can paste a whole web address.
-- **Back to Doorman's own list** undoes all your changes. Otherwise they stay when a new version of Doorman knows more addresses. They are in `/etc/doorman.streaming-sites`.
+- **Reset to Doorman's own list** undoes all your changes. Otherwise they stay when a new version of Doorman knows more addresses. They are in `/etc/doorman.streaming-sites`.
 
 ```bash
 doorman add-streaming-site Facebook "scontent*.fbcdn.net"
@@ -308,6 +310,7 @@ doorman pause /Applications/WhatsApp.app "*" never
 - **Group by** app, site, country, date, or allowed and blocked. A click opens a group.
 - **Sort** the list with a click on the title of a column, and with another click the other way round.
 - **Search** for an app or a site with ⌘F.
+- **Reset** shows everything again, in the usual order.
 - **Filters** can hide web browsers, hide what you exported before, show one line for each app and site, or show only what was faster than a speed.
 
 | Column | What it says |
@@ -370,7 +373,7 @@ Each column of the list then has a field of its own. With several, all have to m
 
 **Blocklists** in the window has a ready-made list for each purpose: ads, trackers and malware, phishing and scams, gambling, adult sites, social networks, piracy, and fake news. Doorman blocks what is on a list for every app and in every profile.
 
-Each ready-made list comes from several public lists. Click **5 of 7 lists** to see them, and switch on those that you want. Doorman counts a host once, however many of them have it. For each address, it says whether somebody still looks after it:
+Each ready-made list comes from several public lists. Click **5 of 7 lists** to see them, and switch on those that you want. **Reset to Doorman's own choice** goes back to the usual ones. Doorman counts a host once, however many of them have it. For each address, it says whether somebody still looks after it:
 
 - **Changed today: 1,120 added, 15 removed** is what the latest version has changed.
 - **No change since 20 July,** in orange, means that nothing has changed for more than 30 days.
@@ -518,7 +521,7 @@ Everything that you can click has a command:
 | --- | --- |
 | What happens now, what waits for an answer, and what keeps trying | `doorman status` |
 | Allow or block, always or for a while | `doorman allow`, `doorman block`, `doorman remove` |
-| Data use | `doorman data`, `doorman data hosts`, `doorman data 30` |
+| Data use | `doorman data`, `doorman data hosts`, `doorman data 30`, `doorman new-session` |
 | Connections, with their groups and filters | `doorman log 7 --group-by app --no-browsers` |
 | Copy for an AI | `doorman log --for-ai` |
 | Map | `doorman log --by-country` |

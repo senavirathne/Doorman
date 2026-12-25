@@ -4,7 +4,7 @@ use std::io;
 
 use maud::{Html, html};
 
-use super::{Desktop, Page, Pages, mode_switch, navigation, problem_note};
+use super::{Desktop, Page, Pages, mode_switch, navigation, problem_note, words};
 use crate::{KeepLog, LogLimit, MenuData, Mode, Setting, Settings, SpeedUnit, size};
 
 impl<D: Desktop> Pages<D> {
@@ -17,6 +17,20 @@ impl<D: Desktop> Pages<D> {
         let mut settings = self.settings();
         settings.set(Setting::parse(name, value)?);
         settings.save(&self.desktop.folder()).map_err(|error| error.to_string())
+    }
+
+    /// Back to how what this page shows was at first. The mode and the pin of the menu are elsewhere.
+    pub(super) fn reset_settings(&self) -> Result<(), String> {
+        let Settings { speed_unit, menu_data, .. } = Settings::default();
+        let settings = Settings { speed_unit, menu_data, ..self.settings() };
+        settings.save(&self.desktop.folder()).map_err(|error| error.to_string())?;
+        let (now, first) = (LogLimit::load(self.profiles.file_in_use()), LogLimit::default());
+        let limits = [
+            (now.days != first.days).then_some(KeepLog::Days(first.days)),
+            (now.bytes != first.bytes).then_some(KeepLog::Bytes(first.bytes)),
+        ];
+        let commands = limits.into_iter().flatten().map(|limit| words(&[&"keep-log", &limit]));
+        self.request_all(&commands.collect::<Vec<_>>())
     }
 
     /// The log is for the whole Mac, so only an administrator changes this.
@@ -35,6 +49,8 @@ impl<D: Desktop> Pages<D> {
             MenuData::Month => "This month",
         };
         let limit = LogLimit::load(self.profiles.file_in_use());
+        let first = Settings::default();
+        let is_changed = (speed_unit, menu_data, limit) != (first.speed_unit, first.menu_data, LogLimit::default());
         // Someone can have set any other value in Terminal.
         let choices = |title: &str, choices: [KeepLog; 3], now: KeepLog| {
             let other = Some(now).filter(|now| !choices.contains(now));
@@ -74,6 +90,7 @@ impl<D: Desktop> Pages<D> {
                     "Doorman deletes what is older, or what is too much."
                     @if let Some(bytes) = self.desktop.log_size() { " The log has " (size(bytes)) " now." }
                 }
+                @if is_changed { div.buttons { a.button href="?settings&reset" { "Reset these settings" } } }
                 h2.section { "Uninstall" }
                 p { "This removes Doorman from your Mac, with its log and the data use. Every app can connect then." }
                 form.settings {

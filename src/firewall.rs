@@ -627,6 +627,11 @@ impl<M: Mac> Firewall<M> {
                 (&mut client).take(MAX_REQUEST).read_to_string(&mut connections).await?;
                 (Vec::new(), connections.lines().map(|line| format!("{}\n", self.subject_of(line))).collect())
             }
+            "new-session" => {
+                self.session.lock().unwrap().restart(self.mac.now());
+                self.meter.lock().unwrap().begin_session();
+                (Vec::new(), String::new())
+            }
             "log-size" => (Vec::new(), self.log.lock().unwrap().size().to_string()),
             "routers" => (Vec::new(), self.mac.routers().iter().map(|router| format!("{router}\n")).collect()),
             _ => {

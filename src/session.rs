@@ -30,4 +30,9 @@ impl Session {
         }
         is_new
     }
+
+    /// Begins another one on the same network. If there was no network yet, there is nothing to begin.
+    pub(crate) fn restart(&mut self, now: Moment) {
+        self.start = self.start.map(|_| now);
+    }
 }

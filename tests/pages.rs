@@ -268,12 +268,16 @@ fn the_data_page_has_the_current_session() {
     assert!(texts(&session).join("|").contains(&format!("{dropbox}curl|5 KB|")), "{session}");
     assert!(!session.contains("Chrome"), "it has used nothing since: {session}");
 
+    let page = mac.click(&session, "Reset the current session");
+    assert!(mac.has_new_session.get() && page.contains("<h1>Current session</h1>"), "{page}");
+
     let yesterday = FakeDesktop::new("old-session", "allow * *\n", &["session 2026-12-21 23:05:00"]);
     let session = yesterday.open("doorman://window/?data=session");
     assert!(texts(&session).contains(&"0 B since yesterday 23:05, 0 Mbit/s now".to_string()), "{session}");
     let offline = FakeDesktop::new("no-session", "allow * *\n", &DATA[..3]);
     let session = offline.open("doorman://window/?data=session");
     assert!(session.contains("This Mac hasn’t been on a network yet."), "{session}");
+    assert!(link(&session, "Reset the current session").is_none(), "{session}");
 }
 
 fn with_history(name: &str) -> FakeDesktop {
@@ -595,6 +599,30 @@ fn the_connections_can_be_sorted_and_grouped() {
     assert!(page.contains("“ads(” isn’t a regular expression") && order(&page).is_empty(), "{page}");
 }
 
+/// The time and the view stay, because they say what someone looks at.
+#[test]
+fn the_connections_can_be_reset() {
+    let mac = with_log("reset");
+    let usual = "?connections=&days=7&view=columns";
+    let reset = |change: &str| link(&mac.open(&format!("doorman://window/{usual}&{change}")), "Reset");
+    for change in [
+        "search=curl",
+        "only=blocked",
+        "country=LK",
+        "browsers=no",
+        "exported=no",
+        "by=domain",
+        "regex=yes",
+        "faster=1",
+        "group=app",
+        "sort=data",
+        "open=curl&group=app",
+    ] {
+        assert_eq!(reset(change).as_deref(), Some(usual), "{change}");
+    }
+    assert_eq!((reset(""), reset("open=curl")), (None, None), "there is nothing to reset");
+}
+
 /// The full paths are in the export.
 #[test]
 fn what_started_a_program_is_short_on_the_page() {
@@ -802,7 +830,7 @@ fn the_streaming_sites_have_a_page() {
     let page = mac.click(&mac.open("doorman://window/"), "Streaming sites");
     assert_eq!((state(&page, "YouTube"), state(&page, "*.googlevideo.com")), ("true", "true"));
     assert!(texts(&page).contains(&"1 address".into()) && texts(&page).contains(&"2 addresses".into()), "{page}");
-    assert!(link(&page, "Back to Doorman’s own list").is_none(), "nothing has changed");
+    assert!(link(&page, "Reset to Doorman’s own list").is_none(), "nothing has changed");
 
     let page = mac.click(&page, "*.cdninstagram.com");
     assert_eq!((state(&page, "Instagram"), state(&page, "*.cdninstagram.com")), ("true", "false"));
@@ -827,7 +855,7 @@ fn the_streaming_sites_have_a_page() {
     let page = mac.click(&page, "Add *.www.facebook.com");
     assert_eq!(state(&page, "*.www.facebook.com"), "true");
     assert!(!page.contains("this month"), "there is nothing left to suggest: {page}");
-    let page = mac.click(&page, "Back to Doorman’s own list");
+    let page = mac.click(&page, "Reset to Doorman’s own list");
     assert_eq!(state(&page, "YouTube"), "true");
     assert!(tag(&page, "*.www.facebook.com").is_none() && tag(&page, "Add *.www.facebook.com").is_some(), "{page}");
 }
@@ -915,6 +943,23 @@ fn the_window_limits_the_log() {
     let page = mac.open("doorman://window/?settings&keep-log=12+days"); // as someone can do in Terminal
     assert_eq!((state(&page, "12 days"), state(&page, "7 days"), state(&page, "14 days")), ("true", "false", "false"));
     assert_eq!(mac.questions.borrow()[1], "delete the oldest connections once its log is larger than 20 MB");
+}
+
+#[test]
+fn the_settings_can_be_reset() {
+    let mac = FakeDesktop::new("reset-settings", "allow * *\n", &DATA);
+    let page = mac.open("doorman://window/?settings");
+    assert!(link(&page, "Reset these settings").is_none(), "{page}");
+    let page = mac.click(&mac.click(&page, "MB/s"), "This month");
+    let page = mac.click(&page, "Reset these settings");
+    assert_eq!((state(&page, "Mbit/s"), state(&page, "Today")), ("true", "true"));
+    assert!(mac.questions.borrow().is_empty(), "these need no password");
+
+    let page = mac.click(&mac.click(&page, "7 days"), "20 MB");
+    let page = mac.click(&page, "Reset these settings");
+    assert_eq!((state(&page, "30 days"), state(&page, "100 MB")), ("true", "true"));
+    assert_eq!(mac.questions.borrow().len(), 3, "both limits of the log are one question");
+    assert!(link(&page, "Reset these settings").is_none() && page.contains("data-mode=\"advanced\""), "{page}");
 }
 
 #[test]
@@ -1232,7 +1277,14 @@ fn a_purpose_and_each_of_its_addresses_is_a_switch() {
     assert!(addresses.contains("<details open") && page.matches("<details open").count() == 1, "for the next click");
     let page = mac.click(&page, "Gambling");
     assert_eq!(states(&page), [false; 4]);
-    assert_eq!(states(&mac.click(&page, "Gambling")), [true, true, false, false], "it remembers the choice");
+    let page = mac.click(&page, "Gambling");
+    assert_eq!(states(&page), [true, true, false, false], "it remembers the choice");
+
+    let page = mac.click(&mac.click(&page, other.name), "Reset the lists for Gambling");
+    assert_eq!(states(&page), [true, true, true, false]);
+    assert!(page.contains("<details open") && link(&page, "Reset the lists for Gambling").is_none(), "{page}");
+    let page = mac.click(&mac.click(&page, first.name), second.name);
+    assert!(link(&page, "Reset the lists for Gambling").is_none(), "it is off: {page}");
 }
 
 #[test]

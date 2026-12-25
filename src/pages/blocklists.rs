@@ -6,7 +6,7 @@ use std::io;
 use form_urlencoded::byte_serialize;
 use maud::{Html, html};
 
-use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note};
+use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note, words};
 use crate::{
     BlocklistStatus, Coverage, Difference, LIST_FORMAT, LineCoverage, ListName, ListSource, ListsInUse, Mode, Moment,
     OwnList, OwnLists, PublicList, Purpose, format_for_ai,
@@ -68,6 +68,9 @@ impl<D: Desktop> Pages<D> {
             self.desktop.copy(&format_for_ai());
             return Ok(Page::Blocklists(Some("Copied. Paste it into a chat with an AI, and ask for a block list.")));
         }
+        if let Some(purpose) = query.get::<Purpose>("reset") {
+            self.use_usual_lists(purpose)?;
+        }
         for (key, verb) in [("add-list", "add-blocklist"), ("remove-list", "remove-blocklist")] {
             if let Some(source) = query.text(key) {
                 let mistake = |_| format!("“{source}” isn’t the address of a list. That starts with https://.");
@@ -76,6 +79,18 @@ impl<D: Desktop> Pages<D> {
             }
         }
         Ok(Page::Blocklists(None))
+    }
+
+    /// First those that are missing. If a purpose had none for a moment, it would be off.
+    fn use_usual_lists(&self, purpose: Purpose) -> Result<(), String> {
+        let in_use = ListsInUse::new(self.profiles.file_in_use()).list().map_err(|error| error.to_string())?;
+        let is_in_use = |list: &&PublicList| in_use.iter().any(|source| source.to_string() == list.address);
+        let (usual, others): (Vec<_>, Vec<_>) = purpose.lists().iter().partition(|list| list.is_usual);
+        let missing =
+            usual.iter().filter(|list| !is_in_use(list)).map(|list| words(&[&"add-blocklist", &list.address]));
+        let too_many =
+            others.iter().filter(|list| is_in_use(list)).map(|list| words(&[&"remove-blocklist", &list.address]));
+        self.request_all(&missing.chain(too_many).collect::<Vec<_>>())
     }
 
     /// Without the lines that someone has left out.
@@ -114,6 +129,7 @@ impl<D: Desktop> Pages<D> {
     ) -> io::Result<Html> {
         let switched = query.get("add-list").or_else(|| query.get("remove-list"));
         let switched = switched.filter(|source| matches!(source, ListSource::Address(_)));
+        let changed = query.get("reset").or_else(|| switched.as_ref().and_then(ListSource::purpose));
         let rules = self.profiles.file_in_use();
         let own = OwnLists::new(rules);
         let lists = Lists {
@@ -132,7 +148,7 @@ impl<D: Desktop> Pages<D> {
                 p { "Switch on what you don’t want. It is then blocked in every app." }
                 h2.section { "Ready-made lists" }
                 p { "These lists are public, and Doorman updates them every week." }
-                ul { @for purpose in Purpose::ALL { (lists.purpose(purpose, switched.as_ref().and_then(ListSource::purpose) == Some(purpose))) } }
+                ul { @for purpose in Purpose::ALL { (lists.purpose(purpose, changed == Some(purpose))) } }
                 div.buttons { a.button href="?blocklists&update" { "Look for new versions now" } }
                 h2.section { "Your own lists" }
                 p { "An AI can write a list for you. Under Connections, click “Copy for an AI” and paste that into a chat. Then copy the answer, and import it here. You see what is on it before anything changes." }
@@ -243,6 +259,7 @@ impl Lists {
         let source = ListSource::Purpose(purpose);
         let status = self.status.iter().find(|status| status.source == source).filter(|_| !chosen.is_empty());
         let entries: usize = chosen.iter().filter_map(|list| Some(self.status(list)?.entries)).sum();
+        let is_usual = lists.iter().all(|(source, list)| self.uses(source) == list.is_usual);
         html! {
             li data-key=(purpose) {
                 (switch(&source, &purpose.to_string(), !chosen.is_empty()))
@@ -262,6 +279,9 @@ impl Lists {
                         @if !chosen.is_empty() { (chosen.len()) " of " } (count(lists.len(), "list", "lists"))
                     }
                     ul { @for (source, list) in &lists { li { (self.address(source, Some(list.name))) } } }
+                    @if !chosen.is_empty() && !is_usual {
+                        a.quiet aria-label={ "Reset the lists for " (purpose) } href=(link("reset", purpose)) { "Reset to Doorman’s own choice" }
+                    }
                 }
             }
         }

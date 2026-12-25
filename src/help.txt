@@ -7,6 +7,7 @@ SEE WHAT HAPPENS
                                             this session, which is the time on the present network
   doorman data hosts                        the same for the hosts they use the most, and how fast right now
   doorman data <days>                       how much on each of the last days, as a table (CSV)
+  doorman new-session                       count the data of this session from zero
 
 ALLOW, BLOCK AND SLOW DOWN
 In the profile in use, or in another one with --profile <name>.

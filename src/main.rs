@@ -113,6 +113,7 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         Command::BlocklistFormat => show(&format!("{}\n", format_for_ai())),
         Command::CheckBlocklist(list) => show_coverage(&read_file(&list)?),
         Command::ShowBlocklist(name) => show_coverage(&own_lists.read(&name)?),
+        Command::NewSession => Activity::begin_session(ACTIVITY_SOCKET).map_err(explain_if_off),
         Command::Data => show(&data_text(&Activity::read(ACTIVITY_SOCKET).map_err(explain_if_off)?)),
         Command::DataOfHosts => {
             let activity = Activity::read(ACTIVITY_SOCKET).map_err(explain_if_off)?;

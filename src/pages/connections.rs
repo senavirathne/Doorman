@@ -57,7 +57,12 @@ impl<D: Desktop> Pages<D> {
                 }
                 @if let Some(problem) = selection.filter.problem() { (problem_note(&problem)) }
                 div.toolbar { (selection.time_choice()) (selection.view_choice()) (selection.search_field()) }
-                div.arrange { (selection.decision_choice()) (selection.group_choice()) (selection.order_choice()) (selection.filters()) }
+                div.arrange {
+                    (selection.decision_choice()) (selection.group_choice()) (selection.order_choice()) (selection.filters())
+                    @if let Some(usual) = selection.usual() {
+                        a.button.reset title="Show everything in the usual order" href=(usual.address(None)) { "Reset" }
+                    }
+                }
                 @if let Some(country) = selection.filter.country {
                     p {
                         "Only connections to " (country.name()) ". "
@@ -170,6 +175,14 @@ impl Selection {
 
     pub(super) fn with(&self, filter: Filter) -> Self {
         Self { filter, ..self.clone() }
+    }
+
+    /// Everything of the same time in the same view, in the usual order. None if this is that already.
+    fn usual(&self) -> Option<Self> {
+        let filter = Filter { speed_unit: self.filter.speed_unit, ..Filter::default() };
+        let usual = Self { days: self.days, filter, group: None, view: self.view, path: Vec::new() };
+        let without_path = Self { path: Vec::new(), ..self.clone() };
+        (without_path.fields() != usual.fields()).then_some(usual)
     }
 
     /// For a form that changes only the fields whose names begin with this.

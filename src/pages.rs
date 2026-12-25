@@ -67,6 +67,9 @@ pub trait Desktop {
     /// Has the firewall look for new versions of the blocklists now.
     fn update_blocklists(&self);
 
+    /// Has the firewall count the data of the session from zero.
+    fn begin_session(&self);
+
     /// What the entries of blocklists are about that cover each of these connections.
     fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>>;
 
@@ -239,6 +242,9 @@ impl<D: Desktop> Pages<D> {
             return Ok(Page::Off);
         }
         if query.has("data") {
+            if query.has("reset") {
+                self.desktop.begin_session();
+            }
             return Ok(Page::Data);
         }
         if query.has("connections") {
@@ -258,6 +264,9 @@ impl<D: Desktop> Pages<D> {
                 query.text(name).map_or(Ok(()), |value| self.change_setting(name, value))?;
             }
             query.text("keep-log").map_or(Ok(()), |limit| self.limit_log(limit))?;
+            if query.has("reset") {
+                self.reset_settings()?;
+            }
             if query.has("uninstall") {
                 self.uninstall(query.has("everything"))?;
             }

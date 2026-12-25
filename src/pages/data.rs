@@ -67,7 +67,12 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 @if let Some(when) = when {
-                    p.total { (size(total)) " " (when) @if let Some(speed) = speed { ", " (unit.text_or_zero(speed)) " now" } }
+                    p.total {
+                        (size(total)) " " (when) @if let Some(speed) = speed { ", " (unit.text_or_zero(speed)) " now" }
+                        @if span == Span::Session {
+                            " " a.quiet aria-label="Reset the current session" href="?data=session&reset" { "Reset" }
+                        }
+                    }
                 } @else if !is_off { p.total { "This Mac hasn’t been on a network yet." } }
                 @if let Some(chart) = &chart { (chart) }
                 ul.data data-list="sorted" {
