@@ -129,7 +129,7 @@ doorman keep-log 5 GB
 doorman keep-log forever
 ```
 
-An update from version 0.7.2 or older leaves the limits as they are, 30 days and 100 MB, until you choose again.
+An update from version 0.7.2 or older leaves the limits as they are, 30 days and 100 MB, until you choose again. If you go back to one of these versions, it deletes what is older or larger at once, so save it as a file first.
 
 ### Reset
 
