@@ -433,6 +433,7 @@ fn the_connections_page_says_who_connects_where_and_why() {
     assert!(rows[0].contains("Safari") && rows[0].contains("bank.example"), "the latest comes first");
     assert!(rows[1].contains("x.ads.com") && rows[1].contains("Blocked"));
     assert!(rows[1].contains("not signed") && !rows[2].contains("not signed"), "{}", rows[1]);
+    assert!(rows[1].contains("<small>1.2.3.4</small>") && !rows[2].contains("<small>192.168.8.1</small>"), "{page}");
     for part in ["curl", "started by router.sh", "http://192.168.8.1/api/status", ">↓ 1 KB<small>↑ 90 B</small>"] {
         assert!(rows[2].contains(part), "{part} in {}", rows[2]);
     }
@@ -488,6 +489,33 @@ fn the_connections_can_be_browsed_as_in_finder() {
     assert_eq!((columns(&sorted)[0][0].as_str(), choice(&sorted, "View as")), ("curl", "Columns"));
     let list = mac.click(&page, "List");
     assert!(list.contains("<table") && list.contains("icon?app=") && !list.contains("open="), "{list}");
+}
+
+/// A host can have many of them.
+#[test]
+fn the_connections_page_has_the_addresses_of_a_host() {
+    let mut mac = FakeDesktop::new("addresses", "allow * *\n", &[]);
+    let line = |minute: u8, host: &str, address: &str| {
+        let line = format!("2026-12-22 09:{minute:02}:00|1|allow|/usr/bin/curl|-|{host}|{address}|-|5|7");
+        (1, line.replace('|', "\t").parse().unwrap())
+    };
+    mac.log = vec![
+        line(1, "www.a.example", "1.2.3.4:443"),
+        line(2, "www.a.example", "1.2.3.5:443"),
+        line(3, "www.a.example", "[2001:db8::7]:443"),
+        line(3, "www.a.example", "1.2.3.5:443"),
+        line(4, "cdn.a.example", "1.2.3.9:443"),
+    ];
+    let page = mac.open("doorman://window/?connections&days=1");
+    let one = "www.a.example<small title=\"1.2.3.4, 1.2.3.5, 2001:db8::7\">1.2.3.5 and 2 more</small>";
+    assert!(page.contains(one) && page.contains("cdn.a.example<small>1.2.3.9</small>"), "{page}");
+    let page = mac.open("doorman://window/?connections&days=1&by=domain");
+    assert!(texts(&page).contains(&"such as cdn.a.example, 1.2.3.9 and 3 more".into()), "{page}");
+    let page = mac.open("doorman://window/?connections&days=1&view=columns&open=curl%0Aa.example%0Awww.a.example");
+    assert!(
+        texts(&page).windows(3).any(|part| part == ["Address", "1.2.3.5:443", "also 1.2.3.4, 2001:db8::7"]),
+        "{page}"
+    );
 }
 
 /// It says what a limit for a site would do.

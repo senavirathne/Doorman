@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::net::IpAddr;
 
 use regex_lite::{Regex, RegexBuilder};
 
@@ -22,6 +23,8 @@ pub struct Summary {
     /// The host, or else the address. With one line for each domain, it can be the domain or a range.
     pub place: Host,
     pub ports: BTreeSet<u16>,
+    /// All that the host had.
+    pub addresses: BTreeSet<IpAddr>,
     pub count: u64,
     pub first: Moment,
     pub last: Moment,
@@ -208,6 +211,7 @@ fn lines(log: &[LoggedConnection], by_day: bool) -> Vec<Summary> {
                     latest: connection.clone(),
                     place,
                     ports: BTreeSet::from([address.port()]),
+                    addresses: BTreeSet::new(),
                     count: 0,
                     first,
                     last,
@@ -225,6 +229,7 @@ fn lines(log: &[LoggedConnection], by_day: bool) -> Vec<Summary> {
             (summary.latest, summary.last) = (connection.clone(), *start);
         }
         summary.first = summary.first.min(*start);
+        summary.addresses.insert(address.ip());
         summary.count += 1;
         summary.open_times.add(connection);
         summary.sent += sent;
@@ -283,6 +288,7 @@ fn by_domain(summaries: Vec<Summary>, by_day: bool) -> Vec<Summary> {
                     line.place = key.0;
                 }
                 line.ports.extend(summary.ports);
+                line.addresses.extend(summary.addresses);
                 line.count += summary.count;
                 line.first = line.first.min(summary.first);
                 line.open_times.extend(&summary.open_times);

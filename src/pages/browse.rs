@@ -1,10 +1,13 @@
 //! The connections as icons or in columns, as Finder shows files. Both lead from an app to its sites and their hosts.
 
+use std::collections::BTreeSet;
+use std::net::IpAddr;
+
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::connections::Found;
-use super::table::{speeds, time_open};
+use super::table::{list, speeds, time_open};
 use crate::blocklists::title;
 use crate::{Action, Group, GroupBy, Signer, Site, Summary, group, short_names, size};
 
@@ -132,6 +135,8 @@ impl Found<'_> {
     fn details(&self, host: &Group) -> Html {
         let Some(line) = host.lines.first() else { return html! {} };
         let latest = &line.latest;
+        let addresses: BTreeSet<&IpAddr> = host.lines.iter().flat_map(|line| &line.addresses).collect();
+        let others: Vec<&IpAddr> = addresses.into_iter().filter(|address| **address != latest.address.ip()).collect();
         html! {
             header { (icon(host, GroupBy::Host, 48)) h2 { (host.name) } }
             dl {
@@ -155,7 +160,7 @@ impl Found<'_> {
                     dt { "Speed" } dd { (speeds(host.downloaded, host.speed, self.selection.filter.speed_unit)) }
                 }
                 dt { "Last" } dd { (self.time(host.last)) }
-                dt { "Address" } dd { (latest.address) }
+                dt { "Address" } dd { (latest.address) @if !others.is_empty() { small { "also " (list(others)) } } }
                 @if latest.path.is_some() { dt { "Page" } dd { (latest.url().unwrap_or_default()) } }
                 dt { "Program" } dd { (latest.program) }
                 @if let Some(signer) = &latest.signer {

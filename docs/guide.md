@@ -315,6 +315,7 @@ doorman pause /Applications/WhatsApp.app "*" never
 
 | Column | What it says |
 | --- | --- |
+| Where to | The name of the site, and below it its IP address. A site can have many, and the columns view has them all. |
 | Times | How often the app connected |
 | Duration | For how long the connections were open |
 | Data | ↓ downloaded and ↑ uploaded |
