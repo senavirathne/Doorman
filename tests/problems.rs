@@ -24,8 +24,15 @@ fn the_latest_problems_are_there_once() {
     problems.add(at("20:45:00"), "can't save the data use:\nNo space").unwrap();
     assert_eq!(problems.list().unwrap(), [bug, "2026-12-25 20:45 can't save the data use: No space"]);
 
-    (0..100).for_each(|number| problems.add(at("21:00:00"), &format!("problem {number}")).unwrap());
+    for time in ["30001", "30002", "30003"] {
+        problems.add(at("20:50:00"), &format!("no answer in {time} ms")).unwrap();
+    }
+    problems.add(at("20:51:00"), "no answer in 4 ms").unwrap();
+    assert_eq!(problems.list().unwrap().len(), 3, "numbers make no other problem");
+    assert_eq!(problems.list().unwrap()[2], "2026-12-25 20:51 no answer in 4 ms");
+
+    (1..100).for_each(|length| problems.add(at("21:00:00"), &"x".repeat(length)).unwrap());
     let list = Problems::new(&file).list().unwrap();
-    assert_eq!((list.len(), list.last().unwrap().as_str()), (20, "2026-12-25 21:00 problem 99"));
+    assert_eq!((list.len(), &list[19]), (20, &format!("2026-12-25 21:00 {}", "x".repeat(99))));
     fs::remove_file(file).unwrap();
 }

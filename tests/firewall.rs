@@ -1433,6 +1433,7 @@ async fn a_list_stays_in_force_without_its_server() {
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     let status = &setup.blocklists().await[0];
     assert_eq!((status.entries, status.updated, status.problem.as_deref()), (0, None, Some("offline")));
+    assert_eq!(setup.mac.problems.lock().unwrap()[0], "can't update a blocklist: offline", "the list is a detail");
 
     *setup.mac.blocklist.lock().unwrap() = Some(("ads.com\n".to_string(), 1));
     let setup = setup.restart().await;

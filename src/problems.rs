@@ -40,14 +40,20 @@ impl Problems {
     /// has little to do.
     pub fn add(&self, now: Moment, problem: &str) -> io::Result<()> {
         let problem = problem.split_whitespace().collect::<Vec<_>>().join(" ");
-        let line = format!("{} {:02}:{:02} {problem}", now.day, now.hour, now.minute);
+        let minute = format!("{} {:02}:{:02}", now.day, now.hour, now.minute);
         let mut lines = self.list()?;
-        if lines.contains(&line) {
+        if lines.iter().any(|line| line.starts_with(&minute) && is_about(line, &problem)) {
             return Ok(());
         }
-        lines.retain(|line| line.splitn(3, ' ').nth(2) != Some(&problem));
-        lines.push(line);
+        lines.retain(|line| !is_about(line, &problem));
+        lines.push(format!("{minute} {problem}"));
         let latest = &lines[lines.len().saturating_sub(MOST)..];
         fs::write(&self.file, latest.iter().map(|line| format!("{line}\n")).collect::<String>())
     }
+}
+
+/// Whether a line has the same problem. Its numbers can differ, such as those of a port or of milliseconds.
+fn is_about(line: &str, problem: &str) -> bool {
+    let words = |text: &str| text.chars().filter(|letter| !letter.is_ascii_digit()).collect::<String>();
+    line.splitn(3, ' ').nth(2).is_some_and(|other| words(other) == words(problem))
 }
