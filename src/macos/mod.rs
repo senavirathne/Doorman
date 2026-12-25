@@ -33,7 +33,7 @@ use std::{mem, ptr};
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, Flow, Hostname, ListAddress, Mac, Moment,
-    NotChanged, Origin, Profiles, Question, Router, RulesFile, Signer, WayOut, refuse_quic,
+    NotChanged, OlderConnection, Origin, Profiles, Question, Router, RulesFile, Signer, WayOut, refuse_quic,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
@@ -157,6 +157,10 @@ impl Mac for ThisMac {
     fn udp_ports(&self, app: &AppPath) -> io::Result<BTreeSet<u16>> {
         processes::udp_ports(app)
     }
+
+    fn older_connections(&self) -> io::Result<Vec<OlderConnection>> {
+        processes::older_connections(packet_filter::connections)
+    }
 }
 
 /// Runs until launchd or Control-C stops it.
@@ -197,7 +201,7 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     let firewall = Arc::new(Firewall::new(ThisMac, rules, RECORDS));
     let switch = firewall.switch();
     // Only while a profile is in use. Without one, it is as if Doorman weren't there.
-    let redirect = |is_on: bool| is_on.then(|| PacketFilter::redirect(ports, firewall.stopped_flows())).transpose();
+    let redirect = |is_on: bool| is_on.then(|| PacketFilter::redirect(ports, firewall.stopped())).transpose();
     let filter = redirect(*switch.borrow())?;
     log("started");
     tokio::spawn(firewall.clone().follow_app());

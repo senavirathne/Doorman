@@ -1,7 +1,11 @@
-use doorman::{Socket, sender, sockets};
+use std::collections::HashSet;
+use std::net::SocketAddr;
+
+use doorman::{Socket, older_connections, sender, sockets};
 
 const SOCKET: u32 = 0x01;
 const INTERNET: u32 = 0x10;
+const TCP: u32 = 0x20;
 
 /// Builds the table as xnu's get_pcblist_n does: a header, then records that start with their own
 /// length and kind and are padded to 8 bytes.
@@ -27,6 +31,13 @@ impl Table {
         body[60..64].copy_from_slice(&last_pid.to_ne_bytes());
         body[64..68].copy_from_slice(&effective_pid.to_ne_bytes());
         self.record(SOCKET, &body)
+    }
+
+    /// The state is one of xnu's TCPS_... numbers.
+    fn tcp(self, state: i32) -> Self {
+        let mut body = [0; 200];
+        body[28..32].copy_from_slice(&state.to_ne_bytes());
+        self.record(TCP, &body)
     }
 
     fn record(mut self, kind: u32, body: &[u8]) -> Self {
@@ -61,7 +72,7 @@ fn v6(address: &str) -> [u8; 16] {
 }
 
 fn socket(local: &str, remote: &str, process: i32, acting_for: Option<i32>) -> Socket {
-    Socket { local: local.parse().unwrap(), remote: remote.parse().unwrap(), process, acting_for }
+    Socket { local: local.parse().unwrap(), remote: remote.parse().unwrap(), process, acting_for, is_open: false }
 }
 
 #[test]
@@ -136,4 +147,40 @@ fn stops_at_a_damaged_record() {
     }
     let zero_length = [header(), vec![0; 64]].concat();
     assert_eq!(sockets(&zero_length), []);
+}
+
+/// The kernel's records of a socket end with the one of TCP. UDP has none.
+#[test]
+fn says_whether_a_connection_is_open() {
+    let ends = ((v4([93, 184, 216, 34]), 443), (v4([10, 0, 0, 5]), 50123));
+    let socket = |table: Table| table.internet(1, ends.0, ends.1).socket(712, 0);
+    let is_open = |table: Table| sockets(&table.end()).iter().map(|socket| socket.is_open).collect::<Vec<_>>();
+    // It listens, begins, is established, can only send, can only receive, and is over.
+    for (state, expected) in [(1, false), (2, false), (4, true), (5, true), (9, true), (10, false)] {
+        assert_eq!(is_open(socket(Table::new()).tcp(state)), [expected], "{state}");
+    }
+    assert_eq!(is_open(socket(Table::new())), [false]);
+    assert_eq!(is_open(socket(socket(Table::new()).tcp(10)).tcp(4)), [false, true], "each has its own");
+}
+
+/// pf knows all that apps have opened since Doorman runs.
+#[test]
+fn finds_the_connections_from_before_doormans_start() {
+    let open = |local, remote| Socket { is_open: true, ..socket(local, remote, 1, None) };
+    let older = open("192.168.1.5:50000", "157.240.1.1:443");
+    let older_v6 = open("[2001:db8::5]:50001", "[2a03:2880::1]:443");
+    let sockets = [
+        older,
+        open("192.168.1.5:50002", "157.240.1.1:443"),
+        older_v6,
+        socket("192.168.1.5:50003", "157.240.1.1:443", 1, None), // it has ended, or only begins
+        open("127.0.0.1:50004", "127.0.0.1:8080"),
+        open("192.168.1.5:50005", "192.168.1.5:8080"), // also within this Mac
+        open("[fe80::5]:50006", "[fe80::7]:443"),      // pf leaves those to devices nearby alone
+        socket("[::]:22", "[::]:0", 1, None),
+        open("192.168.1.5:22", "192.168.1.9:61000"), // somebody else has opened that
+    ];
+    let known: HashSet<(SocketAddr, SocketAddr)> =
+        [("192.168.1.5:50002".parse().unwrap(), "157.240.1.1:443".parse().unwrap())].into();
+    assert_eq!(older_connections(&sockets, &known).collect::<Vec<_>>(), [&older, &older_v6]);
 }
