@@ -18,7 +18,7 @@ impl<D: Desktop> Pages<D> {
         let (by_day, now) = (selection.filter.by_day, self.desktop.now());
         let lines = self.past_and_today(&self.lines, selection.days, by_day, |log| Lines::of(log, by_day));
         let is_off = lines.is_none();
-        let first = self.desktop.log_size().and_then(|log| log.first());
+        let first = self.desktop.log_size().and_then(|log| log.first()).unwrap_or(now.day);
         let countries = self.desktop.countries();
         let exported = Exported::new(self.desktop.folder());
         let rules = RulesFile::new(self.profiles.file_in_use()).load()?;
@@ -60,7 +60,7 @@ impl<D: Desktop> Pages<D> {
                     Err(problem) => { (problem_note(problem)) }
                 }
                 @if let Some(problem) = selection.filter.problem() { (problem_note(&problem)) }
-                div.toolbar { (selection.time_choice(now.day)) (selection.view_choice()) (selection.search_field()) }
+                div.toolbar { (selection.time_choice(first, now.day)) (selection.view_choice()) (selection.search_field()) }
                 @if let Days::Between(..) = selection.days { (selection.dates(first, now.day)) }
                 div.arrange {
                     (selection.decision_choice()) (selection.group_choice()) (selection.order_choice()) (selection.filters())
@@ -201,7 +201,8 @@ impl Selection {
         }
     }
 
-    fn time_choice(&self, today: Day) -> Html {
+    /// `first` is where the log begins.
+    fn time_choice(&self, first: Day, today: Day) -> Html {
         let choices = [(1, "Today"), (7, "7 days"), (30, "30 days")].map(|(number, title)| (Days::Last(number), title));
         let address = |days: Days| Self { days, ..self.clone() }.address(None);
         let is_other = !choices.iter().any(|(days, _)| *days == self.days);
@@ -210,16 +211,16 @@ impl Selection {
                 @for (days, title) in choices {
                     a role="radio" aria-checked=(days == self.days) href=(address(days)) { (title) }
                 }
-                @let days = if is_other { self.days } else { Days::between(today.previous(), today.previous()) };
+                @let day = first.max(today.previous());
+                @let days = if is_other { self.days } else { Days::between(day, day) };
                 a role="radio" aria-checked=(is_other) href=(address(days)) { "Other days…" }
             }
         }
     }
 
     /// For any days that the log has. Only these are loaded.
-    fn dates(&self, first: Option<Day>, today: Day) -> Html {
+    fn dates(&self, first: Day, today: Day) -> Html {
         let range = self.days.range(today);
-        let first = first.unwrap_or(today);
         html! {
             form.at-once.dates {
                 @for (key, value) in self.fields() {

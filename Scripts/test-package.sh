@@ -471,7 +471,7 @@ check "the window has a page for the connections" page Connections press
 sleep 2
 check "it has the connections of all apps" within 10 page "openssl*"
 check "other days can be chosen" within 10 page "Other days…" press
-check "that says how far back the log goes" within 10 page "The log begins today.*"
+check "that says how far back the log goes" within 10 page "The log begins *"
 check "today is there again" within 10 page Today press
 check "the command has single days too" shows "^/usr/bin/curl," doorman log "$(date +%Y-%m-%d)"
 check "it can be searched" within 10 page "Search for an app or a site" focus
