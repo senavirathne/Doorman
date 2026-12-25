@@ -16,6 +16,7 @@ mod overview;
 mod past;
 mod pause;
 mod profile;
+mod report;
 mod rules;
 mod schedule;
 mod settings;
@@ -131,7 +132,7 @@ pub struct Pages<D> {
 }
 
 /// The simple mode has these pages too. Everything else is a single one there.
-const IN_BOTH_MODES: [&str; 3] = ["about", "schedule", "settings"];
+const IN_BOTH_MODES: [&str; 4] = ["about", "report", "schedule", "settings"];
 
 enum Page {
     /// Without a name, the profile in use.
@@ -151,6 +152,7 @@ enum Page {
     /// With a note about what was done.
     Settings(Option<&'static str>),
     About,
+    Report,
     Rules(ProfileName),
 }
 
@@ -218,7 +220,8 @@ impl<D: Desktop> Pages<D> {
             Page::Schedule => self.schedule_page(&query, mode, problem),
             Page::Terminal => self.terminal_page(&query, problem),
             Page::Settings(note) => self.settings_page(&query, note, mode, problem),
-            Page::About => self.about_page(&query, mode),
+            Page::About => self.about_page(mode),
+            Page::Report => self.report_page(&query, mode),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
         document(content, again, mode, is_menu)
@@ -248,7 +251,7 @@ impl<D: Desktop> Pages<D> {
                 return selection.days.range(today).contains(&today).then(|| selection.address(None));
             }
             Page::Blocklists(_) => "?blocklists".to_string(),
-            Page::List | Page::About => return None,
+            Page::List | Page::About | Page::Report => return None,
             Page::Streaming => "?streaming".to_string(),
             Page::Schedule if query.has("once") => "?schedule&once".to_string(),
             Page::Schedule => "?schedule".to_string(),
@@ -284,6 +287,9 @@ impl<D: Desktop> Pages<D> {
         }
         if query.has("about") {
             return Ok(Page::About);
+        }
+        if query.has("report") {
+            return Ok(Page::Report);
         }
         if query.has("streaming") {
             return self.change_streaming_sites(query).map(|()| Page::Streaming);
@@ -681,7 +687,7 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
             a aria-current=[matches!(page, Page::Schedule).then_some("page")] href="?schedule" { "Schedule" }
             a aria-current=[matches!(page, Page::Terminal).then_some("page")] href="?terminal" { "Terminal and AI" }
             a aria-current=[matches!(page, Page::Settings(_)).then_some("page")] href="?settings" { "Settings" }
-            a aria-current=[matches!(page, Page::About).then_some("page")] href="?about" { "About" }
+            a aria-current=[matches!(page, Page::About | Page::Report).then_some("page")] href="?about" { "About" }
             h2 { "Profiles" }
             @for profile in profiles {
                 a.in-use[profile.is_in_use] aria-current=[(shown == Some(&profile.name)).then_some("page")] href=(profile.link(&[])) {

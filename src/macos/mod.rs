@@ -28,12 +28,13 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::os::fd::BorrowedFd;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
-use std::sync::Arc;
-use std::{mem, ptr};
+use std::sync::{Arc, Mutex};
+use std::{mem, panic, ptr};
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, Flow, Hostname, ListAddress, Mac, Moment,
-    NotChanged, OlderConnection, Origin, Profiles, Question, Router, RulesFile, Signer, WayOut, refuse_quic,
+    NotChanged, OlderConnection, Origin, PROBLEMS, Problems, Profiles, Question, Router, RulesFile, Signer, WayOut,
+    refuse_quic, without_details,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::net::{TcpListener, UdpSocket, UnixListener};
@@ -91,6 +92,10 @@ impl Mac for ThisMac {
 
     fn log(&self, message: &str) {
         log(message);
+    }
+
+    fn log_problem(&self, problem: &str, details: &str) {
+        log_problem(problem, details);
     }
 
     fn now(&self) -> Moment {
@@ -165,6 +170,18 @@ impl Mac for ThisMac {
 
 /// Runs until launchd or Control-C stops it.
 pub fn run(rules: RulesFile) -> io::Result<()> {
+    // A mistake in the code ends one of many tasks, and the others go on. So nobody would hear of it.
+    panic::set_hook(Box::new(|panic| {
+        let place = panic.location().map(ToString::to_string).unwrap_or_default();
+        log_problem(&format!("a mistake in the code, at {place}"), &panic.to_string());
+    }));
+    run_firewall(rules).inspect_err(|error| {
+        let (problem, details) = without_details(error);
+        log_problem(&format!("can't go on: {problem}"), &details);
+    })
+}
+
+fn run_firewall(rules: RulesFile) -> io::Result<()> {
     rules.load()?; // stops here if the file has a mistake
     packet_filter::join_exempt_group()?;
     let _lock = lock()?;
@@ -257,12 +274,17 @@ fn mac_has_restarted() -> io::Result<bool> {
 
 /// Only administrators may see which app connects where.
 fn request_listener() -> io::Result<UnixListener> {
-    const ADMIN: u32 = 80; // the group of this Mac's administrators
     let _ = fs::remove_file(ACTIVITY_SOCKET); // from the last run
     let listener = UnixListener::bind(ACTIVITY_SOCKET)?;
-    chown(ACTIVITY_SOCKET, None, Some(ADMIN))?;
-    fs::set_permissions(ACTIVITY_SOCKET, Permissions::from_mode(0o660))?;
+    let_administrators(ACTIVITY_SOCKET, 0o660)?;
     Ok(listener)
+}
+
+/// Gives a file to the group of this Mac's administrators, with these rights.
+fn let_administrators(file: &str, rights: u32) -> io::Result<()> {
+    const ADMIN: u32 = 80;
+    chown(file, None, Some(ADMIN))?;
+    fs::set_permissions(file, Permissions::from_mode(rights))
 }
 
 /// A second copy would take over the redirect, and remove it for both when it stops.
@@ -287,6 +309,21 @@ fn log(message: &str) {
         // SAFETY: both strings end with a zero byte, and the format takes one string.
         unsafe { libc::syslog(libc::LOG_NOTICE, c"%s".as_ptr(), message.as_ptr()) };
     }
+}
+
+/// For what shouldn't happen. A report of a problem has the latest of it, without the details.
+fn log_problem(problem: &str, details: &str) {
+    static TURN: Mutex<()> = Mutex::new(());
+    log(&if details.is_empty() { problem.to_string() } else { format!("{problem} ({details})") });
+    let _turn = TURN.lock();
+    // The firewall goes on, whatever becomes of this.
+    let _ = Problems::new(PROBLEMS).add(Moment::now(), problem).and_then(|()| let_administrators(PROBLEMS, 0o640));
+}
+
+/// Those that say something about this Mac.
+pub fn own_addresses() -> Vec<IpAddr> {
+    let addresses = networks::own_addresses().into_iter().map(|own| own.address);
+    addresses.filter(|address| !address.is_loopback()).collect()
 }
 
 /// Reads one of the kernel's tables. Without a buffer, the function only sets the length.

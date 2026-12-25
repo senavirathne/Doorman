@@ -14,6 +14,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use crate::reset::delete;
 use crate::{End, Invalid, Limit, Network, ProfileName, Rule, Rules, RulesFile, Schedule, Switch};
 
 /// What the rules are before anyone adds a profile.
@@ -168,7 +169,7 @@ impl Profiles {
 
     /// Goes back to a profile: the one from before, or the one that belongs to the time or the network now.
     pub fn switch_on(&self) -> io::Result<()> {
-        remove(&self.off_marker())
+        delete(&self.off_marker())
     }
 
     /// Whether someone has chosen Off. The marker says so if Doorman has done it by itself.
@@ -218,7 +219,7 @@ impl Profiles {
     }
 
     pub(crate) fn remember(&self, plan: Option<&Switch>) -> io::Result<()> {
-        let Some(plan) = plan else { return remove(&self.folder.join(PLAN)) };
+        let Some(plan) = plan else { return delete(&self.folder.join(PLAN)) };
         fs::create_dir_all(&self.folder)?;
         fs::write(self.folder.join(PLAN), plan.to_string())
     }
@@ -229,7 +230,7 @@ impl Profiles {
 
     fn take_one_before(&self) -> io::Result<Option<Before>> {
         let before = self.before()?;
-        remove(&self.folder.join(BEFORE)).map(|()| before)
+        delete(&self.folder.join(BEFORE)).map(|()| before)
     }
 
     /// In all profiles.
@@ -368,14 +369,6 @@ fn read<T: FromStr>(file: &Path) -> io::Result<Option<T>> {
         Ok(text) => Ok(text.parse().ok()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
-    }
-}
-
-/// It doesn't have to be there.
-fn remove(file: &Path) -> io::Result<()> {
-    match fs::remove_file(file) {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
     }
 }
 

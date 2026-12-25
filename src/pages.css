@@ -29,14 +29,15 @@ p { margin: 8px 0 0; color: var(--soft); }
 p.problem { padding: 8px 12px; border-radius: 8px; color: var(--text); background: var(--warn); overflow-wrap: anywhere; }
 
 a { color: inherit; text-decoration: none; cursor: default; }
-a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Whatever people type into, choose from or press has the same height and shape. */
-.button, select, input { box-sizing: border-box; min-height: 26px; border: 1px solid transparent; border-radius: 7px; color: var(--text); font: inherit; }
+.button, select, input, textarea { box-sizing: border-box; min-height: 26px; border: 1px solid transparent; border-radius: 7px; color: var(--text); font: inherit; }
 .button { display: inline-flex; align-items: center; padding: 3px 11px; background: var(--button); }
 select { max-width: 100%; padding: 3px 25px 3px 10px; background: var(--button) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='6' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='m1 1 3.5 3.5L8 1'/%3E%3C/svg%3E") no-repeat right 9px center; appearance: none; -webkit-appearance: none; }
-input { padding: 3px 9px; border-color: var(--edge); background: var(--field); appearance: none; -webkit-appearance: none; user-select: text; }
-input::placeholder { color: var(--soft); opacity: .75; }
+input, textarea { padding: 3px 9px; border-color: var(--edge); background: var(--field); appearance: none; -webkit-appearance: none; user-select: text; }
+textarea { width: 100%; padding: 7px 9px; line-height: 1.45; resize: vertical; }
+:is(input, textarea)::placeholder { color: var(--soft); opacity: .75; }
 input[type="search"] { width: 100%; padding-left: 27px; background: var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%238e8e93' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='5' cy='5' r='3.8'/%3E%3Cpath d='m8 8 3 3'/%3E%3C/svg%3E") no-repeat 9px center; }
 input[type="number"]::-webkit-inner-spin-button { display: none; }
 input::-webkit-calendar-picker-indicator { opacity: .55; }
@@ -203,7 +204,11 @@ dt { color: var(--soft); }
 dd { margin: 0; }
 .facts { display: grid; grid-template-columns: 90px 1fr; gap: 7px 14px; margin: 16px 0 18px; }
 .facts small { display: block; margin: 2px 0 0; }
-.license { white-space: pre-wrap; }
+.license, pre.report { white-space: pre-wrap; }
+form.report { display: grid !important; max-width: 560px; margin-top: 16px !important; }
+form.report p label { color: var(--text); }
+form.report select { margin-left: 4px; }
+form.report small { display: block; margin-top: 4px; }
 dd small { display: inline; margin-left: 6px; }
 
 table { width: 100%; margin-top: 12px; border-collapse: collapse; table-layout: fixed; }

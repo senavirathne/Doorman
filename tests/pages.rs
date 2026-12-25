@@ -5,9 +5,8 @@ mod fake_desktop;
 use std::fs;
 
 use doorman::{
-    AiChanges, BlocklistStatus, Countries, Filter, GUIDE, HELP, ISSUES, LIST_FORMAT, LogLimit, LoggedConnection,
-    OWN_PAGES, Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, VERSION, csv, question_for_ai,
-    summarize,
+    AiChanges, BlocklistStatus, Countries, Filter, GUIDE, HELP, LIST_FORMAT, LogLimit, LoggedConnection, OWN_PAGES,
+    Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, VERSION, csv, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -49,16 +48,40 @@ fn a_page_says_which_version_this_is() {
     assert!(words.contains(&facts) && words.contains("|License|MIT|"), "{words}");
     assert!(words.contains("Permission is hereby granted, free of charge") && page.contains("<nav"), "{page}");
     assert_eq!(link(&page, "Other licenses…").as_deref(), Some("web?licenses"));
-    for (label, address) in [("Guide ↗", GUIDE), ("What’s new ↗", RELEASES), ("Report a problem ↗", ISSUES)] {
+    for (label, address) in [("Guide ↗", GUIDE), ("What’s new ↗", RELEASES)] {
         let link = link(&page, label).unwrap();
         let (key, page) = form_urlencoded::parse(link.strip_prefix("web?").unwrap().as_bytes()).next().unwrap();
         assert_eq!((&*key, &*page), ("page", address), "{label}");
         assert!(OWN_PAGES.contains(&address));
     }
-    let page = mac.click(&page, "Copy for a report");
-    assert!(texts(&page).contains(&"Copied. You can paste it into a report.".into()), "{page}");
-    let copied = mac.copied.borrow();
-    assert!(copied.starts_with(&format!("Doorman {VERSION}\nInstalled: 2026-12-22 23:10\n")), "{copied}");
+}
+
+/// They see all of it first. Then they choose how to send it.
+#[test]
+fn people_can_report_a_problem() {
+    let recent = "block /Applications/Chat.app/Contents/MacOS/Chat chat.example.com:443";
+    let mac = FakeDesktop::new("report", "allow * *\n", &[recent, "allow /usr/libexec/trustd ocsp.apple.com:443"]);
+    let page = mac.click(&mac.click(&mac.open("doorman://window/"), "About"), "Report a problem");
+    assert!(page.contains("<h1>Report a problem</h1>") && page.contains("<nav") && !page.contains("<pre"), "{page}");
+    assert!(link(&page, "On GitHub ↗").is_none(), "there is nothing to send yet");
+    let apps = "<option value=\"\">No app</option><option value=\"/Applications/Chat.app\">Chat</option></select>";
+    assert!(page.contains(apps), "macOS has many programs that nobody knows: {page}");
+
+    let page = mac.open("doorman://window/?report=It+doesn%27t%0D%0Awork.&app=");
+    assert!(page.contains("<pre class=\"report\">output of report It doesn't\nwork.</pre>"), "{page}");
+    assert!(page.contains("It doesn't\nwork.</textarea>"), "someone can go on writing: {page}");
+    let sent = texts(&mac.click(&page, "On GitHub ↗"));
+    assert!(sent.contains(&"output of report It doesn't\nwork. to github".into()), "{sent:?}");
+    mac.click(&page, "Copy");
+    assert_eq!(*mac.copied.borrow(), "output of report It doesn't\nwork.");
+
+    let page = mac.open("doorman://window/?report=It+rings&app=/Applications/Chat.app");
+    assert!(
+        page.contains("<pre class=\"report\">output of report It rings for /Applications/Chat.app</pre>"),
+        "{page}"
+    );
+    let sent = texts(&mac.click(&page, "By mail ↗"));
+    assert!(sent.contains(&"output of report It rings for /Applications/Chat.app to mail".into()), "{sent:?}");
 }
 
 /// An open window loads its page again and again. That must not repeat what someone has done.

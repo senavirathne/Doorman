@@ -54,6 +54,21 @@ fn says_which_version_it_is() {
     assert!(about.starts_with(&format!("Doorman {VERSION}\nInstalled: 2026-12-22 23:10\nThis Mac: ")), "{about}");
 }
 
+/// It only shows it. Someone has to say how to send it, and does that themselves then.
+#[test]
+fn a_report_says_what_went_wrong() {
+    let folder = Folder::new("report");
+    folder.doorman(&["add-network", "Default", "Hotel Zur Post", "a4:91:b1:00:11:22"]);
+    let output = folder.doorman(&["report", "/Users/anna/Chat.app is offline at Hotel Zur Post."]);
+    let [text, note] = [output.stdout, output.stderr].map(|bytes| String::from_utf8(bytes).unwrap());
+    let start = format!("~/Chat.app is offline at [network].\n\n    Doorman {VERSION} is");
+    assert!(output.status.success() && text.starts_with(&start), "{text}");
+    assert!(text.contains("\nLatest errors of the firewall") && !text.contains("Latest connections"), "{text}");
+    assert!(note.contains("Nothing has been sent"), "{note}");
+    let output = folder.doorman(&["report", "My chat is offline.", "for", "/Applications/Chat.app"]);
+    assert!(String::from_utf8(output.stdout).unwrap().contains("\nLatest connections of Chat"));
+}
+
 #[test]
 fn says_when_there_is_nothing_to_remove() {
     let output = Folder::new("nothing").doorman(&["remove", "/usr/bin/curl"]);

@@ -387,7 +387,7 @@ impl Desktop for Mac {
         let output = wait_for(move || Command::new(PROGRAM).args(words).output(), self.0);
         let output = output.map_err(|error| error.to_string())?;
         let [text, problem] = [output.stdout, output.stderr].map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-        if output.status.success() { Ok(text) } else { Err(problem) }
+        if output.status.success() { Ok(text) } else { Err(problem.trim().trim_start_matches("doorman: ").to_string()) }
     }
 
     fn copy(&self, text: &str) {

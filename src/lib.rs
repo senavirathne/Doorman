@@ -32,6 +32,8 @@ mod options;
 mod pages;
 mod pattern;
 mod pause;
+mod problem_report;
+mod problems;
 mod profiles;
 mod prompts;
 mod question;
@@ -54,7 +56,8 @@ mod streaming;
 mod terminal;
 mod throttle;
 
-pub use about::{About, GUIDE, ISSUES, OWN_PAGES, RELEASES, VERSION};
+pub(crate) use about::ISSUES;
+pub use about::{About, GUIDE, OWN_PAGES, RELEASES, VERSION};
 pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
 pub use administrator::{administrator_answer, administrator_script};
 pub use ai::{AiApps, AiChange, AiChanges, Restriction, Undo};
@@ -86,6 +89,8 @@ pub use options::{Command, HELP, LogForm, LogRequest, Options, RULES, SHORT_HELP
 pub use pages::{Desktop, PageAnswer, Pages};
 pub use pattern::Pattern;
 pub use pause::{Pause, PauseTime};
+pub use problem_report::{Facts, Link, MailAddress, ProblemReport, REPORT_ADDRESS, State, Way, latest_connections};
+pub use problems::{PROBLEMS, Problems, without_details};
 pub use profiles::{Choice, Kind, Profile, Profiles, UnknownKind};
 pub use prompts::{Prompt, prompts_text};
 pub use question::{Ask, Question};

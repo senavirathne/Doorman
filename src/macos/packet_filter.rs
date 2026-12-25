@@ -17,7 +17,7 @@ use tokio::time::timeout;
 
 use super::address_changes::AddressChanges;
 use super::networks::{self, OwnAddress};
-use super::{check, log, read_table};
+use super::{check, log_problem, read_table};
 
 /// Where Doorman's rules go. `/etc/pf.conf` evaluates everything below `com.apple`, so that file stays
 /// as it is. The kernel sees that `doorman` isn't one of Apple's own names there, and then keeps apps
@@ -87,13 +87,13 @@ impl PacketFilter {
                     Ok(()) => self.load(),
                     Err(_) if rules_apply().await => Ok(()),
                     Err(_) => {
-                        log("another program has reset the packet filter");
+                        log_problem("another program has reset the packet filter", "");
                         self.restore()
                     }
                 },
             };
             if let Err(error) = result {
-                log(&error.to_string());
+                log_problem(&error.to_string(), "");
             }
         }
     }
@@ -117,7 +117,7 @@ impl PacketFilter {
             match KernelSetting::change(c"net.inet6.ip6.check_interface", 0) {
                 // macOS starts with 1. 0 would be from a Doorman that has crashed.
                 Ok(setting) => self.answers_pass = Some(setting.or_later(1)),
-                Err(error) => log(&format!("IPv6 doesn't work in a VPN: {error}")),
+                Err(error) => log_problem(&format!("IPv6 doesn't work in a VPN: {error}"), ""),
             }
         }
         Ok(())
@@ -128,7 +128,7 @@ impl Drop for PacketFilter {
     fn drop(&mut self) {
         self.answers_pass = None; // before the rules, which are what makes up for it
         if let Err(error) = forget_rules() {
-            log(&error.to_string());
+            log_problem(&error.to_string(), "");
         }
     }
 }
@@ -239,7 +239,7 @@ impl KernelSetting {
 impl Drop for KernelSetting {
     fn drop(&mut self) {
         if let Err(error) = set(self.name, self.before) {
-            log(&format!("can't set {} back to {}: {error}", self.name.to_string_lossy(), self.before));
+            log_problem(&format!("can't set {} back to {}: {error}", self.name.to_string_lossy(), self.before), "");
         }
     }
 }

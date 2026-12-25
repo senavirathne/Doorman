@@ -1,6 +1,6 @@
 ---
 name: doorman
-description: Sets up and explains Doorman, the firewall on this Mac. Use it when the user wants to allow, block or slow down an app or a site, stop large downloads, block ads and trackers, save mobile data, find out which programs connect where, or fix an app that can't connect.
+description: Sets up and explains Doorman, the firewall on this Mac. Use it when the user wants to allow, block or slow down an app or a site, stop large downloads, block ads and trackers, save mobile data, find out which programs connect where, fix an app that can't connect, or report a problem with Doorman.
 ---
 
 Doorman has a command for everything. Read `doorman help all` first: it explains every command, how rules are decided, and how to write them.
@@ -15,4 +15,5 @@ Doorman has a command for everything. Read `doorman help all` first: it explains
 8. How the menu and the window look are settings of the user, which need no approval: `doorman settings`, then `doorman set menu-data month`, `doorman set speeds MB/s`, `doorman set mode simple`, `doorman set theme dark`, or `doorman set pin on`, which keeps the menu open to watch the connections. The menu shows the change at once. Nothing else about its look can be changed.
 9. If something stops working afterwards, `doorman log --search <name>` says what was blocked, and by which list. For an earlier day, use `doorman log 2026-12-24 --search <name>`. `doorman keep-log` says how far back the log goes. To find out whether Doorman is the reason at all, use `doorman off`, try again, and then go back with `doorman on`. Never leave it off without telling the user.
 10. For a review, `doorman prompts` has ready questions, such as whether a block was a mistake. `doorman prompt blocked` says what to look at, and how to answer.
-11. Many people who ask know little about networks. Answer in short, plain sentences: what you found, what you will change, and what they will notice.
+11. If Doorman itself has a problem, `doorman report "<what went wrong>"` shows a finished report, and sends nothing. Show the person all of it. Ask before you add an app's latest connections with `for /Applications/WhatsApp.app`, because they show which sites it contacts. Then open it with `to github` if the person has an account there, because they can follow the answer. Use `to mail` if they have none, or if the report has something that shouldn't be public. If it isn't clear, ask. They send it themselves, with the last click.
+12. Many people who ask know little about networks. Answer in short, plain sentences: what you found, what you will change, and what they will notice.

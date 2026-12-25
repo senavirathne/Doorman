@@ -138,6 +138,7 @@ finish() {
     check "the icon is gone" refute pgrep -x Doorman
     check "the rules stay" test -e "$rules"
     check "the data use is gone" refute sudo test -e /var/db/doorman
+    check "the firewall's errors are gone" refute test -e /var/log/doorman.log
     check "so is the memory of exports" refute test -e "$HOME/Library/Application Support/Doorman"
     check "the redirect is gone" refute redirects
     check "apps connect directly again" fetch https://www.iana.org
@@ -468,6 +469,35 @@ folders() { osascript -e 'tell application "System Events" to get name of window
 # Finder's first window waits for icons, and their service is broken on GitHub's macOS 26 for Intel.
 check "they are in a folder" within 120 shows "(^|, )Licenses(,|$)" folders
 osascript -e 'tell application "Finder" to close windows'
+report() { doorman report "The chat is offline" "$@" 2>&1; }
+check "a report says what is installed" shows "^    Doorman $(doorman version) is on$" report
+check "nothing has been sent" shows "Nothing has been sent" report
+check "it has no connections" refute grep -q iana.org <(report)
+check "it can have those of an app" shows "^    20.* allow www.iana.org:443 " report for /usr/bin/curl
+sudo cp $rules rules.before
+echo "nonsense about secret.example" | sudo tee -a $rules >/dev/null
+check "it has the firewall's errors" within 10 shows "^    20.* $rules: line [0-9]+: " report
+check "but not what someone has written there" refute grep -q secret.example <(report)
+sudo cp rules.before $rules
+if curl --fail --silent https://raw.githubusercontent.com/senavirathne/Doorman/main/report-address.txt | grep -q @; then
+    check "it can go by mail" shows "The report is open in your mail app, for .*@" report to mail
+    sleep 2
+    pkill -x Mail
+else
+    check "without an address for mails, it can go to GitHub" shows "Please use GitHub instead" report to mail
+fi
+check "the window has a page for it" page "Report a problem" press
+check "someone says what went wrong" within 10 page "What went wrong?" focus
+osascript -e 'tell application "System Events" to keystroke "The chat is offline"'
+check "then it shows the report" page "Show the report" press
+sleep 2
+screencapture -x report.png
+check "it leads to GitHub" within 10 page "On GitHub ↗" press
+is_in_browser() { doorman log | grep -v "^/usr/bin/curl," | grep -q ",allow,,github.com,"; }
+check "the browser opens it" within 60 is_in_browser
+screencapture -x browser.png
+pkill -x Safari
+check "the window says that nothing is sent yet" within 10 page "The report is open in your browser*"
 check "the window has a page for the connections" page Connections press
 sleep 2
 check "it has the connections of all apps" within 10 page "openssl*"
@@ -748,7 +778,7 @@ print_menu() { print_pictures 420 960 0 $((width - 960)) "$@"; }
 print_menu menu asked switched permission notification
 print_pictures 420 480 130 $(((width - 480) / 2)) question
 print_pictures 620 800 110 $(((width - 800) / 2)) list
-print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about speed icons columns connections days map schedule blocklists pasted import \
+print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about report browser speed icons columns connections days map schedule blocklists pasted import \
     settings rules limit signer
 
 # Another process, WebKit's, makes Safari's connections.
