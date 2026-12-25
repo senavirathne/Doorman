@@ -3,7 +3,8 @@ Doorman is a firewall. It decides which apps on this Mac may connect to the inte
 SEE WHAT HAPPENS
   doorman status                            what is in use, what waits for an answer, the latest connections
   doorman log [<days>] [<filter>...]        the connections of today, or of the last days, as a table (CSV)
-  doorman log <day> to <day> [<filter>...]  those from one day to another, such as 2026-12-01 to 2026-12-10
+  doorman log <day> [to <day>] [<filter>...]
+                                            those of one day, such as 2026-12-24, or from one day to another
   doorman data                              how much data each app has used today, this month and in
                                             this session, which is the time on the present network
   doorman data hosts                        the same for the hosts they use the most, and how fast right now
