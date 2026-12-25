@@ -33,6 +33,8 @@ Click the door in your menu bar, and there are your apps, with the data they use
 
 **Something is eating your data?** Doorman names the site and its speed, right below the app.
 
+**Messages yes, calls no?** Open the app in the menu, and switch off only its calls and games.
+
 **Want to watch?** Pin the menu, and it stays on top while you work. A red dot blinks wherever an app keeps trying, although it's blocked.
 
 <p align="center">
@@ -87,7 +89,7 @@ You set the limit once, and streaming sites pick the smaller video by themselves
 
 **One app takes all the speed?** Give it a limit, and the rest is free for everything else.
 
-**Plug in your dongle, and the count begins at zero.** For a journey, make a profile: only the apps you need, and 500 MB a day.
+**Plug in your dongle, and the count begins at zero.** For a journey, make a profile: only the apps you need, and 500 MB a day. A schedule can start and end it for you.
 
 <p align="center">
   <picture>
@@ -120,7 +122,7 @@ Every switch, rule and limit needs your fingerprint or password, whoever asks fo
 ## Trying it is safe
 
 - **No app is blocked on the first day.** Every app may connect until you switch it off.
-- **What Doorman sees stays on your Mac.** There is no account, and it reports nothing to anyone.
+- **What Doorman sees stays on your Mac,** for as long as you choose. There is no account, and it reports nothing to anyone.
 - **No kernel extension.** Doorman uses the packet filter that macOS already has.
 - **If something stops working,** you see what was blocked, and by which list. One switch brings it back.
 - **Off is one click away.** Choose **Off** in the list of profiles, and your Mac is as if Doorman weren't there.
