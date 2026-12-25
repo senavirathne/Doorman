@@ -355,7 +355,7 @@ These choices belong to a profile, and the narrowest one counts.
 - If the proxy is on this Mac, its data doesn't count a second time.
 - While a profile uses a proxy, Doorman doesn't fetch the icons of sites. It still gets new versions of blocklists directly.
 - `doorman log` says which connections used a proxy.
-- **To go back to the main version,** take each app off its proxy first, such as with `doorman proxy forget /Applications/Slack.app`. As long as your rules have proxies, the installer of the main version stops and changes nothing, because these apps would connect directly.
+- **To go back to the main version,** take each app off its proxy first, such as with `doorman proxy forget /Applications/Slack.app`. As long as your rules have proxies, the installer of the main version stops and changes nothing, because these apps would connect directly. macOS then only says that the installation failed.
 
 ## Connections
 
