@@ -33,7 +33,7 @@ impl<D: Desktop> Pages<D> {
                 p { "Say what went wrong. You see the whole report first, and nothing is sent until you do that yourself." }
                 form.report {
                     label for="report" { "What went wrong?" }
-                    textarea id="report" name="report" rows="4" required autofocus[what.is_empty()]
+                    textarea id="report" name="report" aria-label="What went wrong?" rows="4" required autofocus[what.is_empty()]
                         placeholder="What did you do, and what happened then?" { (what) }
                     p {
                         label for="app" { "Add the latest connections of" }
