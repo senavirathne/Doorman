@@ -42,6 +42,8 @@ use crate::{
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
 const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(1);
+/// macOS mostly needs some milliseconds to check a signature, but sometimes many seconds. Few connections depend on it.
+const SIGNER_PATIENCE: Duration = Duration::from_secs(1);
 const FIRST_BYTES_LIMIT: usize = 64 * 1024;
 /// Enough to ask about every connection on a page of the window.
 const MAX_REQUEST: u64 = 1024 * 1024;
@@ -65,11 +67,20 @@ pub trait Mac: Send + Sync + 'static {
     /// The app that has this end of a connection, and the address it wants.
     fn origin(&self, app_end: SocketAddr) -> io::Result<Origin>;
 
+    /// Who has signed the app. None if it has quit. It can take many seconds to find out.
+    fn signer(&self, origin: &Origin) -> Option<Signer>;
+
     /// Identifies the process that has last used the other end of this socket, if it is Doorman's own app.
     fn own_app(&self, client: BorrowedFd) -> Option<[u32; 8]>;
 
     /// Shows an alert and waits for the answer. None if nobody answers, or once a rule has settled the question.
-    fn ask(&self, connection: &Connection, origin: &Origin, is_settled: &dyn Fn() -> bool) -> Option<Answer>;
+    fn ask(
+        &self,
+        connection: &Connection,
+        origin: &Origin,
+        signer: &Signer,
+        is_settled: &dyn Fn() -> bool,
+    ) -> Option<Answer>;
 
     /// Asks an administrator at this Mac to approve a change, with a fingerprint or the password, until that is over.
     /// Without a user, that is whoever is at the screen.
@@ -153,7 +164,6 @@ pub struct Origin {
     pub started_by: String,
     /// Its process, and those that led to it, the nearest first.
     pub processes: Vec<i32>,
-    pub signer: Signer,
     pub address: SocketAddr,
 }
 
@@ -1259,15 +1269,23 @@ impl<M: Mac> Firewall<M> {
         let origin = spawn_blocking(move || firewall.mac.origin(app_end)).await?.inspect_err(|error| {
             self.mac.log(&format!("block: can't tell which app is at {app_end}: {error}"));
         })?;
+        let (firewall, asked) = (self.clone(), origin.clone());
+        let signer = spawn_blocking(move || firewall.mac.signer(&asked)); // it finds out while the app sends
         let (first_bytes, host) = first_bytes(app).await?;
         let connection = Connection { app: origin.app.clone(), host, address: origin.address };
         let rule_changes = self.rule_changes.subscribe(); // before the decision, so none goes unnoticed
-        let decision = match self.decide(&connection, http_request(&first_bytes).as_deref()) {
-            Some(Decision { action: Action::Allow, .. }) if !self.is_genuine(&connection, &origin.signer).await => {
+        let decision = self.decide(&connection, http_request(&first_bytes).as_deref());
+        let depends_on_signer = decision
+            .as_ref()
+            .is_none_or(|decision| decision.action == Action::Allow && self.app_with_rule(&connection).is_some());
+        let patience = if depends_on_signer { Duration::MAX } else { SIGNER_PATIENCE };
+        let signer = timeout(patience, signer).await.ok().and_then(|signer| signer.ok()?);
+        let decision = match decision {
+            Some(Decision { action: Action::Allow, .. }) if !self.is_genuine(&connection, signer.as_ref()).await => {
                 Decision::from(Action::Block)
             }
             Some(decision) => decision,
-            None => Decision::from(self.ask(&connection, &origin).await),
+            None => Decision::from(self.ask(&connection, &origin, signer.as_ref()).await),
         };
         let Decision { action, list } = decision;
         self.report(action, &connection, &origin.started_by);
@@ -1282,7 +1300,7 @@ impl<M: Mac> Firewall<M> {
             action,
             program: connection.app.clone(),
             started_by: origin.started_by,
-            signer: Some(origin.signer),
+            signer,
             host: connection.host.clone(),
             address: connection.address,
             path: http_path(&first_bytes),
@@ -1489,14 +1507,18 @@ impl<M: Mac> Firewall<M> {
         rules
     }
 
+    /// The app that the deciding rule was made for. None if that is about more, such as a whole folder.
+    fn app_with_rule(&self, connection: &Connection) -> Option<AppPath> {
+        let rule = self.last_good.lock().unwrap().deciding_rule(connection).cloned();
+        let Rule { app: App::At(app), .. } = rule.filter(|_| self.is_on())? else { return None };
+        (app == connection.app || app == connection.app.bundle()).then_some(app)
+    }
+
     /// Whether the app that a rule is about is still the one that it was made for. Asks if somebody else has
     /// signed it now.
-    async fn is_genuine(self: &Arc<Self>, connection: &Connection, signer: &Signer) -> bool {
-        let rule = self.last_good.lock().unwrap().deciding_rule(connection).cloned();
-        let Some(Rule { app: App::At(app), .. }) = rule.filter(|_| self.is_on()) else { return true };
-        if app != connection.app && app != connection.app.bundle() {
-            return true; // the rule is about a whole folder
-        }
+    async fn is_genuine(self: &Arc<Self>, connection: &Connection, signer: Option<&Signer>) -> bool {
+        let Some(app) = self.app_with_rule(connection) else { return true };
+        let Some(signer) = signer else { return false }; // it has quit
         let verdict = self.signers.lock().unwrap().judge(&app, signer);
         let action = match verdict {
             Verdict::Genuine => Action::Allow,
@@ -1531,19 +1553,20 @@ impl<M: Mac> Firewall<M> {
         answer.unwrap_or(Action::Block)
     }
 
-    async fn ask(self: &Arc<Self>, connection: &Connection, origin: &Origin) -> Action {
+    async fn ask(self: &Arc<Self>, connection: &Connection, origin: &Origin, signer: Option<&Signer>) -> Action {
+        let Some(signer) = signer else { return Action::Block }; // it has quit
         let question = (connection.app.bundle(), Destination::of(connection));
-        self.questions.ask(question, self.show_alert(connection, origin)).await
+        self.questions.ask(question, self.show_alert(connection, origin, signer)).await
     }
 
-    async fn show_alert(self: &Arc<Self>, connection: &Connection, origin: &Origin) -> Action {
+    async fn show_alert(self: &Arc<Self>, connection: &Connection, origin: &Origin, signer: &Signer) -> Action {
         let _turn = self.one_alert_at_a_time.lock().await;
         // The answer to the alert before this one may cover this connection too.
         if let Some(Decision { action, .. }) = self.decide(connection, None) {
             return action;
         }
-        let (firewall, about, origin) = (self.clone(), connection.clone(), origin.clone());
-        let ask = move || firewall.mac.ask(&about, &origin, &|| firewall.decide(&about, None).is_some());
+        let (firewall, about, origin, signer) = (self.clone(), connection.clone(), origin.clone(), signer.clone());
+        let ask = move || firewall.mac.ask(&about, &origin, &signer, &|| firewall.decide(&about, None).is_some());
         let Some(answer) = spawn_blocking(ask).await.ok().flatten() else {
             return self.decide(connection, None).map_or(Action::Block, |decision| decision.action);
         };

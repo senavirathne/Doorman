@@ -6,6 +6,7 @@ use std::io::{self, ErrorKind, Read as _};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::fd::BorrowedFd;
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -21,6 +22,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexS
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
+use tokio::time::timeout;
 
 /// Who was asked, and what.
 type Asked = (Option<u32>, Question);
@@ -41,7 +43,10 @@ struct FakeMac {
     blocklist: Arc<Mutex<Option<(String, u32)>>>,
     /// Those at certain addresses.
     blocklists: Arc<Mutex<BTreeMap<String, (String, u32)>>>,
-    signer: Arc<Mutex<Signer>>,
+    /// None if the app has quit.
+    signer: Arc<Mutex<Option<Signer>>>,
+    /// Whether macOS takes its time to find out.
+    checks_signature: Arc<AtomicBool>,
     /// Who sends each message to the firewall's socket, if it is Doorman's app.
     senders: Arc<Mutex<VecDeque<[u32; 8]>>>,
     /// What someone had to approve, and which user was asked.
@@ -121,13 +126,24 @@ impl Mac for FakeMac {
 
     fn origin(&self, _client: SocketAddr) -> io::Result<Origin> {
         let address = self.server.ok_or_else(|| io::Error::other("no such process"))?;
-        let (app, signer) = (self.app.lock().unwrap().parse().unwrap(), self.signer.lock().unwrap().clone());
-        let processes = self.processes.lock().unwrap().clone();
-        Ok(Origin { app, started_by: "/bin/zsh".into(), processes, signer, address })
+        let (app, processes) = (self.app.lock().unwrap().parse().unwrap(), self.processes.lock().unwrap().clone());
+        Ok(Origin { app, started_by: "/bin/zsh".into(), processes, address })
     }
 
-    fn ask(&self, connection: &Connection, origin: &Origin, is_settled: &dyn Fn() -> bool) -> Option<Answer> {
-        let Origin { started_by, signer, .. } = origin;
+    fn signer(&self, _: &Origin) -> Option<Signer> {
+        while self.checks_signature.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.signer.lock().unwrap().clone()
+    }
+
+    fn ask(
+        &self,
+        connection: &Connection,
+        Origin { started_by, .. }: &Origin,
+        signer: &Signer,
+        is_settled: &dyn Fn() -> bool,
+    ) -> Option<Answer> {
         self.log(&format!("asked about {}, started by {started_by}, signed by {signer}", connection.address.port()));
         std::thread::sleep(Duration::from_millis(200)); // long enough for others to queue up
         if let Some(answer) = self.answers.lock().unwrap().pop_front() {
@@ -284,7 +300,7 @@ impl Setup {
         let answers = Arc::new(Mutex::new(answers.iter().copied().collect()));
         let now = Arc::new(Mutex::new(on(LAST_OF_JANUARY)));
         let (log, routers, is_running, notices, blocklist, blocklists) = Default::default();
-        let signer = Arc::new(Mutex::new(Signer::Apple));
+        let signer = Arc::new(Mutex::new(Some(Signer::Apple)));
         let mac = FakeMac {
             app: Arc::new(Mutex::new("/usr/bin/curl")),
             server,
@@ -298,6 +314,7 @@ impl Setup {
             blocklist,
             blocklists,
             signer,
+            checks_signature: Arc::default(),
             senders: Arc::default(),
             questions: Arc::default(),
             says_no: Arc::default(),
@@ -437,7 +454,7 @@ impl Setup {
 
     /// Whether curl gets through, with this signature.
     async fn passes(&self, signer: &str) -> bool {
-        *self.mac.signer.lock().unwrap() = signer.parse().unwrap();
+        *self.mac.signer.lock().unwrap() = Some(signer.parse().unwrap());
         exchange(self.connect().await, b"hello").await.is_ok()
     }
 
@@ -529,7 +546,7 @@ async fn resets_a_blocked_connection_and_never_contacts_the_server() {
     let mut app = setup.connect().await;
     app.write_all(b"hello").await.unwrap();
     assert_eq!(app.read(&mut [0; 8]).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
-    assert!(tokio::time::timeout(Duration::from_millis(200), server.accept()).await.is_err());
+    assert!(timeout(Duration::from_millis(200), server.accept()).await.is_err());
 }
 
 #[tokio::test]
@@ -707,6 +724,42 @@ async fn rules_for_many_apps_take_any_signer() {
     }
 }
 
+/// macOS sometimes takes many seconds for that, and the app would give up.
+#[tokio::test]
+async fn an_app_connects_while_macos_checks_its_signature() {
+    for rules in ["allow * *\n", "block * *\nallow /usr/bin *\n"] {
+        let setup = Setup::new(rules, Some(echo_server().await), &[]).await;
+        setup.mac.checks_signature.store(true, Ordering::Relaxed);
+        let reply = timeout(Duration::from_secs(5), exchange(setup.connect().await, b"hello")).await;
+        setup.mac.checks_signature.store(false, Ordering::Relaxed); // or the test would never end
+        assert_eq!(reply.expect("the app has to wait").unwrap(), b"hello", "{rules}");
+        assert_eq!(setup.log(1).await[0].signer, None);
+        assert!(setup.passes(DROPBOX).await);
+        assert_eq!(setup.log(1).await[1].signer, Some(DROPBOX.parse().unwrap()));
+    }
+
+    let setup = Setup::new("allow * *\nblock /usr/bin/curl *\n", Some(echo_server().await), &[]).await;
+    setup.mac.checks_signature.store(true, Ordering::Relaxed);
+    let reply = timeout(Duration::from_secs(5), exchange(setup.connect().await, b"hello")).await;
+    setup.mac.checks_signature.store(false, Ordering::Relaxed);
+    assert!(reply.expect("a blocked app gives up at once, whoever has signed it").is_err());
+}
+
+/// Another program may have taken its place.
+#[tokio::test]
+async fn an_app_with_a_rule_of_its_own_waits_for_its_signature() {
+    let setup = Setup::new("block * *\nallow /usr/bin/curl *\n", Some(echo_server().await), &[]).await;
+    setup.mac.checks_signature.store(true, Ordering::Relaxed);
+    let mut reply = pin!(exchange(setup.connect().await, b"hello"));
+    let early = timeout(Duration::from_secs(3), &mut reply).await;
+    setup.mac.checks_signature.store(false, Ordering::Relaxed);
+    assert!(early.is_err(), "{early:?}");
+    assert_eq!(reply.await.unwrap(), b"hello");
+
+    *setup.mac.signer.lock().unwrap() = None;
+    assert!(exchange(setup.connect().await, b"hello").await.is_err(), "it has quit, so nobody can tell");
+}
+
 #[tokio::test]
 async fn one_answer_covers_every_connection_that_waits_for_it() {
     let answers = [answer(Action::Allow, Scope::Now), None];
@@ -756,7 +809,7 @@ async fn a_change_ends_the_open_connections_that_it_blocks() {
     tokio::time::sleep(Duration::from_millis(200)).await; // until both are open
     fs::write(&setup.rules, "allow * *\nblock * *.ads.com\n").unwrap();
     let [mut allowed, mut blocked] = apps;
-    let end = tokio::time::timeout(Duration::from_secs(3), blocked.read(&mut [0; 8])).await;
+    let end = timeout(Duration::from_secs(3), blocked.read(&mut [0; 8])).await;
     assert_eq!(end.expect("it ends").unwrap_err().kind(), ErrorKind::ConnectionReset);
     allowed.shutdown().await.unwrap();
     assert!(allowed.read(&mut [0; 8]).await.unwrap() > 0, "the other one goes on");
@@ -971,7 +1024,7 @@ impl Setup {
     async fn switch(&self, is_on: bool) {
         let (profiles, mut state) = (Profiles::new(&self.rules), self.firewall.switch());
         if is_on { profiles.switch_on() } else { profiles.switch_off() }.unwrap();
-        tokio::time::timeout(Duration::from_secs(3), state.wait_for(|state| *state == is_on)).await.unwrap().unwrap();
+        timeout(Duration::from_secs(3), state.wait_for(|state| *state == is_on)).await.unwrap().unwrap();
     }
 }
 
@@ -1062,7 +1115,7 @@ async fn streaming_sites_have_a_speed() {
     let is_slow = async |host: &str| {
         let page = page(host);
         let exchange = exchange(setup.connect().await, &page);
-        tokio::time::timeout(Duration::from_millis(500), exchange).await.is_err()
+        timeout(Duration::from_millis(500), exchange).await.is_err()
     };
     assert!(is_slow("rr1.googlevideo.com").await && !is_slow("www.youtube.com").await);
     let sites = StreamingSites::new(&setup.rules);
@@ -2149,7 +2202,7 @@ async fn a_limit_of_a_site_can_count_from_a_moment_on_and_end() {
     assert_eq!(setup.activity().await.limits, [LimitUse { part: part.clone(), used: 0, limit }]);
     let mut news = setup.news().await;
     *setup.mac.now.lock().unwrap() = limit.until.unwrap();
-    let ended = tokio::time::timeout(Duration::from_secs(5), news.recv()).await.unwrap().unwrap();
+    let ended = timeout(Duration::from_secs(5), news.recv()).await.unwrap().unwrap();
     assert_eq!(ended, News::LimitEnded(LimitEnded(LimitUse { part, used: 0, limit })));
     assert_eq!(setup.rules(), "allow * *\n");
 }
@@ -2177,7 +2230,7 @@ async fn a_limit_can_count_from_a_moment_on_and_end() {
 
     let mut news = setup.news().await;
     *setup.mac.now.lock().unwrap() = limit.until.unwrap();
-    let ended = tokio::time::timeout(Duration::from_secs(5), news.recv()).await.unwrap().unwrap();
+    let ended = timeout(Duration::from_secs(5), news.recv()).await.unwrap().unwrap();
     assert_eq!(ended, News::LimitEnded(LimitEnded(LimitUse { part: Part::EVERYTHING, used: 1_100, limit })));
     assert_eq!(setup.rules(), "allow * *\n");
     exchange(setup.connect().await, b"hello").await.unwrap();
@@ -2353,7 +2406,7 @@ async fn a_download_that_is_too_fast_is_blocked_for_a_while() {
     let mut app = setup.connect().await;
     app.write_all(b"hello").await.unwrap();
     app.read_exact(&mut vec![0; 3_000_000]).await.unwrap();
-    let end = tokio::time::timeout(Duration::from_secs(4), app.read(&mut [0; 8])).await;
+    let end = timeout(Duration::from_secs(4), app.read(&mut [0; 8])).await;
     assert_eq!(end.expect("it ends").unwrap_err().kind(), ErrorKind::ConnectionReset);
 
     let blocked = "block /usr/bin/curl 127.0.0.1 until 2027-01-31 12:31\n"; // no less than half an hour

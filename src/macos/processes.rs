@@ -33,13 +33,15 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
     let owner = owner(socket);
     let (process, app) =
         owner.map_err(|error| io::Error::other(format!("process {process} wants {remote}: {error}")))?;
+    Ok(Origin { app, started_by: started_by(process), processes: lineage(process).collect(), address: remote })
+}
+
+/// Who has signed the app. None if it has quit, because then it seems to have no signature.
+pub fn signer(Origin { app, processes, .. }: &Origin) -> Option<Signer> {
+    let process = *processes.first()?;
     let signer = if process == 0 { Signer::Apple } else { signature::signer(process) };
-    // A process that has just quit seems to have no signature.
-    if signer == Signer::Nobody && program(process).ok().as_ref() != Some(&app) {
-        return Err(io::Error::other(format!("{app} has quit")));
-    }
-    let processes = lineage(process).collect();
-    Ok(Origin { app, started_by: started_by(process), processes, signer, address: remote })
+    let has_quit = signer == Signer::Nobody && program(process).ok().as_ref() != Some(app);
+    (!has_quit).then_some(signer)
 }
 
 /// The program that accepts connections at one of this Mac's own addresses.

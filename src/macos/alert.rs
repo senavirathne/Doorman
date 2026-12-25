@@ -20,7 +20,7 @@ const SECONDS_TO_ANSWER: f64 = 60.0;
 const SECONDS_BETWEEN_LOOKS: f64 = 0.5;
 
 /// Asks about a connection that no rule covers. None if nobody answers in time, or once the question is settled.
-pub fn ask(connection: &Connection, origin: &Origin, is_settled: &dyn Fn() -> bool) -> Option<Answer> {
+pub fn ask(connection: &Connection, origin: &Origin, signer: &Signer, is_settled: &dyn Fn() -> bool) -> Option<Answer> {
     let host = Destination::of(connection).host;
     let choices = [
         (format!("Always, for {host}"), Scope::Host),
@@ -35,7 +35,7 @@ pub fn ask(connection: &Connection, origin: &Origin, is_settled: &dyn Fn() -> bo
     if !origin.started_by.is_empty() {
         text += &format!("\nStarted by {}", short_names(&origin.started_by));
     }
-    text += &format!("\nSigned by {}\n\n{}", origin.signer, connection.address);
+    text += &format!("\nSigned by {signer}\n\n{}", connection.address);
     let titles = choices.each_ref().map(|(title, _)| title.as_str());
     let (action, choice) = ask_person(&title, &text, &titles, is_settled)?;
     Some(Answer { action, scope: choices.get(choice)?.1 })
