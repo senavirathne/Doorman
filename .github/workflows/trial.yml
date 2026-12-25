@@ -2,34 +2,18 @@ name: Trial
 
 on:
   workflow_dispatch:
-    inputs:
-      run:
-        description: The Build with the package
-        required: true
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
-  states:
+  firewall:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { mac: macos-15, chip: Apple-silicon }
-          - { mac: macos-26, chip: Apple-silicon }
-          - { mac: macos-15-intel, chip: Intel }
-          - { mac: macos-26-intel, chip: Intel }
+        mac: [macos-15-intel, macos-26-intel, macos-15, macos-26]
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v8
-        with:
-          name: Doorman-${{ matrix.chip }}.tar.gz
-          run-id: ${{ inputs.run }}
-          github-token: ${{ github.token }}
-      - run: |
-          tar -xzf Doorman-*.tar.gz
-          sudo /usr/bin/python3 Scripts/trial/states.py Doorman/doorman
+      - run: bash .github/trial.sh

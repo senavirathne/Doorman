@@ -81,7 +81,7 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: |
-          as_root='target."cfg(unix)".runner = "sudo --preserve-env=XRAY"'
+          as_root='target."cfg(unix)".runner = "sudo --preserve-env=RUNNER_TOOL_CACHE,XRAY"'
           firewall_tests() { cargo test --config "$as_root" --test macos -- --ignored --test-threads 1 --nocapture "$@"; }
           firewall_tests a_change_applies  # if this fails, the runner is about to lose GitHub too
           firewall_tests

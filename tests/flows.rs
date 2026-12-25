@@ -75,7 +75,7 @@ fn only_what_apps_send_to_the_internet_counts() {
 /// Its state belongs to no interface, and Doorman refuses it for every app.
 #[test]
 fn leaves_out_quic() {
-    let state = state(1, "all", UDP, ["192.168.1.5:50000", "203.0.113.7:443"], [1, 1]);
+    let state = state(1, "ALL", UDP, ["192.168.1.5:50000", "203.0.113.7:443"], [1, 1]);
     assert_eq!(flows(&state, WAYS_OUT), []);
 }
 

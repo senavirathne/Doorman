@@ -327,17 +327,33 @@ impl Drop for NoChecks {
     }
 }
 
-/// macOS sometimes takes many seconds for that. Only an app that has a rule of its own has to wait.
+/// A program that its developer has signed. GitHub's Macs have it.
+fn signed_program() -> String {
+    let tools =
+        env::var("RUNNER_TOOL_CACHE").expect("RUNNER_TOOL_CACHE is a folder with node/<version>/<chip>/bin/node");
+    let found = run("/usr/bin/find", &[&format!("{tools}/node"), "-path", "*/bin/node"]);
+    found.lines().next().expect("a version of Node.js").to_string()
+}
+
+/// macOS sometimes takes many seconds for that. Only an app that has a rule of its own has to wait. What is a part of
+/// macOS never does, because the kernel knows it.
 #[test]
 #[ignore = "takes over the network"]
 fn an_app_connects_while_macos_checks_its_signature() {
-    let loads_at_once = || !curl(&["--max-time", "5", "http://1.1.1.1"]).contains("curl: (");
+    const LOAD: &str = "setTimeout(process.exit, 5000);
+        require('http').get('http://1.1.1.1', () => { console.log('loaded'); process.exit() })";
+    let app = signed_program();
+    let folder = app.strip_suffix("/node").unwrap();
+    let loads_at_once = || run(&app, &["-e", LOAD]).contains("loaded");
+    run(&app, &["--version"]); // when a program runs for the first time, macOS checks it itself
     {
-        let _doorman = Doorman::start("block * *\nallow /usr/bin *");
+        let _doorman = Doorman::start(&format!("block * *\nallow {folder} *\nallow /usr/bin/curl *"));
         let _no_checks = NoChecks::new();
-        assert!(loads_at_once());
+        assert!(loads_at_once(), "the rule is about more than this app");
+        let result = curl(&["--max-time", "5", "http://1.1.1.1"]);
+        assert!(!result.contains("curl: ("), "curl is a part of macOS");
     }
-    let _doorman = Doorman::start("block * *\nallow /usr/bin/curl *");
+    let _doorman = Doorman::start(&format!("block * *\nallow {app} *"));
     let no_checks = NoChecks::new();
     let result = loads_at_once();
     drop(no_checks);
@@ -480,6 +496,23 @@ fn a_call_of_a_blocked_app_stops() {
     }
 }
 
+/// A connection that an app keeps open, as for its messages.
+struct Messages(TcpStream);
+
+impl Messages {
+    fn to(server: &str) -> Self {
+        let connection = TcpStream::connect(server).unwrap();
+        connection.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        Self(connection)
+    }
+
+    /// Whether the server answers once more.
+    fn go_on(&self) -> bool {
+        let is_sent = (&self.0).write_all(b"HEAD / HTTP/1.1\r\nHost: 1.1.1.1\r\n\r\n").is_ok();
+        is_sent && BufReader::new(&self.0).lines().map_while(Result::ok).any(|line| line.is_empty())
+    }
+}
+
 /// Its other connections go on, except to the server of the call, where it could go on over TCP.
 #[test]
 #[ignore = "takes over the network"]
@@ -487,11 +520,18 @@ fn only_the_calls_of_an_app_stop() {
     let doorman = Doorman::start("");
     let program = this_program();
     let change = |action: &str| assert!(self::doorman(&[action, &program, "calls"]).status().unwrap().success());
+    let messages = Messages::to("1.1.1.1:80");
     let call = Call::to("203.0.113.7:3478"); // nobody has this address
     assert!(call.talks() && call.talks() && call.talks());
     change("block");
     wait_until(|| !call.talks());
     doorman.expect(&format!("block {program} 203.0.113.7:3478"));
+    assert!(messages.go_on());
+
+    // Apps try QUIC too, which Doorman refuses at once. This isn't really QUIC, so Doorman has the time to see it.
+    let quic = Call::to("1.1.1.1:443");
+    assert!(quic.talks() && quic.talks() && quic.talks() && quic.talks());
+    assert!(messages.go_on(), "that is no call, and stops nothing else");
     request("1.1.1.1:80").unwrap();
     doorman.expect(&format!("allow {program} 1.1.1.1:80"));
     assert!(request("203.0.113.7:80").is_err());
