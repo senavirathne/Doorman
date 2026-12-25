@@ -2093,6 +2093,8 @@ fn socks(listener: TcpListener) -> (u16, Arc<Mutex<Vec<String>>>) {
                 notes.lock().unwrap().push(host.clone());
                 stream.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await.unwrap();
                 if host == "captive.apple.com" {
+                    // First, because closing a connection with something unread can take the answer back.
+                    assert!(stream.read(&mut [0; 1_000]).await.unwrap() > 0);
                     return stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n<TITLE>Success</TITLE>").await.unwrap();
                 }
                 let (mut from, mut to) = stream.split();
