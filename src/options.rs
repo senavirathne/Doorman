@@ -73,7 +73,12 @@ pub enum Command {
     Reset(Reset),
     RemoveProfile(ProfileName),
     ChangeKind(ProfileName, Kind),
-    Schedule(ProfileName, Option<Schedule>),
+    /// Show the times of all profiles.
+    Schedules,
+    /// Have Doorman use a profile by itself at these times too.
+    AddSchedule(ProfileName, Schedule),
+    /// No longer at these times, or at none.
+    RemoveSchedule(ProfileName, Option<Schedule>),
     /// For all data, or for that of one app or site.
     Limit(ProfileName, Part, Option<NewLimit>),
     /// Use the profile on the network with this name and router. Without a router, that is the network that this
@@ -175,7 +180,7 @@ const SPEED: &str = "a speed such as 1.1 Mbit/s";
 const PAUSE_TIME: &str = "a time such as 30 min or 2 h";
 const PROFILE: &str = "a name for a profile";
 const KIND: &str = "a kind of profile: allow-list, block-list or ask";
-const SCHEDULE: &str = "a schedule such as mon-fri 09:00-17:00";
+const SCHEDULE: &str = "a time such as mon-fri 09:00-17:00, or 2026-12-24 18:00 to 2026-12-27 08:00";
 const LIMIT: &str = "a limit such as 1 GB for 24 h or 500 MB a day";
 const APP_OR_SITE: &str = "a site such as youtube.com, or the full path of an app such as /Applications/Slack.app";
 const ROUTER: &str = "the hardware address of a router such as a4:91:b1:00:11:22";
@@ -306,9 +311,13 @@ impl Command {
                 let (part, limit) = words.split_at(amount);
                 Self::Limit(read(name, PROFILE)?, read_part(part)?, Some(read(&limit.join(" "), LIMIT)?))
             }
-            ["schedule", name, "never"] => Self::Schedule(read(name, PROFILE)?, None),
+            ["schedule"] => Self::Schedules,
+            ["schedule", name, "never"] => Self::RemoveSchedule(read(name, PROFILE)?, None),
             ["schedule", name, ref times @ ..] if !times.is_empty() => {
-                Self::Schedule(read(name, PROFILE)?, Some(read(&times.join(" "), SCHEDULE)?))
+                Self::AddSchedule(read(name, PROFILE)?, read(&times.join(" "), SCHEDULE)?)
+            }
+            ["unschedule", name, ref times @ ..] if !times.is_empty() => {
+                Self::RemoveSchedule(read(name, PROFILE)?, Some(read(&times.join(" "), SCHEDULE)?))
             }
             ["add-network", name, network] => Self::AddNetwork(read(name, PROFILE)?, network.to_string(), None),
             ["add-network", name, network, router] => {
@@ -405,6 +414,7 @@ impl Command {
             | Self::AiChanges
             | Self::LogLimit
             | Self::About
+            | Self::Schedules
             | Self::Version
             | Self::Settings
             | Self::Set(_)

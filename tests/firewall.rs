@@ -1423,6 +1423,22 @@ async fn says_which_network_this_mac_is_on() {
     assert_eq!(read().await, [router]);
 }
 
+/// Someone who has scheduled it hears of it, because apps may not connect any more.
+#[tokio::test]
+async fn uses_a_profile_at_its_times_and_says_so() {
+    let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
+    setup.change("add-profile Work allow-list").await.unwrap();
+    let mut news = setup.news().await;
+    setup.change("schedule Work 2027-01-31 11:00-13:00").await.unwrap();
+    assert_eq!(news.recv().await.unwrap().to_string(), "scheduled until 2027-01-31 13:00:00 Work");
+    assert!(exchange(setup.connect().await, b"hello").await.is_err());
+    *setup.mac.now.lock().unwrap() = "2027-01-31 13:00:00".parse().unwrap();
+    assert_eq!(news.recv().await.unwrap().to_string(), "scheduled again Default");
+    exchange(setup.connect().await, b"hello").await.unwrap();
+    assert_eq!(setup.change("schedule Work never").await, Ok(String::new()));
+    fs::remove_dir_all(setup.rules.with_extension("profiles")).unwrap();
+}
+
 #[tokio::test]
 async fn uses_the_profile_of_a_network() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;

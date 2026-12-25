@@ -317,10 +317,15 @@ impl Change {
             Command::Limit(profile, part, None) => {
                 Self::plain(format!("remove the limit of {}", limited(profile, part)))
             }
-            Command::Schedule(name, Some(times)) => {
-                Self::plain(format!("use the profile {name} by itself, at {times}", name = quoted(name)))
+            Command::AddSchedule(name, times) => {
+                let times = times.label(now);
+                Self::plain(format!("use the profile {name} by itself, {times}", name = quoted(name)))
             }
-            Command::Schedule(name, None) => {
+            Command::RemoveSchedule(name, Some(times)) => {
+                let times = times.label(now);
+                Self::plain(format!("no longer use the profile {name} by itself, {times}", name = quoted(name)))
+            }
+            Command::RemoveSchedule(name, None) => {
                 Self::plain(format!("no longer use the profile {name} at set times", name = quoted(name)))
             }
             Command::AddNetwork(name, network, router) => {

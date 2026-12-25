@@ -136,7 +136,7 @@ Open Doorman from its menu or the Applications folder to add a profile or to cha
 - Apps appear in the list when they connect, and you can add others. Open an app's sites to switch single ones.
 - Another profile, or a changed one, applies at once. It also ends open connections that it blocks.
 - A new allow list already has the parts of macOS that check certificates and sign in to networks such as a hotel's.
-- A profile can be used **by itself**: at set times, such as Work on weekdays from 9:00 to 17:00, and on chosen networks, such as a hotel's. Then Doorman goes back to the profile before. One that you choose in between stays until the next change. Doorman recognizes a network by its router.
+- A profile can be used **by itself**: at the times in the [schedule](#schedule), and on chosen networks, such as a hotel's. Then Doorman goes back to the profile before. Doorman recognizes a network by its router.
 - **All rules** shows how often each rule was used in the last 30 days, so that you can remove those you no longer need.
 - An allow list is for calls and games too. If you use a VPN, put its app on the list. Parts of macOS make some calls for other apps, such as FaceTime's. If one of them is blocked, the menu shows it under **Parts of macOS**.
 - When an allow list keeps an app from connecting, a notification says so, once a day for each app. Click it to put the app on the list. The first time, macOS asks whether Doorman may show notifications.
@@ -153,12 +153,41 @@ doorman profile Travel
 ```
 
 ```bash
-doorman schedule Travel sat-sun 08:00-20:00
+doorman add-network Travel "Hotel Zur Post"
+```
+
+### Schedule
+
+**Schedule** in the window lists when Doorman uses a profile by itself. Each profile can have as many times as you like:
+
+- **Every week,** such as Work from Monday to Friday, 9:00 to 17:00. A time can go past midnight.
+- **On a date,** such as Travel from 24 December 18:00 to 27 December 8:00. It goes from the list when it is over.
+
+A notification says when a scheduled profile begins and ends, because other apps may connect then. The menu shows until when it is in use.
+
+- When a time is over, the profile from before is back. If you choose another profile in between, that one stays until the next time begins or ends.
+- If two times overlap, a date comes before the days of the week. Otherwise, the one that began later counts, as with a break at work.
+- A time comes before a network.
+- While Doorman is [off](#turn-off), it stays off.
+- In the simple mode, **Schedule…** is next to the profile.
+
+```bash
+doorman schedule Work mon-fri 09:00-17:00
 ```
 
 ```bash
-doorman add-network Travel "Hotel Zur Post"
+doorman schedule Travel 2026-12-24 18:00 to 2026-12-27 08:00
 ```
+
+```bash
+doorman schedule
+```
+
+```bash
+doorman unschedule Work mon-fri 09:00-17:00
+```
+
+Before you go back to a version older than 0.7.3, remove the times on a date. Older versions can't read them.
 
 ## Data use
 
@@ -584,7 +613,7 @@ Everything that you can click has a command:
 | Copy for an AI | `doorman log --for-ai` |
 | Map | `doorman log --by-country` |
 | Blocklists, and your own lists | `doorman blocklists`, `doorman add-blocklist Gambling`, `doorman update-blocklists`, `doorman check-blocklist`, `doorman import-blocklist` |
-| Profiles, their kind, limits, times and networks | `doorman profiles`, `doorman kind`, `doorman limit`, `doorman schedule`, `doorman add-network` |
+| Profiles, their kind, limits, times and networks | `doorman profiles`, `doorman kind`, `doorman limit`, `doorman schedule`, `doorman unschedule`, `doorman add-network` |
 | Off, and Quit | `doorman off`, `doorman on`, `doorman quit`, `doorman start` |
 | Streaming sites | `doorman slow streaming to 1.1 Mbit/s`, `doorman streaming-sites`, `doorman add-streaming-site` |
 | Speed limits | `doorman slow "*" example.com to 1.1 Mbit/s`, or `doorman slow /Applications/Dropbox.app to 2 Mbit/s` |

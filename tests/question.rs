@@ -69,7 +69,15 @@ fn it_says_each_change_in_plain_words() {
         ),
         ("limit Travel /Applications/Chat.app none", "remove the limit of the app Chat in the profile “Travel”"),
         ("limit Travel none", "remove the limit of the profile “Travel”"),
-        ("schedule Work mon-fri 09:00-17:00", "use the profile “Work” by itself, at mon tue wed thu fri 09:00-17:00"),
+        ("schedule Work mon-fri 09:00-17:00", "use the profile “Work” by itself, Monday to Friday, 09:00 to 17:00"),
+        (
+            "schedule Travel 2026-12-25 18:00 to 2026-12-27 08:00",
+            "use the profile “Travel” by itself, tomorrow 18:00 to 27 December 08:00",
+        ),
+        (
+            "unschedule Work mon-fri 09:00-17:00",
+            "no longer use the profile “Work” by itself, Monday to Friday, 09:00 to 17:00",
+        ),
         ("schedule Work never", "no longer use the profile “Work” at set times"),
         ("add-network Work Office", "use the profile “Work” by itself on this network, “Office”"),
         ("remove-network Work Office", "no longer use the profile “Work” by itself on the network “Office”"),

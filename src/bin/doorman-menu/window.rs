@@ -12,7 +12,7 @@ use doorman::{
     Site, Subject, image_type, read_list,
 };
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::runtime::{NSObject, ProtocolObject, Sel};
+use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSModalResponseOK, NSOpenPanel,
@@ -110,19 +110,23 @@ fn licenses() -> Option<Retained<NSURL>> {
     NSBundle::mainBundle().resourceURL()?.URLByAppendingPathComponent(ns_string!("Licenses"))
 }
 
-/// What a link in the menu asks of the app's delegate.
-fn action_of(address: &str) -> Option<Sel> {
-    match address.rsplit_once('/')?.1 {
-        "open" => Some(sel!(openWindow:)),
-        "pin" => Some(sel!(pinMenu:)),
+/// What a link in the menu asks of the app's delegate, and which page of the window it is about.
+fn action_of(address: &str) -> Option<(Sel, Option<String>)> {
+    let link = address.rsplit_once('/')?.1;
+    match link.split_once('?') {
+        None if link == "open" => Some((sel!(openWindow:), None)),
+        None if link == "pin" => Some((sel!(pinMenu:), None)),
+        Some(("open", page)) => Some((sel!(showApp:), Some(format!("?{page}")))),
         _ => None,
     }
 }
 
-/// Has the app's delegate do something.
-pub fn send(action: Sel, main_thread: MainThreadMarker) {
-    // SAFETY: the delegate has all methods that this is called with.
-    unsafe { NSApplication::sharedApplication(main_thread).sendAction_to_from(action, None, None) };
+/// Has the app's delegate do something, maybe with a page.
+pub fn send(action: Sel, page: Option<&str>, main_thread: MainThreadMarker) {
+    let page = page.map(NSString::from_str);
+    let page = page.as_deref().map(|page| -> &AnyObject { page });
+    // SAFETY: the delegate has all methods that this is called with. Only `showApp:` uses the page, which is a text.
+    unsafe { NSApplication::sharedApplication(main_thread).sendAction_to_from(action, None, page) };
 }
 
 /// An app's icon, as a PNG.
@@ -202,11 +206,12 @@ define_class!(
             // SAFETY: this is the main thread.
             let url = unsafe { task.request() }.URL().and_then(|url| url.absoluteString());
             let address = url.map(|url| url.to_string()).unwrap_or_default();
-            if let Some(action) = action_of(&address) {
+            if let Some((action, page)) = action_of(&address) {
                 self.answer(task, "text/plain", b"");
                 // Afterwards, because the action can end the web view that waits for this answer.
                 return DispatchQueue::main().exec_async(move || {
-                    send(action, MainThreadMarker::new().expect("the main queue runs on the main thread"));
+                    let main_thread = MainThreadMarker::new().expect("the main queue runs on the main thread");
+                    send(action, page.as_deref(), main_thread);
                 });
             }
             let page = if address.ends_with("/web?licenses") { licenses() } else { web_page_of(&address) };
@@ -313,9 +318,9 @@ impl Desktop for Mac {
 
     fn change(&self, words: &[String]) -> Result<bool, String> {
         let request = words.to_vec();
-        send(sel!(keepMenuOpen:), self.0); // although people click in macOS's question
+        send(sel!(keepMenuOpen:), None, self.0); // although people click in macOS's question
         let result = wait_for(move || doorman::change(ACTIVITY_SOCKET, &request), self.0);
-        send(sel!(letMenuClose:), self.0);
+        send(sel!(letMenuClose:), None, self.0);
         match result {
             Ok(_) => Ok(true),
             Err(NotChanged::Cancelled) => Ok(false),

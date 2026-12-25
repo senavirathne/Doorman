@@ -58,7 +58,7 @@ pub use administrator::{administrator_answer, administrator_script};
 pub use ai::{AiApps, AiChange, AiChanges, Restriction, Undo};
 pub use approval::{NotChanged, change};
 pub use arrange::{Column, Group, GroupBy, Order, group, groups_csv};
-pub use automatic::{Automatic, Schedule};
+pub use automatic::{Automatic, Reason, Schedule, Switch, Timetable};
 pub use blocklists::{
     Blocklist, BlocklistStatus, Coverage, Difference, Download, Entry, LIST_FORMAT, Line, LineCoverage, ListAddress,
     ListSource, ListsInUse, Mistake, OwnList, OwnLists, PublicList, Purpose, Subject, format_for_ai, listed,
@@ -102,5 +102,5 @@ pub use speed::{Speed, SpeedLimit};
 pub use streaming::{HeavyAddress, StreamingAddress, StreamingSites, heavy_addresses, typed_address, typed_site};
 pub use terminal::{
     Status, ai_changes_text, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,
-    data_text, rule_uses_text, streaming_sites_text, uninstalled_text,
+    data_text, rule_uses_text, schedule_text, streaming_sites_text, uninstalled_text,
 };

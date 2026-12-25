@@ -64,7 +64,15 @@ impl Simple<'_> {
     pub(super) fn menu(&self) -> Html {
         html! {
             main.menu.simple {
-                @if !self.overview.is_stopped() { header { (self.total()) (self.profiles()) } }
+                @if !self.overview.is_stopped() {
+                    header {
+                        (self.total())
+                        div.scheduled {
+                            (self.profiles())
+                            @if let Some(until) = self.overview.until() { a.until href="open?schedule" { (until) } }
+                        }
+                    }
+                }
                 (self.notes())
                 (self.apps())
                 footer {
@@ -82,7 +90,14 @@ impl Simple<'_> {
                 @if self.overview.is_stopped() {
                     h1 { "Doorman" }
                 } @else {
-                    header { (self.total()) div.profiles { "Profile" (self.profiles()) } }
+                    @let until = self.overview.until();
+                    header {
+                        (self.total())
+                        div.profiles {
+                            "Profile" (self.profiles())
+                            a.until href="?schedule" { (until.as_deref().unwrap_or("Schedule…")) }
+                        }
+                    }
                 }
                 (self.notes())
                 (ai_changes)

@@ -33,7 +33,7 @@ pub struct Profile {
     pub kind: Kind,
     pub is_in_use: bool,
     /// When Doorman uses it by itself.
-    pub schedule: Option<Schedule>,
+    pub schedules: Vec<Schedule>,
     /// Where Doorman uses it by itself.
     pub networks: Vec<Network>,
     pub limit: Option<Limit>,
@@ -41,8 +41,8 @@ pub struct Profile {
 
 impl Profile {
     fn new(name: ProfileName, rules: &Rules, is_in_use: bool) -> Self {
-        let (schedule, networks) = (rules.schedule().cloned(), rules.networks().cloned().collect());
-        Self { name, kind: rules.kind(), is_in_use, schedule, networks, limit: rules.limit() }
+        let (schedules, networks) = (rules.schedules().cloned().collect(), rules.networks().cloned().collect());
+        Self { name, kind: rules.kind(), is_in_use, schedules, networks, limit: rules.limit() }
     }
 }
 
@@ -331,9 +331,7 @@ impl fmt::Display for Profile {
             write!(formatter, ", {}", limit.amount())?;
             limit.until.map_or(Ok(()), |end| write!(formatter, " until {}", End::At(end)))?;
         }
-        if let Some(schedule) = &self.schedule {
-            write!(formatter, ", {schedule}")?;
-        }
+        self.schedules.iter().try_for_each(|schedule| write!(formatter, ", {schedule}"))?;
         self.networks.iter().try_for_each(|network| write!(formatter, ", on {}", network.name))?;
         formatter.write_str(")")
     }

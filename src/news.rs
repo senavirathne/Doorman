@@ -6,7 +6,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::str::FromStr;
 
-use crate::{AiChange, AppPath, End, Invalid, LimitUse, Moment, ProfileName, Rule, size};
+use crate::{AiChange, AppPath, End, Invalid, LimitUse, Moment, ProfileName, Reason, Rule, Switch, size};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
@@ -17,6 +17,8 @@ pub enum News {
     Paused(Paused),
     LimitEnded(LimitEnded),
     ByAi(ByAi),
+    /// Another profile is in use, because someone has scheduled that.
+    Scheduled(Switch),
 }
 
 /// Apps that can't connect because nobody has put them on the list.
@@ -99,6 +101,23 @@ impl ByAi {
     }
 }
 
+impl Switch {
+    pub fn title(&self) -> String {
+        let again = if self.reason == Reason::TimeIsOver { "again" } else { "now" };
+        format!("The profile {} is in use {again}", self.profile)
+    }
+
+    pub fn text(&self, now: Moment) -> String {
+        let why = match self.reason {
+            Reason::Time { until: Some(until) } => format!("Until {}, as someone has scheduled it.", until.brief(now)),
+            Reason::Time { until: None } => "Someone has scheduled it.".to_string(),
+            Reason::TimeIsOver => "The time of the other one is over.".to_string(),
+            Reason::Network => "That is for this network.".to_string(),
+        };
+        format!("{why} Click to see the schedule.")
+    }
+}
+
 impl BlockedApps {
     pub fn title(&self) -> String {
         let names: Vec<&str> = self.0.iter().map(AppPath::name).collect();
@@ -131,6 +150,8 @@ impl FromStr for News {
         } else if let Some(change) = text.strip_prefix("by-ai ") {
             let (count, first) = change.split_once(' ').ok_or(Invalid)?;
             Ok(Self::ByAi(ByAi { count: count.parse().map_err(|_| Invalid)?, first: first.parse()? }))
+        } else if let Some(switch) = text.strip_prefix("scheduled ") {
+            switch.parse().map(Self::Scheduled)
         } else {
             text.parse().map(Self::Blocked)
         }
@@ -145,6 +166,7 @@ impl fmt::Display for News {
             Self::Paused(paused) => write!(formatter, "paused {paused}"),
             Self::LimitEnded(LimitEnded(usage)) => write!(formatter, "limit-ended {usage}"),
             Self::ByAi(ByAi { count, first }) => write!(formatter, "by-ai {count} {first}"),
+            Self::Scheduled(switch) => write!(formatter, "scheduled {switch}"),
         }
     }
 }

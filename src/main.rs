@@ -19,8 +19,8 @@ use doorman::{
     Options, OwnList, OwnLists, ProfileName, Profiles, Question, RULES, Reset, Router, RulesFile, SHORT_HELP, Settings,
     Status, Step, StreamingSites, VERSION, ai_changes_text, blocklists_text, by_country, change, countries_csv,
     coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed,
-    prompts_text, question_for_ai, read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text,
-    user_folder,
+    prompts_text, question_for_ai, read_list, rule_uses, rule_uses_text, schedule_text, streaming_sites_text,
+    uninstalled_text, user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -99,6 +99,7 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             let lines = off.into_iter().chain(list.iter().map(|profile| format!("{profile}\n")));
             show(&lines.collect::<String>())
         }
+        Command::Schedules => show(&schedule_text(&profiles.list()?, Moment::now())),
         Command::StreamingSites => show(&streaming_sites_text(&StreamingSites::new(rules).list()?)),
         Command::Blocklists => {
             let status = BlocklistStatus::read(ACTIVITY_SOCKET).unwrap_or_default();

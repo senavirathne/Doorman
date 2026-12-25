@@ -4,32 +4,147 @@ use std::fmt;
 use std::io;
 use std::str::FromStr;
 
-use crate::{Invalid, Moment, Profile, ProfileName, Profiles, Router};
+use crate::question::list_of;
+use crate::{Day, Invalid, Moment, Profile, ProfileName, Profiles, Router};
 
 const DAY_NAMES: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const MINUTES_OF_A_DAY: u16 = 24 * 60;
 
-/// The times at which a profile is in use, such as `mon tue 09:00-17:00`. Past midnight, it goes on into the
-/// next day.
+/// When Doorman uses a profile by itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Schedule {
-    /// From Monday on.
-    pub days: [bool; 7],
-    /// Minutes since midnight.
-    pub from: u16,
-    pub to: u16,
+pub enum Schedule {
+    /// Such as `mon tue 09:00-17:00`. Past midnight, it goes on into the next day.
+    EachWeek {
+        /// From Monday on.
+        days: [bool; 7],
+        /// Minutes since midnight.
+        from: u16,
+        to: u16,
+    },
+    /// Such as `2026-12-24 18:00 to 2026-12-27 08:00`.
+    Once { from: Moment, to: Moment },
 }
 
 impl Schedule {
     pub fn includes(&self, moment: Moment) -> bool {
-        let minute = u16::from(moment.hour) * 60 + u16::from(moment.minute);
-        let today = moment.day.weekday();
-        let yesterday = (today + 6) % 7;
-        if self.from < self.to {
-            return self.days[today] && (self.from..self.to).contains(&minute);
-        }
-        (self.days[today] && minute >= self.from) || (self.days[yesterday] && minute < self.to)
+        self.time_around(moment).is_some()
     }
+
+    /// Whether it never comes again.
+    pub fn has_ended(&self, now: Moment) -> bool {
+        matches!(self, Self::Once { to, .. } if *to <= now)
+    }
+
+    /// When the time that includes this moment began, and when it ends.
+    fn time_around(&self, moment: Moment) -> Option<(Moment, Moment)> {
+        let includes = |(from, to): &(Moment, Moment)| (*from..*to).contains(&moment);
+        self.times_from(moment.day.previous()).find(includes)
+    }
+
+    /// When it begins or ends the next time.
+    fn next_change(&self, moment: Moment) -> Option<Moment> {
+        let changes = self.times_from(moment.day.previous()).flat_map(|(from, to)| [from, to]);
+        changes.filter(|change| *change > moment).min()
+    }
+
+    /// Its times that begin on this day or in the week after it. A date has only one, whenever that is.
+    fn times_from(&self, day: Day) -> impl Iterator<Item = (Moment, Moment)> {
+        let (once, each_week) = match self {
+            Self::Once { from, to } => (Some((*from, *to)), None),
+            Self::EachWeek { days, from, to } => (None, Some((*days, *from, *to))),
+        };
+        let week = std::iter::successors(Some(day), |day| Some(day.next())).take(9);
+        let times = each_week.into_iter().flat_map(move |(days, from, to)| {
+            let is_wanted = move |day: &Day| days[day.weekday()];
+            let time = move |day: Day| (at(day, from), at(if from < to { day } else { day.next() }, to));
+            week.clone().filter(is_wanted).map(time)
+        });
+        once.into_iter().chain(times)
+    }
+
+    /// For people, who know what day it is, such as `Monday to Friday, 09:00 to 17:00`.
+    pub fn label(&self, now: Moment) -> String {
+        let time = |minutes: u16| format!("{:02}:{:02}", minutes / 60, minutes % 60);
+        match self {
+            Self::EachWeek { days, from, to } => {
+                let hours =
+                    if from == to { "all day".to_string() } else { format!("{} to {}", time(*from), time(*to)) };
+                format!("{}, {hours}", days_label(days))
+            }
+            Self::Once { from, to } if from.day == to.day => {
+                format!("{} to {:02}:{:02}", from.with_date(now), to.hour, to.minute)
+            }
+            Self::Once { from, to } => format!("{} to {}", from.with_date(now), to.with_date(now)),
+        }
+    }
+}
+
+fn at(day: Day, minutes: u16) -> Moment {
+    Moment { day, hour: (minutes / 60) as u8, minute: (minutes % 60) as u8, second: 0 }
+}
+
+/// Such as `Monday to Friday`, or `Monday, Wednesday and Friday`.
+fn days_label(days: &[bool; 7]) -> String {
+    const NAMES: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    let chosen: Vec<usize> = (0..7).filter(|day| days[*day]).collect();
+    match chosen[..] {
+        [0, .., 6] if chosen.len() == 7 => "Every day".to_string(),
+        [first, _, .., last] if last - first + 1 == chosen.len() && chosen.len() > 2 => {
+            format!("{} to {}", NAMES[first], NAMES[last])
+        }
+        _ => list_of(&chosen.iter().map(|day| NAMES[*day].to_string()).collect::<Vec<_>>()),
+    }
+}
+
+/// What the times of all profiles come to.
+pub struct Timetable<'a>(&'a [Profile]);
+
+impl<'a> Timetable<'a> {
+    pub fn new(profiles: &'a [Profile]) -> Self {
+        Self(profiles)
+    }
+
+    /// The profile whose time it is. A date comes before the days of the week. Between two of the same kind, the one that
+    /// began later wins, as a break does at work.
+    pub fn profile_at(&self, moment: Moment) -> Option<&'a ProfileName> {
+        let time = |profile: &'a Profile| {
+            let schedules = profile.schedules.iter();
+            let rank = move |schedule: &Schedule| {
+                let (began, _) = schedule.time_around(moment)?;
+                Some((matches!(schedule, Schedule::Once { .. }), began))
+            };
+            Some((schedules.filter_map(rank).max()?, &profile.name))
+        };
+        // The first of equals, by its name
+        self.0.iter().rev().filter_map(time).max_by_key(|(rank, _)| *rank).map(|(_, name)| name)
+    }
+
+    /// When the time of another profile begins, or none's. None if that never happens.
+    pub fn next_change(&self, moment: Moment) -> Option<Moment> {
+        let now = self.profile_at(moment);
+        let schedules = || self.0.iter().flat_map(|profile| &profile.schedules);
+        let next = |moment: &Moment| schedules().filter_map(|schedule| schedule.next_change(*moment)).min();
+        // Every day can begin a new time of the same profile. A week later, it all begins again, except for dates.
+        let most = 14 * schedules().count() + 14;
+        std::iter::successors(next(&moment), next).take(most).find(|change| self.profile_at(*change) != now)
+    }
+}
+
+/// What Doorman has just done by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Switch {
+    pub profile: ProfileName,
+    pub reason: Reason,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// It is time for this profile. None if that never ends.
+    Time { until: Option<Moment> },
+    /// That is over, so another one is back.
+    TimeIsOver,
+    /// The Mac has come to a network, or has left one.
+    Network,
 }
 
 /// Switches between profiles when the time or the network changes.
@@ -37,35 +152,88 @@ pub struct Automatic {
     profiles: Profiles,
     /// The profile that belonged to the time or the network at the last check.
     last: Option<ProfileName>,
+    /// Whether that was for the network.
+    was_for_network: bool,
 }
 
 impl Automatic {
     pub fn new(profiles: Profiles) -> Self {
         // The time or the network can have changed while the Mac was off.
         let last = profiles.in_use_for_now().ok().flatten();
-        Self { profiles, last }
+        Self { profiles, last, was_for_network: false }
     }
 
-    /// Returns the profile that it has switched to, if any. A profile that someone picks stays until another
-    /// time begins or ends, or the network changes.
-    pub fn check(&mut self, now: Moment, routers: &[Router]) -> io::Result<Option<ProfileName>> {
-        let is_time = |profile: &Profile| profile.schedule.as_ref().is_some_and(|schedule| schedule.includes(now));
-        let is_place = |profile: &Profile| {
+    /// Returns what it has done, if anything. A profile that someone picks stays until another time begins or ends, or the
+    /// network changes.
+    pub fn check(&mut self, now: Moment, routers: &[Router]) -> io::Result<Option<Switch>> {
+        self.forget_past_dates(now)?;
+        let is_place = |profile: &&Profile| {
             // Between two networks nothing can connect, so nothing has to change.
             let stays = routers.is_empty() && self.last.as_ref() == Some(&profile.name);
             profile.networks.iter().any(|network| stays || routers.contains(&network.router))
         };
-        let mut profiles = self.profiles.list()?.into_iter();
-        let wanted = profiles.find(|profile| is_time(profile) || is_place(profile)).map(|profile| profile.name);
-        if wanted == self.last {
+        let profiles = self.profiles.list()?;
+        let timetable = Timetable::new(&profiles);
+        let time = timetable.profile_at(now).map(|name| (name, Reason::Time { until: timetable.next_change(now) }));
+        let place = || profiles.iter().find(is_place).map(|profile| (&profile.name, Reason::Network));
+        let wanted = time.or_else(place);
+        let name = wanted.as_ref().map(|(name, _)| (*name).clone());
+        if name == self.last {
             return Ok(None);
         }
-        let new = match &wanted {
-            Some(name) => self.profiles.switch_for_now(name)?,
-            None => self.profiles.switch_back()?,
+        let is_time_over = self.last.is_some() && !self.was_for_network;
+        let (new, reason) = match wanted {
+            Some((name, reason @ Reason::Time { .. })) => (self.profiles.switch_for_now(name)?, reason),
+            Some((name, _)) if is_time_over => (self.profiles.switch_for_now(name)?, Reason::TimeIsOver),
+            Some((name, _)) => (self.profiles.switch_for_now(name)?, Reason::Network),
+            None if is_time_over => (self.profiles.switch_back()?, Reason::TimeIsOver),
+            None => (self.profiles.switch_back()?, Reason::Network),
         };
-        self.last = wanted;
-        Ok(new)
+        self.was_for_network = reason == Reason::Network;
+        self.last = name;
+        Ok(new.map(|profile| Switch { profile, reason }))
+    }
+
+    fn forget_past_dates(&self, now: Moment) -> io::Result<()> {
+        for profile in self.profiles.list()? {
+            if profile.schedules.iter().any(|schedule| schedule.has_ended(now)) {
+                let rules = self.profiles.rules(&profile.name)?;
+                rules.change(|rules| rules.remove_schedules(|schedule| schedule.has_ended(now)))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Such as `until 2026-12-21 17:00:00 Work`.
+impl fmt::Display for Switch {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self.reason {
+            Reason::Time { until: Some(until) } => write!(formatter, "until {until} ")?,
+            Reason::Time { until: None } => formatter.write_str("always ")?,
+            Reason::TimeIsOver => formatter.write_str("again ")?,
+            Reason::Network => formatter.write_str("network ")?,
+        }
+        self.profile.fmt(formatter)
+    }
+}
+
+impl FromStr for Switch {
+    type Err = Invalid;
+
+    fn from_str(text: &str) -> Result<Self, Invalid> {
+        let (reason, rest) = text.split_once(' ').ok_or(Invalid)?;
+        let (reason, profile) = match reason {
+            "until" => {
+                let at = rest.match_indices(' ').nth(1).ok_or(Invalid)?.0;
+                (Reason::Time { until: Some(rest[..at].parse()?) }, &rest[at + 1..])
+            }
+            "always" => (Reason::Time { until: None }, rest),
+            "again" => (Reason::TimeIsOver, rest),
+            "network" => (Reason::Network, rest),
+            _ => return Err(Invalid),
+        };
+        Ok(Self { profile: profile.parse()?, reason })
     }
 }
 
@@ -73,7 +241,17 @@ impl FromStr for Schedule {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
+        if let Some((from, to)) = text.split_once(" to ") {
+            let (from, to) = (from.trim().parse()?, to.trim().parse()?);
+            return if from < to { Ok(Self::Once { from, to }) } else { Err(Invalid) };
+        }
         let (names, hours) = text.trim().rsplit_once(' ').ok_or(Invalid)?;
+        let (from, to) = hours.split_once('-').ok_or(Invalid)?;
+        let (from, to) = (minutes(from)?, minutes(to)?);
+        if let Ok(day) = names.parse::<Day>() {
+            let last = if from < to { day } else { day.next() };
+            return Ok(Self::Once { from: at(day, from), to: at(last, to) });
+        }
         let day = |name: &str| DAY_NAMES.iter().position(|day| *day == name).ok_or(Invalid);
         let mut days = [false; 7];
         for name in names.split_whitespace() {
@@ -87,8 +265,7 @@ impl FromStr for Schedule {
             }
             days[range].fill(true);
         }
-        let (from, to) = hours.split_once('-').ok_or(Invalid)?;
-        Ok(Self { days, from: minutes(from)?, to: minutes(to)? })
+        Ok(Self::EachWeek { days, from, to })
     }
 }
 
@@ -101,10 +278,17 @@ fn minutes(time: &str) -> Result<u16, Invalid> {
 
 impl fmt::Display for Schedule {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        for (name, _) in DAY_NAMES.iter().zip(self.days).filter(|(_, is_on)| *is_on) {
-            write!(formatter, "{name} ")?;
+        match self {
+            Self::EachWeek { days, from, to } => {
+                for (name, _) in DAY_NAMES.iter().zip(days).filter(|(_, is_on)| **is_on) {
+                    write!(formatter, "{name} ")?;
+                }
+                write!(formatter, "{:02}:{:02}-{:02}:{:02}", from / 60, from % 60, to / 60, to % 60)
+            }
+            Self::Once { from, to } => {
+                let time = |moment: &Moment| format!("{} {:02}:{:02}", moment.day, moment.hour, moment.minute);
+                write!(formatter, "{} to {}", time(from), time(to))
+            }
         }
-        let Self { from, to, .. } = self;
-        write!(formatter, "{:02}:{:02}-{:02}:{:02}", from / 60, from % 60, to / 60, to % 60)
     }
 }

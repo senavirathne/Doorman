@@ -16,6 +16,7 @@ mod overview;
 mod pause;
 mod profile;
 mod rules;
+mod schedule;
 mod settings;
 mod simple;
 mod speed;
@@ -134,6 +135,7 @@ enum Page {
     /// The blocklist in the draft.
     List,
     Streaming,
+    Schedule,
     Terminal,
     /// With a note about what was done.
     Settings(Option<&'static str>),
@@ -165,6 +167,11 @@ impl<D: Desktop> Pages<D> {
         if !is_menu && mode == Mode::Simple && query.has("about") {
             return document(self.about_page(&query, mode), None, mode, is_menu);
         }
+        if !is_menu && mode == Mode::Simple && query.has("schedule") {
+            let problem = changed.and_then(|()| self.change_schedule(&query)).err();
+            let again = self.again(&Page::Schedule, &query);
+            return document(self.schedule_page(&query, mode, problem), again, mode, is_menu);
+        }
         if is_menu || mode == Mode::Simple {
             let problem = changed.and_then(|()| self.change_at_once(&query)).err();
             let content = match (is_menu, mode) {
@@ -180,6 +187,7 @@ impl<D: Desktop> Pages<D> {
         let (page, problem) = match changed.and_then(|()| self.change(&query)) {
             Ok(page) => (page, None),
             Err(problem) if query.has("streaming") => (Page::Streaming, Some(problem)),
+            Err(problem) if query.has("schedule") => (Page::Schedule, Some(problem)),
             Err(problem) if query.has("terminal") => (Page::Terminal, Some(problem)),
             Err(problem) if query.has("add") => (Page::New, Some(problem)),
             Err(problem) if query.has("off") => (Page::Off, Some(problem)),
@@ -204,6 +212,7 @@ impl<D: Desktop> Pages<D> {
             Page::Blocklists(note) => self.blocklists_page(&query, note, problem),
             Page::List => self.list_page(&query, problem),
             Page::Streaming => self.streaming_page(&query, problem),
+            Page::Schedule => self.schedule_page(&query, mode, problem),
             Page::Terminal => self.terminal_page(&query, problem),
             Page::Settings(note) => self.settings_page(note, problem),
             Page::About => self.about_page(&query, mode),
@@ -234,6 +243,8 @@ impl<D: Desktop> Pages<D> {
             Page::Blocklists(_) => "?blocklists".to_string(),
             Page::List | Page::About => return None,
             Page::Streaming => "?streaming".to_string(),
+            Page::Schedule if query.has("once") => "?schedule&once".to_string(),
+            Page::Schedule => "?schedule".to_string(),
             Page::Terminal => "?terminal".to_string(),
             Page::Settings(_) => "?settings".to_string(),
         })
@@ -269,6 +280,9 @@ impl<D: Desktop> Pages<D> {
         if query.has("streaming") {
             return self.change_streaming_sites(query).map(|()| Page::Streaming);
         }
+        if query.has("schedule") {
+            return self.change_schedule(query).map(|()| Page::Schedule);
+        }
         if query.has("terminal") {
             return self.change_scope(query).map(|()| Page::Terminal);
         }
@@ -300,21 +314,6 @@ impl<D: Desktop> Pages<D> {
             return Ok(Page::Profile(None));
         } else if let Some(kind) = query.get::<Kind>("kind") {
             self.request(&[&"kind", &profile, &kind])?;
-        } else if query.has("schedule") {
-            let days = DAYS.map(|(key, _)| query.has(key).then_some(key)).into_iter().flatten().collect::<Vec<_>>();
-            let hours = format!("{}-{}", query.text("from").unwrap_or_default(), query.text("to").unwrap_or_default());
-            if days.is_empty() {
-                return Err("Choose at least one day.".to_string());
-            }
-            let words = days.iter().map(|day| day as &dyn Display);
-            let command: Vec<&dyn Display> = [&"schedule" as &dyn Display, &profile]
-                .into_iter()
-                .chain(words)
-                .chain([&hours as &dyn Display])
-                .collect();
-            self.request(&command)?;
-        } else if query.has("unschedule") {
-            self.request(&[&"schedule", &profile, &"never"])?;
         } else if query.has("slow") {
             let streaming = self.streaming_sites().list().map_err(|error| error.to_string())?;
             self.change_rules(&profile, speed::command(query, self.settings().speed_unit, &streaming)?)?;
@@ -654,6 +653,7 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
             a aria-current=[matches!(page, Page::Connections).then_some("page")] href="?connections" { "Connections" }
             a aria-current=[matches!(page, Page::Blocklists(_) | Page::List).then_some("page")] href="?blocklists" { "Blocklists" }
             a aria-current=[matches!(page, Page::Streaming).then_some("page")] href="?streaming" { "Streaming sites" }
+            a aria-current=[matches!(page, Page::Schedule).then_some("page")] href="?schedule" { "Schedule" }
             a aria-current=[matches!(page, Page::Terminal).then_some("page")] href="?terminal" { "Terminal and AI" }
             a aria-current=[matches!(page, Page::Settings(_)).then_some("page")] href="?settings" { "Settings" }
             a aria-current=[matches!(page, Page::About).then_some("page")] href="?about" { "About" }

@@ -70,6 +70,11 @@ impl Moment {
             _ => format!("{} {} {hour:02}:{minute:02}", day.day, day.month_name()),
         }
     }
+
+    /// Such as `today 18:00`, or `2 January 2027 18:00` in another year.
+    pub(crate) fn with_date(self, now: Self) -> String {
+        format!("{} {:02}:{:02}", self.day.brief(now.day), self.hour, self.minute)
+    }
 }
 
 /// Such as `45 s`, `12 min` or `3 h 5 min`.
@@ -125,6 +130,7 @@ impl Day {
         match today.number() - self.number() {
             0 => "today".to_string(),
             1 => "yesterday".to_string(),
+            -1 => "tomorrow".to_string(),
             _ if self.year == today.year => format!("{} {}", self.day, self.month_name()),
             _ => format!("{} {} {}", self.day, self.month_name(), self.year),
         }
@@ -136,6 +142,14 @@ impl Day {
 
     pub fn next(self) -> Self {
         if self.day < self.end_of_month().day { Self { day: self.day + 1, ..self } } else { self.next_month() }
+    }
+
+    pub(crate) fn previous(self) -> Self {
+        if self.day > 1 {
+            return Self { day: self.day - 1, ..self };
+        }
+        let (year, month) = if self.month == 1 { (self.year - 1, 12) } else { (self.year, self.month - 1) };
+        Self { year, month, day: 1 }.end_of_month()
     }
 
     /// The last day of its month.

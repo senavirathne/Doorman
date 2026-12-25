@@ -172,9 +172,17 @@ fn reads_the_commands_for_profiles() {
     assert_eq!(command(&["add-profile", "Travel light", "allow-list"]), Command::AddProfile(travel(), Kind::AllowList));
     assert_eq!(command(&["remove-profile", "Travel light"]), Command::RemoveProfile(travel()));
     assert_eq!(command(&["kind", "Travel light", "ask"]), Command::ChangeKind(travel(), Kind::Ask));
-    let weekdays = Some("mon-fri 09:00-17:00".parse().unwrap());
-    assert_eq!(command(&["schedule", "Travel light", "mon-fri", "9:00-17:00"]), Command::Schedule(travel(), weekdays));
-    assert_eq!(command(&["schedule", "Travel light", "never"]), Command::Schedule(travel(), None));
+    let times = || "mon-fri 09:00-17:00".parse().unwrap();
+    assert_eq!(command(&["schedule"]), Command::Schedules);
+    assert_eq!(
+        command(&["schedule", "Travel light", "mon-fri", "9:00-17:00"]),
+        Command::AddSchedule(travel(), times())
+    );
+    let removal = Command::RemoveSchedule(travel(), Some(times()));
+    assert_eq!(command(&["unschedule", "Travel light", "mon-fri", "9:00-17:00"]), removal);
+    assert_eq!(command(&["schedule", "Travel light", "never"]), Command::RemoveSchedule(travel(), None));
+    let journey = Command::AddSchedule(travel(), "2026-12-24 18:00 to 2026-12-27 08:00".parse().unwrap());
+    assert_eq!(command(&["schedule", "Travel light", "2026-12-24", "18:00", "to", "2026-12-27", "8:00"]), journey);
     for limit in ["1.5 GB a month", "1 GB for 24 h", "500 MB a day until 2027-01-05 12:00", "2 GB until midnight"] {
         let words = [&["limit", "Travel light"][..], &limit.split(' ').collect::<Vec<_>>()].concat();
         assert_eq!(command(&words), Command::Limit(travel(), Part::EVERYTHING, Some(limit.parse().unwrap())));
@@ -350,7 +358,7 @@ fn says_what_is_wrong() {
         (&["set", "speeds", "fast"], "“fast” isn’t one of these: Mbit/s, MB/s."),
         (&["do", "set speeds MB/s"], "set speeds MB/s: This only works on its own."),
         (&["log", "week"], "“week” isn’t a number of days or a filter such as --by-domain."),
-        (&["schedule", "Travel", "now"], "“now” isn’t a schedule such as mon-fri 09:00-17:00."),
+        (&["schedule", "Travel", "now"], "“now” isn’t a time such as mon-fri 09:00-17:00, or 2026-12-24 18:00 to"),
         (&["limit", "Travel", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 1 GB for 24 h or 500 MB a day."),
         (&["limit", "Travel", "a.com", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 1 GB for 24 h or 500 MB a day."),
         (&["limit", "Travel", "a.com", "/Applications/Chat.app", "1", "GB", "a", "day"], "“a.com” isn’t an app."),
@@ -452,6 +460,7 @@ fn the_help_shows_every_command() {
         "kind",
         "limit",
         "schedule",
+        "unschedule",
         "add-network",
         "remove-network",
         "blocklists",

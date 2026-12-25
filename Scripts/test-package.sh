@@ -551,8 +551,18 @@ sudo doorman profile Default
 in_use() { doorman profiles | grep -q "^\* $1 "; }
 sudo doorman schedule Travel daily 00:00-24:00
 check "a profile is used when its time comes" within 10 in_use Travel
+check "a notification says so" tells 20 "The profile Travel is in use now" "?schedule"
 sudo doorman schedule Travel never
 check "then the one before is back" within 10 in_use Default
+check "a notification says that too" tells 20 "The profile Default is in use again" "?schedule"
+minute() { date -v"$1M" "+%Y-%m-%d %H:%M"; }
+sudo doorman schedule Travel "$(minute -2)" to "$(minute +9)"
+check "a time can be on a date" within 10 in_use Travel
+check "the window has a page for the schedule" within 10 page Schedule press
+check "it has that time" within 10 page "Remove Travel, today*"
+screencapture -x schedule.png
+sudo doorman schedule Travel never
+check "without it, the one before is back" within 10 in_use Default
 sudo doorman limit Travel 1 KB a day
 sudo doorman profile Travel
 fetch https://www.iana.org  # because it counts from now on

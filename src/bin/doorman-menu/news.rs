@@ -4,7 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use block2::RcBlock;
-use doorman::{ACTIVITY_SOCKET, App, BlockedApps, News, Paused, Profiles, RULES, Rule};
+use doorman::{ACTIVITY_SOCKET, App, BlockedApps, Moment, News, Paused, Profiles, RULES, Rule};
 use objc2::runtime::Bool;
 use objc2_foundation::{NSBundle, NSError, NSString};
 use objc2_user_notifications::{
@@ -60,6 +60,7 @@ fn post(news: &News) {
         News::Paused(paused) => (String::new(), paused.title(), paused.text()),
         News::LimitEnded(ended) => (String::new(), ended.title(), ended.text()),
         News::ByAi(changes) => (AI_CHANGES.to_string(), changes.title(), changes.text()),
+        News::Scheduled(switch) => ("?schedule".to_string(), switch.title(), switch.text(Moment::now())),
     };
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(&title));
