@@ -245,7 +245,7 @@ doorman schedule
 doorman unschedule Work mon-fri 09:00-17:00
 ```
 
-Times for Off need version 0.7.4 or later. Before you go back to a version older than 0.7.3, remove the times on a date. Older versions can't read them.
+Times for Off need version 0.7.5 or later. Before you go back to a version older than 0.7.3, remove the times on a date. Older versions can't read them.
 
 ## Data use
 
