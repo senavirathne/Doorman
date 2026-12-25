@@ -14,6 +14,9 @@ check() {  # check <description> <command...>
     echo "::error::FAILED: $1"
     failures=$((failures + 1))
     show_filter
+    # The network of a test Mac can be bad, whatever Doorman does.
+    past_doorman /usr/bin/curl --silent --output /dev/null --max-time 10 \
+        --write-out 'Without Doorman, www.iana.org answers with %{http_code} after %{time_total} s\n' https://www.iana.org
     tail -3 doorman.log | cut -c1-200
 }
 
