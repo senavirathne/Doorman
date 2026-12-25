@@ -464,7 +464,8 @@ check "the window has a page about Doorman" page About press
 check "it says which version this is" within 10 page "$(doorman version)*"
 screencapture -x about.png
 check "it leads to the other licenses" page "Other licenses…" press
-check "they are in a folder" within 10 is_shown 'window "Licenses" of process "Finder"'
+folders() { osascript -e 'tell application "System Events" to get name of windows of process "Finder"'; }
+check "they are in a folder" within 30 shows "(^|, )Licenses(,|$)" folders  # Finder's first window can take a while
 osascript -e 'tell application "Finder" to close windows'
 check "the window has a page for the connections" page Connections press
 sleep 2
