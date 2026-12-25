@@ -14,8 +14,8 @@ use crate::sockets::{end, field};
 const LENGTH: usize = 297;
 const UDP: u8 = 17;
 const IPV4: u8 = 2;
-/// The name that pf gives to a state that belongs to no interface.
-const ALL: &str = "all";
+/// The name that pf gives to a state that belongs to no interface, from xnu's <bsd/net/pf_if.c>.
+const ALL: &str = "ALL";
 
 /// What an app exchanges with one address over UDP, such as in a call.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -472,6 +472,23 @@ fn a_call_of_a_blocked_app_stops() {
     }
 }
 
+/// A connection that an app keeps open, as for its messages.
+struct Messages(TcpStream);
+
+impl Messages {
+    fn to(server: &str) -> Self {
+        let connection = TcpStream::connect(server).unwrap();
+        connection.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        Self(connection)
+    }
+
+    /// Whether the server answers once more.
+    fn go_on(&self) -> bool {
+        let is_sent = (&self.0).write_all(b"HEAD / HTTP/1.1\r\nHost: 1.1.1.1\r\n\r\n").is_ok();
+        is_sent && BufReader::new(&self.0).lines().map_while(Result::ok).any(|line| line.is_empty())
+    }
+}
+
 /// Its other connections go on, except to the server of the call, where it could go on over TCP.
 #[test]
 #[ignore = "takes over the network"]
@@ -479,11 +496,18 @@ fn only_the_calls_of_an_app_stop() {
     let doorman = Doorman::start("");
     let program = this_program();
     let change = |action: &str| assert!(self::doorman(&[action, &program, "calls"]).status().unwrap().success());
+    let messages = Messages::to("1.1.1.1:80");
     let call = Call::to("203.0.113.7:3478"); // nobody has this address
     assert!(call.talks() && call.talks() && call.talks());
     change("block");
     wait_until(|| !call.talks());
     doorman.expect(&format!("block {program} 203.0.113.7:3478"));
+    assert!(messages.go_on());
+
+    // Apps try QUIC too, which Doorman refuses at once. This isn't really QUIC, so Doorman has the time to see it.
+    let quic = Call::to("1.1.1.1:443");
+    assert!(quic.talks() && quic.talks() && quic.talks() && quic.talks());
+    assert!(messages.go_on(), "that is no call, and stops nothing else");
     request("1.1.1.1:80").unwrap();
     doorman.expect(&format!("allow {program} 1.1.1.1:80"));
     assert!(request("203.0.113.7:80").is_err());
