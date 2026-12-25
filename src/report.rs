@@ -128,8 +128,9 @@ impl Filter {
             Column::Data => vec![size(line.sent), size(line.received)],
             Column::Speed => self.speed_unit.text(line.downloaded.speed()).into_iter().collect(),
             Column::Last => {
-                let Moment { hour, minute, .. } = line.last;
-                vec![format!("{hour:02}:{minute:02}"), line.last.to_string()]
+                let Moment { day, hour, minute, .. } = line.last;
+                let texts = [format!("{hour:02}:{minute:02}"), format!("{} {}", day.short(), day.year)];
+                texts.into_iter().chain([line.last.to_string()]).collect()
             }
         }
     }

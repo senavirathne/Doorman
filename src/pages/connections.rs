@@ -40,7 +40,7 @@ impl<D: Desktop> Pages<D> {
         });
         let profiles = self.profiles.list()?;
         let in_use = profiles.iter().find(|profile| profile.is_in_use);
-        let found = Found { lines: &lines, countries, selection, in_use };
+        let found = Found { lines: &lines, countries, selection, in_use, today: now.day };
         Ok(html! {
             (navigation(&profiles, &Page::Connections))
             main.finder {
@@ -106,6 +106,7 @@ pub(super) struct Found<'a> {
     pub(super) countries: &'a Countries,
     pub(super) selection: &'a Selection,
     pub(super) in_use: Option<&'a Profile>,
+    pub(super) today: Day,
 }
 
 /// How the page shows the connections, as Finder shows files.

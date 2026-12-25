@@ -164,6 +164,7 @@ fn a_regular_expression_can_be_about_one_column() {
     assert_eq!(found(&[("speed", "^0[.]07 Mbit/s$")]), ["Microsoft Edge static.xx.fbcdn.net"]);
     assert_eq!(found(&[("last", "^09:[45]")]), ["nc 192.168.8.1", "Microsoft Edge example.com"]);
     assert_eq!(found(&[("last", "^2026-12-22 09:00")]), ["Microsoft Edge www.facebook.com"]);
+    assert_eq!((found(&[("last", "^22 Dec")]).len(), found(&[("last", "^21 Dec")]).len()), (5, 0));
     assert_eq!(found(&[("last", "^(22|23|0[0-5]):")]).len(), 0);
     assert_eq!(found(&[("site", "")]).len(), 5);
     assert!(found(&[("site", "ads(")]).is_empty());

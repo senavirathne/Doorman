@@ -166,6 +166,11 @@ impl Day {
         }
     }
 
+    /// For narrow columns, such as `26 Dec`.
+    pub(crate) fn short(self) -> String {
+        format!("{} {}", self.day, &self.month_name()[..3])
+    }
+
     /// Such as `tomorrow`, or `on 26 December`.
     pub(crate) fn with_on(self, today: Self) -> String {
         let brief = self.brief(today);
