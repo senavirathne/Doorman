@@ -811,6 +811,12 @@ fn the_connections_page_shows_any_days_that_are_kept() {
     );
     assert_eq!(mac.reads.take(), ["2026-12-21", "2025-07-20", "2025-07-20"], "nothing else");
 
+    let mut new = FakeDesktop::new("first-day", "allow * *\n", &[]);
+    new.log = vec![line("2026-12-22", "a.example")];
+    let page = new.click(&new.open("doorman://window/?connections"), "Other days…");
+    assert!(page.contains("The log begins today.") && page.contains("value=\"2026-12-22\""), "{page}");
+    assert!(!page.contains("value=\"2026-12-21\"") && rows(&page).len() == 1, "there is nothing before: {page}");
+
     let (pages, lines) = (mac.pages(), |body: &str| body.matches("<td class=\"number\">3</td>").count());
     let week = || pages.open("doorman://window/?connections&days=7").body;
     assert!(rows(&week())[0].contains("22 Dec<") && mac.reads.take().len() == 2, "this year goes without saying");
