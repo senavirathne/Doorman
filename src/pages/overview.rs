@@ -11,7 +11,7 @@ use super::{Desktop, EVERYTHING, Listed, Off, Pages, percent};
 use crate::data_use::CALLS;
 use crate::{
     Action, Activity, App, AppPath, DataUse, Destination, Host, LimitUse, MenuData, Moment, Period, PlaceUse, Profile,
-    RecentConnection, Rules, Settings, Site, Speed, SpeedLimit, SpeedUnit, StreamingAddress, size,
+    RecentConnection, Rules, Settings, Site, Speed, SpeedLimit, SpeedUnit, StreamingAddress, Timetable, size,
 };
 
 /// Of an app, those that use data.
@@ -73,6 +73,15 @@ pub(super) struct PlaceEntry {
 }
 
 impl Overview<'_> {
+    /// Until when the profile in use is there, if someone has scheduled it.
+    pub(super) fn until(&self) -> Option<String> {
+        let timetable = Timetable::new(self.profiles);
+        let planned = timetable.profile_at(self.now)?;
+        let is_in_use = self.profiles.iter().any(|profile| profile.is_in_use && profile.name == *planned);
+        let until = timetable.next_change(self.now).filter(|_| is_in_use)?;
+        Some(format!("until {}", until.brief(self.now)))
+    }
+
     /// Then nobody knows how much data apps use, and nothing can change.
     pub(super) fn is_stopped(&self) -> bool {
         self.off == Some(Off::NoFirewall)

@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use doorman::{
-    ACTIVITY_SOCKET, App, BlockedApps, Dismissed, News, Paused, Profiles, RULES, Rule, Settings, Warning, Warnings,
-    user_folder,
+    ACTIVITY_SOCKET, App, BlockedApps, Dismissed, Moment, News, Paused, Profiles, RULES, Rule, Settings, Warning,
+    Warnings, user_folder,
 };
 use objc2::runtime::Bool;
 use objc2_foundation::{NSBundle, NSError, NSString};
@@ -73,6 +73,7 @@ fn post(news: &News) {
         News::LimitEnded(ended) => (String::new(), ended.title(), ended.text()),
         News::ByAi(changes) => (AI_CHANGES.to_string(), changes.title(), changes.text()),
         News::Warning(warning) => (PRIVACY.to_string(), warning.title(), warning.text.clone()),
+        News::Scheduled(switch) => ("?schedule".to_string(), switch.title(), switch.text(Moment::now())),
     };
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(&title));

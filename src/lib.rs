@@ -65,7 +65,7 @@ pub use administrator::{administrator_answer, administrator_script};
 pub use ai::{AiApps, AiChange, AiChanges, Restriction, Undo};
 pub use approval::{NotChanged, change};
 pub use arrange::{Column, Group, GroupBy, Order, group, groups_csv};
-pub use automatic::{Automatic, Schedule};
+pub use automatic::{Automatic, Reason, Schedule, Switch, Timetable};
 pub use blocklists::{
     Blocklist, BlocklistStatus, Coverage, Difference, Download, Entry, LIST_FORMAT, Line, LineCoverage, ListAddress,
     ListSource, ListsInUse, Mistake, OwnList, OwnLists, PublicList, Purpose, Subject, format_for_ai, listed,
@@ -106,7 +106,7 @@ pub use reset::Reset;
 pub use rule::{Action, App, Connection, Destination, End, Host, LOCAL_NETWORKS, Range, Rule};
 pub use rules::{InvalidLine, Rules};
 pub use rules_file::RulesFile;
-pub use settings::{MenuData, Mode, Setting, Settings, SpeedUnit, Warnings};
+pub use settings::{MenuData, Mode, Setting, Settings, SpeedUnit, Theme, Warnings};
 pub use signer::Signer;
 pub use site::Site;
 pub use sockets::{Socket, sender, sockets};
@@ -114,7 +114,7 @@ pub use speed::{Speed, SpeedLimit};
 pub use streaming::{HeavyAddress, StreamingAddress, StreamingSites, heavy_addresses, typed_address, typed_site};
 pub use terminal::{
     Status, ai_changes_text, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,
-    data_text, proxies_text, rule_uses_text, streaming_sites_text, uninstalled_text,
+    data_text, proxies_text, rule_uses_text, schedule_text, streaming_sites_text, uninstalled_text,
 };
 pub use tunnel::{ServerStream, Target};
 pub use warnings::{Dismissed, Warning, WarningKind, warnings_text};

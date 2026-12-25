@@ -5,14 +5,14 @@ use std::{env, mem, thread};
 
 use block2::DynBlock;
 use dispatch2::{DispatchQueue, MainThreadBound};
-use doorman::{Setting, Settings, user_folder};
+use doorman::{Setting, Settings, Theme, user_folder};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEvent, NSEventMask, NSImage, NSMenu,
-    NSMenuItem, NSPopover, NSPopoverBehavior, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
-    NSViewController, NSWindowDelegate,
+    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSApplicationActivationPolicy,
+    NSApplicationDelegate, NSEvent, NSEventMask, NSImage, NSMenu, NSMenuItem, NSPopover, NSPopoverBehavior,
+    NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength, NSViewController, NSWindowDelegate,
 };
 use objc2_foundation::{
     NSNotification, NSObjectNSThreadPerformAdditions, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
@@ -47,7 +47,7 @@ pub fn run() {
     let controller = Controller::new(main_thread);
     app.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
     app.setMainMenu(Some(&shortcuts(main_thread)));
-    watch_pin();
+    watch_settings();
     if news::listen(controller.door(main_thread)) {
         let center = UNUserNotificationCenter::currentNotificationCenter();
         center.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
@@ -206,12 +206,15 @@ define_class!(
             self.pin(!self.is_pinned());
         }
 
-        /// Someone has changed the setting, such as with `doorman set pin on`.
-        #[unsafe(method(followPin:))]
-        fn follow_pin(&self, _: Option<&AnyObject>) {
-            let is_wanted = Settings::load(&user_folder()).is_pinned;
-            if is_wanted != self.is_pinned() {
-                self.pin(is_wanted);
+        /// Someone has changed something, such as with `doorman set pin on`.
+        #[unsafe(method(followSettings:))]
+        fn follow_settings(&self, _: Option<&AnyObject>) {
+            let Settings { is_pinned, theme, .. } = Settings::load(&user_folder());
+            let appearance = appearance(theme);
+            NSApplication::sharedApplication(self.mtm()).setAppearance(appearance.as_deref());
+            self.ivars().popover.setAppearance(appearance.as_deref()); // otherwise it looks like the menu bar
+            if is_pinned != self.is_pinned() {
+                self.pin(is_pinned);
             }
         }
 
@@ -332,7 +335,7 @@ fn save_pin(is_pinned: bool) {
 
 /// Tells the menu when someone changes the settings. Also at the start, so that a pinned menu comes back. The value itself
 /// can be the same as at the last look, such as when someone closes the menu and a command pins it again at once.
-fn watch_pin() {
+fn watch_settings() {
     thread::spawn(|| {
         let mut last = None;
         loop {
@@ -340,12 +343,23 @@ fn watch_pin() {
             if mem::replace(&mut last, last_change) != last_change {
                 DispatchQueue::main().exec_async(|| {
                     let main_thread = MainThreadMarker::new().expect("the main queue runs on the main thread");
-                    send(sel!(followPin:), None, main_thread);
+                    send(sel!(followSettings:), None, main_thread);
                 });
             }
             thread::sleep(TIME_BETWEEN_LOOKS);
         }
     });
+}
+
+/// None for one like the rest of the Mac. The pages follow it too.
+fn appearance(theme: Theme) -> Option<Retained<NSAppearance>> {
+    // SAFETY: AppKit has had these names since macOS 10.14.
+    let name = match theme {
+        Theme::System => return None,
+        Theme::Light => unsafe { NSAppearanceNameAqua },
+        Theme::Dark => unsafe { NSAppearanceNameDarkAqua },
+    };
+    NSAppearance::appearanceNamed(name)
 }
 
 /// The door is dim while Doorman is off, so that nobody forgets it.

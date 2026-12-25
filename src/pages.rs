@@ -17,6 +17,7 @@ mod pause;
 mod privacy;
 mod profile;
 mod rules;
+mod schedule;
 mod settings;
 mod simple;
 mod speed;
@@ -123,6 +124,9 @@ pub struct Pages<D> {
     draft: RefCell<Option<Draft>>,
 }
 
+/// The simple mode has these pages too. Everything else is a single one there.
+const IN_BOTH_MODES: [&str; 4] = ["about", "schedule", "settings", "why"];
+
 enum Page {
     /// Without a name, the profile in use.
     Profile(Option<ProfileName>),
@@ -140,6 +144,7 @@ enum Page {
     /// The blocklist in the draft.
     List,
     Streaming,
+    Schedule,
     Terminal,
     /// With a note about what was done.
     Settings(Option<&'static str>),
@@ -168,14 +173,7 @@ impl<D: Desktop> Pages<D> {
         let query = Query::of(address);
         let changed = query.text("mode").map_or(Ok(()), |mode| self.change_setting("mode", mode));
         let (mode, is_menu) = (self.settings().mode, query.has("menu"));
-        if !is_menu && mode == Mode::Simple && query.has("why") {
-            let problem = changed.and_then(|()| self.change_why(&query)).err();
-            return document(self.why_page(&query, mode, problem), None, mode, is_menu);
-        }
-        if !is_menu && mode == Mode::Simple && query.has("about") {
-            return document(self.about_page(&query, mode), None, mode, is_menu);
-        }
-        if is_menu || mode == Mode::Simple {
+        if is_menu || (mode == Mode::Simple && !IN_BOTH_MODES.iter().any(|page| query.has(page))) {
             let problem = changed.and_then(|()| self.change_at_once(&query)).err();
             let content = match (is_menu, mode) {
                 (true, Mode::Advanced) => self.overview(|overview| overview.menu(problem.as_deref())),
@@ -192,6 +190,7 @@ impl<D: Desktop> Pages<D> {
             Err(problem) if query.has("privacy") => (Page::Privacy, Some(problem)),
             Err(problem) if query.has("why") => (Page::Why, Some(problem)),
             Err(problem) if query.has("streaming") => (Page::Streaming, Some(problem)),
+            Err(problem) if query.has("schedule") => (Page::Schedule, Some(problem)),
             Err(problem) if query.has("terminal") => (Page::Terminal, Some(problem)),
             Err(problem) if query.has("add") => (Page::New, Some(problem)),
             Err(problem) if query.has("off") => (Page::Off, Some(problem)),
@@ -218,8 +217,9 @@ impl<D: Desktop> Pages<D> {
             Page::Blocklists(note) => self.blocklists_page(&query, note, problem),
             Page::List => self.list_page(&query, problem),
             Page::Streaming => self.streaming_page(&query, problem),
+            Page::Schedule => self.schedule_page(&query, mode, problem),
             Page::Terminal => self.terminal_page(&query, problem),
-            Page::Settings(note) => self.settings_page(note, problem),
+            Page::Settings(note) => self.settings_page(note, mode, problem),
             Page::About => self.about_page(&query, mode),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
@@ -249,6 +249,8 @@ impl<D: Desktop> Pages<D> {
             // The whole log takes a while, and nothing on the page changes by itself.
             Page::List | Page::Privacy | Page::Why | Page::About => return None,
             Page::Streaming => "?streaming".to_string(),
+            Page::Schedule if query.has("once") => "?schedule&once".to_string(),
+            Page::Schedule => "?schedule".to_string(),
             Page::Terminal => "?terminal".to_string(),
             Page::Settings(_) => "?settings".to_string(),
         })
@@ -293,11 +295,14 @@ impl<D: Desktop> Pages<D> {
         if query.has("streaming") {
             return self.change_streaming_sites(query).map(|()| Page::Streaming);
         }
+        if query.has("schedule") {
+            return self.change_schedule(query).map(|()| Page::Schedule);
+        }
         if query.has("terminal") {
             return self.change_scope(query).map(|()| Page::Terminal);
         }
         if query.has("settings") {
-            for name in ["speeds", "menu-data", "warnings"] {
+            for name in ["theme", "speeds", "menu-data", "warnings"] {
                 query.text(name).map_or(Ok(()), |value| self.change_setting(name, value))?;
             }
             query.text("keep-log").map_or(Ok(()), |limit| self.limit_log(limit))?;
@@ -324,21 +329,6 @@ impl<D: Desktop> Pages<D> {
             return Ok(Page::Profile(None));
         } else if let Some(kind) = query.get::<Kind>("kind") {
             self.request(&[&"kind", &profile, &kind])?;
-        } else if query.has("schedule") {
-            let days = DAYS.map(|(key, _)| query.has(key).then_some(key)).into_iter().flatten().collect::<Vec<_>>();
-            let hours = format!("{}-{}", query.text("from").unwrap_or_default(), query.text("to").unwrap_or_default());
-            if days.is_empty() {
-                return Err("Choose at least one day.".to_string());
-            }
-            let words = days.iter().map(|day| day as &dyn Display);
-            let command: Vec<&dyn Display> = [&"schedule" as &dyn Display, &profile]
-                .into_iter()
-                .chain(words)
-                .chain([&hours as &dyn Display])
-                .collect();
-            self.request(&command)?;
-        } else if query.has("unschedule") {
-            self.request(&[&"schedule", &profile, &"never"])?;
         } else if query.has("slow") {
             let streaming = self.streaming_sites().list().map_err(|error| error.to_string())?;
             self.change_rules(&profile, speed::command(query, self.settings().speed_unit, &streaming)?)?;
@@ -679,6 +669,7 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
             a aria-current=[matches!(page, Page::Privacy).then_some("page")] href="?privacy" { "Privacy" }
             a aria-current=[matches!(page, Page::Blocklists(_) | Page::List).then_some("page")] href="?blocklists" { "Blocklists" }
             a aria-current=[matches!(page, Page::Streaming).then_some("page")] href="?streaming" { "Streaming sites" }
+            a aria-current=[matches!(page, Page::Schedule).then_some("page")] href="?schedule" { "Schedule" }
             a aria-current=[matches!(page, Page::Terminal).then_some("page")] href="?terminal" { "Terminal and AI" }
             a aria-current=[matches!(page, Page::Settings(_)).then_some("page")] href="?settings" { "Settings" }
             a aria-current=[matches!(page, Page::About).then_some("page")] href="?about" { "About" }

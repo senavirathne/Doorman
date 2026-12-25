@@ -36,8 +36,8 @@ use crate::{
     Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Command, Connection, Contact,
     Country, Day, Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse, ListAddress,
     ListsInUse, LogLimit, LoggedConnection, Moment, News, NotChanged, OwnLists, Part, Paused, Profiles, Proxies, Proxy,
-    ProxyName, ProxyPlace, ProxyTest, Question, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step,
-    StreamingSites, Undo, Warning, WayOut, http_path, http_request, icon_in_header, image_type, proxies_text,
+    ProxyName, ProxyPlace, ProxyTest, Question, Reason, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site,
+    Step, StreamingSites, Undo, Warning, WayOut, http_path, http_request, icon_in_header, image_type, proxies_text,
     requested_host, uninstalled_text,
 };
 
@@ -1147,8 +1147,11 @@ impl<M: Mac> Firewall<M> {
 
     fn use_fitting_profile(&self) {
         // A mistake in a profile's file shows when someone opens the window.
-        if let Ok(Some(profile)) = self.automatic.lock().unwrap().check(self.mac.now(), &self.mac.routers()) {
-            self.mac.log(&format!("uses the profile {profile} from now on"));
+        let switch = self.automatic.lock().unwrap().check(self.mac.now(), &self.mac.routers());
+        let Ok(Some(switch)) = switch else { return };
+        self.mac.log(&format!("uses the profile {} from now on", switch.profile));
+        if switch.reason != Reason::Network {
+            let _ = self.news.send(News::Scheduled(switch)); // it's fine if nobody listens
         }
     }
 

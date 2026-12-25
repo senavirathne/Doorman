@@ -9,7 +9,7 @@ use crate::report::cell;
 use crate::{
     Action, Activity, AiChange, BlocklistStatus, CountrySummary, Coverage, DataUse, DayUse, Destination, Difference,
     Host, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Proxy, ProxyName, Purpose,
-    RecentConnection, Router, Rule, SpeedUnit, StreamingAddress, short_names, size,
+    RecentConnection, Router, Rule, Schedule, SpeedUnit, StreamingAddress, Timetable, short_names, size,
 };
 
 /// What is in use, and what has just happened.
@@ -85,6 +85,26 @@ impl fmt::Display for Status<'_> {
 fn list_or(items: &[impl ToString], nothing: &str) -> String {
     let items: Vec<String> = items.iter().map(ToString::to_string).collect();
     if items.is_empty() { nothing.to_string() } else { items.join(", ") }
+}
+
+/// The times of all profiles, with a star at those that count now.
+pub fn schedule_text(profiles: &[Profile], now: Moment) -> String {
+    let timetable = Timetable::new(profiles);
+    let in_use = timetable.profile_at(now);
+    let line = |profile: &Profile, schedule: &Schedule| {
+        let star = if in_use == Some(&profile.name) && schedule.includes(now) { '*' } else { ' ' };
+        format!("{star} {}: {schedule}\n", profile.name)
+    };
+    let times = profiles.iter().flat_map(|profile| profile.schedules.iter().map(move |schedule| (profile, schedule)));
+    let lines: String = times.map(|(profile, schedule)| line(profile, schedule)).collect();
+    if lines.is_empty() {
+        return "No profile has times yet. This adds some: doorman schedule <name> mon-fri 09:00-17:00\n".to_string();
+    }
+    let next = timetable.next_change(now).map(|next| {
+        let after = timetable.profile_at(next).map_or("the profile from before".to_string(), ToString::to_string);
+        format!("Next: {} {:02}:{:02}, {after}\n", next.day, next.hour, next.minute)
+    });
+    lines + &next.unwrap_or_default()
 }
 
 /// The apps that have used the most today come first.

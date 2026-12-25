@@ -24,6 +24,26 @@ fn a_pause_says_what_and_until_when() {
     assert!("/usr/bin/curl example.com".parse::<Paused>().is_err(), "without an end");
 }
 
+/// Otherwise nobody would know why an app can't connect any more.
+#[test]
+fn says_when_a_scheduled_profile_begins_and_ends() {
+    let now = "2026-12-21 09:00:00".parse().unwrap();
+    for (line, title, text) in [
+        (
+            "until 2026-12-21 17:00:00 Work",
+            "The profile Work is in use now",
+            "Until 17:00, as someone has scheduled it.",
+        ),
+        ("always Work", "The profile Work is in use now", "Someone has scheduled it."),
+        ("again Default", "The profile Default is in use again", "The time of the other one is over."),
+    ] {
+        let line = format!("scheduled {line}");
+        let Ok(News::Scheduled(switch)) = line.parse() else { panic!("{line}") };
+        assert_eq!((switch.title().as_str(), switch.text(now)), (title, format!("{text} Click to see the schedule.")));
+        assert_eq!(News::Scheduled(switch).to_string(), line);
+    }
+}
+
 /// Because apps can use as much as they want again.
 #[test]
 fn says_that_a_limit_has_ended() {

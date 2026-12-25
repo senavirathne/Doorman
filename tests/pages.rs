@@ -967,23 +967,66 @@ fn exports_exactly_the_connections_on_the_page() {
     assert_eq!(*mac.saved.borrow(), [("Doorman connections.csv".to_string(), table)]);
 }
 
+/// Several profiles, each with as many times as someone wants. 2026-12-22 is a Tuesday.
 #[test]
-fn a_profile_can_have_its_times() {
+fn a_page_has_the_times_of_all_profiles() {
     let mac = FakeDesktop::new("schedule", "allow * *\n", &[]);
-    assert!(!mac.open("doorman://window/").contains("name=\"mon\""), "there is nothing to switch to yet");
-    mac.open("doorman://window/?add=Work&kind=allow-list");
-    let save = "doorman://window/?profile=Work&schedule&from=09:00&to=17:00";
-    let page = mac.open(&format!("{save}&mon=on&tue=on"));
+    let page = mac.click(&mac.open("doorman://window/"), "Schedule");
+    assert!(page.contains("You have only one profile") && !page.contains("<form"), "{page}");
+    assert_eq!(link(&page, "New profile").as_deref(), Some("?new"));
+    for name in ["Travel", "Work"] {
+        mac.open(&format!("doorman://window/?add={name}&kind=allow-list"));
+    }
+    assert!(mac.open("doorman://window/?schedule").contains("There are no times yet."));
+
+    let add = "doorman://window/?schedule&profile=Work&from=09:00&to=17:00";
+    let page = mac.open(&format!("{add}&mon=on&tue=on"));
     assert!(mac.rules("Work").ends_with("\nuse mon tue 09:00-17:00\n"), "{}", mac.rules("Work"));
-    let is_checked = |page: &str, day: &str| {
-        page.split_once(&format!("name=\"{day}\"")).unwrap().1.split('>').next().unwrap().contains("checked")
-    };
-    assert!(is_checked(&page, "mon") && is_checked(&page, "tue") && !is_checked(&page, "wed"), "{page}");
-    assert!(page.contains("value=\"09:00\"") && page.contains("value=\"17:00\""), "{page}");
-    assert!(mac.open(save).contains("Choose at least one day"));
-    mac.click(&page, "Remove these times");
-    assert!(!mac.rules("Work").contains("use"));
-    assert_eq!(mac.questions.borrow()[1], "use the profile “Work” by itself, at mon tue 09:00-17:00");
+    assert_eq!(mac.questions.borrow()[2], "use the profile “Work” by itself, Monday and Tuesday, 09:00 to 17:00");
+    let words = texts(&page).join("|");
+    assert!(words.contains("|Work|Monday and Tuesday, 09:00 to 17:00|Now|Remove|"), "{words}");
+    assert!(words.contains("It is time for Work, but someone has chosen Default. That stays until 17:00."), "{words}");
+    mac.open("doorman://window/?profile=Work&use");
+    let words = texts(&mac.open("doorman://window/?schedule")).join("|");
+    assert!(words.contains("|Work is in use until 17:00.|"), "{words}");
+
+    let page = mac.click(&page, "On a date");
+    assert!(page.contains("type=\"datetime-local\"") && !page.contains("name=\"mon\""), "{page}");
+    let journey = "doorman://window/?schedule&once&profile=Travel&from=2026-12-24T18:00";
+    let page = mac.open(&format!("{journey}&to=2026-12-27T08:00"));
+    mac.open(&format!("{add}&sat=on"));
+    assert_eq!(mac.rules("Travel").matches("\nuse ").count() + mac.rules("Work").matches("\nuse ").count(), 3);
+    let words = texts(&page).join("|");
+    assert!(words.contains("|Travel|24 December 18:00 to 27 December 08:00|Remove|Work|"), "{words}");
+    assert!(words.contains("If two times overlap, a date comes before the days of the week."), "{words}");
+    let page = mac.click(&page, "Remove Travel, 24 December 18:00 to 27 December 08:00");
+    assert!(!mac.rules("Travel").contains("use ") && !page.contains("27 December"), "{page}");
+
+    for (wrong, problem) in [
+        (add.to_string(), "Choose at least one day."),
+        (format!("{journey}&to=2026-12-24T17:00"), "It has to end after it begins."),
+        (format!("{journey}&to="), "Choose when it begins and when it ends."),
+        (
+            "doorman://window/?schedule&once&profile=Travel&from=2026-01-01T09:00&to=2026-01-01T10:00".into(),
+            "over already",
+        ),
+    ] {
+        assert!(mac.open(&wrong).contains(problem), "{wrong}");
+    }
+}
+
+/// Otherwise nobody would know why another one is in use, and for how long.
+#[test]
+fn the_menu_says_until_when_a_scheduled_profile_is_in_use() {
+    let mac = FakeDesktop::new("until", "allow * *\n", &["allow /usr/bin/curl example.com:443"]);
+    mac.open("doorman://window/?add=Work&kind=allow-list");
+    let menu = mac.open("doorman://window/?menu");
+    assert!(link(&menu, "Schedule…").as_deref() == Some("open?schedule") && !menu.contains("until 17:00"), "{menu}");
+    mac.open("doorman://window/?schedule&profile=Work&tue=on&from=09:00&to=17:00");
+    assert!(!mac.open("doorman://window/?menu").contains("until 17:00"), "someone has chosen another one");
+    mac.open("doorman://window/?profile=Work&use");
+    let menu = mac.open("doorman://window/?menu");
+    assert_eq!(link(&menu, "until 17:00").as_deref(), Some("open?schedule"), "{menu}");
 }
 
 #[test]
@@ -1226,6 +1269,18 @@ fn any_other_site_can_have_a_speed() {
     assert!(menu.contains("value=\"3.3\""), "{menu}");
     assert!(!mac.click(&from(&menu, "example.com"), "2.5").contains("value=\"3.3\""));
     assert!(mac.open("doorman://window/?menu&app=/usr/bin/curl&to=example.com&speed=0").contains("“0” isn’t a speed"));
+}
+
+#[test]
+fn people_can_choose_the_theme() {
+    let mac = FakeDesktop::new("theme", "allow * *\n", &DATA);
+    let page = mac.open("doorman://window/?settings");
+    assert_eq!((state(&page, "Like the Mac"), state(&page, "Dark")), ("true", "false"));
+    let page = mac.click(&page, "Dark");
+    assert_eq!((state(&page, "Like the Mac"), state(&page, "Dark")), ("false", "true"));
+    assert!(fs::read_to_string(mac.folder.join("settings")).unwrap().contains("\ntheme dark\n"));
+    assert_eq!(state(&mac.click(&page, "Reset these settings"), "Like the Mac"), "true");
+    assert!(mac.questions.borrow().is_empty(), "it needs no password");
 }
 
 #[test]

@@ -5,7 +5,7 @@ mod fake_desktop;
 
 use std::fs;
 
-use doorman::{AiApps, AiChanges, Blocklist, ListsInUse, Options, Period, Purpose, VERSION};
+use doorman::{AiApps, AiChanges, Blocklist, Kind, ListsInUse, Options, Period, Profiles, Purpose, VERSION};
 
 use fake_desktop::{FakeDesktop, choice, link, state, tag, texts};
 
@@ -47,6 +47,32 @@ fn the_simple_mode_also_says_which_version_this_is() {
     assert!(texts(&page).join("|").contains(&format!("|Version|{VERSION}|")), "{page}");
     assert!(!page.contains("<nav") && link(&page, "Done").as_deref() == Some("?"), "{page}");
     assert!(page.contains("aria-checked=\"true\" href=\"?mode=simple\""), "it can change the mode: {page}");
+}
+
+#[test]
+fn the_simple_mode_has_the_schedule_too() {
+    let mac = mac("schedule", "allow * *\n");
+    let page = mac.click(&mac.open("doorman://window/"), "Schedule…");
+    assert!(page.contains("You have only one profile") && !page.contains("<nav"), "{page}");
+    assert_eq!(link(&page, "New profile").as_deref(), Some("?mode=advanced&new"));
+    Profiles::new(mac.folder.join("doorman.rules")).add(&"Work".parse().unwrap(), Kind::AllowList).unwrap();
+    let page = mac.open("doorman://window/?schedule&profile=Work&tue=on&from=09:00&to=17:00");
+    assert!(texts(&page).contains(&"Tuesday, 09:00 to 17:00".into()) && !page.contains("<nav"), "{page}");
+    assert_eq!(link(&page, "Done").as_deref(), Some("?"));
+    mac.open("doorman://window/?use=Work");
+    let page = mac.open("doorman://window/");
+    assert_eq!(link(&page, "until 17:00").as_deref(), Some("?schedule"), "{page}");
+    assert_eq!(link(&mac.open("doorman://window/?menu"), "until 17:00").as_deref(), Some("open?schedule"));
+}
+
+#[test]
+fn the_simple_mode_has_the_settings_too() {
+    let mac = mac("settings", "allow * *\n");
+    let page = mac.click(&mac.open("doorman://window/"), "Settings");
+    assert!(page.contains("<h1>Settings</h1>") && !page.contains("<nav"), "{page}");
+    let page = mac.click(&page, "Dark");
+    assert_eq!((state(&page, "Dark"), state(&page, "Simple")), ("true", "true"), "{page}");
+    assert_eq!(link(&page, "Done").as_deref(), Some("?"));
 }
 
 #[test]

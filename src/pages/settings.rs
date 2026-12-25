@@ -1,18 +1,18 @@
-//! The page with the settings for how the menu and the window look.
+//! The page with the settings, in both modes.
 
 use std::io;
 
 use maud::{Html, html};
 
 use super::{Desktop, Page, Pages, mode_switch, navigation, problem_note, words};
-use crate::{KeepLog, LogLimit, MenuData, Mode, Reset, Setting, Settings, SpeedUnit, Warnings, size};
+use crate::{KeepLog, LogLimit, MenuData, Mode, Reset, Setting, Settings, SpeedUnit, Theme, Warnings, size};
 
 /// Each with its title, what it is about, what a click does, and the text to click.
 const RESETS: [(Reset, &str, &str, &str, &str); 4] = [
     (
         Reset::Settings,
         "Settings",
-        "The speeds, the data in the menu, the warnings, and how much of the log stays",
+        "The theme, the speeds, the data in the menu, the warnings, and how much of the log stays",
         "Reset these settings",
         "Reset",
     ),
@@ -62,8 +62,8 @@ impl<D: Desktop> Pages<D> {
 
     /// Only those on this page. The mode and the pin of the menu are elsewhere.
     fn reset_settings(&self) -> Result<(), String> {
-        let Settings { speed_unit, menu_data, warnings, .. } = Settings::default();
-        let settings = Settings { speed_unit, menu_data, warnings, ..self.settings() };
+        let Settings { speed_unit, menu_data, theme, warnings, .. } = Settings::default();
+        let settings = Settings { speed_unit, menu_data, theme, warnings, ..self.settings() };
         settings.save(&self.desktop.folder()).map_err(|error| error.to_string())?;
         let (now, first) = (LogLimit::load(self.profiles.file_in_use()), LogLimit::default());
         let limits = [
@@ -82,8 +82,9 @@ impl<D: Desktop> Pages<D> {
         self.request(&[&"keep-log", &number, &unit])
     }
 
-    pub(super) fn settings_page(&self, note: Option<&str>, problem: Option<String>) -> io::Result<Html> {
-        let Settings { speed_unit, menu_data, warnings, .. } = self.settings();
+    pub(super) fn settings_page(&self, note: Option<&str>, mode: Mode, problem: Option<String>) -> io::Result<Html> {
+        let Settings { speed_unit, menu_data, theme, warnings, .. } = self.settings();
+        let is_simple = mode == Mode::Simple;
         let title = |data| match data {
             MenuData::Session => "Current session",
             MenuData::Today => "Today",
@@ -102,11 +103,17 @@ impl<D: Desktop> Pages<D> {
             }
         };
         Ok(html! {
-            (navigation(&self.profiles.list()?, &Page::Settings(None)))
-            main {
+            @if !is_simple { (navigation(&self.profiles.list()?, &Page::Settings(None))) }
+            main.simple[is_simple] {
                 h1 { "Settings" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 @if let Some(note) = note { p.note role="status" { (note) } }
+                h2.section { "Theme" }
+                div.kinds role="radiogroup" aria-label="Theme" {
+                    @for (choice, title) in [(Theme::System, "Like the Mac"), (Theme::Light, "Light"), (Theme::Dark, "Dark")] {
+                        a role="radio" aria-checked=(choice == theme) href={ "?settings&theme=" (choice) } { (title) }
+                    }
+                }
                 h2.section { "Speeds" }
                 div.kinds role="radiogroup" aria-label="Unit of speeds" {
                     @for unit in SpeedUnit::ALL {
@@ -159,7 +166,8 @@ impl<D: Desktop> Pages<D> {
                     label { input type="checkbox" name="everything" value="on"; "Delete my rules, profiles and lists too" }
                     button.button { "Uninstall Doorman…" }
                 }
-                (mode_switch(Mode::Advanced, false))
+                @if is_simple { div.buttons { a.button href="?" { "Done" } } }
+                (mode_switch(mode, false))
             }
         })
     }

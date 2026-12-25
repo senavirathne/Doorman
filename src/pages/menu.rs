@@ -29,8 +29,10 @@ impl Overview<'_> {
                                     a aria-current=[profile.is_in_use.then_some("true")] href=(link("use", &profile.name.to_string())) { (profile.name) }
                                 }
                                 a.off aria-current=[(!profiles.iter().any(|profile| profile.is_in_use)).then_some("true")] href=(link("use", "")) { "Off" }
+                                a.more href="open?schedule" { "Schedule…" }
                             }
                         }
+                        @if let Some(until) = self.until() { a.until href="open?schedule" { (until) } }
                         @let other = data.next();
                         a.total href={ "?menu&menu-data=" (other) } aria-label={ "Show the data of " (other.when()) } {
                             (size(*bytes)) small { (data.when()) @if let Some(speed) = unit.text(*speed) { " · " (speed) } }

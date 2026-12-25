@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::{
     AiApps, AiChanges, App, Command, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Part,
-    Pause, Profiles, Proxies, ProxyName, ProxyPlace, ProxyRule, Router, Rule, RulesFile, SpeedLimit, Step,
+    Pause, Profiles, Proxies, ProxyName, ProxyPlace, ProxyRule, Router, Rule, RulesFile, Schedule, SpeedLimit, Step,
     StreamingSites,
 };
 
@@ -108,7 +108,15 @@ impl Changes<'_> {
             Command::On => profiles.switch_on(),
             Command::RemoveProfile(name) => profiles.remove(&name),
             Command::ChangeKind(name, kind) => profiles.rules(&name)?.change(|rules| rules.set_kind(kind)),
-            Command::Schedule(name, schedule) => profiles.rules(&name)?.change(|rules| rules.set_schedule(schedule)),
+            Command::AddSchedule(name, schedule) => {
+                expect(!schedule.has_ended(self.now), || "that time is over already".to_string())?;
+                profiles.rules(&name)?.change(|rules| rules.add_schedule(schedule))
+            }
+            Command::RemoveSchedule(name, which) => {
+                let is_unwanted = |schedule: &Schedule| which.as_ref().is_none_or(|which| which == schedule);
+                let is_removed = profiles.rules(&name)?.change(|rules| rules.remove_schedules(is_unwanted))?;
+                expect(is_removed || which.is_none(), || format!("{name} has no such time"))
+            }
             Command::Limit(name, part, limit) => {
                 let limit = limit.map(|limit| limit.starting(self.now));
                 let was_there = profiles.rules(&name)?.change(|rules| rules.set_limit(&part, limit))?;

@@ -74,13 +74,22 @@ impl Rules {
     }
 
     /// When Doorman uses these rules by itself.
-    pub fn schedule(&self) -> Option<&Schedule> {
-        self.0.iter().find_map(|line| if let Line::Times(schedule) = line { Some(schedule) } else { None })
+    pub fn schedules(&self) -> impl Iterator<Item = &Schedule> {
+        self.0.iter().filter_map(|line| if let Line::Times(schedule) = line { Some(schedule) } else { None })
     }
 
-    pub fn set_schedule(&mut self, schedule: Option<Schedule>) {
-        self.0.retain(|line| !matches!(line, Line::Times(_)));
-        self.0.extend(schedule.map(Line::Times));
+    /// One that is there already stays as it is.
+    pub fn add_schedule(&mut self, new: Schedule) {
+        if self.schedules().all(|schedule| *schedule != new) {
+            self.0.push(Line::Times(new));
+        }
+    }
+
+    /// Says whether there were any.
+    pub fn remove_schedules(&mut self, is_unwanted: impl Fn(&Schedule) -> bool) -> bool {
+        let before = self.0.len();
+        self.0.retain(|line| !matches!(line, Line::Times(schedule) if is_unwanted(schedule)));
+        self.0.len() < before
     }
 
     /// How much data may be used under these rules, by each app or with each site that has a limit, or in all.
@@ -264,7 +273,7 @@ impl Rules {
         match line.trim().split_once(' ') {
             Some(("use", occasion)) => match occasion.split_once(' ') {
                 Some(("network", network)) => self.add_network(network.parse()?),
-                _ => self.set_schedule(Some(occasion.parse()?)),
+                _ => self.add_schedule(occasion.parse()?),
             },
             Some(("limit", limit)) => {
                 let (part, limit) = with_part(limit)?;

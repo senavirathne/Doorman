@@ -214,7 +214,10 @@ fn the_settings_belong_to_whoever_runs_the_command() {
         let output = command.env("HOME", &folder.0).args(arguments).output().unwrap();
         String::from_utf8([output.stdout, output.stderr].concat()).unwrap()
     };
-    assert_eq!(doorman(&["settings"]), "speeds Mbit/s\nmenu-data today\nmode simple\npin off\nwarnings list\n");
+    assert_eq!(
+        doorman(&["settings"]),
+        "speeds Mbit/s\nmenu-data today\nmode simple\npin off\ntheme system\nwarnings list\n"
+    );
     let answer = doorman(&["set", "speeds", "MB/s"]);
     // SAFETY: this only returns a number.
     if unsafe { libc::geteuid() } == 0 {
@@ -222,7 +225,7 @@ fn the_settings_belong_to_whoever_runs_the_command() {
     } else {
         assert_eq!(
             (answer.as_str(), doorman(&["settings"]).as_str()),
-            ("", "speeds MB/s\nmenu-data today\nmode simple\npin off\nwarnings list\n")
+            ("", "speeds MB/s\nmenu-data today\nmode simple\npin off\ntheme system\nwarnings list\n")
         );
     }
 }
@@ -243,9 +246,18 @@ fn adds_uses_and_removes_profiles() {
     assert!(doorman(&["rules"]).ends_with("allow /usr/bin/curl *\n"));
     doorman(&["profile", "Default"]);
     assert_eq!(doorman(&["rules"]), "allow * *\n");
+    assert!(doorman(&["schedule"]).starts_with("No profile has times yet."));
     doorman(&["schedule", "Travel", "sat-sun", "08:00-20:00"]);
-    assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n  Travel (allow-list, sat sun 08:00-20:00)\n");
+    doorman(&["schedule", "Travel", "2126-12-24", "18:00", "to", "2126-12-27", "08:00"]);
+    let times = "sat sun 08:00-20:00, 2126-12-24 18:00 to 2126-12-27 08:00";
+    assert_eq!(doorman(&["profiles"]), format!("* Default (block-list)\n  Travel (allow-list, {times})\n"));
+    assert!(doorman(&["schedule"]).contains(" Travel: 2126-12-24 18:00 to 2126-12-27 08:00\nNext: "));
+    doorman(&["unschedule", "Travel", "sat-sun", "08:00-20:00"]);
+    assert!(!folder.doorman(&["unschedule", "Travel", "sat-sun", "08:00-20:00"]).status.success(), "it is gone");
+    let past = folder.doorman(&["schedule", "Travel", "2026-01-01", "08:00-09:00"]);
+    assert!(String::from_utf8_lossy(&past.stderr).contains("that time is over already"));
     doorman(&["schedule", "Travel", "never"]);
+    assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n  Travel (allow-list)\n");
     doorman(&["slow", "*", "*.googlevideo.com", "to", "1.1", "Mbit/s"]);
     assert_eq!(doorman(&["rules"]), "allow * *\nslow * *.googlevideo.com to 1.1 Mbit/s\n");
     doorman(&["slow", "*", "*.googlevideo.com", "never"]);

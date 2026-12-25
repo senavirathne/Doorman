@@ -6,8 +6,8 @@ use std::io;
 use maud::{Html, html};
 
 use super::{
-    DAYS, Desktop, EVERYTHING, KINDS, Listed, Off, Page, Pages, Query, brief, explanation, limit, mode_switch,
-    navigation, opposite, pause, problem_note, speed, state, title,
+    Desktop, EVERYTHING, KINDS, Listed, Off, Page, Pages, Query, brief, explanation, limit, mode_switch, navigation,
+    opposite, pause, problem_note, speed, state, title,
 };
 use crate::data_use::CALLS;
 use crate::{
@@ -102,8 +102,11 @@ impl<D: Desktop> Pages<D> {
             profiles.iter().find_map(|other| Some((other, other.networks.iter().find(|network| is_here(network))?)));
         html! {
             h2.section { "Automatic use" }
-            p { "Doorman can use this profile by itself at some times, or on a network such as your phone’s." }
-            (schedule_form(profile))
+            p {
+                "Doorman can use this profile by itself on a network, such as your phone’s, or at the times in the "
+                a.quiet href="?schedule" { "schedule" } "."
+                @for schedule in &profile.schedules { " " (schedule.label(self.desktop.now())) "." }
+            }
             ul.networks {
                 @for network in &profile.networks {
                     li {
@@ -239,26 +242,5 @@ impl List<'_> {
 
     fn address(&self, app: &App, to: &Destination, set: &str) -> String {
         self.profile.link(&[("app", &app.to_string()), ("to", &to.to_string()), ("set", set)])
-    }
-}
-
-fn schedule_form(profile: &Profile) -> Html {
-    let schedule = profile.schedule.as_ref();
-    let time = |minutes: u16| format!("{:02}:{:02}", minutes / 60, minutes % 60);
-    html! {
-        form.settings {
-            input type="hidden" name="profile" value=(profile.name);
-            input type="hidden" name="schedule" value="";
-            @for (index, (key, name)) in DAYS.iter().enumerate() {
-                label { input type="checkbox" name=(key) value="on" checked[schedule.is_some_and(|schedule| schedule.days[index])]; (name) }
-            }
-            span {
-                input type="time" name="from" required aria-label="From" value=(time(schedule.map_or(9 * 60, |schedule| schedule.from)));
-                " to "
-                input type="time" name="to" required aria-label="To" value=(time(schedule.map_or(17 * 60, |schedule| schedule.to)));
-            }
-            button.button { "Save these times" }
-            @if schedule.is_some() { a.quiet href=(profile.link(&[("unschedule", "")])) { "Remove these times" } }
-        }
     }
 }

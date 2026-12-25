@@ -462,7 +462,7 @@ check "nothing is faster than it was" refute grep /usr/bin/curl <(doorman log --
 check "the log says what started a program" \
     grep -Eq "^/usr/bin/curl,.*Scripts/test-package.sh \(/bin/bash\) < .*,allow,,www.iana.org," <(doorman log)
 check "the window has a page about Doorman" page About press
-check "it says which version this is" within 10 page "$(doorman version)"
+check "it says which version this is" within 10 page "$(doorman version)*"
 screencapture -x about.png
 check "it leads to the other licenses" page "Other licenses…" press
 check "they are in a folder" within 10 is_shown 'window "Licenses" of process "Finder"'
@@ -552,8 +552,18 @@ sudo doorman profile Default
 in_use() { doorman profiles | grep -q "^\* $1 "; }
 sudo doorman schedule Travel daily 00:00-24:00
 check "a profile is used when its time comes" within 10 in_use Travel
+check "a notification says so" tells 20 "The profile Travel is in use now" "?schedule"
 sudo doorman schedule Travel never
 check "then the one before is back" within 10 in_use Default
+check "a notification says that too" tells 20 "The profile Default is in use again" "?schedule"
+minute() { date -v"$1M" "+%Y-%m-%d %H:%M"; }
+sudo doorman schedule Travel "$(minute -2)" to "$(minute +9)"
+check "a time can be on a date" within 10 in_use Travel
+check "the window has a page for the schedule" within 10 page Schedule press
+check "it has that time" within 10 page "Remove Travel, today*"
+screencapture -x schedule.png
+sudo doorman schedule Travel never
+check "without it, the one before is back" within 10 in_use Default
 sudo doorman limit Travel 1 KB a day
 sudo doorman profile Travel
 fetch https://www.iana.org  # because it counts from now on
@@ -707,7 +717,7 @@ check "it is used there" within 10 in_use Travel
 sudo doorman remove-network Travel "GitHub's network"
 check "and only there" within 10 in_use Default
 check "the window has the profile" within 10 page Default press
-check "with its settings" within 10 page "Save these times" show
+check "with its settings" within 10 page "Use on this network" show
 sleep 1
 screencapture -x settings.png
 check "it leads to its rules" within 10 page "All rules" press
@@ -728,7 +738,7 @@ print_menu() { print_pictures 420 960 0 $((width - 960)) "$@"; }
 print_menu menu asked switched permission notification
 print_pictures 420 480 130 $(((width - 480) / 2)) question
 print_pictures 620 800 110 $(((width - 800) / 2)) list
-print_pictures 620 800 110 $(((width - 800) / 2)) window data month session speed icons columns connections map blocklists pasted import privacy \
+print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about speed icons columns connections map schedule blocklists pasted import privacy \
     settings rules limit signer
 
 # Another process, WebKit's, makes Safari's connections.
@@ -855,8 +865,24 @@ check "then no list is in use" within 10 refute grep -q "^https" /etc/doorman.bl
 memory
 check "the window has the advanced mode too" within 10 page Advanced press
 check "with its pages" within 10 page Connections press
+is_dark() {  # whether the middle of the window is
+    local start
+    screencapture -x look.png
+    sips -c 300 300 --cropOffset 300 $(((width - 300) / 2)) look.png --out spot.png >/dev/null
+    sips -z 8 8 -s format bmp spot.png --out spot.bmp >/dev/null
+    start=$(od -An -tu4 -j10 -N4 spot.bmp)
+    od -An -v -tu1 -j$((start)) spot.bmp | tr -s ' ' '\n' | awk 'NF { all++; dark += $1 < 100 } END { exit !(dark * 2 > all) }'
+}
+check "the window is light like the Mac" refute is_dark
+check "a command can change the theme" doorman set theme dark
+check "the window follows" within 10 is_dark
+doorman set theme system
+check "then it is like the Mac again" within 10 refute is_dark
 check "a command can change the mode" doorman set mode simple
 check "the open window follows" within 20 page "Save data"
+check "it leads to the settings" within 10 page Settings press
+check "with the theme" within 10 page "Like the Mac"
+check "and back" within 10 page Done press
 sudo doorman limit Default none
 
 doorman set mode advanced

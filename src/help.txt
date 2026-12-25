@@ -67,7 +67,10 @@ PROFILES
                                             limit its data from now on, or only that of an app or a site. The
                                             amount can be 1 GB for 24 h, 1 GB until 18:00, 500 MB a day,
                                             5 GB a month for 60 days or none.
-  doorman schedule <name> <times>           use it at times such as mon-fri 09:00-17:00, or never
+  doorman schedule                          show when Doorman uses a profile by itself
+  doorman schedule <name> <times>           use it by itself at times such as mon-fri 09:00-17:00 or
+                                            2026-12-24 18:00 to 2026-12-27 08:00, or never. It can have many.
+  doorman unschedule <name> <times>         no longer use it at these times
   doorman add-network <name> <network>      use it on the network that this Mac is on now, which you name
   doorman remove-network <name> <network>   no longer use it there
 
@@ -121,6 +124,7 @@ For the menu and the window of whoever runs this. It applies at once and needs n
   doorman set speeds <unit>                 show speeds in Mbit/s, or in MB/s. 8 Mbit/s are 1 MB/s.
   doorman set menu-data <span>              show the data of this session, today or month below each app
   doorman set mode <mode>                   simple shows what people need every day, advanced shows everything
+  doorman set theme <theme>                 system, which is like the Mac, or light, or dark
   doorman set pin <on or off>               keep the menu open in a small window, to watch the connections
   doorman set warnings <where>              off, list to see them under Privacy, or notify for a notification
                                             too, but only when a warning is almost certain

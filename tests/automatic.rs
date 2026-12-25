@@ -3,7 +3,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use doorman::{Automatic, Kind, Moment, Network, ProfileName, Profiles, Router, Rules, Schedule};
+use doorman::{
+    Automatic, Kind, Moment, Network, Profile, ProfileName, Profiles, Reason, Router, Rules, Schedule, Switch,
+    Timetable,
+};
 
 fn at(time: &str) -> Moment {
     format!("{time}:00").parse().unwrap()
@@ -32,12 +35,33 @@ fn a_schedule_can_go_past_midnight() {
     assert!(whole_day.includes(at("2026-12-26 13:00")) && !whole_day.includes(at("2026-12-27 00:00")));
 }
 
+/// Such as for a journey.
+#[test]
+fn a_schedule_can_be_for_a_date() {
+    let journey: Schedule = "2026-12-24 18:00 to 2026-12-27 08:00".parse().unwrap();
+    for (time, is_included) in [
+        ("2026-12-24 17:59", false),
+        ("2026-12-24 18:00", true),
+        ("2026-12-26 03:00", true),
+        ("2026-12-27 08:00", false),
+        ("2027-12-25 12:00", false),
+    ] {
+        assert_eq!(journey.includes(at(time)), is_included, "{time}");
+    }
+    assert!(!journey.has_ended(at("2026-12-27 07:59")) && journey.has_ended(at("2026-12-27 08:00")));
+    assert!(!"mon 09:00-17:00".parse::<Schedule>().unwrap().has_ended(at("2036-01-01 00:00")), "it comes back");
+}
+
 #[test]
 fn a_schedule_is_a_line_in_the_file() {
     for (text, normal) in [
         ("mon tue 09:00-17:00", "mon tue 09:00-17:00"),
         ("sun mon-wed 9:00-17:30", "mon tue wed sun 09:00-17:30"),
         ("daily 22:00-06:00", "mon tue wed thu fri sat sun 22:00-06:00"),
+        ("2026-12-24 18:00 to 2026-12-27 8:00", "2026-12-24 18:00 to 2026-12-27 08:00"),
+        ("2026-12-24 18:00-23:00", "2026-12-24 18:00 to 2026-12-24 23:00"),
+        ("2026-12-31 18:00-02:00", "2026-12-31 18:00 to 2027-01-01 02:00"),
+        ("2026-12-24 00:00-24:00", "2026-12-24 00:00 to 2026-12-25 00:00"),
     ] {
         assert_eq!(text.parse::<Schedule>().unwrap().to_string(), normal);
     }
@@ -50,19 +74,27 @@ fn a_schedule_is_a_line_in_the_file() {
         "mon 9-17",
         "someday 09:00-17:00",
         "wed-mon 09:00-17:00",
+        "2026-12-24",
+        "2026-12-24 18:00",
+        "2026-12-32 18:00-19:00",
+        "2026-12-24 mon 18:00-19:00",
+        "2026-12-27 18:00 to 2026-12-24 08:00",
+        "2026-12-24 18:00 to 2026-12-24 18:00",
     ] {
         assert!(wrong.parse::<Schedule>().is_err(), "{wrong:?}");
     }
-    let file = "# mine\nuse mon tue 09:00-17:00\nblock * *\n";
+    let file = "# mine\nuse mon tue 09:00-17:00\nblock * *\nuse 2026-12-24 18:00 to 2026-12-27 08:00\n";
     let mut rules: Rules = file.parse().unwrap();
-    assert_eq!(
-        (rules.schedule().unwrap().to_string().as_str(), rules.to_string().as_str()),
-        ("mon tue 09:00-17:00", file)
-    );
-    rules.set_schedule(Some("sat 10:00-11:00".parse().unwrap()));
-    assert_eq!(rules.to_string(), "# mine\nblock * *\nuse sat 10:00-11:00\n");
-    rules.set_schedule(None);
-    assert_eq!((rules.schedule(), rules.to_string().as_str()), (None, "# mine\nblock * *\n"));
+    let schedules: Vec<String> = rules.schedules().map(ToString::to_string).collect();
+    assert_eq!(schedules, ["mon tue 09:00-17:00", "2026-12-24 18:00 to 2026-12-27 08:00"]);
+    assert_eq!(rules.to_string(), file);
+    rules.add_schedule("sat 10:00-11:00".parse().unwrap());
+    rules.add_schedule("mon tue 09:00-17:00".parse().unwrap()); // it is there already
+    assert_eq!(rules.to_string(), format!("{file}use sat 10:00-11:00\n"));
+    assert!(rules.remove_schedules(|schedule| schedule.to_string().starts_with("mon")));
+    assert!(!rules.remove_schedules(|schedule| schedule.to_string().starts_with("mon")));
+    assert!(rules.remove_schedules(|_| true));
+    assert_eq!((rules.schedules().count(), rules.to_string().as_str()), (0, "# mine\nblock * *\n"));
 }
 
 /// A folder of its own for each test, removed afterwards.
@@ -77,9 +109,19 @@ impl Folder {
         for (name, schedule) in [("Work", "mon-fri 09:00-17:00"), ("Night", "daily 22:00-06:00")] {
             folder.profiles().add(&profile(name), Kind::AllowList).unwrap();
             let rules = folder.profiles().rules(&profile(name)).unwrap();
-            rules.change(|rules| rules.set_schedule(Some(schedule.parse().unwrap()))).unwrap();
+            rules.change(|rules| rules.add_schedule(schedule.parse().unwrap())).unwrap();
         }
         folder
+    }
+
+    fn add(&self, name: &str, schedule: &str) {
+        let rules = self.profiles().rules(&profile(name)).unwrap();
+        rules.change(|rules| rules.add_schedule(schedule.parse().unwrap())).unwrap();
+    }
+
+    fn schedules(&self, name: &str) -> Vec<String> {
+        let rules = self.profiles().rules(&profile(name)).unwrap().load().unwrap();
+        rules.schedules().map(ToString::to_string).collect()
     }
 
     fn profiles(&self) -> Profiles {
@@ -117,8 +159,11 @@ fn a_profile_is_in_use_at_its_times_and_the_one_before_comes_back() {
     let times = ["21 08:59", "21 09:00", "21 16:59", "21 17:00", "21 22:00", "22 05:59", "22 06:00", "22 09:30"];
     let expected = ["Default", "Work", "Work", "Default", "Night", "Night", "Default", "Work"];
     assert_eq!(folder.check(&mut automatic, &times), expected);
-    assert_eq!(automatic.check(at("2026-12-22 17:00"), &[]).unwrap(), Some(profile("Default")), "for the log");
-    assert_eq!(automatic.check(at("2026-12-22 17:01"), &[]).unwrap(), None);
+    let mut check = |time: &str| automatic.check(at(&format!("2026-12-{time}")), &[]).unwrap();
+    assert_eq!(check("22 17:00"), Some(Switch { profile: profile("Default"), reason: Reason::TimeIsOver }));
+    assert_eq!(check("22 17:01"), None);
+    let until = Some(at("2026-12-23 06:00"));
+    assert_eq!(check("22 22:00"), Some(Switch { profile: profile("Night"), reason: Reason::Time { until } }));
 }
 
 #[test]
@@ -152,15 +197,89 @@ fn a_restart_changes_nothing() {
     assert_eq!(folder.check(&mut Automatic::new(folder.profiles()), &["21 19:00"]), ["Default"]);
 }
 
-/// Then the first in the list wins, and the other one follows if it still has time.
+/// Then the one that began later wins, as a break does at work, and the other one follows if it still has time.
 #[test]
 fn times_can_overlap() {
     let folder = Folder::new("overlap");
-    let late = "mon-fri 09:00-23:00".parse().unwrap();
-    folder.profiles().rules(&profile("Work")).unwrap().change(|rules| rules.set_schedule(Some(late))).unwrap();
-    let times = ["21 21:00", "21 22:30", "21 23:30", "22 06:00"];
-    let expected = ["Work", "Night", "Night", "Default"];
+    folder.add("Work", "mon-fri 16:00-23:00");
+    folder.profiles().add(&profile("Zumba"), Kind::BlockList).unwrap();
+    folder.add("Zumba", "mon 12:00-13:00");
+    let times = ["21 11:59", "21 12:00", "21 13:00", "21 21:00", "21 22:30", "21 23:30", "22 06:00"];
+    let expected = ["Work", "Zumba", "Work", "Work", "Night", "Night", "Default"];
     assert_eq!(folder.check(&mut Automatic::new(folder.profiles()), &times), expected);
+}
+
+/// Otherwise the usual week would go on during a journey.
+#[test]
+fn a_date_comes_before_the_days_of_the_week() {
+    let folder = Folder::new("date");
+    folder.profiles().add(&profile("Travel"), Kind::AllowList).unwrap();
+    folder.add("Travel", "2026-12-21 18:00 to 2026-12-23 12:00");
+    folder.add("Travel", "2026-12-24 10:00-11:00");
+    let times = ["21 12:00", "21 18:00", "21 22:30", "22 09:30", "23 11:59", "23 12:00"];
+    let expected = ["Work", "Travel", "Travel", "Travel", "Travel", "Work"];
+    let mut automatic = Automatic::new(folder.profiles());
+    assert_eq!(folder.check(&mut automatic, &times), expected);
+    assert_eq!(folder.schedules("Travel"), ["2026-12-24 10:00 to 2026-12-24 11:00"], "the first one is over");
+    assert_eq!(folder.check(&mut automatic, &["24 10:30", "25 23:00"]), ["Travel", "Night"]);
+    assert!(folder.schedules("Travel").is_empty() && folder.schedules("Work").len() == 1);
+}
+
+/// It names the time at which something changes, rather than the end of a day.
+#[test]
+fn says_until_when_a_profile_is_in_use_and_what_comes_next() {
+    let folder = Folder::new("plan");
+    folder.add("Work", "sat-sun 00:00-24:00");
+    let profiles = folder.profiles().list().unwrap();
+    let plan = Timetable::new(&profiles);
+    let at_time = |time: &str| {
+        let time = at(&format!("2026-12-{time}"));
+        let change = plan.next_change(time).map(|time| time.to_string()[8..16].to_string());
+        (plan.profile_at(time).map(ToString::to_string), change)
+    };
+    let some = |text: &str| Some(text.to_string());
+    assert_eq!(at_time("21 08:00"), (None, some("21 09:00")));
+    assert_eq!(at_time("21 12:00"), (some("Work"), some("21 17:00")));
+    assert_eq!(at_time("25 23:00"), (some("Night"), some("26 00:00")), "Work begins later");
+    assert_eq!(at_time("26 10:00"), (some("Work"), some("26 22:00")));
+    assert_eq!(at_time("27 01:00"), (some("Work"), some("27 22:00")), "a new day of the same profile changes nothing");
+    let default = &profiles[..1];
+    assert_eq!(
+        (
+            Timetable::new(default).profile_at(at("2026-12-21 12:00")),
+            Timetable::new(default).next_change(at("2026-12-21 12:00"))
+        ),
+        (None, None)
+    );
+    let always = ["mon-sun 00:00-24:00"].map(|text| text.parse().unwrap()).to_vec();
+    let always = [Profile { schedules: always, ..profiles[0].clone() }];
+    assert_eq!(Timetable::new(&always).next_change(at("2026-12-21 12:00")), None, "nothing ever changes");
+}
+
+#[test]
+fn a_switch_is_one_line() {
+    for line in ["until 2026-12-21 17:00:00 Travel light", "always Work", "again Default", "network Hotel"] {
+        assert_eq!(line.parse::<Switch>().unwrap().to_string(), line);
+    }
+    for wrong in ["", "Work", "until 17:00 Work", "until 2026-12-21 17:00:00", "later Work"] {
+        assert!(wrong.parse::<Switch>().is_err(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn people_read_the_days_and_not_their_short_names() {
+    let now = at("2026-12-21 12:00");
+    for (schedule, text) in [
+        ("mon-fri 09:00-17:00", "Monday to Friday, 09:00 to 17:00"),
+        ("daily 22:00-06:00", "Every day, 22:00 to 06:00"),
+        ("sat sun 00:00-24:00", "Saturday and Sunday, all day"),
+        ("mon wed sat-sun 08:00-12:00", "Monday, Wednesday, Saturday and Sunday, 08:00 to 12:00"),
+        ("2026-12-21 18:00-23:00", "today 18:00 to 23:00"),
+        ("2026-12-24 18:00 to 2026-12-27 08:00", "24 December 18:00 to 27 December 08:00"),
+        ("2027-01-02 18:00-02:00", "2 January 2027 18:00 to 3 January 2027 02:00"),
+    ] {
+        assert_eq!(schedule.parse::<Schedule>().unwrap().label(now), text);
+    }
 }
 
 #[test]
