@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::ffi::{CStr, c_int, c_void};
 use std::io;
 use std::mem;
@@ -43,6 +44,13 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Origin> {
 pub fn app_of(flow: &Flow) -> Option<AppPath> {
     let sockets = sockets(&socket_table(UDP_SOCKETS).ok()?);
     owner(sender(&sockets, flow.local, flow.remote)?).map(|(_, app)| app).ok()
+}
+
+/// The ports that an app has open for UDP, wherever it sends to.
+pub fn udp_ports(app: &AppPath) -> io::Result<BTreeSet<u16>> {
+    let sockets = sockets(&socket_table(UDP_SOCKETS)?);
+    let is_of_app = |socket: &&Socket| owner(socket).is_ok_and(|(_, owner)| owner == *app);
+    Ok(sockets.iter().filter(is_of_app).map(|socket| socket.local.port()).collect())
 }
 
 /// The process that uses a socket and its program, or those that it acts for.

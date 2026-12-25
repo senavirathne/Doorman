@@ -161,7 +161,7 @@ This counts downloads and uploads together. [Connections](#connections) has the 
 - DNS look-ups, which are small
 - the few percent that each network adds for sending data in packets
 
-Calls and games count too. An app has one line for them, **Calls, games etc.**, because they have no site. Only the list of connections leaves them out.
+Calls and games count too. An app has one line for them, **Calls, games etc.**, because they have no site. The list of connections only has those that Doorman had to stop.
 
 The sums are in `/var/db/doorman`, in a file for each day of the last year. Those for each host stay only as long as the [log](#connections).
 
@@ -544,7 +544,7 @@ An alert closes by itself when a command answers it. Two questions need someone 
 
 ## Limits
 
-- **Calls and games.** Most of them use UDP, which doesn't pass through Doorman. It counts their data, and stops them when it blocks their app or the address. That takes up to two seconds. It can't slow them down, and doesn't ask about them. DNS look-ups always pass, because every app needs them. QUIC (UDP on port 443) is refused, so that apps use TCP instead.
+- **Calls and games.** Most of them use UDP, which doesn't pass through Doorman. It counts their data, and stops them when it blocks their app or the address, also between two devices in your own network. That takes up to two seconds. It can't slow them down, and doesn't ask about them. DNS look-ups always pass, because every app needs them, and so do messages to all devices in your network, such as a search for printers. QUIC (UDP on port 443) is refused, so that apps use TCP instead.
 - **Every address seems to answer.** macOS tells an app that it is connected as soon as its connection has come to Doorman, before Doorman has reached the server. So a tool that only tests whether a port is open finds every port open, and `curl -4` can succeed over IPv6. The [log](#connections) has the address that answered. An app that doesn't name its host, such as SSH, stays at its address.
 - **An app can lie about the host.** If you don't trust an app, block it for every address.
 - **Programs that nobody signed can be replaced.** Doorman knows an app by its path, and only notices when its signature is another developer's.

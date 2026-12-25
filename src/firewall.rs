@@ -23,7 +23,7 @@ use crate::blocklists::{Blocklists, Listed};
 use crate::connect::{Route, connect, usual_source};
 use crate::connection_log::{ConnectionLog, Traffic};
 use crate::data_use::Meter;
-use crate::flows::{OpenFlows, Owner};
+use crate::flows::OpenFlows;
 use crate::icons::{Icons, host_of};
 use crate::limit::Stage;
 use crate::session::Session;
@@ -120,6 +120,9 @@ pub trait Mac: Send + Sync + 'static {
     /// None if the app has closed its socket already.
     fn app_of(&self, flow: &Flow) -> Option<AppPath>;
 
+    /// The ports that the app has open for UDP, wherever it sends to.
+    fn udp_ports(&self, app: &AppPath) -> io::Result<BTreeSet<u16>>;
+
     /// Asks a server for a blocklist, unless it still has the version that Doorman knows.
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download>;
 }
@@ -192,9 +195,8 @@ pub struct Firewall<M> {
     recent: Mutex<Recent>,
     meter: Mutex<Meter>,
     open_flows: Mutex<OpenFlows>,
-    /// The flows of blocked apps. pf blocks their ports.
-    stopped_flows: Mutex<Vec<(Flow, AppPath)>>,
-    stopped_ports: watch::Sender<BTreeSet<u16>>,
+    /// Those of blocked apps. pf blocks their ports.
+    stopped_flows: watch::Sender<HashMap<AppPath, Vec<Flow>>>,
     session: Mutex<Session>,
     log: Mutex<ConnectionLog>,
     profiles: Profiles,
@@ -287,8 +289,7 @@ impl<M: Mac> Firewall<M> {
             recent: Mutex::default(),
             meter,
             open_flows: Mutex::default(),
-            stopped_flows: Mutex::default(),
-            stopped_ports: watch::Sender::default(),
+            stopped_flows: watch::Sender::default(),
             session: Mutex::default(),
             log,
             profiles,
@@ -316,9 +317,9 @@ impl<M: Mac> Firewall<M> {
         self.switch.subscribe()
     }
 
-    /// The local ports of the calls and games that have to stop, now and later.
-    pub fn stopped_ports(&self) -> watch::Receiver<BTreeSet<u16>> {
-        self.stopped_ports.subscribe()
+    /// The calls and games of blocked apps, now and later. Their ports have to stay blocked.
+    pub fn stopped_flows(&self) -> watch::Receiver<HashMap<AppPath, Vec<Flow>>> {
+        self.stopped_flows.subscribe()
     }
 
     fn is_on(&self) -> bool {
@@ -670,17 +671,10 @@ impl<M: Mac> Firewall<M> {
     /// its limit, and ends the open connections that have become blocked. Never returns.
     pub async fn watch(self: Arc<Self>) {
         let mut last = None;
-        let (mut last_save, mut last_log_limit, mut last_flows) = (Instant::now(), None, Ok(()));
+        let (mut last_save, mut last_log_limit) = (Instant::now(), None);
         loop {
             self.follow_switch();
             self.follow_network();
-            let flows = self.count_flows().map_err(|error| format!("can't count calls and games: {error}"));
-            if last_flows != flows {
-                if let Err(problem) = &flows {
-                    self.mac.log(problem); // only once, not every second
-                }
-                last_flows = flows;
-            }
             self.count_data();
             self.log.lock().unwrap().tick(self.mac.now());
             self.save_log(false);
@@ -707,8 +701,30 @@ impl<M: Mac> Firewall<M> {
                     self.rule_changes.send_replace(());
                 }
             }
-            self.stop_flows();
             sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    /// Counts the data of calls and games, and stops those of blocked apps. An app that can't call soon tries again from
+    /// other ports, and each of them works until this has seen it. So it looks more often then. Never returns.
+    pub async fn watch_flows(self: Arc<Self>) {
+        const USUAL_PAUSE: Duration = Duration::from_secs(1);
+        const SHORT_PAUSE: Duration = Duration::from_millis(250);
+        const ALERT_TIME: Duration = Duration::from_secs(60);
+        let (mut last_result, mut last_stop) = (Ok(()), None::<Instant>);
+        loop {
+            let result = self.count_flows().map_err(|error| format!("can't count calls and games: {error}"));
+            if last_result != result {
+                if let Err(problem) = &result {
+                    self.mac.log(problem); // only once, not every second
+                }
+                last_result = result;
+            }
+            if self.stop_flows() {
+                last_stop = Some(Instant::now());
+            }
+            let is_alert = last_stop.is_some_and(|last| last.elapsed() < ALERT_TIME);
+            sleep(if is_alert { SHORT_PAUSE } else { USUAL_PAUSE }).await;
         }
     }
 
@@ -775,47 +791,74 @@ impl<M: Mac> Firewall<M> {
     /// UDP doesn't pass through Doorman, so it looks up what pf has counted.
     fn count_flows(&self) -> io::Result<()> {
         let flows = self.mac.flows()?;
-        let owner = |flow: &Flow| {
-            let app = self.mac.app_of(flow)?;
+        let count = |app: &AppPath, bytes| {
             let counter = self.meter.lock().unwrap().counter(app.bundle(), None);
-            Some(Owner { app, counter })
+            counter.fetch_add(bytes, Ordering::Relaxed);
         };
-        self.open_flows.lock().unwrap().follow(flows, owner);
+        self.open_flows.lock().unwrap().follow(flows, |flow| self.mac.app_of(flow), count);
         Ok(())
     }
 
     /// Calls and games of blocked apps stop too. pf forgets a flow that it blocks, but the app can go on trying. So its
-    /// port stays blocked for as long as the app has it open.
-    fn stop_flows(&self) {
-        let open: Vec<(Flow, AppPath)> = {
+    /// port stays blocked for as long as the app has it. Returns whether another one had to stop.
+    fn stop_flows(&self) -> bool {
+        let open: Vec<(AppPath, Flow)> = {
             let open = self.open_flows.lock().unwrap();
-            let of_apps = open.of_apps().filter(|(flow, _)| !flow.is_look_up());
-            of_apps.map(|(flow, app)| (flow.clone(), app.clone())).collect()
+            open.of_apps().map(|(app, flow)| (app.clone(), flow.clone())).collect()
         };
-        let mut stopped = self.stopped_flows.lock().unwrap();
+        let mut stopped = self.stopped_flows.borrow().clone();
         if open.is_empty() && stopped.is_empty() {
-            return;
+            return false;
         }
-        let connection =
-            |(flow, app): &(Flow, AppPath)| Connection { app: app.clone(), host: None, address: flow.remote };
-        let is_blocked = {
-            let rules = self.rules_in_force().clone();
-            move |flow: &(Flow, AppPath)| {
-                let decision = self.decide_by(&rules, &connection(flow), None);
-                decision.is_some_and(|decision| decision.action == Action::Block)
-            }
+        let rules = self.rules_in_force().clone();
+        let block = |app: &AppPath, flow: &Flow| {
+            let connection = Connection { app: app.clone(), host: None, address: flow.remote };
+            let Decision { action, list } = self.decide_by(&rules, &connection, None)?;
+            // An allow list often lacks the parts of macOS that keep the Mac in its own network.
+            let is_spared = flow.is_local() && app.is_part_of_macos() && self.is_only_missing_on_the_list(&connection);
+            (action == Action::Block && !is_spared).then_some((connection, list))
         };
-        stopped.retain(|flow| is_blocked(flow) && self.mac.app_of(&flow.0).as_ref() == Some(&flow.1));
-        for flow in open {
-            let is_known = stopped.iter().any(|(other, _)| other.local.port() == flow.0.local.port());
-            if !is_known && is_blocked(&flow) {
-                self.report(Action::Block, &connection(&flow), "");
-                self.tell_about(&connection(&flow));
-                stopped.push(flow);
+        for (app, flows) in &mut stopped {
+            let ports = self.mac.udp_ports(app).ok();
+            let has_port = |port: u16| ports.as_ref().is_none_or(|ports| ports.contains(&port)); // rather than let it go on
+            flows.retain(|flow| has_port(flow.local.port()) && block(app, flow).is_some());
+        }
+        stopped.retain(|_, flows| !flows.is_empty());
+        let mut has_more = false;
+        for (app, flow) in open {
+            let is_known = stopped.values().flatten().any(|other| other.shares_way_with(&flow));
+            if !is_known && let Some((connection, list)) = block(&app, &flow) {
+                self.note_stopped(&connection, list);
+                stopped.entry(app).or_default().push(flow);
+                has_more = true;
             }
         }
-        let ports = stopped.iter().map(|(flow, _)| flow.local.port()).collect();
-        self.stopped_ports.send_if_modified(|last| mem::replace(last, ports) != *last);
+        self.stopped_flows.send_if_modified(|last| mem::replace(last, stopped) != *last);
+        has_more
+    }
+
+    fn note_stopped(&self, connection: &Connection, list: Option<String>) {
+        self.report(Action::Block, connection, "");
+        if list.is_none() {
+            self.tell_about(connection);
+        }
+        self.log.lock().unwrap().add(&LoggedConnection {
+            start: self.mac.now(),
+            seconds: 0,
+            is_open: false,
+            action: Action::Block,
+            program: connection.app.clone(),
+            started_by: String::new(),
+            signer: None,
+            host: None,
+            address: connection.address,
+            path: None,
+            sent: 0,
+            received: 0,
+            list,
+            speed: 0,
+            download_seconds: Some(0),
+        });
     }
 
     fn count_data(&self) {

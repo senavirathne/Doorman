@@ -3,8 +3,9 @@
 back as if from there, so this Mac can answer. As in a real VPN, everything also leaves a second time, to the server of the
 VPN. It needs root, and runs until it is stopped.
 
-It also sends packets to 2001:db8:2::2 all the time: to port 5556 through the tunnel, and to port 5555 from another
-network, as someone would who wants to get into the VPN."""
+It sends packets all the time: to 2001:db8:2::2, port 5556 through the tunnel, and port 5555 from another network, as
+someone would who wants to get into the VPN. And whoever sends something to the other end over UDP hears it again and
+again, as in a call."""
 
 import fcntl
 import socket
@@ -41,10 +42,12 @@ def packet_to(port):
     return header + source + target + udp(checksum)
 
 
-def knock(tunnel, other_network):
+def talk(tunnel, other_network):
     while True:
         tunnel.send(packet_to(5556))
         other_network.send(packet_to(5555))
+        if call:
+            tunnel.send(call)
         time.sleep(0.2)
 
 
@@ -56,14 +59,19 @@ run("/sbin/ifconfig", "utun42", "inet6", "2001:db8:2::2", "prefixlen", "128")
 run("/sbin/route", "-qn", "add", "-inet6", "-host", "2001:db8:3::8", "-interface", "utun42")
 for address in ["192.0.2.1", "203.0.113.8"]:  # the first is where Doorman looks for the way out
     run("/sbin/route", "-qn", "add", "-host", address, "-interface", "utun42")
-threading.Thread(target=knock, args=[tunnel, other_network], daemon=True).start()
+call = None  # what the other end says
+threading.Thread(target=talk, args=[tunnel, other_network], daemon=True).start()
 
 outside = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 while True:
     packet = bytearray(tunnel.recv(2000))
     outside.sendto(packet, ("203.0.113.9", 51820))
     protocol, start, length = PARTS[packet[3]]
-    if packet[protocol] == socket.IPPROTO_TCP:
-        middle, end = start + length, start + 2 * length
-        packet[start:end] = packet[middle:end] + packet[start:middle]  # the checksums stay right
+    middle, end = start + length, start + 2 * length
+    is_call = packet[protocol] == socket.IPPROTO_UDP and packet[middle:end] == socket.inet_aton(OTHER_END)
+    packet[start:end] = packet[middle:end] + packet[start:middle]  # the checksums stay right
+    if is_call:
+        packet[end : end + 4] = packet[end + 2 : end + 4] + packet[end : end + 2]  # the ports
+        call = bytes(packet)
+    elif packet[protocol] == socket.IPPROTO_TCP:
         tunnel.send(packet)
