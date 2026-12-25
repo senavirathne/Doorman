@@ -61,6 +61,7 @@ fn post(news: &News) {
         News::LimitEnded(ended) => (String::new(), ended.title(), ended.text()),
         News::ByAi(changes) => (AI_CHANGES.to_string(), changes.title(), changes.text()),
         News::Scheduled(switch) => ("?schedule".to_string(), switch.title(), switch.text(Moment::now())),
+        News::Log(notice) => ("?settings#log".to_string(), notice.title(), notice.text(Moment::now())),
     };
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(&title));

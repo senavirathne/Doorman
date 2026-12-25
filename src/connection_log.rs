@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
-use std::fs::OpenOptions;
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
 use std::mem;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -15,8 +15,8 @@ use std::time::Instant;
 use crate::download_speed::Gauges;
 use crate::pause::too_fast;
 use crate::{
-    Action, AppPath, Connection, Day, Destination, Downloaded, Hostname, Invalid, LogLimit, Moment, Pause, Rule, Rules,
-    Signer, activity, records,
+    Action, AppPath, Connection, Day, Destination, Downloaded, Hostname, Invalid, LogLimit, LogSize, Moment, Pause,
+    Rule, Rules, Signer, activity, records,
 };
 
 /// How a line says that it is about a call.
@@ -249,12 +249,10 @@ impl ConnectionLog {
     }
 
     /// Writes down the connections that have ended.
-    pub(crate) fn save(&mut self, today: Day) -> io::Result<()> {
+    pub(crate) fn save(&mut self) -> io::Result<()> {
         while let Some((day, lines)) = self.ended.first_key_value() {
             let file = self.folder.join(day.to_string());
-            if !file.exists() {
-                records::tidy(&self.folder, today, LogLimit::DAYS)?;
-            }
+            fs::create_dir_all(&self.folder)?;
             OpenOptions::new().append(true).create(true).open(file)?.write_all(lines.as_bytes())?;
             self.ended.pop_first();
         }
@@ -268,22 +266,32 @@ impl ConnectionLog {
         records::forget(&self.folder)
     }
 
-    pub(crate) fn limit(&self, today: Day, limit: LogLimit) -> io::Result<()> {
-        records::limit(&self.folder, today, limit.days, limit.bytes)
+    /// Deletes what is too old, and then the oldest until the rest is small enough.
+    pub(crate) fn limit(&self, limit: &LogLimit, now: Moment) -> io::Result<()> {
+        let (size, file) = (self.size(), |day: Day| self.folder.join(day.to_string()));
+        let (gone, rest) = size.0.split_at(limit.surplus(&size, now));
+        gone.iter().try_for_each(|(day, _)| fs::remove_file(file(*day)))?;
+        match rest {
+            [(day, bytes)] if limit.bytes().is_some_and(|limit| *bytes > limit) => {
+                records::cut(&file(*day), bytes - limit.bytes().unwrap_or_default() / 2)
+            }
+            [(day, _), ..] if limit.starts_within(*day, now) => forget_lines(&file(*day), limit, now),
+            _ => Ok(()),
+        }
     }
 
-    /// The bytes in its files.
-    pub(crate) fn size(&self) -> u64 {
-        records::size(&self.folder)
+    /// What is in its files.
+    pub(crate) fn size(&self) -> LogSize {
+        LogSize(records::sizes(&self.folder))
     }
 
     /// Writes down the open connections too, as if they ended now.
-    pub(crate) fn save_all(&mut self, today: Day) -> io::Result<()> {
+    pub(crate) fn save_all(&mut self) -> io::Result<()> {
         for connection in std::mem::take(&mut self.open) {
             let ended = connection.ended(&mut self.gauges, &mut self.counted);
             self.add(&ended);
         }
-        self.save(today)
+        self.save()
     }
 
     pub(crate) fn open_connections(&self) -> String {
@@ -297,6 +305,32 @@ impl ConnectionLog {
     pub(crate) fn recent_files(&self, today: Day, days: u16) -> Vec<(Day, PathBuf)> {
         records::recent(&self.folder, today, days)
     }
+}
+
+/// The lines of a day come in the order in which their connections have ended. Those from before the limit go, but not one
+/// by one, because each time writes the whole file again.
+fn forget_lines(file: &Path, limit: &LogLimit, now: Moment) -> io::Result<()> {
+    let is_old = |line: &str, spare| line_end(line).is_none_or(|end| limit.is_over(end, spare, now));
+    let mut lines = BufReader::new(File::open(file)?).lines();
+    if !lines.next().transpose()?.is_some_and(|line| is_old(&line, limit.spare())) {
+        return Ok(());
+    }
+    let mut bytes = 0;
+    for line in BufReader::new(File::open(file)?).lines() {
+        let line = line?;
+        if !is_old(&line, 0) {
+            break;
+        }
+        bytes += line.len() as u64 + 1;
+    }
+    records::cut(file, bytes)
+}
+
+/// When the connection has ended, in seconds as of `Moment::seconds`.
+fn line_end(line: &str) -> Option<i64> {
+    let mut parts = line.split('\t');
+    let (start, seconds) = (parts.next()?.parse::<Moment>().ok()?, parts.next()?.parse::<i64>().ok()?);
+    Some(start.seconds() + seconds)
 }
 
 /// The script that a shell or another interpreter runs, from the arguments of a process as the kernel hands

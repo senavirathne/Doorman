@@ -764,8 +764,17 @@ sudo doorman pause /usr/bin/curl "*" never
 sudo doorman allow /usr/bin/curl static.rust-lang.org
 check "the icons come from the sites" sudo find /var/db/doorman/icons -size +0 -name "*.org" | grep .
 sudo ls -l /var/db/doorman/icons
-check "the log can be limited" sudo doorman keep-log 14 days
-check "its limits are shown" shows "^14 days$" doorman keep-log
+check "a new Doorman keeps connections for 30 days" shows "after 30 days[.]$" doorman keep-log
+check "it says how large the log is" shows "^The log has .* now[.] The oldest connections are from today" doorman keep-log
+check "the log can have another limit" sudo doorman keep-log 2 GB
+check "that one counts" shows "once the log is larger than 2 GB[.]$" doorman keep-log
+check "the window has the settings" within 10 page Settings press
+check "with that limit" within 10 page "2 GB" show
+screencapture -x old-data.png
+check "it warns before it keeps everything" within 10 page Never press
+check "that can be cancelled" within 10 page Cancel press
+check "then nothing has changed" shows "larger than 2 GB[.]$" doorman keep-log
+sudo doorman keep-log 30 days
 check "without the limit, it downloads again" fetch --max-time 60 $large_file
 
 fetch --limit-rate 1200k $large_file & download=$!
@@ -1152,6 +1161,7 @@ check "it counts data" within 10 shows "[KM]B today .* /usr/bin/curl$" doorman d
 check "it has the public list" within 60 shows "StevenBlack/hosts/master/hosts: [0-9]{5,} entries" doorman blocklists
 check "an update installs over it" install
 check "it finds out since when there was an earlier one" shows "^$(date +%Y-%m-%d) .* earlier$" cat /etc/doorman.installed
+check "its log keeps the limits that it had" shows "never gets larger than 100 MB[.]$" doorman keep-log
 check "it runs then" within 10 redirects
 check "its icon appears" within 10 pgrep -x Doorman
 check "the rules are still there" grep -qx "block /usr/bin/nc old.example" "$rules"

@@ -5,8 +5,9 @@ mod fake_desktop;
 use std::fs;
 
 use doorman::{
-    AiChanges, BlocklistStatus, Countries, Filter, GUIDE, HELP, ISSUES, LIST_FORMAT, LoggedConnection, OWN_PAGES,
-    Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, VERSION, csv, question_for_ai, summarize,
+    AiChanges, BlocklistStatus, Countries, Filter, GUIDE, HELP, ISSUES, LIST_FORMAT, LogLimit, LoggedConnection,
+    OWN_PAGES, Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, VERSION, csv, question_for_ai,
+    summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -1034,20 +1035,89 @@ fn people_can_choose_the_theme() {
     assert!(mac.questions.borrow().is_empty(), "it needs no password");
 }
 
+/// The names of all choices for old data that apply.
+fn chosen(page: &str) -> Vec<String> {
+    let choices = page.split_once("id=\"log\"").unwrap().1.split_once("<h2").unwrap().0;
+    let names = choices.split("role=\"radio\" aria-checked=\"true\"").skip(1);
+    names.map(|rest| rest.split_once('>').unwrap().1.split('<').next().unwrap().to_string()).collect()
+}
+
+/// People choose one of them: by time, by size, or never.
 #[test]
 fn the_window_limits_the_log() {
     let mac = FakeDesktop::new("keep-log", "allow * *\n", &DATA);
     let page = mac.open("doorman://window/?settings");
-    assert!(page.contains("The log has 12.3 MB now."), "{page}");
-    assert_eq!((state(&page, "30 days"), state(&page, "100 MB"), state(&page, "7 days")), ("true", "true", "false"));
+    assert_eq!(chosen(&page), ["By time", "30 days"]);
+    let state = "The log has 12.3 MB now. The oldest connections are from 1 December. They are deleted on 31 December.";
+    assert!(page.contains(state) && page.contains("The log never gets larger than 10 GB."), "{page}");
+    assert!(page.contains("doorman keep-log 60 days"), "Terminal takes any other time: {page}");
     let page = mac.click(&page, "7 days");
-    assert_eq!((state(&page, "7 days"), state(&page, "100 MB")), ("true", "true"));
-    assert_eq!(mac.questions.borrow()[0], "delete connections from its log after 7 days");
-    let page = mac.click(&page, "20 MB");
-    assert_eq!((state(&page, "7 days"), state(&page, "20 MB")), ("true", "true"));
-    let page = mac.open("doorman://window/?settings&keep-log=12+days"); // as someone can do in Terminal
-    assert_eq!((state(&page, "12 days"), state(&page, "7 days"), state(&page, "14 days")), ("true", "false", "false"));
-    assert_eq!(mac.questions.borrow()[1], "delete the oldest connections once its log is larger than 20 MB");
+    assert_eq!(chosen(&page), ["By time", "7 days"]);
+    let question = mac.questions.take();
+    assert_eq!(
+        question,
+        ["delete connections from its log after 7 days. That deletes those from 1 to 15 December now"]
+    );
+    let page = mac.click(&page, "By size");
+    assert_eq!(chosen(&page), ["By size", "100 MB"]);
+    assert!(page.contains("so it is 12% full") && page.contains("Nothing stays longer than 1 year."), "{page}");
+    assert_eq!(chosen(&mac.click(&page, "10 GB")), ["By size", "10 GB"]);
+    assert_eq!(chosen(&mac.click(&page, "By time")), ["By time", "30 days"]);
+
+    for (limit, kind) in [("5 years", "By time"), ("50 GB", "By size")] {
+        LogLimit::change(&mac.folder.join("doorman.rules"), limit.parse().unwrap()).unwrap(); // in Terminal
+        let page = mac.open("doorman://window/?settings");
+        assert_eq!(chosen(&page), [kind, limit], "next to the ready choices");
+        assert!(!page.contains("The log never gets") && !page.contains("Nothing stays longer"), "it counts alone");
+    }
+    mac.questions.take();
+    mac.click(&mac.open("doorman://window/?settings"), "50 GB");
+    assert!(mac.questions.borrow().is_empty(), "that is the choice already");
+
+    fs::write(mac.folder.join("doorman.keep-log"), "30 days\n100 MB\n").unwrap(); // from version 0.7.2
+    let page = mac.open("doorman://window/?settings");
+    assert_eq!(chosen(&page), ["By time", "30 days"]);
+    assert!(page.contains("The log never gets larger than 100 MB."), "an update changes nothing: {page}");
+    let page = mac.click(&page, "30 days");
+    assert!(page.contains("The log never gets larger than 10 GB."), "until someone chooses again: {page}");
+}
+
+/// Whoever keeps everything has read what that means.
+#[test]
+fn the_window_warns_before_it_keeps_everything() {
+    let mac = FakeDesktop::new("keep-everything", "allow * *\n", &DATA);
+    let page = mac.click(&mac.open("doorman://window/?settings"), "Never");
+    let warning = "The log then grows without end and can take a lot of disk space. It has 12.3 MB now.";
+    assert!(page.contains("role=\"alertdialog\"") && page.contains(warning), "{page}");
+    assert!(mac.questions.borrow().is_empty() && chosen(&page) == ["By time", "30 days"], "nothing has happened yet");
+    let live = page.split_once(" data-live=\"").unwrap().1.split_once('"').unwrap().0.replace("&amp;", "&");
+    assert!(mac.open(&format!("doorman://window/{live}")).contains(warning), "it stays while someone reads it");
+    let cancelled = mac.click(&page, "Cancel");
+    assert!(!cancelled.contains("alertdialog") && chosen(&cancelled) == ["By time", "30 days"], "{cancelled}");
+
+    let page = mac.click(&page, "Keep everything");
+    assert_eq!(chosen(&page), ["Never"]);
+    assert!(!page.contains("alertdialog"), "{page}");
+    let short = "Nothing is deleted. The log grows without end and can take a lot of disk space.";
+    assert!(page.contains(short) && page.contains("The log has 12.3 MB now."), "{page}");
+    let expected = "keep all connections and the data use of all apps and sites forever. \
+        The log then grows without end and can take a lot of disk space. It has 12.3 MB now";
+    assert_eq!(mac.questions.take(), [expected]);
+    mac.click(&page, "Never");
+    assert!(mac.questions.borrow().is_empty() && !mac.click(&page, "Never").contains("alertdialog"));
+    assert_eq!(chosen(&mac.click(&page, "Reset these settings")), ["By time", "30 days"]);
+}
+
+/// A notification leads here, a day before connections go.
+#[test]
+fn the_settings_lead_to_the_oldest_connections() {
+    let mac = FakeDesktop::new("oldest", "allow * *\n", &DATA);
+    for mode in ["simple", "advanced"] {
+        mac.open(&format!("doorman://window/?mode={mode}"));
+        let page = mac.open("doorman://window/?settings");
+        let expected = "?mode=advanced&connections&from=2026-12-01&to=2026-12-07";
+        assert_eq!(link(&page, "Look at the oldest ones, or save them…").as_deref(), Some(expected), "{page}");
+    }
 }
 
 #[test]
@@ -1059,13 +1129,13 @@ fn the_settings_can_be_reset() {
     assert_eq!((state(&page, "Mbit/s"), state(&page, "Today")), ("true", "true"));
     assert!(mac.questions.borrow().is_empty(), "these need no password");
 
-    let page = mac.click(&mac.click(&page, "7 days"), "20 MB");
+    let page = mac.click(&page, "500 MB");
     let page = mac.click(&page, "Reset these settings");
-    assert_eq!((state(&page, "30 days"), state(&page, "100 MB")), ("true", "true"));
-    assert_eq!(mac.questions.borrow().len(), 3, "both limits of the log are one question");
+    assert_eq!(chosen(&page), ["By time", "30 days"]);
+    assert_eq!(mac.questions.borrow().len(), 2, "the limit of the log is for the whole Mac");
     assert!(page.contains("data-mode=\"advanced\""), "that isn't on this page: {page}");
     mac.click(&page, "Reset these settings");
-    assert_eq!(mac.questions.borrow().len(), 3, "nothing is left to reset");
+    assert_eq!(mac.questions.borrow().len(), 2, "nothing is left to reset");
 }
 
 /// Whoever cancels keeps everything, also what needs no approval.

@@ -7,7 +7,7 @@ use std::{fs, ptr, thread};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
 use doorman::{
-    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Connection, Countries, DayUse, Desktop, LogLimit,
+    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Connection, Countries, DayUse, Desktop, LogSize,
     LoggedConnection, Moment, NotChanged, OWN_PAGES, Options, PageAnswer, Pages, Profiles, Question, RULES, Router,
     Site, Subject, image_type, read_list,
 };
@@ -305,7 +305,7 @@ impl Mac {
     fn change_without_firewall(&self, words: &[String]) -> Result<bool, String> {
         let step = Options::parse(words).map_err(|error| error.to_string())?.step.real();
         let list = |file: &Path| read_list(&fs::read_to_string(file)?, file);
-        let question = Question::new(&step, &list, "", Moment::now())?;
+        let question = Question::new(&step, &list, None, "", Moment::now())?;
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         administrator::run(&question.for_password()?, &words, self.0)
     }
@@ -346,8 +346,8 @@ impl Desktop for Mac {
         LoggedConnection::read(ACTIVITY_SOCKET, days).ok()
     }
 
-    fn log_size(&self) -> Option<u64> {
-        LogLimit::used(ACTIVITY_SOCKET).ok()
+    fn log_size(&self) -> Option<LogSize> {
+        LogSize::read(ACTIVITY_SOCKET).ok()
     }
 
     fn data_history(&self, days: u16) -> Option<Vec<DayUse>> {

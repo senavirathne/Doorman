@@ -83,7 +83,7 @@ A site's icon comes from the site itself, once a month. Doorman only asks sites 
 - **Theme:** like the Mac, light or dark.
 - **Speeds** in Mbit/s or in MB/s. 8 Mbit/s are 1 MB/s.
 - **Data in the menu** of the current session, of today or of this month.
-- **Log of connections:** how long they stay, and how large the log may get. At first that is 30 days and 100 MB. Doorman deletes what is older, and then the oldest until the rest fits. This is for the whole Mac, so it needs your approval.
+- **Old data:** when Doorman deletes old connections. See [below](#old-data).
 
 ```bash
 doorman set theme dark
@@ -97,13 +97,39 @@ doorman set speeds MB/s
 doorman set menu-data month
 ```
 
+### Old data
+
+Doorman keeps a log of your connections. You choose when the oldest go:
+
+| Choice | What happens |
+| --- | --- |
+| By time | They go after 7 days, 30 days, 90 days or 1 year. A new Doorman starts with 30 days. The log never gets larger than 10 GB. |
+| By size | The oldest go once the log is larger than 100 MB, 500 MB, 2 GB or 10 GB. Nothing stays longer than 1 year. |
+| Never | Nothing goes, and neither does the data use of your apps, which stays for 12 months otherwise. The log then grows without end and can take a lot of disk space. |
+
+**Settings** says how large the log is, and what goes next and when. A day before connections go for the first time, or when the log is 90% full, a notification says so. Click it to choose another limit, or to save the oldest connections as a file. It comes again only after you have chosen another limit. If you keep everything, one comes when the disk is almost full.
+
+This is for the whole Mac, so a change needs your approval. That says which connections go at once.
+
+Terminal takes any other time or size. More than 1 year or 10 GB counts alone, without the other limit.
+
 ```bash
-doorman keep-log 14 days
+doorman keep-log
 ```
 
 ```bash
-doorman keep-log 50 MB
+doorman keep-log 60 days
 ```
+
+```bash
+doorman keep-log 5 GB
+```
+
+```bash
+doorman keep-log forever
+```
+
+An update from version 0.7.2 or older leaves the limits as they are, 30 days and 100 MB, until you choose again.
 
 ### Reset
 
@@ -425,7 +451,7 @@ doorman log --only-blocked
 
 - HTTPS encrypts everything but the host, so there are full web addresses only for plain HTTP. What follows a question mark is left out, because it can hold passwords.
 - The log says which sites you visit, so look through it before you share it.
-- It stays in `/var/db/doorman/connections` for 30 days, or [as long as you choose](#settings), and never gets larger than you allow. Only an administrator can read it.
+- It stays in `/var/db/doorman/connections` for 30 days, or [as long as you choose](#old-data). Only an administrator can read it.
 
 ### Search with patterns
 

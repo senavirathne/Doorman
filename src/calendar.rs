@@ -124,7 +124,6 @@ impl Day {
         NAMES[usize::from(self.month) - 1]
     }
 
-    /// From 0 for Monday to 6 for Sunday.
     /// Such as `today`, `yesterday`, `20 December`, or `20 July 2025` in another year.
     pub(crate) fn brief(self, today: Self) -> String {
         match today.number() - self.number() {
@@ -136,6 +135,7 @@ impl Day {
         }
     }
 
+    /// From 0 for Monday to 6 for Sunday.
     pub(crate) fn weekday(self) -> usize {
         (self.number() + 3).rem_euclid(7) as usize // day 0 was a Thursday
     }
@@ -150,6 +150,19 @@ impl Day {
         }
         let (year, month) = if self.month == 1 { (self.year - 1, 12) } else { (self.year, self.month - 1) };
         Self { year, month, day: 1 }.end_of_month()
+    }
+
+    /// So many days later. None after the year 65535.
+    pub(crate) fn in_days(self, days: i64) -> Option<Self> {
+        // The other way round than `number`. Within 400 years, the leap days are taken out of the count first.
+        let days_since = self.number() + days + 719_468;
+        let (era, day_of_era) = (days_since.div_euclid(146_097), days_since.rem_euclid(146_097));
+        let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let (month, year) = ((5 * day_of_year + 2) / 153, era * 400 + year_of_era);
+        let day = (day_of_year - (153 * month + 2) / 5 + 1) as u8;
+        let (year, month) = if month < 10 { (year, month + 3) } else { (year + 1, month - 9) };
+        Some(Self { year: year.try_into().ok()?, month: month as u8, day })
     }
 
     /// The last day of its month.

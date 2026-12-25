@@ -28,8 +28,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::os::fd::BorrowedFd;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
-use std::ptr;
 use std::sync::Arc;
+use std::{mem, ptr};
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Download, Firewall, Flow, Hostname, ListAddress, Mac, Moment,
@@ -95,6 +95,19 @@ impl Mac for ThisMac {
 
     fn now(&self) -> Moment {
         Moment::now()
+    }
+
+    fn free_space(&self) -> io::Result<u64> {
+        let folder = CString::new(RECORDS)?;
+        // SAFETY: the path and the result outlive the call, and all zeros are a valid `statfs`.
+        let disk = unsafe {
+            let mut disk: libc::statfs = mem::zeroed();
+            if libc::statfs(folder.as_ptr(), &mut disk) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            disk
+        };
+        Ok(disk.f_bavail * u64::from(disk.f_bsize))
     }
 
     fn routers(&self) -> Vec<Router> {

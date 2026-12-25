@@ -193,7 +193,7 @@ const DAYS: &str = "a number of days";
 const DAYS_OR_FILTER: &str = "a number of days or a filter such as --by-domain";
 const COLUMN: &str = "a column: program, site, country, times, duration, data, speed or last";
 const GROUP: &str = "a kind of group: app, site, host, country, date or decision";
-const KEEP_LOG: &str = "a time or a size such as 14 days or 100 MB, up to 30 days and 10 GB";
+const KEEP_LOG: &str = "a time such as 60 days, a size such as 2 GB, or the word forever";
 const SPEED_OVER: &str = "a number of seconds from 1 to 600";
 const COUNTRY: &str = "a country’s two letters such as LK";
 

@@ -9,8 +9,8 @@ use form_urlencoded::Serializer;
 use crate::ai::SHELLS;
 use crate::firewall::random_code;
 use crate::{
-    Action, App, AppPath, Command, Destination, End, Host, KeepLog, Kind, Moment, NotChanged, OwnList, Part, Pause,
-    ProfileName, Reset, Rule, Signer, SpeedLimit, Step, short_names, size,
+    Action, App, AppPath, Command, Destination, End, Host, Kind, LogLimit, LogSize, Moment, NotChanged, OwnList, Part,
+    Pause, ProfileName, Reset, Rule, Signer, SpeedLimit, Step, short_names, size,
 };
 
 /// So much of the text macOS shows. It drops the rest without a word.
@@ -27,11 +27,12 @@ pub struct Question {
 }
 
 impl Question {
-    /// The list is that of a file that someone wants to import. The programs that ask have a name in the question, unless
-    /// that is Doorman's own app.
+    /// The list is that of a file that someone wants to import. The size of the log is unknown while the firewall is off.
+    /// The programs that ask have a name in the question, unless that is Doorman's own app.
     pub fn new(
         step: &Step,
         list: &dyn Fn(&Path) -> io::Result<OwnList>,
+        log: Option<&LogSize>,
         by: &str,
         now: Moment,
     ) -> Result<Self, String> {
@@ -41,7 +42,7 @@ impl Question {
         };
         let mut changes = Vec::<Change>::new();
         for step in steps {
-            let new = Change::of(step, list, now).map_err(|error| error.to_string())?;
+            let new = Change::of(step, list, log, now).map_err(|error| error.to_string())?;
             match changes.last_mut().filter(|last| !new.places.is_empty() && last.is_alike(&new)) {
                 Some(last) => last.places.extend(new.places),
                 None => changes.push(new),
@@ -218,13 +219,21 @@ impl Change {
         Self::at(&action.to_string(), app, &[destination], &end)
     }
 
-    fn of(step: &Step, list: &dyn Fn(&Path) -> io::Result<OwnList>, now: Moment) -> io::Result<Self> {
+    fn of(
+        step: &Step,
+        list: &dyn Fn(&Path) -> io::Result<OwnList>,
+        log: Option<&LogSize>,
+        now: Moment,
+    ) -> io::Result<Self> {
         let in_profile = step
             .profile
             .as_ref()
             .map(|name| format!(", in the profile {name}", name = quoted(name)))
             .unwrap_or_default();
-        let mut change = Self::of_command(&step.command, list, now)?;
+        let mut change = match &step.command {
+            Command::KeepLog(choice) => Self::plain(LogLimit::from(*choice).change_text(log, now)),
+            command => Self::of_command(command, list, now)?,
+        };
         change.after += &in_profile;
         Ok(change)
     }
@@ -402,12 +411,6 @@ impl Change {
                 "no longer let programs block or slow down {} without asking you",
                 name(&App::At(app.clone()))
             )),
-            Command::KeepLog(limit @ KeepLog::Days(_)) => {
-                Self::plain(format!("delete connections from its log after {limit}"))
-            }
-            Command::KeepLog(limit @ KeepLog::Bytes(_)) => {
-                Self::plain(format!("delete the oldest connections once its log is larger than {limit}"))
-            }
             _ => return Err(io::Error::other("This changes nothing.")),
         })
     }

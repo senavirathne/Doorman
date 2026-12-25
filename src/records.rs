@@ -1,7 +1,7 @@
 //! Folders with a file for each day, which is named like `2026-12-22`.
 
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use crate::Day;
@@ -14,47 +14,34 @@ pub(crate) fn recent(folder: &Path, today: Day, days: u16) -> Vec<(Day, PathBuf)
     files
 }
 
-/// Prepares the folder for a new file, and removes those that are too old.
-pub(crate) fn tidy(folder: &Path, today: Day, days: u16) -> io::Result<()> {
-    fs::create_dir_all(folder)?;
-    let old = files(folder)?.into_iter().filter(|(day, _)| age(*day, today) >= i64::from(days));
-    old.into_iter().try_for_each(|(_, file)| fs::remove_file(file))
-}
-
 /// Removes all files.
 pub(crate) fn forget(folder: &Path) -> io::Result<()> {
-    files(folder).unwrap_or_default().into_iter().try_for_each(|(_, file)| fs::remove_file(file))
+    forget_if(folder, |_| true)
 }
 
-/// Removes the files that are too old, and then the oldest until the others are small enough. Of the last one, the end
-/// stays.
-pub(crate) fn limit(folder: &Path, today: Day, days: u16, bytes: u64) -> io::Result<()> {
-    tidy(folder, today, days)?;
-    let mut files = files(folder)?;
-    files.sort();
-    let Some((_, last)) = files.pop() else { return Ok(()) };
-    for (_, oldest) in files {
-        if size(folder) > bytes {
-            fs::remove_file(oldest)?;
-        }
-    }
-    if size(folder) > bytes { shorten(&last, bytes / 2) } else { Ok(()) }
-}
-
-/// Leaves the last lines, up to so many bytes.
-fn shorten(file: &Path, bytes: u64) -> io::Result<()> {
-    let text = fs::read(file)?;
-    let end = &text[text.len().saturating_sub(bytes as usize)..];
-    let start = end.iter().position(|&byte| byte == b'\n').map_or(end.len(), |at| at + 1);
-    let new = file.with_extension("new");
-    fs::write(&new, &end[start..])?;
-    fs::rename(new, file)
-}
-
-/// The bytes of all files in the folder.
-pub(crate) fn size(folder: &Path) -> u64 {
+/// Removes the files of the days for which this is true.
+pub(crate) fn forget_if(folder: &Path, is_old: impl Fn(Day) -> bool) -> io::Result<()> {
     let files = files(folder).unwrap_or_default();
-    files.iter().filter_map(|(_, file)| fs::metadata(file).ok()).map(|file| file.len()).sum()
+    files.into_iter().filter(|(day, _)| is_old(*day)).try_for_each(|(_, file)| fs::remove_file(file))
+}
+
+/// The bytes of each file, from the oldest on.
+pub(crate) fn sizes(folder: &Path) -> Vec<(Day, u64)> {
+    let mut files = files(folder).unwrap_or_default();
+    files.sort();
+    files.iter().filter_map(|(day, file)| Some((*day, fs::metadata(file).ok()?.len()))).collect()
+}
+
+/// Leaves only what comes after the first bytes of a file, from the next line on.
+pub(crate) fn cut(file: &Path, bytes: u64) -> io::Result<()> {
+    let mut old = BufReader::new(File::open(file)?);
+    old.seek(SeekFrom::Start(bytes.saturating_sub(1)))?; // so that nothing more goes if a line begins right there
+    if bytes > 0 {
+        old.skip_until(b'\n')?;
+    }
+    let new = file.with_extension("new");
+    io::copy(&mut old, &mut File::create(&new)?)?;
+    fs::rename(new, file)
 }
 
 fn age(day: Day, today: Day) -> i64 {

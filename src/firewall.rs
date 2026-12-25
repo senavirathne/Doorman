@@ -5,7 +5,7 @@ use std::io::{self, Read};
 use std::mem;
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -27,6 +27,7 @@ use crate::data_use::Meter;
 use crate::flows::OpenFlows;
 use crate::icons::{Icons, host_of};
 use crate::limit::Stage;
+use crate::log_notice::LogNotices;
 use crate::reset::should_forget;
 use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
@@ -104,6 +105,9 @@ pub trait Mac: Send + Sync + 'static {
     fn log(&self, message: &str);
 
     fn now(&self) -> Moment;
+
+    /// The bytes that are left on the disk with Doorman's log.
+    fn free_space(&self) -> io::Result<u64>;
 
     /// Those that connect this Mac to the internet. The one in use comes first.
     fn routers(&self) -> Vec<Router>;
@@ -228,6 +232,7 @@ pub struct Firewall<M> {
     streaming_hosts: Mutex<Vec<Host>>,
     icons: Icons,
     icon_questions: Questions<Hostname, ()>,
+    log_notices: LogNotices,
     news: broadcast::Sender<News>,
     /// The apps that the news of this day were about.
     told: Mutex<(Day, HashSet<AppPath>)>,
@@ -287,7 +292,7 @@ impl<M: Mac> Firewall<M> {
         let streaming_hosts = Mutex::new(streaming_sites.hosts().unwrap_or_default());
         let blocklists = Blocklists::new(records.join("blocklists"), own_lists);
         let told = Mutex::new((mac.now().day, HashSet::new()));
-        let icons = Icons::new(records.join("icons"));
+        let (icons, log_notices) = (Icons::new(records.join("icons")), LogNotices::new(&records));
         let meter = Mutex::new(Meter::new(records, mac.now().day));
         let profiles = Profiles::new(file.path());
         let automatic = Mutex::new(Automatic::new(Profiles::new(file.path())));
@@ -318,6 +323,7 @@ impl<M: Mac> Firewall<M> {
             streaming_sites,
             streaming_hosts,
             icons,
+            log_notices,
             icon_questions: Questions::default(),
             news: broadcast::Sender::new(MAX_NEWS),
             told,
@@ -508,7 +514,8 @@ impl<M: Mac> Firewall<M> {
             let text = "Done without asking. “doorman undo” takes it back.\n";
             return Ok((text.to_string(), Afterwards::GoOn));
         }
-        let question = Question::new(&step, &|file| request.list(file), by.unwrap_or_default(), self.mac.now());
+        let (list, log) = (|file: &Path| request.list(file), self.log.lock().unwrap().size());
+        let question = Question::new(&step, &list, Some(&log), by.unwrap_or_default(), self.mac.now());
         let question = question.map_err(NotChanged::Problem)?;
         let wait = self.one_approval_at_a_time.try_lock();
         let _turn =
@@ -647,7 +654,10 @@ impl<M: Mac> Firewall<M> {
                 self.meter.lock().unwrap().begin_session();
                 (Vec::new(), String::new())
             }
-            "log-size" => (Vec::new(), self.log.lock().unwrap().size().to_string()),
+            "log-size" => {
+                self.save_log(false);
+                (Vec::new(), self.log.lock().unwrap().size().to_string())
+            }
             "routers" => (Vec::new(), self.mac.routers().iter().map(|router| format!("{router}\n")).collect()),
             _ => {
                 let recent = self.recent.lock().unwrap().list(self.mac.now());
@@ -691,7 +701,7 @@ impl<M: Mac> Firewall<M> {
     /// its limit, and ends the open connections that have become blocked. Never returns.
     pub async fn watch(self: Arc<Self>) {
         let mut last = None;
-        let (mut last_save, mut last_log_limit) = (Instant::now(), None);
+        let (mut last_save, mut last_log_limit, mut waits_for_someone) = (Instant::now(), None, false);
         loop {
             self.follow_switch();
             self.follow_network();
@@ -706,10 +716,16 @@ impl<M: Mac> Firewall<M> {
                 self.save_data_use();
                 last_save = Instant::now();
             }
-            let log_limit = LogLimit::load(self.file.path());
-            if is_time || last_log_limit != Some(log_limit) {
-                self.limit_log(log_limit);
-                last_log_limit = Some(log_limit);
+            let (log_limit, today) = (LogLimit::load(self.file.path()), self.mac.now().day);
+            let can_tell = waits_for_someone && self.news.receiver_count() > 0;
+            if is_time || can_tell || last_log_limit != Some((log_limit, today)) {
+                let is_new = last_log_limit.is_some_and(|(last, _)| last != log_limit);
+                let result = self.limit_log(&log_limit, is_new);
+                waits_for_someone = result.unwrap_or_else(|error| {
+                    self.mac.log(&format!("can't limit the log of connections: {error}"));
+                    false
+                });
+                last_log_limit = Some((log_limit, today));
             }
             self.use_fitting_profile();
             self.follow_streaming_sites();
@@ -894,7 +910,7 @@ impl<M: Mac> Firewall<M> {
         self.session.lock().unwrap().restart(now);
         let log = self.log.lock().unwrap().forget(now);
         let data = self.meter.lock().unwrap().forget();
-        if let Err(error) = log.and(data).and(self.icons.forget_old(0)) {
+        if let Err(error) = log.and(data).and(self.icons.forget()) {
             self.mac.log(&format!("can't delete all of the history: {error}"));
         }
     }
@@ -1030,23 +1046,33 @@ impl<M: Mac> Firewall<M> {
     }
 
     fn save_log(&self, with_open_connections: bool) {
-        let today = self.mac.now().day;
         let mut log = self.log.lock().unwrap();
-        if let Err(error) = if with_open_connections { log.save_all(today) } else { log.save(today) } {
+        if let Err(error) = if with_open_connections { log.save_all() } else { log.save() } {
             self.mac.log(&format!("can't save the log of connections: {error}"));
         }
     }
 
-    fn limit_log(&self, limit: LogLimit) {
-        if let Err(error) = self.log.lock().unwrap().limit(self.mac.now().day, limit) {
-            self.mac.log(&format!("can't limit the log of connections: {error}"));
+    /// Deletes what the log shouldn't keep any more. The first time, people get to know that before. Returns whether nobody
+    /// was there to tell it to.
+    fn limit_log(&self, limit: &LogLimit, is_new: bool) -> io::Result<bool> {
+        let (now, size) = (self.mac.now(), self.log.lock().unwrap().size());
+        if is_new {
+            self.log_notices.begin(limit, now.day, limit.surplus(&size, now) > 0)?;
         }
-        if let Err(error) = self.meter.lock().unwrap().forget_places(limit.days) {
-            self.mac.log(&format!("can't limit the data use of each host: {error}"));
-        }
-        if let Err(error) = self.icons.forget_old(limit.days) {
-            self.mac.log(&format!("can't remove old icons: {error}"));
-        }
+        let notice = limit.notice(&size, now.day, || self.mac.free_space());
+        let waits = notice.is_some() && !self.log_notices.allow(limit, now.day);
+        let waits_for_someone = match notice {
+            Some(notice) => {
+                let tell = |notice| self.news.send(News::Log(notice)).is_ok();
+                self.log_notices.tell(notice, limit, now.day, tell)?
+            }
+            None => false,
+        };
+        let limit = if waits { limit.without_time() } else { *limit };
+        self.log.lock().unwrap().limit(&limit, now)?;
+        self.meter.lock().unwrap().forget_old(&limit, now)?;
+        self.icons.forget_old(&limit)?;
+        Ok(waits_for_someone)
     }
 
     async fn handle(self: Arc<Self>, mut app: TcpStream) {

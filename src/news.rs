@@ -6,7 +6,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::str::FromStr;
 
-use crate::{AiChange, AppPath, End, Invalid, LimitUse, Moment, ProfileName, Reason, Rule, Switch, size};
+use crate::{AiChange, AppPath, End, Invalid, LimitUse, LogNotice, Moment, ProfileName, Reason, Rule, Switch, size};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
@@ -19,6 +19,8 @@ pub enum News {
     ByAi(ByAi),
     /// Another profile is in use, because someone has scheduled that.
     Scheduled(Switch),
+    /// Once for each limit of the log that someone chooses.
+    Log(LogNotice),
 }
 
 /// Apps that can't connect because nobody has put them on the list.
@@ -152,6 +154,8 @@ impl FromStr for News {
             Ok(Self::ByAi(ByAi { count: count.parse().map_err(|_| Invalid)?, first: first.parse()? }))
         } else if let Some(switch) = text.strip_prefix("scheduled ") {
             switch.parse().map(Self::Scheduled)
+        } else if let Some(notice) = text.strip_prefix("log ") {
+            notice.parse().map(Self::Log)
         } else {
             text.parse().map(Self::Blocked)
         }
@@ -167,6 +171,7 @@ impl fmt::Display for News {
             Self::LimitEnded(LimitEnded(usage)) => write!(formatter, "limit-ended {usage}"),
             Self::ByAi(ByAi { count, first }) => write!(formatter, "by-ai {count} {first}"),
             Self::Scheduled(switch) => write!(formatter, "scheduled {switch}"),
+            Self::Log(notice) => write!(formatter, "log {notice}"),
         }
     }
 }

@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use doorman::{
-    Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Desktop, Limit, LoggedConnection,
-    Moment, Options, Pages, Profiles, Question, Router, Rules, Subject, read_list,
+    Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Desktop, Limit, LogSize,
+    LoggedConnection, Moment, Options, Pages, Profiles, Question, Router, Rules, Subject, read_list,
 };
 
 /// A stand-in for the Mac. It changes files in a folder of its own, and notes what someone would have to approve.
@@ -53,7 +53,9 @@ impl Desktop for &FakeDesktop {
         let list = |file: &Path| read_list(&fs::read_to_string(file)?, file);
         // Going back to what someone has approved needs no approval.
         if words[0] != "undo" {
-            self.questions.borrow_mut().push(Question::new(&step, &list, "", self.now())?.text);
+            self.questions
+                .borrow_mut()
+                .push(Question::new(&step, &list, self.log_size().as_ref(), "", self.now())?.text);
             if self.cancels.get() {
                 return Ok(false);
             }
@@ -95,8 +97,10 @@ impl Desktop for &FakeDesktop {
         "2026-12-22 16:00:00".parse().unwrap()
     }
 
-    fn log_size(&self) -> Option<u64> {
-        self.activity.as_ref().map(|_| 12_300_000)
+    fn log_size(&self) -> Option<LogSize> {
+        let days = [("2026-12-01", 5_000_000), ("2026-12-15", 5_000_000), ("2026-12-22", 2_300_000)];
+        let days = days.map(|(day, bytes)| (day.parse().unwrap(), bytes));
+        self.activity.as_ref().map(|_| LogSize(days.to_vec()))
     }
 
     fn countries(&self) -> &Countries {

@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// A year, and the rest of the month in which it began.
-const DAYS_KEPT: u16 = 366;
+const DAYS_KEPT: i64 = 366;
 /// Of `2026-12-23 14:05:00`.
 const START_LENGTH: usize = 19;
 /// Videos come in bursts, so a few seconds say little.
@@ -101,8 +101,7 @@ impl Meter {
         let profiles = Limited::new(folder.join("profiles"), folder.join("since-limits"), day);
         // These have the names from when only sites could have a limit of their own.
         let parts = Limited::new(folder.join("limited-sites"), folder.join("since-site-limits"), day);
-        let places = DailySums::new(folder.join("places"), day, LogLimit::DAYS);
-        let apps = DailySums::new(folder, day, DAYS_KEPT);
+        let (places, apps) = (DailySums::new(folder.join("places"), day), DailySums::new(folder, day));
         Self { counters: BTreeMap::new(), apps, places, profiles, parts }
     }
 
@@ -158,9 +157,15 @@ impl Meter {
         self.apps.save().and(self.places.save()).and(self.profiles.save()).and(self.parts.save())
     }
 
-    /// The hosts are in the log of connections too, so they stay no longer than that.
-    pub(crate) fn forget_places(&self, days: u16) -> io::Result<()> {
-        records::tidy(&self.places.folder, self.places.day, days)
+    /// Everything goes after a year, unless someone wants to keep all of it. The hosts are in the log of connections too,
+    /// so they stay no longer than its limit of time.
+    pub(crate) fn forget_old(&self, limit: &LogLimit, now: Moment) -> io::Result<()> {
+        let is_old = |day: Day| now.day.number() - day.number() >= DAYS_KEPT;
+        let is_old_place = |day: Day| limit.is_too_old(day, now);
+        let apps = if limit.is_forever() { Ok(()) } else { records::forget_if(&self.apps.folder, is_old) };
+        apps.and(records::forget_if(&self.places.folder, is_old_place))
+            .and(records::forget_if(&self.profiles.days.folder, is_old))
+            .and(records::forget_if(&self.parts.days.folder, is_old))
     }
 
     /// What today's file for the apps holds once it is saved.
@@ -232,7 +237,7 @@ struct Limited<Name> {
 
 impl<Name: Clone + Ord + fmt::Display + FromStr> Limited<Name> {
     fn new(days: PathBuf, since_start: PathBuf, day: Day) -> Self {
-        let days = DailySums::new(days, day, DAYS_KEPT);
+        let days = DailySums::new(days, day);
         Self { days, since_start: SinceStart::new(since_start), present: Vec::new() }
     }
 
@@ -332,7 +337,6 @@ impl<Name: Clone + Ord + fmt::Display + FromStr> SinceStart<Name> {
 struct DailySums<Name> {
     folder: PathBuf,
     day: Day,
-    days_kept: u16,
     sums: BTreeMap<Name, Sum>,
 }
 
@@ -350,7 +354,7 @@ impl Sum {
 
 impl<Name: Clone + Ord + fmt::Display + FromStr> DailySums<Name> {
     /// Goes on from the sums in the folder's files. It does without those that it can't read.
-    fn new(folder: PathBuf, day: Day, days_kept: u16) -> Self {
+    fn new(folder: PathBuf, day: Day) -> Self {
         let mut sums = BTreeMap::<Name, Sum>::new();
         for earlier in 1..=day.day {
             let text = fs::read_to_string(folder.join(Day { day: earlier, ..day }.to_string()));
@@ -360,7 +364,7 @@ impl<Name: Clone + Ord + fmt::Display + FromStr> DailySums<Name> {
                 *if earlier == day.day { &mut sum.today } else { &mut sum.earlier_this_month } += bytes;
             }
         }
-        Self { folder, day, days_kept, sums }
+        Self { folder, day, sums }
     }
 
     fn add(&mut self, name: &Name, bytes: u64) {
@@ -375,7 +379,7 @@ impl<Name: Clone + Ord + fmt::Display + FromStr> DailySums<Name> {
             return Ok(());
         }
         let saved = self.save();
-        *self = Self::new(self.folder.clone(), day, self.days_kept);
+        *self = Self::new(self.folder.clone(), day);
         saved
     }
 
@@ -390,9 +394,7 @@ impl<Name: Clone + Ord + fmt::Display + FromStr> DailySums<Name> {
             return Ok(()); // while nothing uses the network
         }
         let new = file.with_extension("new");
-        if !file.exists() {
-            records::tidy(&self.folder, self.day, self.days_kept)?;
-        }
+        fs::create_dir_all(&self.folder)?;
         fs::write(&new, text)?;
         fs::rename(new, file)
     }
