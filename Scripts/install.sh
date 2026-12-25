@@ -58,6 +58,13 @@ xattr -cr "$programs/doorman" "$app" "$approval" "/Library/LaunchDaemons/$firewa
 ln -sf "$programs/doorman" /usr/local/bin/doorman
 "$programs/doorman" rules >/dev/null  # stops here if the rules have a mistake
 
+# The window says since when Doorman is on this Mac. Versions before 0.7.3 haven't written it down, but they have made a
+# folder for the log then.
+history=/etc/doorman.installed
+[ -e "$history" ] || stat -f "%SB earlier" -t "%Y-%m-%d %H:%M:%S" /var/db/doorman >"$history" 2>/dev/null || true
+echo "$(date "+%Y-%m-%d %H:%M:%S") $("$programs/doorman" version)" >>"$history"
+chmod 644 "$history"
+
 launchctl bootstrap system "/Library/LaunchDaemons/$firewall.plist"
 launchctl bootstrap "gui/$user" "/Library/LaunchAgents/$menu.plist" || echo "The icon appears when you next log in."
 echo "Installed. Doorman is running and will start with your Mac."

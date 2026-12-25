@@ -129,6 +129,10 @@ pub enum Command {
     Undo(Undo),
     LogLimit,
     KeepLog(KeepLog),
+    /// What Doorman says about itself.
+    About,
+    /// Only its number.
+    Version,
     /// How the menu and the window look.
     Settings,
     Set(Setting),
@@ -243,6 +247,8 @@ impl Command {
             ["help", "all"] => Self::AllHelp,
             ["run"] => Self::Run,
             ["status"] => Self::Status,
+            ["about"] => Self::About,
+            ["version" | "--version" | "-V"] => Self::Version,
             ["log", ref words @ ..] => Self::Log(LogRequest::parse(words)?),
             ["data"] => Self::Data,
             ["data", "hosts"] => Self::DataOfHosts,
@@ -398,6 +404,8 @@ impl Command {
             | Self::AiApps
             | Self::AiChanges
             | Self::LogLimit
+            | Self::About
+            | Self::Version
             | Self::Settings
             | Self::Set(_)
             | Self::Reset(Reset::Settings)

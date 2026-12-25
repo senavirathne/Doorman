@@ -5,8 +5,8 @@ mod fake_desktop;
 use std::fs;
 
 use doorman::{
-    AiChanges, BlocklistStatus, Countries, Filter, HELP, LIST_FORMAT, LoggedConnection, Options, OwnList, Period,
-    Prompt, Purpose, Rules, Settings, csv, question_for_ai, summarize,
+    AiChanges, BlocklistStatus, Countries, Filter, GUIDE, HELP, ISSUES, LIST_FORMAT, LoggedConnection, OWN_PAGES,
+    Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, VERSION, csv, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -36,6 +36,28 @@ fn a_search_in_one_column_keeps_the_others_and_the_rest() {
     assert_eq!(page.matches(" form=\"columns\"").count(), 8, "one for each column");
     assert!(page.contains("name=\"in-site\" value=\"example\""), "{page}");
     assert!(!mac.open("doorman://window/?connections").contains("id=\"columns\""), "only with patterns");
+}
+
+#[test]
+fn a_page_says_which_version_this_is() {
+    let mac = FakeDesktop::new("about", "allow * *\n", &[]);
+    fs::write(mac.folder.join("doorman.installed"), "2026-12-22 23:10:05 0.3.0\n2026-12-25 18:20:30 0.7.3\n").unwrap();
+    let page = mac.click(&mac.open("doorman://window/"), "About");
+    let words = texts(&page).join("|");
+    let facts = format!("|Version|{VERSION}|Installed|2026-12-22 23:10|Updated|2026-12-25 18:20|This Mac|macOS");
+    assert!(words.contains(&facts) && words.contains("|License|MIT|"), "{words}");
+    assert!(words.contains("Permission is hereby granted, free of charge") && page.contains("<nav"), "{page}");
+    assert_eq!(link(&page, "Other licenses…").as_deref(), Some("web?licenses"));
+    for (label, address) in [("Guide ↗", GUIDE), ("What’s new ↗", RELEASES), ("Report a problem ↗", ISSUES)] {
+        let link = link(&page, label).unwrap();
+        let (key, page) = form_urlencoded::parse(link.strip_prefix("web?").unwrap().as_bytes()).next().unwrap();
+        assert_eq!((&*key, &*page), ("page", address), "{label}");
+        assert!(OWN_PAGES.contains(&address));
+    }
+    let page = mac.click(&page, "Copy for a report");
+    assert!(texts(&page).contains(&"Copied. You can paste it into a report.".into()), "{page}");
+    let copied = mac.copied.borrow();
+    assert!(copied.starts_with(&format!("Doorman {VERSION}\nInstalled: 2026-12-22 23:10\n")), "{copied}");
 }
 
 /// An open window loads its page again and again. That must not repeat what someone has done.

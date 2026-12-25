@@ -5,7 +5,7 @@ mod fake_desktop;
 
 use std::fs;
 
-use doorman::{AiApps, AiChanges, Blocklist, ListsInUse, Options, Period, Purpose};
+use doorman::{AiApps, AiChanges, Blocklist, ListsInUse, Options, Period, Purpose, VERSION};
 
 use fake_desktop::{FakeDesktop, choice, link, state, tag, texts};
 
@@ -38,6 +38,15 @@ fn doorman_is_simple_at_first() {
             "a part of macOS: {page}"
         );
     }
+}
+
+#[test]
+fn the_simple_mode_also_says_which_version_this_is() {
+    let mac = mac("about", "allow * *\n");
+    let page = mac.click(&mac.open("doorman://window/"), "About Doorman");
+    assert!(texts(&page).join("|").contains(&format!("|Version|{VERSION}|")), "{page}");
+    assert!(!page.contains("<nav") && link(&page, "Done").as_deref() == Some("?"), "{page}");
+    assert!(page.contains("aria-checked=\"true\" href=\"?mode=simple\""), "it can change the mode: {page}");
 }
 
 #[test]

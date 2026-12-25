@@ -8,8 +8,8 @@ use std::{fs, ptr, thread};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use doorman::{
     ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Connection, Countries, DayUse, Desktop, LogLimit,
-    LoggedConnection, Moment, NotChanged, Options, PageAnswer, Pages, Profiles, Question, RULES, Router, Site, Subject,
-    image_type, read_list,
+    LoggedConnection, Moment, NotChanged, OWN_PAGES, Options, PageAnswer, Pages, Profiles, Question, RULES, Router,
+    Site, Subject, image_type, read_list,
 };
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObject, ProtocolObject, Sel};
@@ -19,8 +19,8 @@ use objc2_app_kit::{
     NSPasteboard, NSPasteboardTypeString, NSSavePanel, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
-    NSData, NSDictionary, NSHTTPURLResponse, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest,
-    ns_string,
+    NSBundle, NSData, NSDictionary, NSHTTPURLResponse, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL,
+    NSURLRequest, ns_string,
 };
 use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask, WKWebView, WKWebViewConfiguration};
 
@@ -95,6 +95,19 @@ type Task = ProtocolObject<dyn WKURLSchemeTask>;
 fn icon_of(address: &str, wanted: &str) -> Option<String> {
     let (_, query) = address.split_once("/icon?")?;
     form_urlencoded::parse(query.as_bytes()).find_map(|(key, value)| (key == wanted).then(|| value.into_owned()))
+}
+
+/// The page on the web that a link is about. Doorman opens no other address, whatever a page here says.
+fn web_page_of(address: &str) -> Option<Retained<NSURL>> {
+    let (_, query) = address.split_once("/web?")?;
+    let (_, page) = form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key == "page")?;
+    let page = OWN_PAGES.into_iter().find(|own| *own == page)?;
+    NSURL::URLWithString(&NSString::from_str(page))
+}
+
+/// The folder with the licenses of all that is in this app.
+fn licenses() -> Option<Retained<NSURL>> {
+    NSBundle::mainBundle().resourceURL()?.URLByAppendingPathComponent(ns_string!("Licenses"))
 }
 
 /// What a link in the menu asks of the app's delegate.
@@ -195,6 +208,11 @@ define_class!(
                 return DispatchQueue::main().exec_async(move || {
                     send(action, MainThreadMarker::new().expect("the main queue runs on the main thread"));
                 });
+            }
+            let page = if address.ends_with("/web?licenses") { licenses() } else { web_page_of(&address) };
+            if let Some(page) = page {
+                NSWorkspace::sharedWorkspace().openURL(&page);
+                return self.answer(task, "text/plain", b"");
             }
             if let Some(host) = icon_of(&address, "site").and_then(|site| site.parse().ok()) {
                 return find(Site::of(&host), self.icon_request(task));

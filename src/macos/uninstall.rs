@@ -12,7 +12,7 @@ const APP: &str = "/Applications/Doorman.app";
 const PROGRAM: &str = "/Library/PrivilegedHelperTools/doorman";
 
 /// What the installer has put there, and what Doorman writes for itself.
-const PARTS: [&str; 10] = [
+const PARTS: [&str; 11] = [
     APP,
     "/Library/PrivilegedHelperTools/Doorman Approval.app",
     "/Library/LaunchDaemons/com.local.doorman.plist",
@@ -22,7 +22,8 @@ const PARTS: [&str; 10] = [
     "/var/run/doorman.lock",
     "/var/run/doorman.sock",
     "/etc/doorman.off", // if someone installs it again, it is on
-    PROGRAM,            // last, so that the command is there for another try if something goes wrong
+    "/etc/doorman.installed",
+    PROGRAM, // last, so that the command is there for another try if something goes wrong
 ];
 
 /// What each user has of it, below their home folder. macOS keeps the others for the app.

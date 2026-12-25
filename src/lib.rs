@@ -1,6 +1,7 @@
 //! The parts of Doorman that don't call macOS: the rules, the firewall's decisions, and reading what
 //! apps and the kernel say. They build and test on Linux too.
 
+mod about;
 mod activity;
 mod administrator;
 mod ai;
@@ -51,6 +52,7 @@ mod streaming;
 mod terminal;
 mod throttle;
 
+pub use about::{About, GUIDE, ISSUES, OWN_PAGES, RELEASES, VERSION};
 pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
 pub use administrator::{administrator_answer, administrator_script};
 pub use ai::{AiApps, AiChange, AiChanges, Restriction, Undo};

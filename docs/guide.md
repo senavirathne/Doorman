@@ -1,9 +1,9 @@
 # Doorman's guide
 
-[Install](#install) · [Simple and advanced](#simple-and-advanced) · [Your approval](#your-approval) · [Menu bar](#menu-bar) · [Settings](#settings) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
+[Install](#install) · [Simple and advanced](#simple-and-advanced) · [Your approval](#your-approval) · [Menu bar](#menu-bar) · [Settings](#settings) · [About](#about) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Calls](#calls) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
 
 > [!NOTE]
-> This guide is about version 0.7, which is about to be published. In version 0.6, some things look different.
+> This guide is about version 0.7.3. In earlier versions, some things look different.
 >
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 
@@ -113,6 +113,14 @@ At the end of **Settings**, you can go back to how Doorman was on the first day.
 
 ```bash
 doorman reset history
+```
+
+## About
+
+**About** in the window says which version you have, and when Doorman was installed and updated. It leads to this guide, to what is new, and to the page where you can report a problem. **Copy for a report** copies the version, these dates and your version of macOS, and nothing about what you do. In the simple mode, the link is at the bottom.
+
+```bash
+doorman about
 ```
 
 ## Profiles

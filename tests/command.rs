@@ -258,6 +258,15 @@ fn reads_the_command_that_limits_the_log() {
 }
 
 #[test]
+fn reads_the_commands_about_doorman_itself() {
+    assert_eq!(command(&["about"]), Command::About);
+    for words in ["version", "--version", "-V"] {
+        assert_eq!(command(&[words]), Command::Version);
+    }
+    assert!(!command(&["about"]).is_change() && !command(&["version"]).is_change());
+}
+
+#[test]
 fn reads_the_commands_for_the_settings() {
     assert_eq!(command(&["settings"]), Command::Settings);
     assert_eq!(command(&["set", "speeds", "MB/s"]), Command::Set(Setting::Speeds(SpeedUnit::Bytes)));

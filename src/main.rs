@@ -14,12 +14,13 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, AiApps, AiChanges, BlocklistStatus, COUNTRIES, Changes, Command, Connection, Countries,
-    DayUse, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Moment, NotChanged, Options,
-    OwnList, OwnLists, ProfileName, Profiles, Question, RULES, Reset, Router, RulesFile, SHORT_HELP, Settings, Status,
-    Step, StreamingSites, ai_changes_text, blocklists_text, by_country, change, countries_csv, coverage_text, csv,
-    data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed, prompts_text,
-    question_for_ai, read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text, user_folder,
+    ACTIVITY_SOCKET, About, Activity, AiApps, AiChanges, BlocklistStatus, COUNTRIES, Changes, Command, Connection,
+    Countries, DayUse, Exported, HELP, ListsInUse, LogForm, LogLimit, LogRequest, LoggedConnection, Moment, NotChanged,
+    Options, OwnList, OwnLists, ProfileName, Profiles, Question, RULES, Reset, Router, RulesFile, SHORT_HELP, Settings,
+    Status, Step, StreamingSites, VERSION, ai_changes_text, blocklists_text, by_country, change, countries_csv,
+    coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv, listed,
+    prompts_text, question_for_ai, read_list, rule_uses, rule_uses_text, streaming_sites_text, uninstalled_text,
+    user_folder,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -135,6 +136,8 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         }
         Command::Log(request) => show_log(&request, &file(profile)?),
         Command::LogLimit => show(&LogLimit::load(rules).to_string()),
+        Command::About => show(&About::load(rules).to_string()),
+        Command::Version => show(&format!("{VERSION}\n")),
         Command::Settings => show(&Settings::load(&user_folder()).to_string()),
         Command::Set(setting) => {
             leave_out_sudo("each user has settings of their own")?;

@@ -87,6 +87,7 @@ impl Simple<'_> {
                 (self.notes())
                 (ai_changes)
                 @if self.overview.off.is_none() { (self.parts(ads)) }
+                p.about { a.quiet href="?about" { "About Doorman" } }
                 (mode_switch(Mode::Simple, false))
             }
         }

@@ -3,6 +3,7 @@
 //! The window works like a web browser. Each click opens an address, which may ask for a change, and the
 //! answer is the page to show next.
 
+mod about;
 mod at_once;
 mod blocklists;
 mod browse;
@@ -136,6 +137,7 @@ enum Page {
     Terminal,
     /// With a note about what was done.
     Settings(Option<&'static str>),
+    About,
     Rules(ProfileName),
 }
 
@@ -160,6 +162,9 @@ impl<D: Desktop> Pages<D> {
         let query = Query::of(address);
         let changed = query.text("mode").map_or(Ok(()), |mode| self.change_setting("mode", mode));
         let (mode, is_menu) = (self.settings().mode, query.has("menu"));
+        if !is_menu && mode == Mode::Simple && query.has("about") {
+            return document(self.about_page(&query, mode), None, mode, is_menu);
+        }
         if is_menu || mode == Mode::Simple {
             let problem = changed.and_then(|()| self.change_at_once(&query)).err();
             let content = match (is_menu, mode) {
@@ -201,6 +206,7 @@ impl<D: Desktop> Pages<D> {
             Page::Streaming => self.streaming_page(&query, problem),
             Page::Terminal => self.terminal_page(&query, problem),
             Page::Settings(note) => self.settings_page(note, problem),
+            Page::About => self.about_page(&query, mode),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
         document(content, again, mode, is_menu)
@@ -226,7 +232,7 @@ impl<D: Desktop> Pages<D> {
             Page::Data => format!("?data={}", query.text("data").unwrap_or_default()),
             Page::Connections => Selection::of(query, self.settings().speed_unit).address(None),
             Page::Blocklists(_) => "?blocklists".to_string(),
-            Page::List => return None,
+            Page::List | Page::About => return None,
             Page::Streaming => "?streaming".to_string(),
             Page::Terminal => "?terminal".to_string(),
             Page::Settings(_) => "?settings".to_string(),
@@ -256,6 +262,9 @@ impl<D: Desktop> Pages<D> {
         }
         if query.has("blocklists") {
             return self.change_blocklists(query);
+        }
+        if query.has("about") {
+            return Ok(Page::About);
         }
         if query.has("streaming") {
             return self.change_streaming_sites(query).map(|()| Page::Streaming);
@@ -647,6 +656,7 @@ fn navigation(profiles: &[Profile], page: &Page) -> Html {
             a aria-current=[matches!(page, Page::Streaming).then_some("page")] href="?streaming" { "Streaming sites" }
             a aria-current=[matches!(page, Page::Terminal).then_some("page")] href="?terminal" { "Terminal and AI" }
             a aria-current=[matches!(page, Page::Settings(_)).then_some("page")] href="?settings" { "Settings" }
+            a aria-current=[matches!(page, Page::About).then_some("page")] href="?about" { "About" }
             h2 { "Profiles" }
             @for profile in profiles {
                 a.in-use[profile.is_in_use] aria-current=[(shown == Some(&profile.name)).then_some("page")] href=(profile.link(&[])) {

@@ -85,7 +85,9 @@ if (main.matches(".menu, .simple")) {
         if (!link) return
         event.preventDefault()
         const address = link.getAttribute("href")
-        if (address.startsWith("?")) return change(address)
+        // Some pages stand on their own, because nothing else changes them.
+        const isAlone = address.startsWith("?about") || !document.body.dataset.live
+        if (address.startsWith("?")) return isAlone ? location.assign(address) : change(address)
         // The app does what the others say: it opens its window, or gives the menu one of its own.
         if (link.ariaPressed) link.ariaPressed = link.ariaPressed === "false"
         fetch(address)
@@ -95,6 +97,14 @@ if (main.matches(".menu, .simple")) {
         change("?" + new URLSearchParams(new FormData(event.target)))
     })
 }
+
+// A link to the web opens in the browser, and everything here stays.
+else main.addEventListener("click", event => {
+    const link = event.target.closest("a[href^='web?']")
+    if (!link) return
+    event.preventDefault()
+    fetch(link.getAttribute("href"))
+})
 
 // As in Finder, opening an entry leaves the others where they are, and sorting leaves the open groups open. People
 // double-click there, but one click is enough here.

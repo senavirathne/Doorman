@@ -176,6 +176,9 @@ p.total a { margin-left: 6px; font-size: 13px; }
 dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px; margin: 0; overflow-wrap: anywhere; user-select: text; }
 dt { color: var(--soft); }
 dd { margin: 0; }
+.facts { display: grid; grid-template-columns: 90px 1fr; gap: 7px 14px; margin: 16px 0 18px; }
+.facts small { display: block; margin: 2px 0 0; }
+.license { white-space: pre-wrap; }
 dd small { display: inline; margin-left: 6px; }
 
 table { width: 100%; margin-top: 12px; border-collapse: collapse; table-layout: fixed; }
