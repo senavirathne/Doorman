@@ -5,7 +5,7 @@
 > [!NOTE]
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 >
-> This guide is about version 0.7.2, which is still being tested. Version 0.7.1 doesn't have the [resets](#reset), the [questions for an AI](#questions-for-an-ai) and the IP addresses under [Connections](#connections) yet.
+> This guide is about version 0.7.2. Older versions don't have everything in it.
 
 ## Install
 
