@@ -1,11 +1,11 @@
 //! Goes back to how Doorman was on the first day.
 
 use std::fmt::{self, Display};
-use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::{fs, process};
+use std::{fs, io};
 
+use crate::files::{delete, replace};
 use crate::{Dismissed, Exported, Invalid, Settings, settings};
 
 /// What someone wants to be as it was at first.
@@ -43,9 +43,7 @@ impl Reset {
     pub(crate) fn for_mac(self, rules: &Path) -> io::Result<()> {
         if matches!(self, Self::Rules | Self::Everything) {
             // First, and in one step, so that the firewall never finds the rules missing.
-            let new = rules.with_extension(format!("new-{}", process::id()));
-            fs::write(&new, FIRST_RULES)?;
-            fs::rename(new, rules)?;
+            replace(rules, FIRST_RULES)?;
             OTHERS.iter().try_for_each(|other| delete(&rules.with_extension(other)))?;
         }
         if matches!(self, Self::History | Self::Everything) {
@@ -75,15 +73,6 @@ fn wish_to_forget(rules: &Path) -> PathBuf {
 /// Whether someone wants the firewall to forget the history. That is true only once.
 pub(crate) fn should_forget(rules: &Path) -> bool {
     fs::remove_file(wish_to_forget(rules)).is_ok()
-}
-
-/// A file or a folder, unless it is gone already.
-pub(crate) fn delete(path: &Path) -> io::Result<()> {
-    let result = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
-    match result {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
 }
 
 impl FromStr for Reset {

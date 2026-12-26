@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
+use crate::snapshot::is_saved_state;
 use crate::{
     AiApps, AiChanges, App, Command, End, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Part,
-    Pause, Profiles, Proxies, ProxyName, ProxyPlace, ProxyRule, Router, Rule, RulesFile, Schedule, SpeedLimit, Step,
-    StreamingSites,
+    Pause, Preview, Profiles, Proxies, ProxyName, ProxyPlace, ProxyRule, Reset, Router, Rule, RulesFile, Schedule,
+    Settings, Snapshot, Snapshots, SpeedLimit, Step, StreamingSites,
 };
 
 /// Everything is in files next to the rules, which the firewall reads again whenever they change.
@@ -17,8 +18,10 @@ pub struct Changes<'a> {
     pub now: Moment,
     /// Of the network that this Mac is on.
     pub router: &'a dyn Fn() -> io::Result<Router>,
-    /// Reads the file of a blocklist that someone wants to import.
-    pub list: &'a dyn Fn(&Path) -> io::Result<OwnList>,
+    /// Reads a file that a command names.
+    pub file: &'a dyn Fn(&Path) -> io::Result<String>,
+    /// How the menu and the window look for whoever asks. None for root, who has neither.
+    pub settings: Option<Settings>,
 }
 
 impl Changes<'_> {
@@ -160,8 +163,8 @@ impl Changes<'_> {
             Command::RemoveBlocklist(source) => {
                 expect(lists.remove(&source)?, || format!("the blocklist {source} isn't in use"))
             }
-            Command::ImportBlocklist(name, list) => {
-                let list = (self.list)(&list)?;
+            Command::ImportBlocklist(name, file) => {
+                let list = read_list(&(self.file)(&file)?, &file)?;
                 let text = import_text(&name, &list);
                 own_lists.save(&name, list)?;
                 lists.add(&ListSource::Own(name))?;
@@ -181,7 +184,19 @@ impl Changes<'_> {
                 expect(lists.forget(&source)? || has_file, || format!("there is no list {source}"))
             }
             Command::KeepLog(change) => LogLimit::change(rules, change),
+            Command::Reset(what @ (Reset::Rules | Reset::Everything)) => {
+                let saved = self.save(&self.present()?)?;
+                what.for_mac(rules)?;
+                return Ok(saved);
+            }
             Command::Reset(what) => what.for_mac(rules),
+            Command::Import(file) => {
+                let (new, present) = (self.snapshot(&file)?, self.present()?);
+                let Preview { notes, .. } = new.preview(&present, None).map_err(io::Error::other)?;
+                let saved = self.save(&present)?;
+                new.put(rules).map_err(|error| io::Error::new(error.kind(), format!("{error}\n{saved}")))?;
+                return Ok(notes.iter().map(|note| format!("{note}\n")).collect::<String>() + &saved);
+            }
             Command::Do(steps) => {
                 let carry_out = |(index, step)| self.carry_out(step).map_err(|error| in_step(index + 1, &error));
                 return steps.into_iter().enumerate().map(carry_out).collect();
@@ -190,6 +205,27 @@ impl Changes<'_> {
         }?;
         Ok(String::new())
     }
+
+    /// The state in a file that a command names.
+    pub(crate) fn snapshot(&self, file: &Path) -> io::Result<Snapshot> {
+        (self.file)(file)?.parse().map_err(io::Error::other)
+    }
+
+    pub(crate) fn present(&self) -> io::Result<Snapshot> {
+        Snapshot::of(self.rules, self.settings, self.now)
+    }
+
+    /// Keeps a state before another one takes its place. Says how to go back.
+    fn save(&self, state: &Snapshot) -> io::Result<String> {
+        let file = Snapshots::of_mac(self.rules).add(state)?;
+        Ok(how_to_go_back(&file))
+    }
+}
+
+/// Given the file with the state from before.
+pub fn how_to_go_back(file: &Path) -> String {
+    let file = file.to_string_lossy();
+    format!("What was there before is saved. To go back: doorman import {}\n", shell_words::quote(&file))
 }
 
 impl Step {
@@ -283,8 +319,15 @@ fn check_end(end: Moment, now: Moment) -> Result<(), String> {
     if end > now { Ok(()) } else { Err("That time is over already, so choose a later one.".to_string()) }
 }
 
+/// For whoever wants to import a saved state as a list.
+pub(crate) const NOT_A_LIST: &str = "This is a saved state of Doorman, not a block list. Load it under Settings, or in \
+    Terminal with “doorman import <file>”.";
+
 /// Reads the text of a blocklist. An error if there is nothing in it to block.
 pub fn read_list(text: &str, name: &Path) -> io::Result<OwnList> {
+    if is_saved_state(text) {
+        return Err(io::Error::other(NOT_A_LIST));
+    }
     let list = OwnList::from(text);
     let has_lines = list.lines().next().is_some();
     if has_lines { Ok(list) } else { Err(io::Error::other(format!("{}: there is nothing to block", name.display()))) }

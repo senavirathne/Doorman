@@ -393,6 +393,9 @@ body[aria-busy="true"]::after { content: "Loading…"; position: fixed; top: 40%
 .dialog { position: fixed; inset: 0; z-index: 3; display: grid; place-items: center; background: #0006; }
 .dialog > div { box-sizing: border-box; width: 340px; padding: 20px 22px; border-radius: 12px; background: var(--page); box-shadow: 0 12px 40px #0007; }
 .dialog .buttons { justify-content: flex-end; margin-top: 18px; }
+.dialog .changes { max-height: 40vh; overflow: auto; }
+.dialog ol { margin: 0; padding-left: 26px; }
+.dialog li { display: list-item; padding: 2px 0; border: 0; }
 
 /* The simple mode */
 .simple .total { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 400; }

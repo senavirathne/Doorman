@@ -6,8 +6,8 @@ use std::fs;
 
 use doorman::{
     AiChanges, Blocklist, BlocklistStatus, Countries, Filter, GUIDE, HELP, LIST_FORMAT, LogLimit, LoggedConnection,
-    OWN_PAGES, Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, VERSION, csv, question_for_ai,
-    summarize,
+    Moment, OWN_PAGES, Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, Snapshot, VERSION, csv,
+    question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -1433,6 +1433,19 @@ fn the_videos_of_all_streaming_sites_can_have_a_quality() {
 }
 
 /// Videos have a quality, and any other site a speed.
+/// Such as in the one for mobile data, before a journey.
+#[test]
+fn the_videos_can_have_a_quality_in_another_profile() {
+    let mac = FakeDesktop::new("other-quality", "allow * *\n", &DATA);
+    mac.open("doorman://window/?add=Travel&kind=block-list");
+    let page = mac.open("doorman://window/?profile=Travel&slow&site=&quality=1.1+Mbit%2Fs");
+    assert!(!page.contains("role=\"alert\""), "{page}");
+    assert!(mac.rules("Travel").contains("slow streaming to 1.1 Mbit/s"), "{}", mac.rules("Travel"));
+    mac.open("doorman://window/?profile=Travel&fast&to=streaming");
+    assert!(!mac.rules("Travel").contains("slow"), "{}", mac.rules("Travel"));
+    assert!(!mac.current_rules().contains("slow"));
+}
+
 #[test]
 fn a_streaming_site_can_have_a_quality_of_its_own() {
     let mac = FakeDesktop::new("quality", "allow * *\n", &[]);
@@ -1627,6 +1640,168 @@ fn the_whole_app_can_be_reset() {
     assert_eq!(fs::read_to_string(mac.folder.join("settings")).unwrap(), Settings::default().to_string());
     assert!(page.contains("Doorman is as on the first day."), "{page}");
     assert_eq!(mac.questions.borrow().len(), 4);
+}
+
+/// A file on its way to another Mac says a lot about someone.
+#[test]
+fn the_state_can_be_saved_to_a_file() {
+    let mac = FakeDesktop::new("save-state", "allow * *\nblock /usr/bin/env a.com\n", &DATA);
+    for mode in ["simple", "advanced"] {
+        mac.open(&format!("doorman://window/?mode={mode}"));
+        let page = mac.open("doorman://window/?settings");
+        let warning = "The file shows which apps and sites you use, so keep it private.";
+        assert_eq!(page.matches(warning).count(), 1, "before someone saves it: {page}");
+        mac.cancels.set(true);
+        assert!(!mac.click(&page, "Save to a file…").contains("role=\"status\""));
+        mac.cancels.set(false);
+        let page = mac.click(&page, "Save to a file…");
+        assert!(page.contains(&format!("Saved. {warning}")), "{page}");
+        let (name, text) = mac.saved.take().remove(0);
+        assert_eq!(name, "Doorman 2026-12-22.txt");
+        let state = Snapshot::of(&mac.folder.join("doorman.rules"), Some(Settings::load(&mac.folder)), state_time());
+        assert_eq!(text.parse::<Snapshot>().unwrap(), state.unwrap());
+    }
+    assert!(mac.questions.borrow().is_empty(), "it changes nothing");
+    fs::write(mac.folder.join("doorman.rules"), "alow * *\n").unwrap();
+    let page = mac.open("doorman://window/?mode=simple&settings&state=save");
+    assert!(page.contains("line 1: expected") && mac.saved.borrow().is_empty(), "nobody could load it: {page}");
+}
+
+/// As of the tests' Mac.
+fn state_time() -> Moment {
+    "2026-12-22 16:00:00".parse().unwrap()
+}
+
+/// First the page says what changes, and then macOS asks.
+#[test]
+fn a_state_can_be_loaded_and_taken_back() {
+    let source = FakeDesktop::new("load-source", "allow * *\nblock /usr/bin/env a.com\n", &DATA);
+    source.open("doorman://window/?settings&theme=dark&state=save");
+    let mut mac = FakeDesktop::simple("load-state", "block * *\n", &DATA);
+    mac.file = Some(source.saved.take().remove(0).1);
+    let first = Settings::load(&mac.folder);
+    let pages = mac.pages();
+    let click =
+        |page: &str, label: &str| open(&pages, &link(page, label).unwrap_or_else(|| panic!("no {label}: {page}")));
+    let page = click(&mac.open("doorman://window/?settings"), "Load from a file…");
+    for text in [
+        "role=\"alertdialog\"",
+        "Load the state from today 16:00?",
+        "Doorman saves what is there now, so you can go back.",
+        "<li>let every app without a rule connect in the profile “Default”</li>",
+        "<li>block env (/usr/bin/env) at a.com, in the profile “Default”</li>",
+        "<li>use the dark theme</li>",
+    ] {
+        assert!(page.contains(text), "{text} in {page}");
+    }
+    assert!(!page.contains(" data-live="), "it waits for an answer");
+    assert!(mac.questions.borrow().is_empty() && mac.current_rules() == "block * *\n", "nothing has happened yet");
+    let cancelled = click(&page, "Cancel");
+    assert!(!cancelled.contains("alertdialog") && !cancelled.contains("Go back…"), "{cancelled}");
+
+    mac.cancels.set(true);
+    let refused = click(&click(&cancelled, "Load from a file…"), "Load…");
+    assert_eq!((mac.questions.take().len(), mac.current_rules().as_str()), (1, "block * *\n"));
+    assert!(!refused.contains("role=\"status\"") && !refused.contains("alertdialog"), "{refused}");
+    mac.cancels.set(false);
+    let page = click(&click(&refused, "Load from a file…"), "Load…");
+    let questions = mac.questions.take();
+    assert!(
+        questions[0].starts_with("load the state from today 16:00, with these 4 changes:\n1. let"),
+        "{questions:?}"
+    );
+    assert_eq!((questions.len(), mac.current_rules()), (1, source.current_rules()));
+    assert!(page.contains("Doorman is set up like that now. You can go back below."), "{page}");
+    assert_eq!((state(&page, "Dark"), page.contains("data-mode=\"advanced\"")), ("true", true), "the settings too");
+    assert!(!mac.folder.join("state.txt").exists());
+
+    let page = click(&page, "Go back to the state until today 16:00");
+    assert!(page.contains("<li>block every app without a rule in the profile “Default”</li>"), "{page}");
+    click(&page, "Load…");
+    assert_eq!((mac.current_rules().as_str(), Settings::load(&mac.folder)), ("block * *\n", first));
+}
+
+#[test]
+fn a_file_of_another_kind_changes_nothing() {
+    let mut mac = FakeDesktop::new("load-other", "allow * *\n", &DATA);
+    mac.open("doorman://window/?settings&state=save");
+    let own = mac.saved.take().remove(0).1;
+    mac.file = Some("ads.example.com\n".to_string());
+    let page = mac.click(&mac.open("doorman://window/?settings"), "Load from a file…");
+    assert!(page.contains("role=\"alert\">This is a block list, not a saved state of Doorman."), "{page}");
+    assert!(!page.contains("alertdialog"));
+    mac.file = Some(own.replace("\nend\n", ""));
+    let page = mac.click(&page, "Load from a file…");
+    assert!(page.contains("This file isn’t complete, because its end is missing."), "{page}");
+    mac.file = None; // cancelled
+    assert!(!mac.click(&page, "Load from a file…").contains("role=\"alert\""));
+
+    mac.file = Some(own.clone());
+    let page = mac.click(&page, "Load from a file…");
+    assert!(page.contains("Doorman is already set up like this, so there is nothing to load."), "{page}");
+    let page = mac.open("doorman://window/?blocklists&import=file");
+    assert!(page.contains("This is a saved state of Doorman, not a block list. Load it under Settings"), "{page}");
+    mac.clipboard = Some(own);
+    assert!(mac.open("doorman://window/?blocklists&import=clipboard").contains("not a block list"));
+    assert!(mac.questions.borrow().is_empty());
+}
+
+/// Except for the history, which no file has.
+#[test]
+fn people_can_go_back_after_a_reset() {
+    let mac = FakeDesktop::new("undo-reset", "block * *\n", &DATA);
+    let go_back = "Go back to the state until today 16:00";
+    let pages = mac.pages();
+    let click =
+        |page: &str, label: &str| open(&pages, &link(page, label).unwrap_or_else(|| panic!("no {label}: {page}")));
+    let page = mac.open("doorman://window/?settings&theme=dark");
+    assert_eq!(link(&page, go_back), None);
+    let page = click(&page, "Reset these settings");
+    assert_eq!(state(&page, "Like the Mac"), "true");
+    let page = click(&click(&page, go_back), "Load…");
+    assert_eq!(state(&page, "Dark"), "true", "{page}");
+    assert_eq!(mac.questions.take(), ["load the state from today 16:00, with this change:\n1. use the dark theme"]);
+
+    let page = click(&page, "Reset the rules");
+    assert_ne!(mac.current_rules(), "block * *\n");
+    let page = click(&click(&page, go_back), "Load…");
+    assert_eq!(mac.current_rules(), "block * *\n");
+    let count = page.matches(go_back).count();
+    let page = click(&page, "Delete the history");
+    assert_eq!(page.matches(go_back).count(), count);
+}
+
+/// Whoever has scrolled down to the button wouldn't see it at the top.
+#[test]
+fn the_answer_to_a_click_is_where_the_button_is() {
+    let mut mac = FakeDesktop::new("answer-place", "block * *\n", &DATA);
+    mac.file = Some("ads.example.com\n".to_string());
+    for (button, heading, answer) in [
+        ("Save to a file…", "Save and load", "role=\"status\""),
+        ("Load from a file…", "Save and load", "role=\"alert\""),
+        ("Reset the rules", "Reset", "role=\"status\""),
+    ] {
+        let page = mac.click(&mac.open("doorman://window/?settings"), button);
+        let (before, after) = page.split_once(&format!(">{heading}</h2>")).unwrap();
+        assert!(!before.contains(answer) && after.contains(answer), "{button}: {page}");
+        let place = after.find(answer).unwrap();
+        assert!(place < after.find("<div").unwrap().min(after.find("<ul").unwrap()), "right below the heading: {page}");
+        let address = link(&page, button).unwrap();
+        assert!(!address.contains('#'), "with that, a second click would only scroll: {address}");
+    }
+    let page = mac.open("doorman://window/?settings&theme=blue");
+    assert!(page.find("role=\"alert\"").unwrap() < page.find(">Theme</h2>").unwrap(), "{page}");
+}
+
+/// The same app can be elsewhere on another Mac.
+#[test]
+fn the_page_says_which_apps_are_missing() {
+    let mut mac = FakeDesktop::new("load-missing", "allow * *\n", &DATA);
+    mac.open("doorman://window/?settings&state=save");
+    let text = mac.saved.take().remove(0).1;
+    mac.file = Some(text.replace("allow * *", "allow * *\n    block /Users/anna/Tool.app *"));
+    let page = mac.click(&mac.open("doorman://window/?settings"), "Load from a file…");
+    assert!(page.contains("There is no app at /Users/anna/Tool.app yet, so check the path."), "{page}");
 }
 
 #[test]

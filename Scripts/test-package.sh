@@ -861,6 +861,17 @@ check "it warns before it keeps everything" within 10 page Never press
 check "that can be cancelled" within 10 page Cancel press
 check "then nothing has changed" shows "larger than 2 GB[.]$" doorman keep-log
 sudo doorman keep-log 30 days
+check "all that is set up can be saved to a file" within 10 page "Save to a file…" press
+check "macOS asks for the place" within 15 is_shown 'window "Save" of process "Doorman"'
+sleep 1
+osascript -e 'tell application "System Events" to key code 36'
+saved_state() { find ~ -maxdepth 2 -name "Doorman 20*.txt" 2>/dev/null | grep .; }
+check "the file is there" within 10 saved_state
+check "the page says that it is private" within 10 page "Saved. *"
+screencapture -x state.png
+check "a file can be loaded" within 10 page "Load from a file…" press
+check "macOS asks which one" within 15 is_shown 'window "Open" of process "Doorman"'
+cancel
 check "without the limit, it downloads again" fetch --max-time 60 $large_file
 
 fetch --limit-rate 1200k $large_file & download=$!
@@ -1188,6 +1199,15 @@ check "launchd brings the icon back" within 20 is_restarted
 # As on the first day, without installing it again.
 always_approve
 sudo doorman add-profile Another ask
+state=$HOME/state.txt
+check "the state can be saved to a file" doorman export "$state"
+check "only its owner can read it" shows "^-rw-------" ls -l "$state"
+check "a reset keeps what was there" shows "To go back: doorman import /etc/doorman[.]saved/20" doorman reset rules
+has_profile() { doorman profiles | grep -q "^  Another "; }
+check "then the profile is gone" refute has_profile
+check "loading the file says what changes" shows "add the profile .*Another.*, which asks about each app" doorman import "$state"
+check "then it is back" has_profile
+check "it goes on" redirects
 check "it can be reset" doorman reset everything
 check "the rules are those of the first day" diff "$rules" "$package/doorman.rules"
 has_logged() { doorman log 30 | grep -q "^/usr/bin/curl,"; }

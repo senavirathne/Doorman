@@ -687,8 +687,9 @@ impl<M: Mac> Firewall<M> {
             let routers = self.mac.routers();
             routers.first().copied().ok_or_else(|| io::Error::other("this Mac isn't on a network"))
         };
-        let list = |file: &Path| request.list(file);
-        act(&Changes { rules: self.file.path(), now: self.mac.now(), router: &router, list: &list })
+        let file = |file: &Path| Ok(request.file(file));
+        let (rules, now, settings) = (self.file.path(), self.mac.now(), request.settings);
+        act(&Changes { rules, now, router: &router, file: &file, settings })
     }
 
     /// Takes note of whether a profile is in use.

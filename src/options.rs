@@ -84,6 +84,10 @@ pub enum Command {
     Start,
     /// Go back to how it was on the first day.
     Reset(Reset),
+    /// Save the rules, profiles, lists and settings to a file.
+    Export(PathBuf),
+    /// Load them again, in place of those that are there.
+    Import(PathBuf),
     RemoveProfile(ProfileName),
     ChangeKind(ProfileName, Kind),
     /// Show when Doorman uses a profile or is off by itself.
@@ -244,21 +248,7 @@ impl Step {
     fn parse(mut words: Vec<String>, notes: &mut Vec<String>) -> Result<Self> {
         let profile = take(&mut words, "--profile")?.map(|name| read(&name, PROFILE)).transpose()?;
         let command = Command::parse(&words, notes)?;
-        let is_about_rules = matches!(
-            command,
-            Command::Rules
-                | Command::RuleUses
-                | Command::Add(_)
-                | Command::Remove(..)
-                | Command::RemoveRule(_)
-                | Command::Slow(_)
-                | Command::FullSpeed(..)
-                | Command::Pause(_)
-                | Command::Unpause(..)
-                | Command::UseProxy(_)
-                | Command::ForgetProxy(..)
-        );
-        if profile.is_some() && !is_about_rules {
+        if profile.is_some() && !command.is_about_rules() {
             return Err(WrongArguments("--profile is only for the commands that show or change rules.".to_string()));
         }
         Ok(Self { profile, command })
@@ -363,6 +353,8 @@ impl Command {
             ["uninstall", "everything"] => Self::Uninstall { everything: true },
             ["start"] => Self::Start,
             ["reset", what] => Self::Reset(settings::read(what, &Reset::ALL).map_err(WrongArguments)?),
+            ["export", file] => Self::Export(file.into()),
+            ["import", file] => Self::Import(file.into()),
             ["add-profile", name, kind] => Self::AddProfile(read(name, PROFILE)?, read(kind, KIND)?),
             ["remove-profile", name] => Self::RemoveProfile(read(name, PROFILE)?),
             ["kind", name, kind] => Self::ChangeKind(read(name, PROFILE)?, read(kind, KIND)?),
@@ -438,6 +430,25 @@ impl Command {
         })
     }
 
+    /// Whether it can be for another profile than the one in use.
+    pub(crate) fn is_about_rules(&self) -> bool {
+        matches!(
+            self,
+            Self::Rules
+                | Self::RuleUses
+                | Self::Add(_)
+                | Self::Remove(..)
+                | Self::RemoveRule(_)
+                | Self::Slow(_)
+                | Self::FullSpeed(..)
+                | Self::SlowStreaming(_)
+                | Self::Pause(_)
+                | Self::Unpause(..)
+                | Self::UseProxy(_)
+                | Self::ForgetProxy(..)
+        )
+    }
+
     /// Whether it can't be one of several.
     fn is_for_itself(&self) -> bool {
         matches!(
@@ -452,6 +463,8 @@ impl Command {
                 | Self::Start
                 | Self::Report { .. }
                 | Self::Reset(_)
+                | Self::Export(_)
+                | Self::Import(_)
         )
     }
 
@@ -494,6 +507,7 @@ impl Command {
             | Self::Settings
             | Self::Set(_)
             | Self::Reset(Reset::Settings)
+            | Self::Export(_)
             | Self::Log(_) => false,
             _ => true,
         }

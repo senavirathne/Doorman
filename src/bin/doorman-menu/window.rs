@@ -9,7 +9,7 @@ use dispatch2::{DispatchQueue, MainThreadBound};
 use doorman::{
     ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Changes, Connection, Countries, DayUse, Days,
     Desktop, KnownHost, Log, LogSize, LoggedConnection, Moment, NotChanged, OWN_PAGES, Options, PageAnswer, Pages,
-    Profiles, Question, RULES, Router, Site, Subject, image_type, read_list,
+    Profiles, Question, RULES, Router, Settings, Site, Subject, image_type, read_text,
 };
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
@@ -306,12 +306,13 @@ impl Mac {
     /// command does.
     fn change_without_firewall(&self, words: &[String]) -> Result<bool, String> {
         let step = Options::parse(words).map_err(|error| error.to_string())?.step.real();
-        let list = |file: &Path| read_list(&fs::read_to_string(file)?, file);
         let router = || Err(io::Error::other("the firewall is off"));
-        let changes = Changes { rules: Path::new(RULES), now: Moment::now(), router: &router, list: &list };
+        let (rules, settings) = (Path::new(RULES), Some(Settings::load(&self.folder())));
+        let changes = Changes { rules, now: Moment::now(), router: &router, file: &read_text, settings };
         let question = Question::new(&step, &changes, None, "")?;
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        administrator::run(&question.for_password()?, &words, self.0)
+        let has_shown_list = matches!(step.command, doorman::Command::Import(_)); // on the page
+        administrator::run(&question.for_password(has_shown_list)?, &words, self.0)
     }
 }
 
@@ -413,8 +414,7 @@ impl Desktop for Mac {
             return Ok(None);
         }
         let path = panel.URLs().firstObject().and_then(|url| url.path()).ok_or("There is no such file.")?;
-        let text = fs::read(path.to_string()).map_err(|error| error.to_string())?;
-        Ok(Some(String::from_utf8_lossy(&text).into_owned()))
+        read_text(Path::new(&path.to_string())).map(Some).map_err(|error| error.to_string())
     }
 
     fn folder(&self) -> PathBuf {

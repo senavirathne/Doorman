@@ -23,6 +23,7 @@ mod schedule;
 mod settings;
 mod simple;
 mod speed;
+mod state;
 mod streaming;
 mod table;
 mod terminal;
@@ -44,6 +45,7 @@ use self::connections::Selection;
 use self::past::Past;
 use self::settings::asks_to_keep_all;
 use self::simple::Simple;
+use self::state::Loading;
 use crate::options::wrong_address;
 use crate::report::Lines;
 use crate::{
@@ -129,6 +131,7 @@ pub struct Pages<D> {
     desktop: D,
     /// The blocklist that someone looks at, until they save it.
     draft: RefCell<Option<Draft>>,
+    loading: RefCell<Option<Loading>>,
     /// The connections of the days that someone looks at, with lines for each day or without.
     lines: RefCell<Option<Past<bool, Lines>>>,
     rule_uses: RefCell<Option<Past<Rules, RuleUses>>>,
@@ -167,14 +170,9 @@ enum Page {
 
 impl<D: Desktop> Pages<D> {
     pub fn new(profiles: Profiles, desktop: D) -> Self {
-        Self {
-            profiles,
-            desktop,
-            draft: RefCell::default(),
-            lines: RefCell::default(),
-            rule_uses: RefCell::default(),
-            tallies: RefCell::default(),
-        }
+        let (draft, loading, tallies) = (RefCell::default(), RefCell::default(), RefCell::default());
+        let (lines, rule_uses) = (RefCell::default(), RefCell::default());
+        Self { profiles, desktop, draft, loading, lines, rule_uses, tallies }
     }
 
     /// Makes the change that the address asks for, and returns the page to show next. `SCRIPT_NAME` and `MODE` are the
@@ -222,6 +220,7 @@ impl<D: Desktop> Pages<D> {
             }
             Err(problem) => (Page::Profile(query.get("profile")), Some(problem)),
         };
+        let mode = self.settings().mode; // someone can have loaded another one
         let again = self.again(&page, &query);
         let content = match page {
             Page::Profile(None) if self.profiles.is_off() => self.off_page(problem),
@@ -277,6 +276,7 @@ impl<D: Desktop> Pages<D> {
             Page::Schedule if query.has("once") => "?schedule&once".to_string(),
             Page::Schedule => "?schedule".to_string(),
             Page::Terminal => "?terminal".to_string(),
+            Page::Settings(_) if self.loading.borrow().is_some() => return None,
             Page::Settings(_) if asks_to_keep_all(query) => "?settings&keep-log=forever".to_string(),
             Page::Settings(_) => "?settings".to_string(),
         })
@@ -341,7 +341,7 @@ impl<D: Desktop> Pages<D> {
                 self.uninstall(query.has("everything"))?;
             }
             let note = query.get("reset").map_or(Ok(None), |what| self.reset(what))?;
-            return Ok(Page::Settings(note));
+            return Ok(Page::Settings(note.or(self.change_state(query)?)));
         }
         if let Some(name) = query.text("add") {
             let name: ProfileName = name.parse().map_err(|_| format!("“{name}” can’t be the name of a profile."))?;

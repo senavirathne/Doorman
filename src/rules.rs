@@ -5,8 +5,8 @@ use std::str::FromStr;
 use crate::limit::with_part;
 use crate::rule::specificity;
 use crate::{
-    Action, App, Connection, Country, Destination, Host, Invalid, Kind, Limit, Network, Part, Pause, ProxyPlace,
-    ProxyRule, Rule, Schedule, Speed, SpeedLimit, Subject,
+    Action, App, Choice, Command, Connection, Country, Destination, End, Host, Invalid, Kind, Limit, Moment, Network,
+    Part, Pause, ProfileName, ProxyPlace, ProxyRule, Rule, Schedule, Speed, SpeedLimit, Subject,
 };
 
 /// The text of a rules file, with its comments. The order of the rules doesn't matter.
@@ -34,7 +34,7 @@ enum Line {
 /// A line that is neither a rule, a comment nor blank.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InvalidLine {
-    number: usize,
+    pub(crate) number: usize,
     text: String,
 }
 
@@ -290,11 +290,90 @@ impl Rules {
         Ok(())
     }
 
+    /// Without what has ended. The start of a limit goes too if it no longer matters.
+    pub(crate) fn without_past(mut self, now: Moment) -> Self {
+        self.0.retain(|line| match line {
+            Line::Rule(rule) => !matches!(rule.until, Some(End::At(end)) if end <= now),
+            Line::Times(schedule) => !schedule.has_ended(now),
+            Line::Limit(_, limit) => !limit.has_ended(now),
+            _ => true,
+        });
+        for line in &mut self.0 {
+            if let Line::Limit(_, limit) = line {
+                limit.from = limit.start(now.day);
+            }
+        }
+        self
+    }
+
+    /// The commands that make those of a profile out of these: first what to take away, and then what to add.
+    pub(crate) fn commands_to(&self, new: &Self, profile: &ProfileName) -> [Vec<Command>; 2] {
+        let mut old = self.clone();
+        let is_kind = |rule: &Rule| rule.app == App::Any && rule.destination == Destination::EVERYTHING;
+        let has_kind_for_now = new.iter().any(|rule| is_kind(rule) && rule.until.is_some());
+        let mut away = Vec::new();
+        if old.kind() != new.kind() && !has_kind_for_now {
+            old.set_kind(new.kind());
+            away.push(Command::ChangeKind(profile.clone(), new.kind()));
+        }
+        let mut added: Vec<&Line> = new.0.iter().filter(|line| !old.0.contains(line)).collect();
+        added.sort_by_key(|line| matches!(line, Line::Rule(Rule { until: Some(_), .. }))); // one without an end replaces it
+        let gone = old.0.iter().filter(|line| !new.0.contains(line));
+        let gone = gone.filter(|line| !added.iter().any(|new| new.replaces(line)));
+        away.extend(gone.filter_map(|line| line.removal(profile)));
+        [away, added.into_iter().filter_map(|line| line.addition(profile)).collect()]
+    }
+
     /// Says whether there were any.
     pub fn remove_where(&mut self, is_unwanted: impl Fn(&Rule) -> bool) -> bool {
         let before = self.0.len();
         self.0.retain(|line| !matches!(line, Line::Rule(rule) if is_unwanted(rule)));
         self.0.len() < before
+    }
+}
+
+impl Line {
+    /// The command that adds it to a profile. None for a comment.
+    fn addition(&self, profile: &ProfileName) -> Option<Command> {
+        let profile = profile.clone();
+        Some(match self {
+            Self::Rule(rule) => Command::Add(rule.clone()),
+            Self::Times(schedule) => Command::AddSchedule(Choice::Profile(profile), schedule.clone()),
+            Self::Network(Network { router, name }) => Command::AddNetwork(profile, name.clone(), Some(*router)),
+            Self::Limit(part, limit) => Command::Limit(profile, part.clone(), Some((*limit).into())),
+            Self::Speed(limit) => Command::Slow(vec![limit.clone()]),
+            Self::Streaming(speed) => Command::SlowStreaming(Some(*speed)),
+            Self::Pause(pause) => Command::Pause(vec![pause.clone()]),
+            Self::Proxy(rule) => Command::UseProxy(vec![rule.clone()]),
+            Self::Note(_) => return None,
+        })
+    }
+
+    fn removal(&self, profile: &ProfileName) -> Option<Command> {
+        let profile = profile.clone();
+        Some(match self {
+            Self::Rule(rule) => Command::RemoveRule(rule.clone()),
+            Self::Times(schedule) => Command::RemoveSchedule(Choice::Profile(profile), Some(schedule.clone())),
+            Self::Network(network) => Command::RemoveNetwork(profile, network.name.clone()),
+            Self::Limit(part, _) => Command::Limit(profile, part.clone(), None),
+            Self::Speed(limit) => Command::FullSpeed(limit.app.clone(), vec![limit.destination.clone()]),
+            Self::Streaming(_) => Command::SlowStreaming(None),
+            Self::Pause(pause) => Command::Unpause(pause.app.clone(), vec![pause.destination.clone()]),
+            Self::Proxy(rule) => Command::ForgetProxy(rule.app.clone(), vec![rule.place.clone()]),
+            Self::Note(_) => return None,
+        })
+    }
+
+    /// Whether adding this one takes the other away, such as another speed of the same site.
+    fn replaces(&self, old: &Self) -> bool {
+        match (self, old) {
+            (Self::Speed(new), Self::Speed(old)) => (&new.app, &new.destination) == (&old.app, &old.destination),
+            (Self::Pause(new), Self::Pause(old)) => (&new.app, &new.destination) == (&old.app, &old.destination),
+            (Self::Limit(new, _), Self::Limit(old, _)) => new == old,
+            (Self::Proxy(new), Self::Proxy(old)) => (&new.app, &new.place) == (&old.app, &old.place),
+            (Self::Streaming(_), Self::Streaming(_)) => true,
+            _ => false,
+        }
     }
 }
 

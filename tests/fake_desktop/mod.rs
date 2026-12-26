@@ -6,11 +6,11 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use doorman::{
     Activity, AppPath, Blocklist, BlocklistStatus, Changes, Connection, Countries, DayUse, Days, Desktop, Limit,
-    LogSize, LoggedConnection, Moment, Options, Pages, Profiles, Question, Router, Rules, Subject, read_list,
+    LogSize, LoggedConnection, Moment, Options, Pages, Profiles, Question, Router, Rules, Settings, Subject, read_text,
 };
 
 /// A stand-in for the Mac. It changes files in a folder of its own, and notes what someone would have to approve.
@@ -53,10 +53,9 @@ impl Desktop for &FakeDesktop {
 
     fn change(&self, words: &[String]) -> Result<bool, String> {
         let step = Options::parse(words).map_err(|error| error.to_string())?.step;
-        let list = |file: &Path| read_list(&fs::read_to_string(file)?, file);
         let router = || Err(io::Error::other("this Mac isn't on a network"));
-        let rules = self.folder.join("doorman.rules");
-        let changes = Changes { rules: &rules, now: self.now(), router: &router, list: &list };
+        let (rules, settings) = (self.folder.join("doorman.rules"), Some(Settings::load(&self.folder)));
+        let changes = Changes { rules: &rules, now: self.now(), router: &router, file: &read_text, settings };
         // Going back to what someone has approved needs no approval.
         if words[0] != "undo" {
             self.questions.borrow_mut().push(Question::new(&step, &changes, self.log_size().as_ref(), "")?.text);
@@ -156,6 +155,9 @@ impl Desktop for &FakeDesktop {
     }
 
     fn save(&self, name: &str, contents: &str) -> Result<bool, String> {
+        if self.cancels.get() {
+            return Ok(false);
+        }
         self.saved.borrow_mut().push((name.to_string(), contents.to_string()));
         Ok(true)
     }

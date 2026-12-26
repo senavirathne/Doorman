@@ -8,8 +8,8 @@ use std::str::FromStr;
 use std::{fmt, fs};
 
 use crate::exported::hash;
+use crate::files::delete;
 use crate::question::list_of;
-use crate::reset::delete;
 use crate::rule::is_local;
 use crate::site::domain_of;
 use crate::{

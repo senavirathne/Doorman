@@ -182,24 +182,22 @@ pub enum Reason {
 /// Switches between profiles, and Doorman off and on, when the time or the network changes.
 pub struct Automatic {
     profiles: Profiles,
-    /// What the time or the network asked for at the last check.
-    last: Option<Switch>,
 }
 
 impl Automatic {
     pub fn new(profiles: Profiles) -> Self {
-        // The time or the network can have changed while the Mac was off.
-        let last = profiles.last_plan().ok().flatten();
-        Self { profiles, last }
+        Self { profiles }
     }
 
     /// Returns what it has done, if anything. What someone chooses stays until another time begins or ends, or the network
     /// changes.
-    pub fn check(&mut self, now: Moment, routers: &[Router]) -> io::Result<Option<Switch>> {
+    pub fn check(&self, now: Moment, routers: &[Router]) -> io::Result<Option<Switch>> {
         self.forget_past_dates(now)?;
+        // What they asked for at the last check. That can be long ago, and someone can have loaded another state since.
+        let last_plan = self.profiles.last_plan()?;
         let profiles = self.profiles.list()?;
         let timetable = Timetable::new(&profiles, &self.profiles.off_times()?);
-        let last = self.last.as_ref().map(|last| &last.to);
+        let last = last_plan.as_ref().map(|last| &last.to);
         let time = timetable.at(now).map(|choice| {
             let until = timetable.next_change(now);
             Switch { to: choice.clone(), reason: Reason::Time { until } }
@@ -215,7 +213,7 @@ impl Automatic {
         if plan.as_ref().map(|plan| &plan.to) == last {
             return Ok(None);
         }
-        let reason = match (&plan, &self.last) {
+        let reason = match (&plan, &last_plan) {
             (Some(Switch { reason: reason @ Reason::Time { .. }, .. }), _) => reason.clone(),
             (_, Some(Switch { reason: Reason::Time { .. }, .. })) => Reason::TimeIsOver,
             _ => Reason::Network,
@@ -225,7 +223,6 @@ impl Automatic {
             None => self.profiles.switch_back()?,
         };
         self.profiles.remember(plan.as_ref())?;
-        self.last = plan;
         Ok(new.map(|to| Switch { to, reason }))
     }
 

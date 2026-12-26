@@ -3,11 +3,11 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::{error, fmt, fs};
+use std::{error, fmt};
 
 use form_urlencoded::Serializer;
 
-use crate::{Command, Options, OwnList, RULES, Step, read_list};
+use crate::{Command, Options, RULES, Settings, Step, read_text, user_folder};
 
 /// Why nothing has changed.
 #[derive(Debug)]
@@ -49,17 +49,19 @@ pub fn change(socket: impl AsRef<Path>, words: &[String]) -> Result<String, NotC
 pub(crate) struct Request {
     words: Vec<String>,
     files: Vec<(PathBuf, String)>,
+    /// Those of the user, if the command is about them too.
+    pub settings: Option<Settings>,
 }
 
 impl Request {
     fn new(words: &[String]) -> Result<Self, String> {
-        let request = Self { words: words.to_vec(), files: Vec::new() };
-        let read = |file: &Path| match fs::read_to_string(file) {
-            Ok(text) => Ok((file.to_path_buf(), text)),
-            Err(error) => Err(format!("{}: {error}", file.display())),
-        };
-        let files = request.step()?.files().into_iter().map(read).collect::<Result<_, _>>()?;
-        Ok(Self { files, ..request })
+        let request = Self { words: words.to_vec(), ..Self::default() };
+        let step = request.step()?;
+        let read = |file: &Path| Ok((file.to_path_buf(), read_text(file).map_err(|error| error.to_string())?));
+        let files = step.files().into_iter().map(read).collect::<Result<_, String>>()?;
+        let is_about_settings = matches!(step.command, Command::Import(_) | Command::Reset(_));
+        let settings = is_about_settings.then(|| Settings::load(&user_folder()));
+        Ok(Self { files, settings, ..request })
     }
 
     /// On one line.
@@ -68,6 +70,9 @@ impl Request {
         pairs.extend_pairs(self.words.iter().map(|word| ("word", word)));
         for (file, text) in &self.files {
             pairs.append_pair("file", &file.to_string_lossy()).append_pair("text", text);
+        }
+        if let Some(settings) = &self.settings {
+            pairs.append_pair("settings", &settings.to_string());
         }
         pairs.finish()
     }
@@ -79,6 +84,7 @@ impl Request {
                 ("word", _) => request.words.push(value),
                 ("file", _) => request.files.push((value.into(), String::new())),
                 ("text", Some((_, text))) => *text = value,
+                ("settings", _) => request.settings = Some(value.as_str().into()),
                 _ => {}
             }
         }
@@ -93,9 +99,9 @@ impl Request {
         if step.command.is_change() { Ok(step.real()) } else { Err("This changes nothing.".to_string()) }
     }
 
-    pub(crate) fn list(&self, file: &Path) -> io::Result<OwnList> {
-        let text = self.files.iter().find(|(name, _)| name == file).map_or("", |(_, text)| text);
-        read_list(text, file)
+    /// The text of a file that it names.
+    pub(crate) fn file(&self, file: &Path) -> String {
+        self.files.iter().find(|(name, _)| name == file).map(|(_, text)| text.clone()).unwrap_or_default()
     }
 }
 
@@ -103,7 +109,7 @@ impl Step {
     /// The files that it names.
     fn files(&self) -> Vec<&Path> {
         match &self.command {
-            Command::ImportBlocklist(_, file) => vec![file],
+            Command::ImportBlocklist(_, file) | Command::Import(file) => vec![file],
             Command::Do(steps) => steps.iter().flat_map(Step::files).collect(),
             _ => Vec::new(),
         }

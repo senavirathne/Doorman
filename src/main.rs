@@ -7,10 +7,11 @@
 mod macos;
 mod sending;
 
-use std::fs::{self, File};
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::mem;
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::ExitCode;
 use std::thread::sleep;
@@ -19,13 +20,13 @@ use std::time::Duration;
 use doorman::{
     ACTIVITY_SOCKET, About, Activity, AiApps, AiChanges, AppPath, BlocklistStatus, COUNTRIES, Changes, Command,
     Connection, Contact, Countries, DayUse, Days, Destination, Dismissed, Exported, Facts, HELP, ListsInUse, Log,
-    LogForm, LogLimit, LogRequest, LogSize, Moment, NotChanged, Options, OwnList, OwnLists, PROBLEMS, ProblemReport,
-    Problems, ProfileName, Profiles, Proxies, ProxyTest, Question, RULES, Reset, Router, RuleUses, Rules, RulesFile,
-    SHORT_HELP, Settings, State, Status, Step, StreamingSites, Tallies, Timetable, VERSION, Warning, ai_changes_text,
-    blocklists_text, by_country, change, contacts_csv, countries_csv, coverage_text, csv, data_of_days_csv,
-    data_of_hosts_text, data_text, format_for_ai, group, groups_csv, latest_connections, listed, prompts_text,
-    proxies_text, question_for_ai, read_list, rule_uses_text, schedule_text, streaming_sites_text, uninstalled_text,
-    user_folder, warnings_text,
+    LogForm, LogLimit, LogRequest, LogSize, Moment, NotChanged, Options, OwnList, OwnLists, PROBLEMS, Preview,
+    ProblemReport, Problems, ProfileName, Profiles, Proxies, ProxyTest, Question, RULES, Reset, Router, RuleUses,
+    Rules, RulesFile, SHORT_HELP, Settings, Snapshot, Snapshots, State, Status, Step, StreamingSites, Tallies,
+    Timetable, VERSION, Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv,
+    coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv,
+    how_to_go_back, latest_connections, listed, numbered, prompts_text, proxies_text, question_for_ai, read_list,
+    read_text, rule_uses_text, schedule_text, streaming_sites_text, uninstalled_text, user_folder, warnings_text,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -54,10 +55,14 @@ fn main() -> ExitCode {
 fn run(options: Options, arguments: Vec<String>) -> io::Result<()> {
     let Options { rules, mut step, .. } = options;
     let arguments = ask_for_secret(&mut step.command, arguments)?;
+    let settings = settings_for(&rules);
+    if let Command::Import(file) = &step.command {
+        preview(&rules, settings, file)?;
+    }
     if is_root() || rules != Path::new(RULES) || !step.command.is_change() {
         return perform(step, &rules);
     }
-    let reset = if let Command::Reset(what) = step.command { Some(what) } else { None };
+    let command = step.command.clone();
     match change(ACTIVITY_SOCKET, &arguments) {
         Ok(text) => show(&text)?,
         // Its password would show up in the list of programs.
@@ -66,10 +71,12 @@ fn run(options: Options, arguments: Vec<String>) -> io::Result<()> {
         }
         // There is no firewall that could ask, or this user isn't an administrator, so macOS asks for the password of one.
         Err(NotChanged::Unheard(_)) => {
-            let changes = Changes { rules: &rules, now: Moment::now(), router: &current_router, list: &read_file };
+            let changes =
+                Changes { rules: &rules, now: Moment::now(), router: &current_router, file: &read_text, settings };
             let question = Question::new(&step.real(), &changes, None, "").map_err(io::Error::other)?;
             let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
-            let answer = ask_administrator(&question.for_password().map_err(io::Error::other)?, &words);
+            let has_shown_list = matches!(command, Command::Import(_));
+            let answer = ask_administrator(&question.for_password(has_shown_list).map_err(io::Error::other)?, &words);
             show(&answer.map_err(|problem| match problem.kind() {
                 ErrorKind::Unsupported => io::Error::other("the firewall is off. Put sudo in front of the command."),
                 _ => problem,
@@ -77,7 +84,29 @@ fn run(options: Options, arguments: Vec<String>) -> io::Result<()> {
         }
         Err(problem) => return Err(io::Error::other(problem)),
     }
-    reset.map_or(Ok(()), |what| what.for_user(&user_folder()))
+    // The part that is the user's own
+    match command {
+        Command::Reset(what) => what.for_user(&user_folder()),
+        Command::Import(file) => read_state(&file)?.settings.map_or(Ok(()), |settings| settings.save(&user_folder())),
+        _ => Ok(()),
+    }
+}
+
+/// Those of the user. Root has neither a menu nor a window, and neither have other rules than those in force.
+fn settings_for(rules: &Path) -> Option<Settings> {
+    (!is_root() && rules == Path::new(RULES)).then(|| Settings::load(&user_folder()))
+}
+
+/// Shows what loading a state changes.
+fn preview(rules: &Path, settings: Option<Settings>, file: &Path) -> io::Result<()> {
+    let (new, log) = (read_state(file)?, LogSize::read(ACTIVITY_SOCKET).ok());
+    let Preview { changes, .. } =
+        new.preview(&Snapshot::of(rules, settings, Moment::now())?, log.as_ref()).map_err(io::Error::other)?;
+    show(&format!("Loading {} changes this:\n{}\n\n", file.display(), numbered(&changes)))
+}
+
+fn read_state(file: &Path) -> io::Result<Snapshot> {
+    read_text(file)?.parse().map_err(io::Error::other)
 }
 
 /// Someone can leave out the password of a proxy, so that no shell remembers it and no list of programs shows it. Then they
@@ -187,7 +216,7 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             show(&blocklists_text(&lists.known()?, &own_lists.names()?, &status))
         }
         Command::BlocklistFormat => show(&format!("{}\n", format_for_ai())),
-        Command::CheckBlocklist(list) => show_coverage(&read_file(&list)?),
+        Command::CheckBlocklist(list) => show_coverage(&read_list(&read_text(&list)?, &list)?),
         Command::ShowBlocklist(name) => show_coverage(&own_lists.read(&name)?),
         Command::Privacy(app) => {
             let mut contacts = contacts(&file(profile)?.load()?)?;
@@ -263,10 +292,26 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         }
         Command::Reset(Reset::Settings) => {
             leave_out_sudo("each user has settings of their own")?;
-            Reset::Settings.for_user(&user_folder())
+            let settings = Settings::load(&user_folder());
+            if settings == Settings::default() {
+                return Ok(());
+            }
+            let state = Snapshot::of(rules, Some(settings), Moment::now())?;
+            let saved = Snapshots::of_user(&user_folder()).add(&state)?;
+            Reset::Settings.for_user(&user_folder())?;
+            show(&how_to_go_back(&saved))
+        }
+        Command::Export(file) => {
+            leave_out_sudo("the file is yours")?;
+            profiles.list()?; // nobody could load a file with a mistake in the rules
+            let state = Snapshot::of(rules, settings_for(rules), Moment::now())?;
+            save_new(&file, &state.to_string())?;
+            let advice = "It shows which apps and sites you use, so keep it private.";
+            show(&format!("Saved in {}. {advice}\n", file.display()))
         }
         command => {
-            let changes = Changes { rules, now: Moment::now(), router: &current_router, list: &read_file };
+            let now = Moment::now();
+            let changes = Changes { rules, now, router: &current_router, file: &read_text, settings: None };
             show(&changes.make(Step { profile, command }.real())?)
         }
     }
@@ -355,10 +400,15 @@ fn read_log(days: Days) -> io::Result<Log> {
     Log::read(ACTIVITY_SOCKET, days).map_err(explain_if_off)
 }
 
-fn read_file(file: &Path) -> io::Result<OwnList> {
-    let text = fs::read_to_string(file)
-        .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", file.display())))?;
-    read_list(&text, file)
+/// Only for the user to read. A file that is there already stays as it is.
+fn save_new(file: &Path, text: &str) -> io::Result<()> {
+    let new = OpenOptions::new().write(true).create_new(true).mode(0o600).open(file);
+    new.and_then(|mut new| new.write_all(text.as_bytes())).map_err(|error| match error.kind() {
+        ErrorKind::AlreadyExists => {
+            io::Error::other(format!("There already is a file {}. Choose another name.", file.display()))
+        }
+        _ => io::Error::new(error.kind(), format!("{}: {error}", file.display())),
+    })
 }
 
 fn show_coverage(list: &OwnList) -> io::Result<()> {

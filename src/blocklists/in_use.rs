@@ -10,9 +10,9 @@ use std::time::{Duration, SystemTime};
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
-use super::files::replace;
 use super::version::{Version, day_of};
 use super::{Blocklist, BlocklistStatus, Download, ListAddress, ListSource, OwnLists, Purpose, Subject};
+use crate::files::replace;
 use crate::{Connection, ListName, Moment};
 
 /// Large lists change every day, and each new version costs data.
@@ -193,7 +193,7 @@ impl Blocklists {
             }
         };
         fs::create_dir_all(&self.folder)?;
-        replace(&self.file(address), format!("{version}\n{text}"))?;
+        replace(&self.file(address), &format!("{version}\n{text}"))?;
         Ok(List { entries: Arc::new(text.as_str().into()), version: Some(version), ..List::default() })
     }
 

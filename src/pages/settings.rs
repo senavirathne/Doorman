@@ -66,13 +66,21 @@ impl<D: Desktop> Pages<D> {
     fn reset_settings(&self) -> Result<(), String> {
         let Settings { speed_unit, menu_data, theme, warnings, .. } = Settings::default();
         let settings = Settings { speed_unit, menu_data, theme, warnings, ..self.settings() };
+        if settings == self.settings() && self.log_limit() == KeepLog::default().into() {
+            return Ok(());
+        }
+        self.keep_state()?;
         settings.save(&self.desktop.folder()).map_err(|error| error.to_string())?;
         self.limit_log(KeepLog::default())
     }
 
+    fn log_limit(&self) -> LogLimit {
+        LogLimit::load(self.profiles.file_in_use())
+    }
+
     /// The log is for the whole Mac, so only an administrator changes this.
     pub(super) fn limit_log(&self, choice: KeepLog) -> Result<(), String> {
-        if LogLimit::load(self.profiles.file_in_use()) == choice.into() {
+        if self.log_limit() == choice.into() {
             return Ok(());
         }
         let command = format!("keep-log {choice}");
@@ -93,13 +101,19 @@ impl<D: Desktop> Pages<D> {
             MenuData::Today => "Today",
             MenuData::Month => "This month",
         };
-        let (limit, log) = (LogLimit::load(self.profiles.file_in_use()), self.desktop.log_size());
+        let (limit, log) = (self.log_limit(), self.desktop.log_size());
+        // People have to scroll to these buttons, and wouldn't see the answer at the top.
+        let is_far_down = query.has("state") || query.has("reset");
+        let nothing = html! {};
+        let answer = html! {
+            @if let Some(problem) = &problem { (problem_note(problem)) }
+            @if let Some(note) = note { p.note role="status" { (note) } }
+        };
         Ok(html! {
             @if !is_simple { (navigation(&self.profiles.list()?, &Page::Settings(None))) }
             main.simple[is_simple] {
                 h1 { "Settings" }
-                @if let Some(problem) = &problem { (problem_note(problem)) }
-                @if let Some(note) = note { p.note role="status" { (note) } }
+                @if !is_far_down { (answer) }
                 h2.section { "Theme" }
                 div.kinds role="radiogroup" aria-label="Theme" {
                     @for (choice, title) in [(Theme::System, "Like the Mac"), (Theme::Light, "Light"), (Theme::Dark, "Dark")] {
@@ -133,8 +147,11 @@ impl<D: Desktop> Pages<D> {
                 p { "Notifications only come for names that imitate a well-known site, and for apps that try to reach a site on a list against scams." }
                 (old_data(&limit, log.as_ref(), self.desktop.now()))
                 @if asks_to_keep_all(query) && !limit.is_forever() { (warning(log.as_ref())) }
+                (self.state_section(if query.has("state") { &answer } else { &nothing }))
+                (self.loading_dialog())
                 h2.section { "Reset" }
-                p { "Go back to how Doorman was on the first day. macOS asks you before anything is deleted." }
+                @if query.has("reset") { (answer) }
+                p { "Go back to how Doorman was on the first day. macOS asks you before anything is deleted. Doorman saves what was there before, except for the history." }
                 ul {
                     @for (what, title, text, label, button) in RESETS {
                         li {
