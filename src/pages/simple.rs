@@ -7,7 +7,7 @@ use maud::{Html, html};
 
 use super::blocklists::grouped;
 use super::limit_editor::{LimitEditor, label};
-use super::overview::{Entry, Overview, PlaceEntry, SiteEntry, calls_icon, icon, is_high, marked, usage};
+use super::overview::{Entry, Overview, PlaceEntry, SiteEntry, calls_icon, icon, is_high, marked, named, usage};
 use super::speed::QUALITIES;
 use super::terminal::undo;
 use super::warnings::count;
@@ -207,37 +207,39 @@ impl Simple<'_> {
             _ => Vec::new(),
         };
         html! {
-            details data-key=(path) open[was_clicked] id=[was_clicked.then_some("clicked")] {
-                summary title=(path) aria-label={ "Sites of " (path.name()) } {
-                    (marked(html! { img src=(icon("app", path.as_str())) alt="" width="28" height="28"; }, *is_trying))
-                    span.app {
-                        strong { (path.name()) }
-                        // Either of them has the same place, so that nothing moves under the pointer.
-                        span.share {
-                            @if let Some(speed) = entry.high_speed(self.overview.settings.speed_unit) {
-                                small.busy { (speed) }
-                            } @else {
-                                span.bar { i style={ "width:" (percent(*bytes, most)) "%" } {} }
+            div.entry data-key=(path) id=[was_clicked.then_some("clicked")] {
+                (self.switch(path.name(), state(&EVERYTHING), &[("app", path.as_str())]))
+                details open[was_clicked] {
+                    summary title=(path) aria-label={ "Sites of " (path.name()) } {
+                        (marked(html! { img src=(icon("app", path.as_str())) alt="" width="28" height="28"; }, *is_trying))
+                        span.app {
+                            strong { (path.name()) }
+                            // Either of them has the same place, so that nothing moves under the pointer.
+                            span.share {
+                                @if let Some(speed) = entry.high_speed(self.overview.settings.speed_unit) {
+                                    small.busy { (speed) }
+                                } @else {
+                                    span.bar { i style={ "width:" (percent(*bytes, most)) "%" } {} }
+                                }
+                            }
+                            @match exceptions[..] {
+                                [] => {}
+                                [one] => { small { "Off, except " (one) } }
+                                [one, other] => { small { "Off, except " (one) " and " (other) } }
+                                _ => { small { "Off, except " (exceptions.len()) " sites" } }
                             }
                         }
-                        @match exceptions[..] {
-                            [] => {}
-                            [one] => { small { "Off, except " (one) } }
-                            [one, other] => { small { "Off, except " (one) " and " (other) } }
-                            _ => { small { "Off, except " (exceptions.len()) " sites" } }
-                        }
+                        span.amount { @if *bytes > 0 { (size(*bytes)) } @else { "–" } }
                     }
-                    span.amount { @if *bytes > 0 { (size(*bytes)) } @else { "–" } }
-                    (self.switch(path.name(), state(&EVERYTHING), &[("app", path.as_str())]))
-                }
-                ul data-list {
-                    @for site in sites { (self.site(&app, site)) }
-                    @if let Some(calls) = calls { (self.calls(&app, calls)) }
-                }
-                @if sites.is_empty() && addresses.is_empty() && calls.is_none() {
-                    p { "No sites lately." }
-                } @else if !addresses.is_empty() {
-                    p { @if !sites.is_empty() { "And " } (addresses.len()) @if addresses.len() == 1 { " address" } @else { " addresses" } " without a name" }
+                    ul data-list {
+                        @for site in sites { (self.site(&app, site)) }
+                        @if let Some(calls) = calls { (self.calls(&app, calls)) }
+                    }
+                    @if sites.is_empty() && addresses.is_empty() && calls.is_none() {
+                        p { "No sites lately." }
+                    } @else if !addresses.is_empty() {
+                        p { @if !sites.is_empty() { "And " } (addresses.len()) @if addresses.len() == 1 { " address" } @else { " addresses" } " without a name" }
+                    }
                 }
             }
         }
@@ -250,10 +252,10 @@ impl Simple<'_> {
         html! {
             li data-key="calls" {
                 (marked(calls_icon(), *is_trying))
-                span.app { (CALLS) }
-                @if let Some(end) = until { small { "blocked until " (brief(end, *now)) } }
-                @if let Some(speed) = self.high_speed(*speed) { small.busy { (speed) } }
-                @if *bytes > 0 { small.amount { (size(*bytes)) } }
+                (named(CALLS, html! {
+                    @if let Some(end) = until { small { "blocked until " (brief(end, *now)) } }
+                    (self.use_of(*speed, *bytes))
+                }))
                 (self.switch(
                     &format!("{CALLS} of {}", app.name()),
                     state(rules, listed, app, to),
@@ -263,9 +265,13 @@ impl Simple<'_> {
         }
     }
 
-    /// Other speeds would only be a distraction here.
-    fn high_speed(&self, speed: u64) -> Option<String> {
-        self.overview.settings.speed_unit.text(speed).filter(|_| is_high(speed))
+    /// Other speeds than high ones would only be a distraction here.
+    fn use_of(&self, speed: u64, bytes: u64) -> Html {
+        let speed = self.overview.settings.speed_unit.text(speed).filter(|_| is_high(speed));
+        html! {
+            @if let Some(speed) = speed { small.busy { (speed) } }
+            @if bytes > 0 { small.amount { (size(bytes)) } }
+        }
     }
 
     /// All of its hosts together.
@@ -294,11 +300,11 @@ impl Simple<'_> {
         html! {
             li data-key=(site.name) {
                 (marked(html! { img src=(icon("site", home)) alt="" width="18" height="18" loading="lazy"; }, entry.is_trying()))
-                span.app title=(site.name) { (site.name) }
-                @if let Some(note) = note { small { (note) } }
-                @if let Some(why) = why { small { a.quiet aria-label={ "Why is " (site.name) " blocked?" } href=(why) { "Why?" } } }
-                @if let Some(speed) = self.high_speed(entry.speed()) { small.busy { (speed) } }
-                @if entry.bytes() > 0 { small.amount { (size(entry.bytes())) } }
+                (named(&site.name, html! {
+                    @if let Some(note) = note { small { (note) } }
+                    @if let Some(why) = why { small { a.quiet aria-label={ "Why is " (site.name) " blocked?" } href=(why) { "Why?" } } }
+                    (self.use_of(entry.speed(), entry.bytes()))
+                }))
                 (self.switch(&label, state, &[("app", &app.to_string()), ("site", home)]))
             }
         }

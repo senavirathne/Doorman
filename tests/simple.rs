@@ -170,6 +170,23 @@ fn the_menu_can_be_pinned() {
     }
 }
 
+/// Whoever opens an app to look at its sites can't change anything by that. With the keyboard and VoiceOver, these are two
+/// controls.
+#[test]
+fn a_switch_is_apart_from_what_opens_an_app() {
+    let mac = mac("apart", "allow * *\n");
+    for mode in ["simple", "advanced"] {
+        fs::write(mac.folder.join("settings"), format!("mode {mode}\n")).unwrap();
+        let page = mac.open("doorman://window/?menu");
+        let openers: Vec<&str> =
+            page.split("<summary").skip(1).map(|part| part.split_once("</summary>").unwrap().0).collect();
+        assert!(openers.iter().any(|opener| opener.contains("of Dropbox\"")), "{page}");
+        assert!(!openers.iter().any(|opener| opener.contains("<a ") || opener.contains("<select")), "{page}");
+        let (switch, opener) = (page.find("aria-label=\"Dropbox\"").unwrap(), page.find("of Dropbox\"").unwrap());
+        assert!(switch < opener, "with the keyboard, the switch comes first, and then the sites: {page}");
+    }
+}
+
 /// The rows, by the label or the name that they begin with, where a red dot blinks.
 fn blinking<'a>(page: &'a str, rows: &str, names: &[&'a str]) -> Vec<&'a str> {
     let rows = page.split(rows).skip(1).filter(|row| row.contains("aria-label=\"Trying to connect, but blocked\""));
@@ -190,9 +207,9 @@ fn a_red_dot_blinks_while_an_app_keeps_trying() {
     mac.activity = Some([&DATA[..], &new].concat().join("\n").parse().unwrap());
     for page in open(&mac) {
         let apps = ["Sites of Microsoft Edge", "Sites of Dropbox"];
-        assert_eq!(blinking(&page, "<details", &apps), ["Sites of Microsoft Edge"], "{page}");
-        let sites = ["title=\"Facebook\"", "title=\"WhatsApp\""];
-        assert_eq!(blinking(&page, "<li", &sites), ["title=\"Facebook\""], "{page}");
+        assert_eq!(blinking(&page, "<div class=\"entry\"", &apps), ["Sites of Microsoft Edge"], "{page}");
+        let sites = [">Facebook<", ">WhatsApp<"];
+        assert_eq!(blinking(&page, "<li", &sites), [">Facebook<"], "{page}");
         assert!(!page.contains(">Trying") && !page.contains("title=\"Trying"), "the dot has no text: {page}");
     }
 }
@@ -596,8 +613,8 @@ fn the_time_can_be_the_session_or_the_month() {
 fn a_notification_leads_to_its_app() {
     let mac = mac("notification", "allow * *\n");
     let page = mac.open("doorman://window/?app=%2FApplications%2FMicrosoft+Edge.app#clicked");
-    let opened = page.split("<details").find(|part| part.contains("id=\"clicked\"")).unwrap();
-    assert!(opened.contains("Microsoft Edge") && opened.split_once('>').unwrap().0.contains(" open"), "{page}");
+    let entry = page.split("<div class=\"entry\"").find(|part| part.contains("id=\"clicked\"")).unwrap();
+    assert!(entry.contains("Microsoft Edge") && entry.contains("<details open"), "{page}");
 }
 
 #[test]

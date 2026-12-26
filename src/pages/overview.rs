@@ -316,6 +316,11 @@ pub(super) fn marked(icon: Html, is_trying: bool) -> Html {
     html! { span.icon { (icon) @if is_trying { (blinking_dot()) } } }
 }
 
+/// A name in full, with what else there is to say about it. Without room for both, that stands below the name.
+pub(super) fn named(name: &str, facts: Html) -> Html {
+    html! { span.named { span.name { (name) } span.aside { (facts) } } }
+}
+
 /// A telephone, where a site has its icon.
 pub(super) fn calls_icon() -> Html {
     let handset = "M5 2 2.5 3.2C2 8.7 7.3 14 12.8 13.5L14 11l-3.2-2-1.5 1.3C7.7 9.6 6.4 8.3 5.7 6.7L7 5.2z";

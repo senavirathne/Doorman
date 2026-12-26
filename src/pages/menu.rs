@@ -5,7 +5,7 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::overview::{
-    Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, blinking_dot, calls_icon, icon, is_high, marked, usage,
+    Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, blinking_dot, calls_icon, icon, is_high, marked, named, usage,
 };
 use super::speed::QUALITIES;
 use super::{EVERYTHING, brief, example, mode_switch, opposite, problem_note, quit_link, state, why};
@@ -74,27 +74,29 @@ impl Overview<'_> {
             .finish();
         let (when, unit) = (self.settings.menu_data.when(), self.settings.speed_unit);
         html! {
-            details data-key=(path) {
-                summary title=(path) aria-label={ "Connections of " (path.name()) } {
-                    (marked(html! { img src=(icon("app", path.as_str())) alt="" width="28" height="28"; }, *is_trying))
-                    span.app {
-                        strong { (path.name()) }
-                        // Always one line, so that nothing moves under the pointer.
-                        @let high_speed = entry.high_speed(unit);
-                        small {
-                            @if let Some(speed) = &high_speed { span.busy { (speed) } " · " }
-                            @if *bytes > 0 { (size(*bytes)) " " } @else { "No data " } (when)
-                            @if let Some(speed) = unit.text(*speed).filter(|_| high_speed.is_none()) { " · " (speed) }
+            div.entry data-key=(path) {
+                a.switch role="checkbox" aria-checked=(checked) aria-label=(path.name()) href={ "?menu&" (change) } {}
+                details {
+                    summary title=(path) aria-label={ "Connections of " (path.name()) } {
+                        (marked(html! { img src=(icon("app", path.as_str())) alt="" width="28" height="28"; }, *is_trying))
+                        span.app {
+                            strong { (path.name()) }
+                            // Always one line, so that nothing moves under the pointer.
+                            @let high_speed = entry.high_speed(unit);
+                            small {
+                                @if let Some(speed) = &high_speed { span.busy { (speed) } " · " }
+                                @if *bytes > 0 { (size(*bytes)) " " } @else { "No data " } (when)
+                                @if let Some(speed) = unit.text(*speed).filter(|_| high_speed.is_none()) { " · " (speed) }
+                            }
                         }
                     }
-                    a.switch role="checkbox" aria-checked=(checked) aria-label=(path.name()) href={ "?menu&" (change) } {}
-                }
-                @if sites.is_empty() && addresses.is_empty() && calls.is_none() { p { "No connections lately." } }
-                div data-list {
-                    (self.place(&app, "All connections", &whole(EVERYTHING), false))
-                    @for site in sites { (self.site(&app, site)) }
-                    @for place in addresses { (self.place(&app, &place.to.to_string(), place, false)) }
-                    @if let Some(calls) = calls { (self.place(&app, CALLS, calls, false)) }
+                    @if sites.is_empty() && addresses.is_empty() && calls.is_none() { p { "No connections lately." } }
+                    div data-list {
+                        (self.place(&app, "All connections", &whole(EVERYTHING), false))
+                        @for site in sites { (self.site(&app, site)) }
+                        @for place in addresses { (self.place(&app, &place.to.to_string(), place, false)) }
+                        @if let Some(calls) = calls { (self.place(&app, CALLS, calls, false)) }
+                    }
                 }
             }
         }
@@ -114,8 +116,7 @@ impl Overview<'_> {
                 summary aria-label={ (site.name) ": " (count) @if count == 1 { " host" } @else { " hosts" } } {
                     @let icon = html! { img src=(icon("site", site.home.as_str())) alt="" width="18" height="18" loading="lazy"; };
                     (marked(icon, entry.is_trying()))
-                    span title=(site.name) { (site.name) }
-                    (self.facts(&note, entry.bytes(), entry.speed()))
+                    (named(&site.name, self.facts(&note, entry.bytes(), entry.speed())))
                 }
                 div data-list {
                     @let whole = whole(Destination { host: Host::Site(site.clone()), port: None });
