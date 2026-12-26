@@ -54,6 +54,9 @@ pub struct LoggedConnection {
     /// In how many seconds the program downloaded from there. If several connections did so at the same time, one of them
     /// has counted it. None in the logs of versions that didn't count.
     pub download_seconds: Option<u64>,
+    /// The most bytes that the program downloaded from there in one of these seconds, over all its connections to it. Zero
+    /// without a download, and in the logs of versions that didn't note it.
+    pub max_speed: u64,
 }
 
 /// The log of some days, one connection after the other, so that a long one needs little memory. The open ones come last.
@@ -84,7 +87,7 @@ impl LoggedConnection {
 
     /// Nothing if nobody has counted the seconds.
     pub(crate) fn downloaded(&self) -> Downloaded {
-        let of = |seconds| Downloaded { bytes: self.received, seconds };
+        let of = |seconds| Downloaded { bytes: self.received, seconds, most: self.max_speed };
         self.download_seconds.map(of).unwrap_or_default()
     }
 
@@ -168,11 +171,10 @@ impl OpenConnection {
         let connection = self.logged.connection();
         self.logged.speed = gauges.speed(&connection);
         let has_arrived = mem::take(&mut self.arrived) > 0;
+        let Some(speed) = gauges.download(&connection).filter(|_| has_arrived) else { return };
+        self.logged.max_speed = self.logged.max_speed.max(speed);
         let destination = Destination::of(&connection);
-        if has_arrived
-            && gauges.is_download(&connection)
-            && counted.insert((connection.app, self.logged.started_by.clone(), destination))
-        {
+        if counted.insert((connection.app, self.logged.started_by.clone(), destination)) {
             *self.logged.download_seconds.get_or_insert_default() += 1;
         }
     }
@@ -194,7 +196,7 @@ impl OpenConnection {
         self.start = Instant::now();
         self.before = [self.before[0] + day_before.sent, self.before[1] + day_before.received];
         (self.logged.start, self.logged.sent, self.logged.received) = (now, 0, 0);
-        self.logged.download_seconds = Some(0);
+        (self.logged.download_seconds, self.logged.max_speed) = (Some(0), 0);
         day_before
     }
 }
@@ -235,10 +237,10 @@ impl ConnectionLog {
     /// Measures the last second.
     pub(crate) fn tick(&mut self, now: Moment) {
         self.open.iter_mut().for_each(|open| open.measure(&mut self.gauges));
+        self.open.iter_mut().for_each(|open| open.note(&self.gauges, &mut self.counted));
         if now.day != self.day {
             self.begin_day(now);
         }
-        self.open.iter_mut().for_each(|open| open.note(&self.gauges, &mut self.counted));
         self.counted.clear();
         self.gauges.turn();
     }
@@ -400,6 +402,8 @@ impl FromStr for LoggedConnection {
             is_call: rest.get(2) == Some(&CALL), // version 0.6 has written its highest averages there
             speed: rest.get(3).copied().and_then(optional).map(|speed| read(&speed)).transpose()?.unwrap_or_default(),
             download_seconds: rest.get(4).copied().and_then(optional).map(|seconds| read(&seconds)).transpose()?,
+            // Before that comes what only the beta has: the name of a proxy.
+            max_speed: rest.get(6).copied().and_then(optional).map(|most| read(&most)).transpose()?.unwrap_or_default(),
             host: optional(host).map(|host| read(&host)).transpose()?,
             address: read(address)?,
             path: optional(path),
@@ -426,6 +430,7 @@ impl fmt::Display for LoggedConnection {
         write!(
             formatter,
             "{start}\t{seconds}{more}\t{action}\t{program}\t{started_by}\t{host}\t{address}\t{path}\t{sent}\t{received}\t{signer}\t{list}\t{kind}\t{speed}\t{download_seconds}"
-        )
+        )?;
+        if self.max_speed > 0 { write!(formatter, "\t-\t{}", self.max_speed) } else { Ok(()) }
     }
 }

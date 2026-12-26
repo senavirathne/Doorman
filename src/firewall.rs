@@ -947,6 +947,7 @@ impl<M: Mac> Firewall<M> {
             list,
             speed: 0,
             download_seconds: Some(0),
+            max_speed: 0,
         });
     }
 
@@ -1185,6 +1186,7 @@ impl<M: Mac> Firewall<M> {
             list,
             speed: 0,
             download_seconds: Some(0),
+            max_speed: 0,
         };
         if action == Action::Block {
             self.log.lock().unwrap().add(&logged);

@@ -13,11 +13,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, DataUse, Day, DayUse, Days,
-    Difference, Download, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
-    ListSource, ListsInUse, Log, LogLimit, LogNotice, LogSize, LoggedConnection, Mac, MailAddress, Moment, Network,
-    NewLimit, News, NotChanged, OlderConnection, Origin, OwnLists, Part, PlaceUse, Profiles, Purpose, Question,
-    REPORT_ADDRESS, Router, RulesFile, Scope, Settings, Signer, Site, Snapshot, Snapshots, Stopped, StreamingSites,
-    Subject, Unverified, WayOut, read_text, summarize, uninstalled_text, user_folder,
+    Difference, Download, Downloaded, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress,
+    ListName, ListSource, ListsInUse, Log, LogLimit, LogNotice, LogSize, LoggedConnection, Mac, MailAddress, Moment,
+    Network, NewLimit, News, NotChanged, OlderConnection, Origin, OwnLists, Part, PlaceUse, Profiles, Purpose,
+    Question, REPORT_ADDRESS, Router, RulesFile, Scope, Settings, Signer, Site, Snapshot, Snapshots, Stopped,
+    StreamingSites, Subject, Unverified, WayOut, read_text, summarize, uninstalled_text, user_folder,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
@@ -2446,7 +2446,47 @@ async fn the_connections_to_a_host_share_their_speed() {
     tokio::time::sleep(Duration::from_millis(1_100)).await;
     let lines = summarize(setup.log(1).await);
     let both = lines.iter().find(|line| line.count == 2).unwrap();
-    assert!([1_000_000, 2_000_000].contains(&both.downloaded.speed()), "in one second, or in two: {both:?}");
+    let Downloaded { bytes, seconds, most } = both.downloaded;
+    assert!([1_000_000, 2_000_000].contains(&(bytes / seconds)), "in one second, or in two: {both:?}");
+    assert!((900_000..=2_000_000).contains(&most), "both together: {both:?}");
+}
+
+/// A download that is fast for a moment has a high maximum, also if it is slow for the rest of the time.
+#[tokio::test]
+async fn the_log_has_the_fastest_second() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        for bytes in [3_000_000, 100_000] {
+            stream.write_all(&vec![7; bytes]).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(2_100)).await;
+        }
+    });
+    let setup = Setup::new("allow * *\n", Some(server), &[]).await;
+    let mut app = setup.connect().await;
+    app.write_all(b"hello").await.unwrap();
+    app.read_exact(&mut vec![0; 3_100_000]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    let line = setup.log(1).await.remove(0);
+    // A second can begin in the middle of the first part, and takes longer on a busy computer.
+    assert!((1_000_000..=3_000_000).contains(&line.max_speed), "{line:?}");
+    let average = line.received / line.download_seconds.unwrap();
+    assert!(line.max_speed > average, "{average} in {line:?}");
+}
+
+/// The highest speed of today begins at zero.
+#[tokio::test]
+async fn the_last_second_of_a_day_belongs_to_that_day() {
+    let setup = Setup::new("allow * *\n", Some(download_server(50_000).await), &[]).await;
+    let mut app = setup.connect().await;
+    app.write_all(b"hello").await.unwrap();
+    app.read_exact(&mut [0; 50_000]).await.unwrap();
+    *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
+    tokio::time::sleep(Duration::from_millis(1_300)).await;
+    let log = setup.log(2).await;
+    let days: Vec<_> = log.iter().map(|line| (line.start.day.day, line.received, line.max_speed > 0)).collect();
+    assert_eq!(days, [(31, 50_000, true), (1, 0, false)]);
 }
 
 /// A program that keeps one connection open for weeks is worth knowing about.

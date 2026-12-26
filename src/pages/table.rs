@@ -27,7 +27,7 @@ const TITLES: [(Column, &str); 8] = [
     (Column::Times, "Times"),
     (Column::Duration, "Duration"),
     (Column::Data, "Data"),
-    (Column::Speed, "Speed"),
+    (Column::Speed, "Max speed"),
     (Column::Last, "Last"),
 ];
 
@@ -194,10 +194,11 @@ fn data(sent: u64, received: u64) -> Html {
     }
 }
 
-/// The average of the downloads, and of the last seconds.
+/// The highest one of the downloads, and the one right now. Older versions have only recorded the average.
 pub(super) fn speeds(downloaded: Downloaded, now: u64, unit: SpeedUnit) -> Html {
     html! {
-        @if let Some(average) = unit.text(downloaded.speed()) { (average) }
+        @if let Some(highest) = unit.text(downloaded.max_speed()) { (highest) }
+        @if !downloaded.has_max_speed() { small { "on average" } }
         @if let Some(now) = unit.text(now) { small { (now) " now" } }
     }
 }

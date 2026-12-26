@@ -111,10 +111,10 @@ fn lines_can_be_in_groups() {
     let groups = group(lines, GroupBy::Site, &countries(), &filter);
     let table = groups_csv(&groups, GroupBy::Site);
     let expected = "\
-site,connections,seconds open,sent bytes,received bytes,Mbit/s while downloading,last
-Facebook,2,2,20,9500,0.04,2026-12-22 09:10:00
-example.com,3,3,201,4001,0.01,2026-12-22 09:40:00
-Without a name,1,1,20,20,0.00,2026-12-22 09:50:00
+site,connections,seconds open,sent bytes,received bytes,Mbit/s while downloading,max Mbit/s,last
+Facebook,2,2,20,9500,0.04,,2026-12-22 09:10:00
+example.com,3,3,201,4001,0.01,,2026-12-22 09:40:00
+Without a name,1,1,20,20,0.00,,2026-12-22 09:50:00
 ";
     assert_eq!(table, expected);
 }
@@ -142,6 +142,29 @@ fn each_day_can_be_a_group() {
     let mut decisions = groups(GroupBy::Decision);
     decisions.sort();
     assert_eq!(decisions, expected.map(|(name, lines, count, bytes)| (name.into(), lines, count, bytes)));
+}
+
+/// A steady download can have the higher average.
+#[test]
+fn the_speed_is_the_highest_one_everywhere() {
+    let line = |host: &str, received: u64, seconds: u64, most: u64| -> LoggedConnection {
+        let start = "2026-12-22 09:00:00|9|allow|/usr/bin/curl|-";
+        let line = format!("{start}|{host}|142.0.0.1:443|-|0|{received}|-|-|-|-|{seconds}|-|{most}");
+        line.replace('|', "\t").parse().unwrap()
+    };
+    let log = [line("steady.example", 8_000_000, 4, 2_100_000), line("burst.example", 3_000_000, 3, 2_500_000)];
+    let nowhere = Exported::new(std::env::temp_dir().join("doorman-no-exports"));
+    let lines = |filter: &Filter| filter.summarize(log.clone(), &countries(), &nowhere, |_| Vec::new());
+
+    let filter = Filter { order: "speed".parse().unwrap(), ..Filter::default() };
+    let names: Vec<_> = lines(&filter).iter().map(|line| line.place.to_string()).collect();
+    assert_eq!(names, ["burst.example", "steady.example"]);
+    let groups = group(lines(&filter), GroupBy::Host, &countries(), &filter);
+    assert_eq!(groups.iter().map(|group| &group.name).collect::<Vec<_>>(), ["burst.example", "steady.example"]);
+    let table = groups_csv(&groups, GroupBy::Host);
+    assert!(table.contains("\nburst.example,1,9,0,3000000,8.00,20.00,"), "{table}");
+    let columns = [("speed".parse().unwrap(), "^20[.]0 Mbit/s$".to_string())].into_iter().collect();
+    assert_eq!(lines(&Filter { columns, ..Filter::default() }).len(), 1);
 }
 
 /// It looks at what the column shows.

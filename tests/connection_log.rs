@@ -43,6 +43,12 @@ fn a_connection_is_one_line_with_tabs() {
     let LoggedConnection { speed, download_seconds, is_call, .. } = from_version_0_6;
     assert_eq!((speed, download_seconds, is_call), (0, None, false));
     assert!("2026-12-22 09:05:07\t12\tallow".parse::<LoggedConnection>().is_err());
+
+    let with_maximum = CURL.to_string() + " | - | 2500000";
+    assert_eq!((logged(&with_maximum).max_speed, logged(CURL).max_speed), (2_500_000, 0));
+    assert_eq!(logged(&with_maximum).to_string(), with_maximum.replace(" | ", "\t"));
+    let through_proxy = CURL.to_string() + " | work | 2500000";
+    assert_eq!(logged(&through_proxy), logged(&with_maximum), "the beta has the name of a proxy there");
 }
 
 /// The log of version 0.7 had “nobody” for both.
@@ -95,6 +101,34 @@ fn the_speed_is_about_the_seconds_of_a_download() {
     assert_eq!(speed(&[line("09:00:00", "20", "0")]), 0, "that was no download");
     let with_an_older_one = [first, line("08:00:00", "9000000", "-")];
     assert_eq!(speed(&with_an_older_one), 1_000_000, "older versions didn't count the seconds");
+}
+
+/// The highest of all connections in the chosen time.
+#[test]
+fn the_fastest_second_is_the_maximum() {
+    let line = |start: &str, received: &str, seconds: &str, most: &str| {
+        let line = CURL.replace("09:05:07", start).replace("| 1200 |", &format!("| {received} |"));
+        logged(&format!("{}{seconds} | - | {most}", line.strip_suffix('0').unwrap()))
+    };
+    let downloaded = |log: &[LoggedConnection]| summarize(log.to_vec())[0].downloaded;
+    let log = [line("09:00:00", "4000000", "4", "2500000"), line("10:00:00", "9000000", "3", "3500000")];
+    for log in [log.to_vec(), log.iter().rev().cloned().collect()] {
+        let downloaded = downloaded(&log);
+        assert_eq!((downloaded.max_speed(), downloaded.has_max_speed()), (3_500_000, true));
+        assert_eq!(downloaded.speed(), 13_000_000 / 7, "the average is still there");
+    }
+    let old = downloaded(&[line("08:00:00", "9000000", "3", "-")]);
+    assert_eq!((old.max_speed(), old.has_max_speed()), (3_000_000, false), "older versions only had the average");
+    let with_an_old_one = downloaded(&[log[0].clone(), line("08:00:00", "90000000", "3", "-")]);
+    assert_eq!(
+        (with_an_old_one.max_speed(), with_an_old_one.has_max_speed()),
+        (2_500_000, true),
+        "nobody noted another"
+    );
+    // Much of it has come in over hours, a few bytes at a time. These seconds don't count.
+    let open_for_hours = downloaded(&[line("09:00:00", "8000000", "2", "50000")]);
+    assert_eq!((open_for_hours.max_speed(), open_for_hours.speed()), (50_000, 50_000), "no average is above it");
+    assert!(downloaded(&[line("09:00:00", "20", "0", "-")]).has_max_speed(), "nothing is missing without a download");
 }
 
 #[test]
@@ -218,6 +252,11 @@ fn slow_downloads_can_be_left_out() {
     assert_eq!(hosts(faster("5 Mbit/s")), ["video.example.com", "pictures.example.com"]);
     assert_eq!(hosts(faster("6.4 Mbit/s")), ["video.example.com"], "it has to be faster");
     assert_eq!(hosts(Filter { by_domain: true, ..faster("4 Mbit/s") }), ["*.example.com"], "4.5 Mbit/s on average");
+    let burst = logged(&(chrome("burst.example.com", 7).to_string() + "\t-\t2000000")); // 16 Mbit/s for a second
+    let nowhere = doorman::Exported::new(&nowhere);
+    let fast =
+        faster("15 Mbit/s").summarize(log.iter().cloned().chain([burst]), &countries(), &nowhere, |_| Vec::new());
+    assert_eq!(fast.iter().map(|line| line.place.to_string()).collect::<Vec<_>>(), ["burst.example.com"]);
 }
 
 /// Otherwise the file would grow with each export.
@@ -235,15 +274,16 @@ fn the_memory_of_exports_has_a_limit() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// The maximum is empty where only the average is known.
 #[test]
 fn a_spreadsheet_can_read_it() {
     let odd = CHROME.replace("Google Chrome.app", "It's \"Odd\", really.app").replace(" | 20+ | allow", " | 3 | allow");
     let summaries = summarize([logged(CURL), logged(&odd)]);
     let text = csv(&summaries, &countries());
     let expected = "\
-program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,seconds open,sent bytes,received bytes,Mbit/s while downloading,still open
-\"/Applications/It's \"\"Odd\"\", really.app/Contents/MacOS/Google Chrome\",,Google LLC (EQHXZ8M8AV),allow,,www.google.com,142.250.1.1,United States,443,https://www.google.com/,1,2026-12-22 09:06:00,2026-12-22 09:06:00,3,5,7,0.00,no
-/usr/bin/curl,/Users/me/router.sh (/bin/bash) < /usr/sbin/cron,Apple,allow,,,192.168.8.1,,80,http://192.168.8.1/api/status,1,2026-12-22 09:05:07,2026-12-22 09:05:07,12,90,1200,0.00,no
+program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,seconds open,sent bytes,received bytes,Mbit/s while downloading,max Mbit/s,still open
+\"/Applications/It's \"\"Odd\"\", really.app/Contents/MacOS/Google Chrome\",,Google LLC (EQHXZ8M8AV),allow,,www.google.com,142.250.1.1,United States,443,https://www.google.com/,1,2026-12-22 09:06:00,2026-12-22 09:06:00,3,5,7,0.00,,no
+/usr/bin/curl,/Users/me/router.sh (/bin/bash) < /usr/sbin/cron,Apple,allow,,,192.168.8.1,,80,http://192.168.8.1/api/status,1,2026-12-22 09:05:07,2026-12-22 09:05:07,12,90,1200,0.00,0.00,no
 ";
     assert_eq!(text, expected);
 }

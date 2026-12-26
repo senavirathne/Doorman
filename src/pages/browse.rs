@@ -156,8 +156,8 @@ impl Found<'_> {
                     dt { "Download" } dd { (size(host.received)) }
                     dt { "Upload" } dd { (size(host.sent)) }
                 }
-                @if host.downloaded.speed() > 0 {
-                    dt { "Speed" } dd { (speeds(host.downloaded, host.speed, self.selection.filter.speed_unit)) }
+                @if host.downloaded.max_speed() > 0 {
+                    dt { "Max speed" } dd { (speeds(host.downloaded, host.speed, self.selection.filter.speed_unit)) }
                 }
                 dt { "Last" } dd { (self.time(host.last)) }
                 dt { "Address" } dd { (latest.address) @if !others.is_empty() { small { "also " (list(others)) } } }
