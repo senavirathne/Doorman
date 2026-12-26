@@ -226,7 +226,10 @@ impl Role {
     /// Words in names of hosts that say what they are for.
     const WORDS: [(Self, &[&str]); 3] = [
         (Self::Ads, &["ad", "ads", "adserver", "adservice", "adsystem"]),
-        (Self::Statistics, &["analytics", "beacon", "metric", "metrics", "pixel", "stats", "telemetry", "tracker"]),
+        (
+            Self::Statistics,
+            &["analytics", "beacon", "metric", "metrics", "pixel", "stats", "telem", "telemetry", "tracker"],
+        ),
         (Self::Errors, &["crash", "crashes", "crashlytics", "crashreport", "crashreports", "diagnostics", "sentry"]),
     ];
 

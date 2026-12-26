@@ -45,6 +45,7 @@ fn a_name_can_say_what_a_host_is_for() {
         ("ads.example.com", Role::Ads),
         ("crash-reports.example.com", Role::Errors),
         ("telemetry.openai.com", Role::Statistics),
+        ("telem-edge.smartscreen.microsoft.com", Role::Statistics),
         ("metrics.d1a2b3.cloudfront.net", Role::Statistics),
     ] {
         assert_eq!(role(name), Some((guess, Source::Name)), "{name}");
@@ -55,6 +56,23 @@ fn a_name_can_say_what_a_host_is_for() {
     assert!(matches!(role("api.openai.com"), Some((Role::Service, Source::Company("OpenAI", _)))));
     assert!(matches!(role("telemetry.mixpanel.com"), Some((Role::Statistics, Source::Company("Mixpanel", _)))));
     assert_eq!(role("www.google-analytics.com"), Some((Role::Statistics, Source::PublicLists)));
+}
+
+/// Otherwise Doorman would call it right that a list blocks something that an app needs.
+#[test]
+fn no_word_is_in_a_harmless_name_of_a_known_company() {
+    let needed = KnownHost::all().filter(|(_, known)| !known.role.is_optional()).map(|(name, _)| name);
+    let sites = include_str!("../src/sites.tsv").lines().filter(|line| !line.starts_with("Google ads\t"));
+    let sites = sites.flat_map(|line| line.split('\t').nth(2).unwrap().split(' '));
+    let names: Vec<String> = needed.chain(sites).map(|name| format!("x.{}", name.replace('*', "x"))).collect();
+    assert!(names.len() > 250, "{}", names.len());
+    for name in names {
+        let guess = Role::of(&host(&name)).filter(|(_, source)| *source == Source::Name);
+        assert_eq!(guess, None, "{name}");
+    }
+    for name in ["telemundo.example.com", "telematics.example.com", "mytelem.example.com", "example.telem"] {
+        assert_eq!(Role::of(&host(name)), None, "{name}");
+    }
 }
 
 /// The certificate says who made an app. In the App Store, only the team does.

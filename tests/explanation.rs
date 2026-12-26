@@ -46,6 +46,9 @@ fn a_host_of_the_maker_is_not_harmless_for_that_alone() {
     assert!(unknown.reason().contains("a company can collect data there too"), "{unknown}");
     let telemetry = explain(bitwarden, "telemetry.bitwarden.net", ads, "allow * *\n");
     assert_eq!((telemetry.advice, telemetry.role), (Advice::Fine, Some((Role::Statistics, Source::Name))));
+    let edge = ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "Microsoft Corporation (UBF8T346G9)"];
+    let telemetry = explain(edge, "telem-edge.smartscreen.microsoft.com", ads, "allow * *\n");
+    assert_eq!((telemetry.advice, telemetry.role), (Advice::Fine, Some((Role::Statistics, Source::Name))));
 }
 
 /// Which server it was says nothing.

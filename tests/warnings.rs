@@ -60,6 +60,18 @@ fn a_name_that_imitates_a_well_known_site_comes_first() {
     assert_eq!((rule_for(imitation).as_deref(), rule_for(mistake)), (Some("block * *.paypa1.com"), None));
 }
 
+/// Lists block it on purpose.
+#[test]
+fn a_blocked_host_for_telemetry_is_no_mistake() {
+    let ads = Purpose::Ads.lists()[0].address;
+    let edge = "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge";
+    let blocked =
+        |host: &str| line("2026-12-22 08:00:00", "block", edge, host, "Microsoft Corporation (UBF8T346G9)", ads);
+    assert_eq!(kinds(&[blocked("telem-edge.smartscreen.microsoft.com")]), []);
+    let title = "Microsoft Edge → nav-edge.smartscreen.microsoft.com".to_string();
+    assert_eq!(kinds(&[blocked("nav-edge.smartscreen.microsoft.com")]), [(WarningKind::Mistake, title)]);
+}
+
 /// A page can lead a browser there, and Doorman has stopped it.
 #[test]
 fn an_app_that_wants_to_reach_criminals_is_worth_a_look() {
