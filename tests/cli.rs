@@ -399,6 +399,10 @@ fn adds_uses_and_removes_profiles() {
     }
     doorman(&["add-network", "Travel", "Hotel Zur Post", "a4:91:b1:00:11:22"]);
     assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n  Travel (allow-list, on Hotel Zur Post)\n");
+    let moved = doorman(&["add-network", "Default", "Hotel", "a4:91:b1:00:11:22"]);
+    assert_eq!(moved, "This network has moved from the profile Travel to Default.\n");
+    assert_eq!(doorman(&["profiles"]), "* Default (block-list, on Hotel)\n  Travel (allow-list)\n");
+    doorman(&["add-network", "Travel", "Hotel Zur Post", "a4:91:b1:00:11:22"]);
     doorman(&["remove-network", "Travel", "Hotel Zur Post"]);
     assert!(!folder.doorman(&["remove-network", "Travel", "Hotel Zur Post"]).status.success());
     assert!(!folder.doorman(&["schedule", "Nowhere", "daily", "08:00-20:00"]).status.success());

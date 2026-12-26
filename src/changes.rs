@@ -95,7 +95,9 @@ impl Changes<'_> {
             Command::AddNetwork(name, network, router) => {
                 let router = router.map_or_else(self.router, Ok)?;
                 let network = format!("{router} {network}").parse().map_err(io::Error::other)?;
-                profiles.add_network(&name, network)
+                let before = profiles.add_network(&name, network)?.filter(|before| *before != name);
+                let moved = |before| format!("This network has moved from the profile {before} to {name}.\n");
+                return Ok(before.map(moved).unwrap_or_default());
             }
             Command::RemoveNetwork(name, network) => {
                 expect(profiles.remove_network(&name, &network)?, || format!("{name} has no network {network}"))

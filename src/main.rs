@@ -58,8 +58,8 @@ fn run(options: Options, arguments: &[String]) -> io::Result<()> {
         Ok(text) => show(&text)?,
         // There is no firewall that could ask, or this user isn't an administrator, so macOS asks for the password of one.
         Err(NotChanged::Unheard(_)) => {
-            let question =
-                Question::new(&step.real(), &read_file, None, "", Moment::now()).map_err(io::Error::other)?;
+            let changes = Changes { rules: &rules, now: Moment::now(), router: &current_router, list: &read_file };
+            let question = Question::new(&step.real(), &changes, None, "").map_err(io::Error::other)?;
             let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
             let answer = ask_administrator(&question.for_password().map_err(io::Error::other)?, &words);
             show(&answer.map_err(|problem| match problem.kind() {

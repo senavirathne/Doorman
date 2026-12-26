@@ -53,7 +53,8 @@ PROFILES
                                             A whole day is 00:00-24:00. With off as the name, Doorman is off
                                             at these times.
   doorman unschedule <name> <times>         no longer use it at these times
-  doorman add-network <name> <network>      use it on the network that this Mac is on now, which you name
+  doorman add-network <name> <network>      use it on the network that this Mac is on now, which you name.
+                                            A network belongs to one profile.
   doorman remove-network <name> <network>   no longer use it there
 
 STREAMING SITES

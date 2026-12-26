@@ -190,7 +190,7 @@ Open Doorman from its menu or the Applications folder to add a profile or to cha
 - Apps appear in the list when they connect, and you can add others. Open an app's sites to switch single ones.
 - Another profile, or a changed one, applies at once. It also ends open connections that it blocks.
 - A new allow list already has the parts of macOS that check certificates and sign in to networks such as a hotel's.
-- A profile can be used **by itself**: at the times in the [schedule](#schedule), and on chosen networks, such as a hotel's. Then Doorman goes back to what was in use before. It recognizes a network by its router.
+- A profile can be used **by itself**: at the times in the [schedule](#schedule), and on chosen networks, such as a hotel's. Then Doorman goes back to what was in use before. It recognizes a network by its router. A network belongs to one profile, so if another one gets it, Doorman says which one had it before.
 - **All rules** shows how often each rule was used in the last 30 days, so that you can remove those you no longer need.
 - An allow list is for calls and games too. If you use a VPN, put its app on the list. Parts of macOS make some calls for other apps, such as FaceTime's. If one of them is blocked, the menu shows it under **Parts of macOS**.
 - When an allow list keeps an app from connecting, a notification says so, once a day for each app. Click it to put the app on the list. The first time, macOS asks whether Doorman may show notifications.

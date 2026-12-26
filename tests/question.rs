@@ -1,6 +1,8 @@
 //! What macOS shows to whoever has to approve a change. It continues “Doorman is trying to”.
 
-use doorman::{Ask, LogSize, Moment, NotChanged, Options, OwnList, Question};
+use std::path::Path;
+
+use doorman::{Ask, Changes, LogSize, Moment, NotChanged, Options, OwnList, Question};
 
 fn now() -> Moment {
     "2026-12-24 14:00:00".parse().unwrap()
@@ -12,8 +14,11 @@ fn log() -> LogSize {
 }
 
 fn asked_by(words: &[&str], by: &str) -> Result<Question, String> {
-    let list = "ads.example.com\ntrack.example.com # a tracker\n*.metrics.example\nb.example\n";
-    Question::new(&Options::parse(words).unwrap().step, &|_| Ok(OwnList::from(list)), Some(&log()), by, now())
+    let list =
+        |_: &Path| Ok(OwnList::from("ads.example.com\ntrack.example.com # a tracker\n*.metrics.example\nb.example\n"));
+    let router = || Ok("a4:91:b1:00:11:22".parse().unwrap());
+    let changes = Changes { rules: Path::new("/nowhere/doorman.rules"), now: now(), router: &router, list: &list };
+    Question::new(&Options::parse(words).unwrap().step, &changes, Some(&log()), by)
 }
 
 /// As someone types it in Terminal.

@@ -1541,6 +1541,47 @@ async fn uses_the_profile_of_a_network() {
     fs::remove_dir_all(setup.rules.with_extension("profiles")).unwrap();
 }
 
+/// A network belongs to one profile. Someone could wonder later why the other one isn't used there any more.
+#[tokio::test]
+async fn says_from_which_profile_a_network_moves() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    let profiles = Profiles::new(&setup.rules);
+    for name in ["One", "Two"] {
+        profiles.add(&name.parse().unwrap(), Kind::AllowList).unwrap();
+    }
+    let question = |rest: &str| format!("use the profile {rest}\n\nAsked by claude, Terminal");
+    assert_eq!(setup.change("add-network One Home").await.unwrap_err(), "this Mac isn't on a network");
+    assert!(setup.questions().is_empty(), "so nobody has to say yes to nothing");
+    *setup.mac.routers.lock().unwrap() = vec!["a4:91:b1:00:11:22".parse().unwrap()];
+    for (command, asked, answer) in [
+        ("add-network One Home", "“One” by itself on this network, “Home”", ""),
+        ("add-network One Office", "“One” by itself on this network, “Office”", ""), // only its name is new
+        (
+            "add-network Two Home",
+            "“Two” by itself on this network, “Home”, and no longer the profile “One”",
+            "This network has moved from the profile One to Two.\n",
+        ),
+        (
+            "add-network One Home a4:91:b1:00:11:22",
+            "“One” by itself on the network “Home” with the router a4:91:b1:00:11:22, and no longer the profile “Two”",
+            "This network has moved from the profile Two to One.\n",
+        ),
+        (
+            "add-network Two Hotel 00:11:22:33:44:55",
+            "“Two” by itself on the network “Hotel” with the router 00:11:22:33:44:55",
+            "",
+        ),
+    ] {
+        assert_eq!(setup.change(command).await, Ok(answer.to_string()), "{command}");
+        assert_eq!(setup.questions(), [question(asked)], "{command}");
+    }
+    let networks = |name: &str| {
+        let profile = profiles.list().unwrap().into_iter().find(|profile| profile.name.to_string() == name).unwrap();
+        profile.networks.into_iter().map(|network| network.name).collect::<Vec<_>>()
+    };
+    assert_eq!((networks("One"), networks("Two")), (vec!["Home".to_string()], vec!["Hotel".to_string()]));
+}
+
 #[tokio::test]
 async fn counts_what_an_app_sends_and_receives() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;

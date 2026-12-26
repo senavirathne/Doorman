@@ -1654,8 +1654,12 @@ fn a_profile_can_have_its_networks() {
         work.contains("value=\"Hotel Zur Post\"") && texts(&work).contains(&"This network uses Travel.".into()),
         "{work}"
     );
-    mac.click(&page, "Remove Hotel Zur Post");
+    mac.open("doorman://window/?profile=Work&network=Hotel+Zur+Post&router=a4:91:b1:00:11:22");
+    let question = mac.questions.borrow().last().unwrap().clone();
+    assert!(question.ends_with(", and no longer the profile “Travel”"), "{question}");
     assert!(!mac.rules("Travel").contains("use"));
+    mac.click(&mac.open("doorman://window/?profile=Work"), "Remove Hotel Zur Post");
+    assert!(!mac.rules("Work").contains("use"));
 }
 
 /// What the firewall says about its lists.

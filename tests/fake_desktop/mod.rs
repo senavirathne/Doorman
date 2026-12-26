@@ -54,11 +54,12 @@ impl Desktop for &FakeDesktop {
     fn change(&self, words: &[String]) -> Result<bool, String> {
         let step = Options::parse(words).map_err(|error| error.to_string())?.step;
         let list = |file: &Path| read_list(&fs::read_to_string(file)?, file);
+        let router = || Err(io::Error::other("this Mac isn't on a network"));
+        let rules = self.folder.join("doorman.rules");
+        let changes = Changes { rules: &rules, now: self.now(), router: &router, list: &list };
         // Going back to what someone has approved needs no approval.
         if words[0] != "undo" {
-            self.questions
-                .borrow_mut()
-                .push(Question::new(&step, &list, self.log_size().as_ref(), "", self.now())?.text);
+            self.questions.borrow_mut().push(Question::new(&step, &changes, self.log_size().as_ref(), "")?.text);
             if self.cancels.get() {
                 return Ok(false);
             }
@@ -67,9 +68,6 @@ impl Desktop for &FakeDesktop {
             self.runs.set(false);
             return Ok(true);
         }
-        let router = || Err(io::Error::other("this Mac isn't on a network"));
-        let rules = self.folder.join("doorman.rules");
-        let changes = Changes { rules: &rules, now: self.now(), router: &router, list: &list };
         changes.make(step.real()).map(|_| true).map_err(|error| error.to_string())
     }
 
