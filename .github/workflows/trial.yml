@@ -1,0 +1,40 @@
+name: Trial
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        required: true
+      copies:
+        default: "[1, 2, 3]"
+      mac:
+        default: macos-26-intel
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  network:
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: ${{ fromJSON(inputs.copies) }}
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: Doorman-Intel.tar.gz
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: Doorman.pkg
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      - run: |
+          launchctl bootout "gui/$UID/com.apple.iconservices.iconservicesagent"
+          launchctl disable "gui/$UID/com.apple.iconservices.iconservicesagent"
+      - run: bash .github/trial.sh
