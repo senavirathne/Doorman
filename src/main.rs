@@ -32,7 +32,11 @@ const DAYS_OF_REPORT: u32 = 7;
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let result = Options::parse(&arguments).map_err(io::Error::other).and_then(|options| run(options, &arguments));
+    let result = Options::parse(&arguments).map_err(io::Error::other).and_then(|options| {
+        let notes: String = options.notes.iter().map(|note| format!("{note}\n")).collect();
+        run(options, &arguments)?;
+        show(&notes)
+    });
     match result {
         Err(error) if error.kind() != ErrorKind::BrokenPipe => {
             eprintln!("doorman: {error}");
@@ -45,7 +49,7 @@ fn main() -> ExitCode {
 /// Performs a command. The firewall makes the changes to its own rules, once someone has approved them. Root may do
 /// everything itself.
 fn run(options: Options, arguments: &[String]) -> io::Result<()> {
-    let Options { rules, step } = options;
+    let Options { rules, step, .. } = options;
     if is_root() || rules != Path::new(RULES) || !step.command.is_change() {
         return perform(step, &rules);
     }

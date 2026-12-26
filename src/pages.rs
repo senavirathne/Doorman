@@ -42,6 +42,7 @@ use self::connections::Selection;
 use self::past::Past;
 use self::settings::asks_to_keep_all;
 use self::simple::Simple;
+use crate::options::wrong_address;
 use crate::report::Lines;
 use crate::{
     Action, Activity, App, AppPath, BlocklistStatus, Choice, Connection, Countries, DayUse, Days, Destination, End,
@@ -714,7 +715,7 @@ fn percent(part: u64, whole: u64) -> u64 {
 fn address_of(text: &str) -> Result<Destination, String> {
     let host = match text.trim() {
         "" | "*" => Host::Any,
-        site => typed_site(site).map_err(|_| format!("“{site}” isn’t a site such as example.com."))?,
+        site => typed_site(site).map_err(|_| wrong_address(site, "a site such as example.com"))?,
     };
     Ok(Destination { host, port: None })
 }

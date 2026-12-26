@@ -152,6 +152,62 @@ fn the_log_has_only_days_that_exist() {
     }
 }
 
+/// As people copy it from their browser. Doorman says which part it uses, because it can't tell pages apart.
+#[test]
+fn a_web_address_stands_for_its_host() {
+    for (text, place) in [
+        ("https://www.example.org/page", "www.example.org"),
+        ("HTTPS://Example.ORG", "example.org"),
+        ("www.example.org/page?a=https://b.example/#c", "www.example.org"),
+        ("http://example.org:8080?a=b", "example.org:8080"),
+        ("https://anna:secret@example.org/", "example.org"),
+        ("https://203.0.113.7/24", "203.0.113.7"),
+        ("203.0.113.7/admin", "203.0.113.7"),
+        ("http://[2001:db8::1]/a", "2001:db8::1"),
+        ("http://[2001:db8::1]:8080/a", "[2001:db8::1]:8080"),
+    ] {
+        let note = format!("This is for {place}, the host in the web address.");
+        for (words, same) in [
+            (&["block", "/usr/bin/curl"][..], &[][..]),
+            (&["remove", "/usr/bin/curl"], &[]),
+            (&["remove", "block", "/usr/bin/curl"], &[]),
+            (&["slow", "*"], &["to", "1", "Mbit/s"]),
+            (&["slow", "*"], &["never"]),
+            (&["pause", "*"], &["above", "5", "Mbit/s", "for", "1", "h"]),
+            (&["pause", "*"], &["never"]),
+        ] {
+            let read = |place: &str| Options::parse([words, &[place], same].concat()).unwrap();
+            assert_eq!(read(text).step, read(place).step, "{words:?} {text}");
+            assert_eq!((read(text).notes, read(place).notes), (vec![note.clone()], Vec::<String>::new()), "{text}");
+        }
+    }
+    let steps = ["do", "block /usr/bin/curl https://a.org/x", "slow '*' b.org https://c.org/x to 1 Mbit/s"];
+    let notes = ["a.org", "c.org"].map(|host| format!("This is for {host}, the host in the web address."));
+    assert_eq!(Options::parse(steps).unwrap().notes, notes);
+    for wrong in ["https://", "https:///a", "10.0.0.0/33", "example.com/24", "a b/c", "https://example..com/"] {
+        assert!(mistake(&["block", "/usr/bin/curl", wrong]).contains("isn’t a destination such as"), "{wrong}");
+    }
+    assert!(mistake(&["slow", "*", "https://nas/a", "to", "1", "Mbit/s"]).contains("isn’t an address such as"));
+}
+
+/// Doorman sees names as the network has them.
+#[test]
+fn a_name_with_other_letters_needs_its_other_form() {
+    for words in [
+        &["block", "/usr/bin/curl", "münchen.de"][..],
+        &["allow", "/usr/bin/curl", "https://www.münchen.de/a"],
+        &["slow", "*", "münchen.de", "to", "1", "Mbit/s"],
+        &["limit", "Default", "münchen.de", "1", "GB", "a", "day"],
+        &["add-streaming-site", "TV", "münchen.de"],
+    ] {
+        let expected = "has other letters than a to z. Write its xn-- form, such as xn--mnchen-3ya.de for münchen.de.";
+        assert!(mistake(words).contains(expected), "{words:?}: {}", mistake(words));
+    }
+    command(&["block", "/usr/bin/curl", "xn--mnchen-3ya.de"]);
+    let app_without_path = mistake(&["limit", "Default", "Café", "1", "GB", "a", "day"]);
+    assert!(app_without_path.contains("the full path of an app"), "{app_without_path}");
+}
+
 #[test]
 fn removes_what_the_same_words_added() {
     let any = Command::Remove("/usr/bin/curl".parse().unwrap(), "*".parse().unwrap());
@@ -430,7 +486,7 @@ fn says_what_is_wrong() {
     for (arguments, part) in [
         (&["begin"][..], "There is no command “begin”."),
         (&["allow", "curl"], "“curl” isn’t an app."),
-        (&["allow", "/usr/bin/curl", "http://example.com"], "“http://example.com” isn’t a destination such as"),
+        (&["allow", "/usr/bin/curl", "example,com"], "“example,com” isn’t a destination such as"),
         (&["allow", "/usr/bin/curl", "until", "soon"], "“soon” isn’t a time such as 18:00"),
         (&["add-profile", "Travel", "allow"], "“allow” isn’t a kind of profile: allow-list, block-list or ask."),
         (&["profile", "a/b"], "“a/b” isn’t a name for a profile."),

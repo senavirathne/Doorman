@@ -605,6 +605,8 @@ The rule with the most specific destination wins, then the one with the most spe
 doorman block "/Applications/Google Chrome.app" site:facebook.com
 ```
 
+You can also paste a web address. Doorman can't tell pages apart, so the rule is for the whole host, and the command says which one that is. A name with other letters than a to z, such as `münchen.de`, needs its other form: `xn--mnchen-3ya.de`.
+
 A rule for an app stays with its developer. If the program at that place has another [signature](#signatures), Doorman asks before the rule applies, because another program may have taken the app's place. It can't tell for programs that never had a verified publisher, such as most of Homebrew's.
 
 A rule can end. Then the one without an end for the same app and destination applies again, if there is one:

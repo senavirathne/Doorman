@@ -113,6 +113,17 @@ pause * 300.1.1.1 above 5 Mbit/s over 5 s for 1 h
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "");
 }
 
+#[test]
+fn says_which_part_of_a_web_address_it_uses() {
+    let folder = Folder::new("web-address");
+    let output = folder.doorman(&["block", "/usr", "https://www.example.org/page"]);
+    let expected = "This is for www.example.org, the host in the web address.\n";
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "block /usr www.example.org\n");
+    let output = folder.doorman(&["block", "/usr", "https://a.org/x", "until", "2020-01-01", "10:00"]);
+    assert!(output.stdout.is_empty() && !output.status.success(), "only if it works");
+}
+
 /// Someone may want to install it later, or has mistyped its path.
 #[test]
 fn says_that_no_app_is_there_yet() {

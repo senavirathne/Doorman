@@ -135,10 +135,11 @@ WHAT THE WORDS MEAN
   <app>          The full path of a program, an app or a folder, or "*" for every app. A rule can wait for an
                  app that isn't there yet. Doorman says so then.
   <destination>  example.com, or "*.example.com" for every name below it too, an address such as 203.0.113.7,
-                 or a range such as "203.0.113.*". A port can follow, such as example.com:443. Without a
-                 destination, the rule is for all of them. site:facebook.com is all of Facebook, whose
-                 hosts have other domains too. In "slow", it can be a site whose videos Doorman knows:
-                 YouTube, Facebook, Instagram, TikTok, X, Netflix or Twitch.
+                 or a range such as "203.0.113.*". A port can follow, such as example.com:443. A web address
+                 stands for its host. Without a destination, the rule is for all of them.
+                 site:facebook.com is all of Facebook, whose hosts have other domains too. In "slow", it can
+                 be a site whose videos Doorman knows: YouTube, Facebook, Instagram, TikTok, X, Netflix or
+                 Twitch.
                  "calls" stands for the calls of one app. Its messages go on, and it can still ring. Games
                  and all else that uses UDP belong to them, except the search for hosts and devices.
   "*"            Stands for any characters, such as in "/Applications/Adobe*" or "ads*.example.com". Put it in
