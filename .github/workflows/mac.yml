@@ -55,6 +55,14 @@ jobs:
           launchctl bootout "gui/$UID/com.apple.iconservices.iconservicesagent"
           launchctl disable "gui/$UID/com.apple.iconservices.iconservicesagent"
 
+      # GitHub gives two Macs on one host the same address at times. Then each gets answers for the other, and the network
+      # of both is dead for minutes, again and again.
+      - name: Listen for answers to another Mac
+        if: ${{ !cancelled() }}
+        run: |
+          interface=$(route -n get default | awk '/interface/ {print $2}')
+          sudo tcpdump -i "$interface" -n -w "$RUNNER_TEMP/answers.pcap" 'tcp[tcpflags] & tcp-syn != 0' >/dev/null 2>&1 &
+
       # Before the others, whose connections would be in Doorman's log.
       - name: Test the package that people download
         if: ${{ !cancelled() }}
@@ -93,3 +101,17 @@ jobs:
           path: |
             *.png
             !*-crop.png
+
+      - name: Say whether another Mac had the same address
+        if: failure()
+        run: |
+          sudo pkill tcpdump
+          sleep 1
+          tcpdump -n -r "$RUNNER_TEMP/answers.pcap" 2>/dev/null | awk '
+              { sub(":$", "", $5) }
+              /Flags \[S[EW]*\]/ { asked[$3, $5] = 1 }
+              /Flags \[S\.[EW]*\]/ && !(($5, $3) in asked) { others++ }
+              END {
+                  print others + 0, "answers were for connections that this Mac has not opened."
+                  if (others > 20) print "::error::Another Mac had the same address, so this run says nothing about Doorman."
+              }'
