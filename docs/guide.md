@@ -3,7 +3,7 @@
 [Install](#install) · [Simple and advanced](#simple-and-advanced) · [Your approval](#your-approval) · [Menu bar](#menu-bar) · [Settings](#settings) · [About](#about) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Calls](#calls) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
 
 > [!NOTE]
-> This guide is about version 0.7.5. In earlier versions, some things look different.
+> This guide is about version 0.7.6. In earlier versions, some things look different.
 >
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 
@@ -151,6 +151,8 @@ doorman import ~/Documents/Doorman.txt
 - A rule for an app works on another Mac if the app is in the same place there. If there is no app, Doorman says so.
 - If the file has a shorter limit for the log, that deletes older connections. They don't come back with the state from before.
 - A newer Doorman loads files from older ones. If a file is from a newer one, update Doorman first.
+
+This needs version 0.7.6 or later.
 
 ### Reset
 
