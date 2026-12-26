@@ -311,10 +311,12 @@ sleep 20  # until programs may ask again
 
 open_menu
 check "the menu shows the app" within 10 menu curl click
-check "its switch allows it" within 10 grep -qx "allow /usr/bin/curl \*" "$rules"
+sleep 1  # nobody has decided about it, so a list with Ask, Allow and Block opens
+osascript -e 'tell application "System Events" to keystroke "al"' -e 'tell application "System Events" to key code 36'
+check "it can be allowed there" within 10 grep -qx "allow /usr/bin/curl \*" "$rules"
 sleep 1  # the page follows
-check "it can be switched off" menu curl click
-check "it blocks the app" within 10 grep -qx "block /usr/bin/curl \*" "$rules"
+check "then it has a switch" menu curl click
+check "that blocks the app" within 10 grep -qx "block /usr/bin/curl \*" "$rules"
 screencapture -x switched.png
 check "that applies without an alert" is_refused https://example.org
 sudo doorman remove /usr/bin/curl
@@ -921,7 +923,8 @@ sleep 2
 check "the data can have a limit there" within 10 page "Set a limit…" press
 check "someone chooses the amount first" within 10 page "Amount" focus
 osascript -e 'tell application "System Events" to keystroke "2"'  # chooses the next that begins with it
-check "the page says what that means" within 10 page "2 GB available from now" show
+check "the page says what that means" within 10 page "2 GB available from now*"
+screencapture -x editor.png
 check "nothing has changed until then" refute grep -q "^limit" "$rules"
 check "a click asks for the approval" page "Set 2 GB limit…" press
 check "that is a limit" within 10 grep -Eqx "limit 2 GB from .* until .*" "$rules"
@@ -960,7 +963,7 @@ check "an ad is" is_refused https://googleads.g.doubleclick.net
 sudo doorman remove /usr/bin/curl
 sleep 2
 screencapture -x simple.png
-print_pictures 620 800 110 $(((width - 800) / 2)) old-data simple ai
+print_pictures 620 800 110 $(((width - 800) / 2)) old-data editor simple ai
 check "ads can be switched on again" within 10 page "Block ads and trackers" press
 check "then no list is in use" within 10 refute grep -q "^https" /etc/doorman.blocklists
 memory
