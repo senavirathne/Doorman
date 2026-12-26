@@ -1,11 +1,11 @@
 # Doorman's guide
 
-[Install](#install) · [Simple and advanced](#simple-and-advanced) · [Your approval](#your-approval) · [Menu bar](#menu-bar) · [Settings](#settings) · [About](#about) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Calls](#calls) · [Proxies](#proxies) · [Connections](#connections) · [Privacy](#privacy) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
+[Install](#install) · [Simple and advanced](#simple-and-advanced) · [Your approval](#your-approval) · [Menu bar](#menu-bar) · [Settings](#settings) · [About](#about) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Calls](#calls) · [Proxies](#proxies) · [Connections](#connections) · [Privacy](#privacy) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [The beta](#the-beta) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
 
 > [!NOTE]
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 >
-> This guide is about version 0.7.5. In earlier versions, some things look different.
+> This guide is about version 0.7.6. In earlier versions, some things look different. The beta version 0.8 has more, and [looks different in some places](#the-beta).
 
 ## Install
 
@@ -35,8 +35,8 @@ Doorman has two designs. The switch between them is at the top right of the wind
 - **Apps,** with the data that each has used, and a switch. If one downloads a lot right now, Doorman names the site behind it, such as "7.7 Mbit/s · YouTube". Click an app to see its sites with their data, and to switch single ones.
 - **Block ads and trackers** in every app.
 - **Video quality** for YouTube, Facebook, Netflix and others. Doorman slows them down, so they send smaller videos.
-- **Data limit,** such as 1 GB for 24 hours. You choose the amount and the duration, and see until when it lasts before macOS asks. At the limit, every app stops. **Edit limit…** changes it, or starts the same limit again: the count then begins at zero, and what was left isn't added.
-- **Profile,** at the top. One of the choices is **Off,** which [turns Doorman off](#turn-off). The line below says whether Doorman is on, what new apps may do, and what the [schedule](#schedule) does next.
+- **Data limit,** such as 1 GB for 24 hours. It counts from the moment you choose it. At the limit, every app stops. **1 GB more** starts the same limit again.
+- **Profile,** at the top. One of the choices is **Off,** which [turns Doorman off](#turn-off).
 
 **Advanced** has everything else in this guide: single connections, your own blocklists and rules, times, networks, large downloads and the log. What you set there also applies in the simple mode.
 
@@ -50,7 +50,6 @@ Whoever can change Doorman decides what your Mac lets out. So nothing about your
 
 macOS shows you what will change, such as "Doorman is trying to block Dropbox everywhere". You approve it with your fingerprint, if your Mac has Touch ID, or with your password. macOS checks that, and Doorman never sees either.
 
-- **While macOS asks,** every switch shows what still applies, with "Waiting for macOS approval…" next to it. Then it says what has become of it, such as "Blocked now" or "Cancelled · still allowed". VoiceOver says the same.
 - **Cancel** changes nothing. After that, other programs have to wait for 20 seconds before they can ask you again.
 - **When another program asks,** such as an AI, the question names it: "Asked by claude, Terminal". If you didn't expect that, cancel.
 - **Many changes at once** need only one approval. If there are too many for the question, Doorman shows you the whole list first.
@@ -63,8 +62,8 @@ In Terminal, `sudo` in front of a command works too, such as over SSH. The quest
 
 Click the door to see your apps, with the ones that use the most data first. The numbers count on while you watch. At the top, you can choose between today, this month and the current session.
 
-- **The switch** turns an app's connections on or off. If you have allowed one of its sites on its own, that site stays on. In the simple mode, the app then says "Off, except Facebook", for example. In a profile that asks, an app without a decision has a list instead of a switch: **Ask,** **Allow** or **Block.**
-- **Click an app** to see the sites that it uses, such as Facebook or WhatsApp in a browser, with the most data first. Doorman knows which hosts belong to well-known sites. Others go by their domain. In the simple mode, each site has a switch. If only some of its addresses are blocked, it says so, such as "1 of 3 addresses blocked". **Review…** shows them, each with a switch, and which of your rules the whole site would replace.
+- **The switch** turns an app's connections on or off. If you have allowed one of its sites on its own, that site stays on. In the simple mode, the app then says "Off, except Facebook", for example.
+- **Click an app** to see the sites that it uses, such as Facebook or WhatsApp in a browser, with the most data first. Doorman knows which hosts belong to well-known sites. Others go by their domain. In the simple mode, each site has a switch.
 - **Orange** marks what downloads at 1 Mbit/s or more. The app names the site that makes up most of it.
 - **A blinking red dot** at an app's icon means that the app keeps trying to connect, and Doorman keeps blocking it. Open the app, and the dot shows you which site it tries. It ends ten seconds after the last try. If your Mac has **Reduce motion** switched on, the dot doesn't blink.
 - **Click a site** in the advanced mode to see its hosts, each with its data and its speed right now. A green dot means allowed, a red one blocked. The red one blinks while the app keeps trying.
@@ -164,6 +163,8 @@ doorman import ~/Documents/Doorman.txt
 - If the file has a shorter limit for the log, that deletes older connections. They don't come back with the state from before.
 - A newer Doorman loads files from older ones. If a file is from a newer one, update Doorman first.
 
+This needs version 0.7.6 or later.
+
 ### Reset
 
 At the end of **Settings**, you can go back to how Doorman was on the first day. macOS asks you before anything is deleted. Doorman saves what was there before, so you can [go back](#save-and-load). Only the history is gone for good.
@@ -250,12 +251,10 @@ doorman add-network Travel "Hotel Zur Post"
 - **Every week,** such as Work from Monday to Friday, 9:00 to 17:00. A time can go past midnight. For a whole day, choose 00:00 for both in the window, or write `00:00-24:00` in Terminal.
 - **On a date,** such as Travel from 24 December 18:00 to 27 December 8:00. It goes from the list when it is over.
 
-Choose what should happen first: one of your profiles, or **Turn Doorman off.** The page then says what that means, such as "Every app can connect on weekdays from 09:00 to 17:00", before macOS asks. **Cancel** leaves the schedule as it is.
-
 A notification says when a time begins and ends, because other apps may connect then. The menu shows until when it lasts.
 
 - When a time is over, what was in use before is back. If you choose something else in between, a profile or Off, that stays until the next time begins or ends.
-- To use Doorman only at set times, choose **Off** in the list of profiles, and give your profile its times. Then it is on at these times, and off otherwise.
+- To use Doorman only at set times, choose **Off**, and give your profile its times. Then it is on at these times, and off otherwise.
 - If two times overlap, a date comes before the days of the week. Otherwise, the one that began later counts, as with a break at work.
 - A time comes before a network.
 - In the simple mode, **Schedule…** is next to the profile.
@@ -298,7 +297,7 @@ doorman data
 doorman data hosts
 ```
 
-**These use a lot** names the sites that have used the most, apart from streaming sites. **Pause large downloads…** leads to a [limit for large downloads](#large-downloads) from there.
+**These use a lot** names the sites that have used the most, apart from streaming sites. **Limit…** leads to a [limit for large downloads](#large-downloads) from there.
 
 This counts downloads and uploads together. [Connections](#connections) has the same numbers, with ↓ and ↑ apart. A connection that is open at midnight counts for both days. It leaves out:
 
@@ -339,7 +338,7 @@ Set the same limit again to begin at zero, such as after you have bought more. `
 
 ## Speed limits
 
-Streaming sites choose the video quality by the speed they get. If you slow their videos down, they use less data. **Streaming sites** in the window has one speed for all of them, which is also the video quality in the simple mode. If a site has a speed of its own, the simple mode says so, because a choice there replaces it.
+Streaming sites choose the video quality by the speed they get. If you slow their videos down, they use less data. **Streaming sites** in the window has one speed for all of them, which is also the video quality in the simple mode:
 
 | Speed | Quality | Data in an hour, at most |
 | --- | --- | --- |
@@ -544,13 +543,11 @@ These choices belong to a profile, and the narrowest one counts.
 | Max speed | The highest speed in the time that you have chosen, over all connections of the app to that site. Doorman measures it each second. Below it is the speed right now. Older versions only recorded the average. Lines with nothing else say "on average". |
 | Last | When it was used last |
 
-Click **Pause large downloads…** in a line to stop [these](#large-downloads) from there.
-
-In a narrow window, each line has the app, the site, the decision and the time. **Details** opens the rest.
+Click **Limit…** in a line to stop [large downloads](#large-downloads) from there.
 
 Then export what is left:
 
-- **Copy for an AI…** first shows the exact text, how many rows it has, and what each row says. You can leave out web browsers, and paths and IP addresses. Then **Copy 787 rows** puts it on the clipboard, and an AI gets it when you paste it into a chat. The question is about unusual connections, or whether the blocks were right if you show only those. The AI can answer with a [block list](#your-own-lists).
+- **Copy for an AI** puts the list on the clipboard, with a question about unusual connections. If it shows only what was blocked, the question is whether that was right. The AI can answer with a [block list](#your-own-lists).
 - **Save as a file…** makes a table for a spreadsheet, or to attach to a chat.
 
 The countries come from public records about an address. For large services such as Google's, it can be the company's country rather than the server's.
@@ -719,7 +716,7 @@ doorman allow "*" "*.example.com"
 
 ### Your own lists
 
-1. Under **Connections**, choose **Copy for an AI…**, look at the text, and copy it. Then paste it into a chat. The AI explains your connections and answers with a block list.
+1. Under **Connections**, choose **Copy for an AI**, and paste it into a chat. The AI explains your connections and answers with a block list.
 2. Copy its whole answer.
 3. Under **Blocklists**, choose **Import from the clipboard**.
 
@@ -817,7 +814,7 @@ doorman do "add-profile Travel ask" "limit Travel 500 MB a day" "profile Travel"
 An AI can also explain what Doorman has seen. Under **Terminal and AI** are ready questions, such as what was blocked and whether that was right, what uses your data, and which companies your apps talk to. The AI gives advice, and changes nothing.
 
 - **Copy** is for an AI that can use Terminal. It reads your data itself.
-- **Copy with my data…** is for all others. It says which sites you visited, so Doorman shows you the text first.
+- **Copy with my data** is for all others. It says which sites you visited, so read it first.
 
 ```bash
 doorman prompts
@@ -863,7 +860,7 @@ Everything that you can click has a command:
 | Connections, with their groups and filters | `doorman log 7 --group-by app --no-browsers` |
 | [Privacy](#privacy), only in the beta | `doorman warnings`, `doorman dismiss /Applications/Slack.app`, `doorman privacy`, `doorman privacy /Applications/Slack.app` |
 | [Why something was blocked](#why-was-this-blocked), only in the beta | `doorman explain /Applications/Claude.app s-cdn.anthropic.com` |
-| Copy for an AI, also without paths and IP addresses | `doorman log --for-ai --no-addresses` |
+| Copy for an AI | `doorman log --for-ai` |
 | Map | `doorman log --by-country` |
 | Blocklists, and your own lists | `doorman blocklists`, `doorman add-blocklist Gambling`, `doorman update-blocklists`, `doorman check-blocklist`, `doorman import-blocklist` |
 | Profiles, their kind, limits, times and networks | `doorman profiles`, `doorman kind`, `doorman limit`, `doorman schedule`, `doorman unschedule`, `doorman add-network` |
@@ -880,6 +877,20 @@ Everything that you can click has a command:
 | All rules, and how often they were used | `doorman rules --uses` |
 
 An alert closes by itself when a command answers it. Two questions need someone at the screen: your approval, and whether an app may keep its rules although it has another signature now.
+
+## The beta
+
+The [beta version 0.8](https://github.com/senavirathne/Doorman/releases) has everything from this guide, and shows what comes next. Only the beta has [proxies](#proxies), [explanations of blocks](#why-was-this-blocked), and [warnings](#privacy). It also looks different in some places:
+
+- **New apps.** In a profile that asks, an app without a decision has a list instead of a switch: **Ask,** **Allow** or **Block.**
+- **Sites that are only partly blocked** say so, such as "1 of 3 addresses blocked". **Review…** shows the addresses, each with a switch, and which of your rules a choice for the whole site would replace.
+- **While macOS asks,** every switch shows what still applies, with "Waiting for macOS approval…" next to it. Then it says what has become of it, such as "Blocked now" or "Cancelled · still allowed". VoiceOver says the same.
+- **Data limit** in the simple mode. You choose the amount and the duration, and see until when it lasts before macOS asks. **Edit limit…** changes it, or starts the same limit again: the count then begins at zero, and what was left isn't added.
+- **At a glance.** In the simple mode, a line says whether Doorman is on, what new apps may do, and what the [schedule](#schedule) does next. If a streaming site has a speed of its own, it says so, because a choice there replaces it.
+- **Schedule.** Choose what should happen first: one of your profiles, or **Turn Doorman off.** The page then says what that means, such as "Every app can connect on weekdays from 09:00 to 17:00", before macOS asks.
+- **Copy for an AI…** first shows the exact text. You can leave out web browsers, and paths and IP addresses. Then **Copy 787 rows** puts it on the clipboard. The questions under **Terminal and AI** do the same. In Terminal, `doorman log --for-ai --no-addresses` leaves out paths and IP addresses.
+- **Pause large downloads…** stands where the main version has **Limit…**. It does [the same](#large-downloads).
+- **In a narrow window,** each connection shows the app, the site, the decision and the time. **Details** opens the rest.
 
 ## How it works
 
