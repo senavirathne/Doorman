@@ -26,12 +26,7 @@ impl<D: Desktop> Pages<D> {
             self.desktop.copy(&guide_for_ai());
         }
         if let Some(prompt) = prompt(query) {
-            let text = if query.has("with-data") {
-                self.desktop.output(&["prompt", prompt.name, "--with-data"])?
-            } else {
-                prompt.text()
-            };
-            self.desktop.copy(&text);
+            self.desktop.copy(&prompt.text());
         }
         if query.has("undo") {
             return self.change_at_once(query);
@@ -69,10 +64,7 @@ impl<D: Desktop> Pages<D> {
                 p { "Can your AI use Terminal by itself? Then tell it: “Read doorman help all.”" }
                 h2.section { "Questions for an AI" }
                 @if prompt(query).is_some() && problem.is_none() {
-                    p.note role="status" {
-                        "Copied. Paste it into a chat with an AI."
-                        @if query.has("with-data") { " It says which sites you visited, so read it first." }
-                    }
+                    p.note role="status" { "Copied. Paste it into a chat with an AI." }
                 }
                 p { "An AI can also explain what Doorman has seen. It gives advice, and changes nothing." }
                 ul {
@@ -80,11 +72,11 @@ impl<D: Desktop> Pages<D> {
                         li {
                             span.app { strong { (prompt.title) } small { (prompt.purpose) } }
                             a.quiet aria-label={ "Copy: " (prompt.title) } href={ "?terminal&prompt=" (prompt) } { "Copy" }
-                            a.quiet aria-label={ "Copy with my data: " (prompt.title) } href={ "?terminal&with-data&prompt=" (prompt) } { "Copy with my data" }
+                            a.quiet aria-label={ "Copy with my data: " (prompt.title) } href={ "?terminal&with-data&prompt=" (prompt) } { "Copy with my data…" }
                         }
                     }
                 }
-                p { "An AI that can use Terminal reads your data itself. For all others, click “Copy with my data”." }
+                p { "An AI that can use Terminal reads your data itself. For all others, click “Copy with my data…”." }
                 h2.section { "Without asking you" }
                 p { "An AI may block or slow down these apps at once. It can never allow anything, and you can take back each change." }
                 p { "Every other program can do that too. So leave out what protects you, such as a virus scanner." }
@@ -134,7 +126,7 @@ pub(super) fn undo(start: &str, change: &str) -> String {
     start.to_string() + &Serializer::new(String::new()).append_pair("undo", change).finish()
 }
 
-fn prompt(query: &Query) -> Option<Prompt> {
+pub(super) fn prompt(query: &Query) -> Option<Prompt> {
     Prompt::ALL.into_iter().find(|prompt| query.text("prompt") == Some(prompt.name))
 }
 

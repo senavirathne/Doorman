@@ -64,7 +64,7 @@ fn a_failed_check_takes_no_answer_away() {
         let signatures = known(&log);
         assert_eq!((signatures.signer(), signatures.answered()), (Some(&Signer::Apple), Some(at("09:10:00"))));
         assert_eq!(signatures.newer_failure(), Some(&(at("09:20:00"), Unverified::Quit.into())), "people can see it");
-        assert!(csv(&summarize(log), &Countries::default()).contains(",Apple,allow,"));
+        assert!(csv(&Filter::default(), &summarize(log), &Countries::default()).contains(",Apple,allow,"));
     }
     let later = known(&[line("09:20:00", "unverified (quit)"), line("09:30:00", "Apple")]);
     assert_eq!((later.answered(), later.newer_failure()), (Some(at("09:30:00")), None));
@@ -283,7 +283,7 @@ fn a_spreadsheet_can_read_it() {
     assert_eq!(through_proxy.to_string().parse::<LoggedConnection>().unwrap(), through_proxy);
     assert_eq!(summarize([logged(CURL), through_proxy.clone()]).len(), 2, "each way has a line of its own");
     let summaries = summarize([through_proxy, logged(&odd)]);
-    let text = csv(&summaries, &countries());
+    let text = csv(&Filter::default(), &summaries, &countries());
     let expected = "\
 program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,seconds open,sent bytes,received bytes,Mbit/s while downloading,max Mbit/s,still open,proxy
 \"/Applications/It's \"\"Odd\"\", really.app/Contents/MacOS/Google Chrome\",,Google LLC (EQHXZ8M8AV),allow,,www.google.com,142.250.1.1,United States,443,https://www.google.com/,1,2026-12-22 09:06:00,2026-12-22 09:06:00,3,5,7,0.00,,no,
@@ -292,15 +292,35 @@ program,started by,signed by,decision,blocklist,domain,address,country,port,URL,
     assert_eq!(text, expected);
 }
 
+/// Someone who asks an AI may not want to say what this Mac is called, or where it is.
 #[test]
-fn the_question_comes_with_the_connections() {
-    let summaries = summarize([logged(CURL)]);
-    let table = csv(&summaries, &countries());
-    let question = question_for_ai(&Filter::default(), &summaries, &countries());
-    assert!(question.contains("unusual") && question.ends_with(&table), "{question}");
-    let only_blocked = Filter { only: Some(Action::Block), ..Filter::default() };
-    let question = question_for_ai(&only_blocked, &summaries, &countries());
-    assert!(question.contains("Whether the block is probably a mistake") && question.ends_with(&table), "{question}");
+fn a_table_can_leave_out_paths_and_addresses() {
+    let summaries = summarize([logged(CURL), logged(CHROME)]);
+    let filter = Filter { without_addresses: true, ..Filter::default() };
+    let table = csv(&filter, &summaries, &countries());
+    let columns = "program,started by,signed by,decision,blocklist,domain,country,port,connections,first,last,\
+        seconds open,sent bytes,received bytes,Mbit/s while downloading,max Mbit/s,still open,proxy\n";
+    assert!(table.starts_with(columns), "{table}");
+    assert!(table.contains("\ncurl,\"router.sh, cron\",Apple,allow,,,,80,1,"), "{table}");
+    assert!(
+        table.contains("\nGoogle Chrome,,Google LLC (EQHXZ8M8AV),allow,,www.google.com,United States,443,1,"),
+        "{table}"
+    );
+    let question = question_for_ai(&filter);
+    assert!(question.contains("Paths and IP addresses are left out"), "{question}");
+    for part in ["192.168", "142.250", "/usr", "/Users", "/bin", "/Applications", "http"] {
+        assert!(!table.contains(part), "{part}: {table}");
+    }
+}
+
+#[test]
+fn the_question_depends_on_what_the_table_has() {
+    let question = question_for_ai(&Filter::default());
+    assert!(question.contains("unusual") && question.ends_with("\nThe connections:\n\n"), "{question}");
+    assert!(!question.contains("are left out"), "{question}");
+    let question = question_for_ai(&Filter { only: Some(Action::Block), ..Filter::default() });
+    assert!(question.contains("Whether the block is probably a mistake"), "{question}");
+    assert!(question.ends_with("\nThe connections:\n\n"), "{question}");
 }
 
 #[test]

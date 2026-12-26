@@ -16,7 +16,6 @@ use objc2_user_notifications::{
 
 /// The part of the window with what an AI has changed.
 const AI_CHANGES: &str = "?terminal#changes";
-const PRIVACY: &str = "?privacy";
 /// While the firewall is off.
 const RETRY_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -72,7 +71,7 @@ fn post(news: &News) {
         News::Paused(paused) => (String::new(), paused.title(), paused.text()),
         News::LimitEnded(ended) => (String::new(), ended.title(), ended.text()),
         News::ByAi(changes) => (AI_CHANGES.to_string(), changes.title(), changes.text()),
-        News::Warning(warning) => (PRIVACY.to_string(), warning.title(), warning.text.clone()),
+        News::Warning(warning) => (warning.address(), warning.title(), warning.text.clone()),
         News::Scheduled(switch) => ("?schedule".to_string(), switch.title(), switch.text(Moment::now())),
         News::Log(notice) => ("?settings#log".to_string(), notice.title(), notice.text(Moment::now())),
     };

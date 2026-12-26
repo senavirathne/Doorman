@@ -311,10 +311,14 @@ sleep 20  # until programs may ask again
 
 open_menu
 check "the menu shows the app" within 10 menu curl click
-check "its switch allows it" within 10 grep -qx "allow /usr/bin/curl \*" "$rules"
+sleep 1  # nobody has decided about it, so a list with Ask, Allow and Block opens
+osascript -e 'tell application "System Events" to keystroke "al"' -e 'tell application "System Events" to key code 36'
+is_allowed() { grep -qx "allow /usr/bin/curl \*" "$rules"; }
+within 10 is_allowed || cancel  # while a list is open, nothing else in the app works
+check "it can be allowed there" is_allowed
 sleep 1  # the page follows
-check "it can be switched off" menu curl click
-check "it blocks the app" within 10 grep -qx "block /usr/bin/curl \*" "$rules"
+check "then it has a switch" menu curl click
+check "that blocks the app" within 10 grep -qx "block /usr/bin/curl \*" "$rules"
 screencapture -x switched.png
 check "that applies without an alert" is_refused https://example.org
 sudo doorman remove /usr/bin/curl
@@ -365,8 +369,8 @@ notification_log() {
     log show --last 2m --style compact --predicate 'eventMessage CONTAINS "com.local.doorman.menu"
         AND (subsystem == "com.apple.UserNotifications" OR subsystem == "com.apple.unc")' | cut -c1-300
 }
-can_be_clicked() {  # can_be_clicked <program>
-    within 20 notification "$1 can’t connect" AXPress && return
+can_be_clicked() {  # can_be_clicked <part of its text>
+    within 20 notification "$1" AXPress && return
     notification_log | tail -40
     return 1
 }
@@ -380,7 +384,7 @@ tells() {  # tells <seconds> <part of its text> <identifier>: macOS shows it onl
 check "a notification tells about curl" tells 20 "curl can’t connect" /usr/bin/curl
 within 10 refute notification "curl can’t connect" >/dev/null  # so that the next one doesn't cover it
 /usr/bin/openssl s_client -connect www.iana.org:443 </dev/null >/dev/null 2>&1
-check "a notification can be clicked" can_be_clicked openssl
+check "a notification can be clicked" can_be_clicked "openssl can’t connect"
 check "that leads to the app, with its sites" within 30 page "openssl to *"
 echo | /usr/bin/nc -w 5 www.iana.org 80
 check "a notification comes while the window is in front" tells 20 "nc can’t connect" /usr/bin/nc
@@ -540,7 +544,7 @@ sudo doorman add-profile Another ask
 check "the window follows a command, also after the firewall was busy" within 10 page Another
 sudo doorman remove-profile Another
 check "also when a profile is gone" within 10 refute page Another
-check "it shows the speed, and leads to a limit" within 20 page "Limit curl at www.iana.org"
+check "it shows the speed, and leads to a limit" within 20 page "Pause large downloads of curl at www.iana.org"
 check "a column sorts the lines" within 10 page "Sort by data" press
 sleep 2
 choose() {  # choose <pop-up menu> <the first letter of a choice>, which applies at once
@@ -578,11 +582,17 @@ check "and everything again" choose Show E
 check "the command shows what was blocked" shows "^/usr/bin/curl,.*,block," doorman log --only-blocked
 check "and nothing else" refute grep -q ",allow," <(doorman log --only-blocked)
 check "the log names countries" grep -Eq "^/usr/bin/curl,.*,allow,,www.iana.org,[0-9a-f.:]+,[A-Z][A-Za-z ]+,443," <(doorman log)
-check "it can be copied for an AI" within 10 page "Copy for an AI" press
 is_copied() { pbpaste | grep -q "Which connections are unusual" && pbpaste | grep -q "^/usr/bin/curl,"; }
+check "it can be copied for an AI" within 10 page "Copy for an AI…" press
+check "the window shows the text first" within 10 page "The text"
+check "the clipboard is as before" refute is_copied
+screencapture -x for-ai.png
+check "a click copies it" within 10 page " rows*" press
 check "the clipboard has it, with a question" within 10 is_copied
+check "it leads back to the connections" within 10 page "Done" press
+sleep 1
 screencapture -x connections.png
-check "it can be saved as a file" page "Save as a file…" press
+check "it can be saved as a file" within 10 page "Save as a file…" press
 check "macOS asks for the place" within 15 is_shown 'window "Save" of process "Doorman"'
 osascript -e 'tell application "System Events" to get name of windows of process "Doorman"'
 sleep 1
@@ -591,6 +601,7 @@ saved_file() { find ~ -maxdepth 2 -name "Doorman connections.csv" 2>/dev/null | 
 check "the file is there" within 10 saved_file
 check "the window has questions for an AI" page "Terminal and AI" press
 check "one can be copied with the data" within 10 page "Copy with my data: What was blocked, and was it right?" press
+check "the window shows that text first too" within 15 page "Copy" press
 is_question() { pbpaste | grep -q "Whether the block is probably a mistake" && pbpaste | grep -q "^/usr/bin/curl,.*,block,"; }
 check "the clipboard has both" within 15 is_question
 sudo doorman profile Default
@@ -725,7 +736,9 @@ check "an own list can be deleted" sudo doorman delete-blocklist "From an AI"
 printf '%s paypa1.example\n' "$answering" | sudo tee -a /etc/hosts >/dev/null
 doorman set warnings notify
 check "an app reaches a site that imitates another one" fetch http://paypa1.example/
-check "a notification warns about it" tells 20 "curl → paypa1.example" "?privacy"
+check "a notification warns about it" can_be_clicked "curl → paypa1.example"
+check "that leads to the page of this warning" within 30 page "Block in every app…"
+screencapture -x warning.png
 check "so does the command" shows "^  This looks like paypal.com, but it is another address" doorman warnings
 check "the window has a page for this" within 10 page Privacy press
 sleep 1
@@ -806,7 +819,7 @@ print_menu() { print_pictures 420 960 0 $((width - 960)) "$@"; }
 print_menu menu asked switched permission notification
 print_pictures 420 480 130 $(((width - 480) / 2)) question
 print_pictures 620 800 110 $(((width - 800) / 2)) list
-print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about report browser speed icons columns connections days map schedule blocklists pasted import privacy \
+print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about report browser speed icons columns for-ai warning connections days map schedule blocklists pasted import privacy \
     settings rules limit signer
 
 # Another process, WebKit's, makes Safari's connections.
@@ -915,10 +928,15 @@ screencapture -x simple-menu.png
 print_menu paused busy typed simple-menu
 check "it leads to the window" within 10 menu "Open Doorman…" click
 sleep 2
-check "the data can have a limit there" within 10 page "Data limit" focus
-osascript -e 'tell application "System Events" to keystroke "1"'  # chooses the first that begins with it
-check "that is a limit" within 10 grep -Eqx "limit 100 MB from .* until .*" "$rules"
-check "it counts from now on" shows "^Limit: .* of 100.0 MB used since [0-9:]+$" doorman status
+check "the data can have a limit there" within 10 page "Set a limit…" press
+check "someone chooses the amount first" within 10 page "Amount" focus
+osascript -e 'tell application "System Events" to keystroke "2"'  # chooses the next that begins with it
+check "the page says what that means" within 10 page "2 GB available from now*"
+screencapture -x editor.png
+check "nothing has changed until then" refute grep -q "^limit" "$rules"
+check "a click asks for the approval" page "Set 2 GB limit…" press
+check "that is a limit" within 10 grep -Eqx "limit 2 GB from .* until .*" "$rules"
+check "it counts from now on" shows "^Limit: .* of 2.00 GB used since [0-9:]+$" doorman status
 sudo doorman limit Default 100 GB for 24 h  # the updates of macOS could reach the other one, and its notice takes the keyboard
 sudo doorman add-ai-app /usr/bin/curl
 check "a program may restrict an app that someone has chosen" \
@@ -953,7 +971,7 @@ check "an ad is" is_refused https://googleads.g.doubleclick.net
 sudo doorman remove /usr/bin/curl
 sleep 2
 screencapture -x simple.png
-print_pictures 620 800 110 $(((width - 800) / 2)) old-data simple ai
+print_pictures 620 800 110 $(((width - 800) / 2)) old-data editor simple ai
 check "ads can be switched on again" within 10 page "Block ads and trackers" press
 check "then no list is in use" within 10 refute grep -q "^https" /etc/doorman.blocklists
 memory
@@ -1174,7 +1192,7 @@ check "it closes the door" within 10 refute pgrep -x Doorman
 check "the redirect is gone then" refute redirects
 check "apps connect directly then" fetch https://example.net
 open /Applications/Doorman.app
-check "the app says that it is off" within 15 page "Doorman is off, so every app can connect*"
+check "the app says that it isn't running" within 15 page "Doorman isn’t running, so every app can connect*"
 screencapture -x stopped.png
 # There is no firewall yet that could ask, so macOS asks for an administrator's password itself.
 sudo security authorizationdb read system.privilege.admin >admin.plist 2>/dev/null

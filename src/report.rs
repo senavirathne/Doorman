@@ -9,6 +9,7 @@ use regex_lite::{Regex, RegexBuilder};
 use crate::arrange::sort;
 use crate::blocklists::title;
 use crate::calendar::duration;
+use crate::connection_log::short_names;
 use crate::{
     Action, AppPath, Column, Connection, Countries, Country, Day, Downloaded, Exported, Host, LoggedConnection, Moment,
     OpenTimes, Order, Prompt, ProxyName, Range, Rule, Rules, Signatures, Signer, Speed, SpeedUnit, format_for_ai, size,
@@ -58,6 +59,8 @@ pub struct Filter {
     pub without_exported: bool,
     /// Has one line for each app and domain.
     pub by_domain: bool,
+    /// For a table that someone else reads: names of programs instead of their paths, and no IP addresses or URLs.
+    pub without_addresses: bool,
     /// Has lines of their own for each day.
     pub by_day: bool,
     pub order: Order,
@@ -457,12 +460,38 @@ pub(crate) fn speeds(downloaded: Downloaded) -> [String; 2] {
     [megabits(downloaded.speed()), most]
 }
 
+/// The columns of a table for a spreadsheet, and whether they say more than names.
+const COLUMNS: [(&str, bool); 20] = [
+    ("program", false),
+    ("started by", false),
+    ("signed by", false),
+    ("decision", false),
+    ("blocklist", false),
+    ("domain", false),
+    ("address", true),
+    ("country", false),
+    ("port", false),
+    ("URL", true),
+    ("connections", false),
+    ("first", false),
+    ("last", false),
+    ("seconds open", false),
+    ("sent bytes", false),
+    ("received bytes", false),
+    ("Mbit/s while downloading", false),
+    ("max Mbit/s", false),
+    ("still open", false),
+    ("proxy", false),
+];
+
+/// What a table with this filter says about each connection.
+pub fn columns(filter: &Filter) -> Vec<&'static str> {
+    COLUMNS.iter().filter(|(_, is_address)| !(*is_address && filter.without_addresses)).map(|(name, _)| *name).collect()
+}
+
 /// A table for a spreadsheet, with commas between its columns.
-pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
-    let mut table =
-        "program,started by,signed by,decision,blocklist,domain,address,country,port,URL,connections,first,last,\
-        seconds open,sent bytes,received bytes,Mbit/s while downloading,max Mbit/s,still open,proxy\n"
-            .to_string();
+pub fn csv(filter: &Filter, summaries: &[Summary], countries: &Countries) -> String {
+    let mut table = columns(filter).join(",") + "\n";
     for summary in summaries {
         let Summary { latest, place, ports, count, first, last, sent, received, is_open, .. } = summary;
         let address = latest.address.ip();
@@ -471,10 +500,14 @@ pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
             Host::Address(_) => (String::new(), address.to_string()),
             host => (host.to_string(), address.to_string()),
         };
+        let (program, started_by) = match filter.without_addresses {
+            true => (latest.program.name().to_string(), short_names(&latest.started_by)),
+            false => (latest.program.to_string(), latest.started_by.clone()),
+        };
         let [average, most] = speeds(summary.downloaded);
         let row = [
-            latest.program.to_string(),
-            latest.started_by.clone(),
+            program,
+            started_by,
             summary.signatures.signer().map(Signer::label).unwrap_or_default(),
             latest.action.to_string(),
             latest.list.clone().unwrap_or_default(),
@@ -494,7 +527,9 @@ pub fn csv(summaries: &[Summary], countries: &Countries) -> String {
             if *is_open { "yes" } else { "no" }.to_string(),
             latest.proxy.as_ref().map(ToString::to_string).unwrap_or_default(),
         ];
-        table += &row.map(cell).join(",");
+        let is_there = |(_, is_address): &(&str, bool)| !(*is_address && filter.without_addresses);
+        let cells = COLUMNS.iter().zip(row).filter(|(column, _)| is_there(column)).map(|(_, text)| cell(text));
+        table += &cells.collect::<Vec<_>>().join(",");
         table.push('\n');
     }
     table
@@ -504,10 +539,14 @@ pub(crate) fn cell(text: String) -> String {
     if text.contains([',', '"']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
 }
 
-/// Text to paste into a chat with an AI. If the filter shows only what was blocked, the question is about that.
-pub fn question_for_ai(filter: &Filter, summaries: &[Summary], countries: &Countries) -> String {
+/// What comes before the table in a chat with an AI. If the filter shows only what was blocked, the question is about that.
+pub fn question_for_ai(filter: &Filter) -> String {
+    let left_out = match filter.without_addresses {
+        true => "Paths and IP addresses are left out. An empty domain stands for an address without a name.\n\n",
+        false => "",
+    };
     if filter.only == Some(Action::Block) {
-        return format!("{}\nThe connections:\n\n{}", Prompt::BLOCKED.text(), csv(summaries, countries));
+        return format!("{}\n{left_out}The connections:\n\n", Prompt::BLOCKED.text());
     }
     format!(
         "These are the connections that programs on my Mac made or tried to make, as recorded by the firewall \
@@ -521,9 +560,8 @@ pub fn question_for_ai(filter: &Filter, summaries: &[Summary], countries: &Count
         uploads, at connections that stay open for hours, at addresses without a domain, and at uncommon ports.\n\
         2. What is each program that most people wouldn't know, and why does it connect there?\n\
         3. What could I block without breaking anything, such as ads, trackers and telemetry? Answer that with a \
-        block list.\n\n{}\n\nThe connections:\n\n{}",
+        block list.\n\n{}\n\n{left_out}The connections:\n\n",
         format_for_ai(),
-        csv(summaries, countries)
     )
 }
 

@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// More would make the page slow. The search finds the others.
-const LINES: usize = 300;
+pub(super) const LINES: usize = 300;
 const GROUPS: usize = 60;
 const LINES_OF_GROUP: usize = 20;
 const ADDRESSES: usize = 20;
@@ -39,7 +39,7 @@ impl Found<'_> {
                 thead {
                     tr { @for (column, title) in TITLES { (self.selection.title(column, title)) } }
                     @if self.selection.filter.is_regex {
-                        tr.searches { @for (column, _) in TITLES { th { (self.selection.column_search(column)) } } }
+                        tr.searches { @for (column, title) in TITLES { th { (self.selection.column_search(column, title)) } } }
                     }
                 }
                 @if self.selection.group.is_none() { (self.rows(self.lines, LINES)) }
@@ -78,7 +78,7 @@ impl Found<'_> {
                     strong { (name) }
                     small { (lines.len()) @if lines.len() == 1 { " line" } @else { " lines" } }
                 }
-                span {
+                span data-title="Country" {
                     @match countries.len() {
                         0 => {}
                         _ if by == GroupBy::Country => {}
@@ -86,10 +86,10 @@ impl Found<'_> {
                         several => { (several) " countries" }
                     }
                 }
-                span.number { (count) }
-                span.number { (time_open(open_times, lines.iter().any(|line| line.is_open))) }
-                span.number { (data(*sent, *received)) }
-                span.number { (speeds(*downloaded, *speed, self.selection.filter.speed_unit)) }
+                span.number data-title="Times" { (count) }
+                span.number data-title="Duration" { (time_open(open_times, lines.iter().any(|line| line.is_open))) }
+                span.number data-title="Data" { (data(*sent, *received)) }
+                span.number data-title="Max speed" { (speeds(*downloaded, *speed, self.selection.filter.speed_unit)) }
                 span.number { (self.time(*last)) }
             }
         }
@@ -129,20 +129,23 @@ impl Found<'_> {
                     @if latest.action == Action::Block {
                         @let by = latest.list.as_ref().map(|list| format!(" by {}", title(list))).unwrap_or_default();
                         @let to = latest.place();
-                        " " a.blocked aria-label={ "Why was " (to) " blocked for " (app.name()) "?" } href=(why::link(&app, &to)) { "Blocked" (by) u { "Why?" } }
+                        " " a.blocked aria-label={ "Why was " (to) " blocked for " (app.name()) "?" } href=(why::link(&app, &to, Some(&self.address))) { "Blocked" (by) u { "Why?" } }
+                    } @else {
+                        " " span.allowed { "Allowed" }
                     }
                     @if !is_one_place { small title=[others] { "such as " (Destination::of(&latest.connection()).host) @if latest.host.is_some() { ", " (addresses) } } }
                     @else if latest.host.is_some() { small title=[others] { (addresses) } }
                     @if latest.path.is_some() { small { (latest.url().unwrap_or_default()) } }
+                    details.more { summary aria-label={ "Details of " (app.name()) " at " (place) } { "Details" } }
                 }
-                td { (line.country(self.countries).map(Country::name).unwrap_or_default()) }
-                td.number { (count) }
-                td.number { (time_open(open_times, line.is_open)) }
-                td.number { (data(*sent, *received)) }
-                td.number {
+                td data-title="Country" { (line.country(self.countries).map(Country::name).unwrap_or_default()) }
+                td.number data-title="Times" { (count) }
+                td.number data-title="Duration" { (time_open(open_times, line.is_open)) }
+                td.number data-title="Data" { (data(*sent, *received)) }
+                td.number data-title="Max speed" {
                     (speeds(*downloaded, *speed, self.selection.filter.speed_unit))
                     @if let Some(limit) = self.limit(line) {
-                        a.quiet aria-label={ "Limit " (app.name()) " at " (place) } href=(limit) { "Limit…" }
+                        a.quiet aria-label={ "Pause large downloads of " (app.name()) " at " (place) } href=(limit) { "Pause large downloads…" }
                     }
                 }
                 td.number { (self.time(*last)) }

@@ -4,12 +4,16 @@
 //! answer is the page to show next.
 
 mod about;
+mod answer;
 mod at_once;
+mod back;
 mod blocklists;
 mod browse;
 mod connections;
 mod data;
+mod for_ai;
 mod limit;
+mod limit_editor;
 mod map;
 mod menu;
 mod overview;
@@ -18,6 +22,7 @@ mod pause;
 mod privacy;
 mod profile;
 mod report;
+mod review;
 mod rules;
 mod schedule;
 mod settings;
@@ -27,25 +32,29 @@ mod state;
 mod streaming;
 mod table;
 mod terminal;
+mod warnings;
 mod why;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::time::Instant;
 
 use form_urlencoded::Serializer;
 use maud::{DOCTYPE, Html, html};
 
+use self::answer::{Answer, Asked, Control, said};
 use self::blocklists::Draft;
 use self::connections::Selection;
 use self::past::Past;
 use self::settings::asks_to_keep_all;
 use self::simple::Simple;
 use self::state::Loading;
+use self::warnings::Known;
 use crate::options::wrong_address;
 use crate::report::Lines;
 use crate::{
@@ -132,15 +141,22 @@ pub struct Pages<D> {
     /// The blocklist that someone looks at, until they save it.
     draft: RefCell<Option<Draft>>,
     loading: RefCell<Option<Loading>>,
+    for_ai: RefCell<Option<for_ai::Draft>>,
     /// The connections of the days that someone looks at, with lines for each day or without.
     lines: RefCell<Option<Past<bool, Lines>>>,
     rule_uses: RefCell<Option<Past<Rules, RuleUses>>>,
     /// Whom the apps have contacted in the last 30 days.
     tallies: RefCell<Option<Past<(), Tallies>>>,
+    warnings: RefCell<Known>,
+    /// The last change that someone wanted, and what the present call is about.
+    asked: RefCell<Option<Asked>>,
+    control: RefCell<Control>,
+    /// What someone has answered since the present call began.
+    answered: Cell<Option<bool>>,
 }
 
 /// The simple mode has these pages too. Everything else is a single one there.
-const IN_BOTH_MODES: [&str; 5] = ["about", "report", "schedule", "settings", "why"];
+const IN_BOTH_MODES: [&str; 6] = ["about", "report", "schedule", "settings", "warning", "why"];
 
 enum Page {
     /// Without a name, the profile in use.
@@ -150,8 +166,12 @@ enum Page {
     Off,
     Data,
     Connections,
+    /// What someone may copy, which stays as it is until then.
+    ForAi,
     /// Whom the apps have contacted.
     Privacy,
+    /// One that is worth a look, or all of them.
+    Warning,
     /// Why Doorman has blocked something.
     Why,
     /// With a note about what was done.
@@ -171,8 +191,23 @@ enum Page {
 impl<D: Desktop> Pages<D> {
     pub fn new(profiles: Profiles, desktop: D) -> Self {
         let (draft, loading, tallies) = (RefCell::default(), RefCell::default(), RefCell::default());
-        let (lines, rule_uses) = (RefCell::default(), RefCell::default());
-        Self { profiles, desktop, draft, loading, lines, rule_uses, tallies }
+        let (lines, rule_uses, warnings) = (RefCell::default(), RefCell::default(), RefCell::default());
+        let (for_ai, asked, control) = (RefCell::default(), RefCell::default(), RefCell::new(Control::Other));
+        let answered = Cell::default();
+        Self {
+            profiles,
+            desktop,
+            draft,
+            loading,
+            for_ai,
+            lines,
+            rule_uses,
+            tallies,
+            warnings,
+            asked,
+            control,
+            answered,
+        }
     }
 
     /// Makes the change that the address asks for, and returns the page to show next. `SCRIPT_NAME` and `MODE` are the
@@ -184,28 +219,76 @@ impl<D: Desktop> Pages<D> {
         if address.ends_with(MODE) {
             return PageAnswer { content_type: "text/plain", body: self.settings().mode.to_string() };
         }
+        if address.ends_with(ASKING) {
+            let answer = if self.is_asking() { "yes" } else { "no" };
+            return PageAnswer { content_type: "text/plain", body: answer.to_string() };
+        }
         PageAnswer { content_type: "text/html", body: self.page(address).into_string() }
+    }
+
+    /// The last change that someone wanted, as long as that is new.
+    fn asked(&self) -> Option<Asked> {
+        self.asked.borrow().clone().filter(Asked::is_new)
+    }
+
+    /// Whether macOS shows a question. The app goes on meanwhile, and its pages load again.
+    fn is_asking(&self) -> bool {
+        self.asked.borrow().as_ref().is_some_and(|asked| asked.answer == Answer::Waiting)
+    }
+
+    /// Has macOS ask someone, and says whether they have approved the change.
+    fn ask(&self, command: &[String]) -> Result<bool, String> {
+        self.wait_for(|| self.desktop.change(command))
+    }
+
+    /// There are never two questions at once.
+    fn wait_for(&self, question: impl FnOnce() -> Result<bool, String>) -> Result<bool, String> {
+        if self.is_asking() {
+            return Err("Answer the question that macOS shows first.".to_string());
+        }
+        let about = self.control.borrow().clone();
+        let remember = |answer: Option<Answer>| {
+            self.asked.replace(answer.map(|answer| Asked { about: about.clone(), answer }));
+        };
+        remember(Some(Answer::Waiting));
+        let result = question();
+        let now = Instant::now();
+        remember(result.as_ref().ok().map(|yes| if *yes { Answer::Approved(now) } else { Answer::Cancelled(now) }));
+        self.answered.set(result.as_ref().ok().copied());
+        if result == Ok(true) {
+            self.warnings.replace(Known::Soon); // it can have settled one
+        }
+        result
     }
 
     fn page(&self, address: &str) -> Html {
         let query = Query::of(address);
+        if !self.is_asking() {
+            self.control.replace(Control::of(&query));
+            self.answered.take();
+        }
         let changed = query.text("mode").map_or(Ok(()), |mode| self.change_setting("mode", mode));
         let (mode, is_menu) = (self.settings().mode, query.has("menu"));
         if is_menu || (mode == Mode::Simple && !IN_BOTH_MODES.iter().any(|page| query.has(page))) {
             let problem = changed.and_then(|()| self.change_at_once(&query)).err();
             let content = match (is_menu, mode) {
                 (true, Mode::Advanced) => self.overview(|overview| overview.menu(problem.as_deref())),
-                (true, Mode::Simple) => {
-                    self.overview(|overview| Simple { overview, is_menu, clicked: None, problem }.menu())
-                }
-                (false, _) => self.simple_window(query.get("app"), problem),
+                (true, Mode::Simple) => self.overview(|overview| Simple::new(overview, is_menu, problem).menu()),
+                (false, _) => self.simple_window(&query, problem),
             };
-            let again = if is_menu { "?menu" } else { "?" };
-            return document(content, Some(again.to_string()), mode, is_menu);
+            let again = match () {
+                () if is_menu => "?menu".to_string(),
+                () if query.has("limit") => page_address(query.part(&["limit", "amount", "time"])),
+                () if query.has("review") => page_address(query.part(&["review", "app", "to"])),
+                () => "?".to_string(),
+            };
+            return document(content, Some(again), mode, is_menu, None);
         }
         let (page, problem) = match changed.and_then(|()| self.change(&query)) {
             Ok(page) => (page, None),
+            Err(problem) if query.has("for-ai") => (Page::ForAi, Some(problem)),
             Err(problem) if query.has("privacy") => (Page::Privacy, Some(problem)),
+            Err(problem) if query.has("warning") => (Page::Warning, Some(problem)),
             Err(problem) if query.has("why") => (Page::Why, Some(problem)),
             Err(problem) if query.has("streaming") => (Page::Streaming, Some(problem)),
             Err(problem) if query.has("schedule") => (Page::Schedule, Some(problem)),
@@ -220,6 +303,10 @@ impl<D: Desktop> Pages<D> {
             }
             Err(problem) => (Page::Profile(query.get("profile")), Some(problem)),
         };
+        let is_approved = self.answered.take();
+        if is_approved.is_some() {
+            self.asked.take(); // this page says it, and no other one
+        }
         let mode = self.settings().mode; // someone can have loaded another one
         let again = self.again(&page, &query);
         let content = match page {
@@ -229,9 +316,12 @@ impl<D: Desktop> Pages<D> {
             Page::Off => self.off_page(problem),
             Page::Data => self.data_page(query.text("data").unwrap_or_default()),
             Page::Connections => {
-                self.connections_page(&Selection::of(&query, self.settings().speed_unit), query.text("do"))
+                let selection = Selection::of(&query, self.settings().speed_unit);
+                self.connections_page(&selection, query.text("do") == Some("save"))
             }
+            Page::ForAi => self.for_ai_page(&query, problem),
             Page::Privacy => self.privacy_page(&query, problem),
+            Page::Warning => self.warning_page(&query, mode, problem),
             Page::Why => self.why_page(&query, mode, problem),
             Page::Blocklists(note) => self.blocklists_page(&query, note, problem),
             Page::List => self.list_page(&query, problem),
@@ -243,17 +333,15 @@ impl<D: Desktop> Pages<D> {
             Page::Report => self.report_page(&query, mode),
             Page::Rules(profile) => self.rules_page(&profile, problem),
         };
-        document(content, again, mode, is_menu)
+        document(content, again, mode, is_menu, is_approved)
     }
 
     /// The address that loads a page again, so that it follows what happens elsewhere. It repeats no change. None for what
     /// nothing else changes, such as the draft of a list or the connections of last week.
     fn again(&self, page: &Page, query: &Query) -> Option<String> {
         let profile = |name: &ProfileName, keys: &[&str]| {
-            let mut address = Serializer::new(String::new());
-            address.append_pair("profile", &name.to_string());
-            address.extend_pairs(keys.iter().filter_map(|key| Some((key, query.text(key)?))));
-            format!("?{}", address.finish())
+            let name = name.to_string();
+            page_address([("profile", name.as_str())].into_iter().chain(query.part(keys)))
         };
         Some(match page {
             Page::Profile(None) => "?".to_string(),
@@ -271,8 +359,16 @@ impl<D: Desktop> Pages<D> {
             }
             Page::Blocklists(_) => "?blocklists".to_string(),
             // The whole log takes a while, and nothing on the page changes by itself.
-            Page::List | Page::Privacy | Page::Why | Page::About | Page::Report => return None,
+            Page::ForAi | Page::List | Page::Privacy | Page::Warning | Page::Why | Page::About | Page::Report => {
+                return None;
+            }
             Page::Streaming => "?streaming".to_string(),
+            Page::Schedule if query.has("preview") => {
+                let days = DAYS.map(|(day, _)| day);
+                page_address(
+                    query.part(&[&["schedule", "once", "preview", "profile"], &days[..], &["from", "to"]].concat()),
+                )
+            }
             Page::Schedule if query.has("once") => "?schedule&once".to_string(),
             Page::Schedule => "?schedule".to_string(),
             Page::Terminal => "?terminal".to_string(),
@@ -287,6 +383,9 @@ impl<D: Desktop> Pages<D> {
         self.quit_or_start(query)?;
         if let Some(key) = query.text("dismiss") {
             Dismissed::new(self.desktop.folder()).add(key).map_err(|error| error.to_string())?;
+        }
+        if let Some(key) = query.text("restore") {
+            Dismissed::new(self.desktop.folder()).remove(key).map_err(|error| error.to_string())?;
         }
         if query.has("new") {
             return Ok(Page::New);
@@ -304,10 +403,19 @@ impl<D: Desktop> Pages<D> {
             return Ok(Page::Data);
         }
         if query.has("connections") {
-            return Ok(Page::Connections);
+            if query.text("do") != Some("preview") {
+                return Ok(Page::Connections);
+            }
+            return self.draft_connections(query).map(|()| Page::ForAi).map_err(|error| error.to_string());
+        }
+        if query.has("for-ai") {
+            return self.copy_for_ai(query).map(|()| Page::ForAi);
         }
         if query.has("privacy") {
             return self.change_contact(query).map(|()| Page::Privacy);
+        }
+        if query.has("warning") {
+            return self.change_warning(query).map(|()| Page::Warning);
         }
         if query.has("why") {
             return self.change_why(query).map(|()| Page::Why);
@@ -328,6 +436,9 @@ impl<D: Desktop> Pages<D> {
             return self.change_schedule(query).map(|()| Page::Schedule);
         }
         if query.has("terminal") {
+            if let Some(prompt) = terminal::prompt(query).filter(|_| query.has("with-data")) {
+                return self.draft_question(&prompt).map(|()| Page::ForAi);
+            }
             return self.change_scope(query).map(|()| Page::Terminal);
         }
         if query.has("settings") {
@@ -401,9 +512,9 @@ impl<D: Desktop> Pages<D> {
     /// Closes Doorman completely, or starts its firewall after that.
     fn quit_or_start(&self, query: &Query) -> Result<(), String> {
         if query.has("start") {
-            self.desktop.start()?;
+            self.wait_for(|| self.desktop.start().map(|()| true))?;
         }
-        if query.has("quit") && self.desktop.change(&words(&[&"quit"]))? {
+        if query.has("quit") && self.ask(&words(&[&"quit"]))? {
             self.desktop.quit();
         }
         Ok(())
@@ -412,7 +523,7 @@ impl<D: Desktop> Pages<D> {
     /// Removes Doorman from this Mac, and this app with it.
     fn uninstall(&self, everything: bool) -> Result<(), String> {
         let command = if everything { words(&[&"uninstall", &"everything"]) } else { words(&[&"uninstall"]) };
-        if self.desktop.change(&command)? {
+        if self.ask(&command)? {
             self.desktop.quit();
         }
         Ok(())
@@ -466,10 +577,10 @@ impl<D: Desktop> Pages<D> {
     fn request_all(&self, commands: &[Vec<String>]) -> Result<(), String> {
         match commands {
             [] => return Ok(()),
-            [command] => self.desktop.change(command),
+            [command] => self.ask(command),
             commands => {
                 let steps = commands.iter().map(shell_words::join);
-                self.desktop.change(&["do".to_string()].into_iter().chain(steps).collect::<Vec<_>>())
+                self.ask(&["do".to_string()].into_iter().chain(steps).collect::<Vec<_>>())
             }
         }
         .map(drop)
@@ -521,7 +632,7 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
-                @if is_off { (Off::NoProfile.note(false)) }
+                @if is_off { (Off::NoProfile.note(&timetable, now, false)) }
                 p { "Every app can connect then. Doorman blocks nothing, limits nothing and counts no data." }
                 p { (until.map_or("It stays off until you choose a profile again.".to_string(), |until| {
                     format!("It stays off until {until}, or until you choose a profile again.")
@@ -552,7 +663,13 @@ impl<D: Desktop> Pages<D> {
     }
 }
 
-fn document(content: io::Result<Html>, again: Option<String>, mode: Mode, is_menu: bool) -> Html {
+fn document(
+    content: io::Result<Html>,
+    again: Option<String>,
+    mode: Mode,
+    is_menu: bool,
+    is_approved: Option<bool>,
+) -> Html {
     let content = content.unwrap_or_else(|error| {
         html! { main { (problem_note(&error.to_string())) (mode_switch(mode, is_menu)) } }
     });
@@ -567,7 +684,10 @@ fn document(content: io::Result<Html>, again: Option<String>, mode: Mode, is_men
                 style { (STYLE) }
                 script defer src=(SCRIPT_NAME) {}
             }
-            body data-mode=[(!is_menu).then_some(mode)] data-live=[again] { (content) @if is_menu { (pin()) } }
+            body data-mode=[(!is_menu).then_some(mode)] data-live=[again] {
+                (content) @if is_menu { (pin()) }
+                (said(is_approved))
+            }
         }
     }
 }
@@ -584,6 +704,8 @@ fn pin() -> Html {
 const SCRIPT_NAME: &str = "pages.js";
 /// Says only which mode is in use, so that an open window can ask for it all the time.
 const MODE: &str = "/mode";
+/// Says whether macOS shows a question right now.
+const ASKING: &str = "/asking";
 const SCRIPT: &str = include_str!("pages.js");
 const STYLE: Html = Html::from_already_escaped_const(include_str!("pages.css"));
 /// As in a schedule, and as on the page.
@@ -601,15 +723,21 @@ enum Off {
 
 impl Off {
     /// With what turns it on, unless that is on the page anyway.
-    fn note(self, is_menu: bool) -> Html {
+    fn note(self, timetable: &Timetable, now: Moment, is_menu: bool) -> Html {
         let address = if is_menu { "?menu&start" } else { "?start" };
+        let until = timetable.next_change(now).map(|change| format!(" until {}", change.brief_end(now)));
         html! {
             @match self {
                 Self::NoFirewall => {
-                    (problem_note("Doorman is off, so every app can connect."))
+                    (problem_note("Doorman isn’t running, so every app can connect."))
                     div.buttons { a.button href=(address) { "Start Doorman…" } }
                 }
-                Self::NoProfile => { (problem_note("Doorman is off, so every app can connect. Choose a profile to turn it on.")) }
+                Self::NoProfile => {
+                    (problem_note(&format!(
+                        "Doorman is off{}, so every app can connect. Choose a profile to turn it on.",
+                        until.unwrap_or_default()
+                    )))
+                }
             }
         }
     }
@@ -693,6 +821,26 @@ impl Profile {
             Serializer::new(String::new()).append_pair("profile", &self.name.to_string()).extend_pairs(change).finish()
         )
     }
+}
+
+/// A switch for what is on or off. What Doorman would ask about is neither, so that has a list instead. Someone can decide
+/// there before it asks.
+fn decision(state: Option<Action>, label: &str, place: &[(&str, &str)]) -> Html {
+    let Some(action) = state else {
+        return html! {
+            form.at-once.decision {
+                @for (key, value) in place { input type="hidden" name=(key) value=(value); }
+                select name="set" aria-label=(label) {
+                    option value="" selected { "Ask" }
+                    option value=(Action::Allow) { "Allow" }
+                    option value=(Action::Block) { "Block" }
+                }
+            }
+        };
+    };
+    let set = opposite(state).to_string();
+    let address = page_address(place.iter().copied().chain([("set", set.as_str())]));
+    html! { a.switch role="checkbox" aria-checked=(action == Action::Allow) aria-label=(label) href=(address) {} }
 }
 
 /// The switch between the two modes, which every page has.
@@ -788,4 +936,14 @@ impl Query {
     fn get<T: FromStr>(&self, key: &str) -> Option<T> {
         self.text(key)?.parse().ok()
     }
+
+    /// Only what it says about these.
+    fn part<'a>(&'a self, keys: &[&'a str]) -> impl Iterator<Item = (&'a str, &'a str)> {
+        keys.iter().filter_map(|key| Some((*key, self.text(key)?))).collect::<Vec<_>>().into_iter()
+    }
+}
+
+/// Of a page, with what it should show or change first.
+fn page_address<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    format!("?{}", Serializer::new(String::new()).extend_pairs(pairs).finish())
 }

@@ -202,6 +202,7 @@ WHAT THE WORDS MEAN
                  --group-by <what>  one line for each app, site, host, country, date or decision, with the
                                     sums
                  --for-ai           with a question for an AI about unusual connections
+                 --no-addresses     without paths and IP addresses, for a list that someone else reads
                  --by-country       how many connections each country had, instead of the log
 
 HOW DOORMAN DECIDES

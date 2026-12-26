@@ -6,55 +6,46 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::map;
+use super::table::LINES;
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note};
 use crate::report::Lines;
 use crate::{
     Action, Column, Connection, Countries, Country, Day, Days, Exported, Filter, GroupBy, Mode, Order, Profile,
-    RulesFile, SpeedUnit, Summary, csv, question_for_ai, size,
+    RulesFile, SpeedUnit, Summary, csv, size,
 };
 
 impl<D: Desktop> Pages<D> {
-    pub(super) fn connections_page(&self, selection: &Selection, export: Option<&str>) -> io::Result<Html> {
-        let (by_day, now) = (selection.filter.by_day, self.desktop.now());
-        let lines = self.past_and_today(&self.lines, selection.days, by_day, |log| Lines::of(log, by_day));
-        let is_off = lines.is_none();
-        let first = self.desktop.log_size().and_then(|log| log.first()).unwrap_or(now.day);
-        let countries = self.desktop.countries();
-        let exported = Exported::new(self.desktop.folder());
+    /// None if the firewall is off.
+    pub(super) fn found_lines(&self, selection: &Selection) -> io::Result<Option<Vec<Summary>>> {
+        let by_day = selection.filter.by_day;
+        let Some([past, today]) =
+            self.past_and_today(&self.lines, selection.days, by_day, |log| Lines::of(log, by_day))
+        else {
+            return Ok(None);
+        };
         let rules = RulesFile::new(self.profiles.file_in_use()).load()?;
         let are_blocked = |connections: &[Connection]| rules.block(connections, &self.desktop.listed(connections));
-        let lines = lines.map(|[past, today]| past.with(today)).unwrap_or_default();
-        let lines = selection.filter.select(lines, countries, &exported, are_blocked);
-        let question = question_for_ai(&selection.filter, &lines, countries);
-        let is_exported = match export {
-            Some("copy") => {
-                self.desktop.copy(&question);
-                Ok(true)
-            }
-            Some("save") => self.desktop.save("Doorman connections.csv", &csv(&lines, countries)),
-            _ => Ok(false),
-        };
-        let is_exported = is_exported.and_then(|is_exported| {
-            let result = if is_exported { exported.add(&lines) } else { Ok(()) };
-            result.map(|()| is_exported).map_err(|error| error.to_string())
-        });
+        let exported = Exported::new(self.desktop.folder());
+        Ok(Some(selection.filter.select(past.with(today), self.desktop.countries(), &exported, are_blocked)))
+    }
+
+    pub(super) fn connections_page(&self, selection: &Selection, should_save: bool) -> io::Result<Html> {
+        let (now, countries) = (self.desktop.now(), self.desktop.countries());
+        let first = self.desktop.log_size().and_then(|log| log.first()).unwrap_or(now.day);
+        let lines = self.found_lines(selection)?;
+        let is_off = lines.is_none();
+        let lines = lines.unwrap_or_default();
+        let is_saved = if should_save { self.save(&selection.filter, &lines) } else { Ok(false) };
         let profiles = self.profiles.list()?;
         let in_use = profiles.iter().find(|profile| profile.is_in_use);
-        let found = Found { lines: &lines, countries, selection, in_use, today: now.day };
+        let address = selection.address(None);
+        let found = Found { lines: &lines, countries, selection, address, in_use, today: now.day };
         Ok(html! {
             (navigation(&profiles, &Page::Connections))
             main.finder {
                 h1 { "Connections" }
                 @if is_off { (problem_note("Doorman is off, so it can’t show them.")) }
-                @match &is_exported {
-                    Ok(true) if export == Some("copy") => {
-                        p.note role="status" {
-                            "Copied. Paste it into a chat with an AI. It says which sites you visited, so read it first."
-                            @if question.len() > 100_000 {
-                                " It is long (" (size(question.len() as u64)) "). If that is too much for the AI, save it as a file and attach that."
-                            }
-                        }
-                    }
+                @match &is_saved {
                     Ok(true) => { p.note role="status" { "Saved. The file says which sites you visited." } }
                     Ok(false) => {}
                     Err(problem) => { (problem_note(problem)) }
@@ -87,11 +78,15 @@ impl<D: Desktop> Pages<D> {
                 @if lines.is_empty() && !is_off { p { "There are no connections to show." } }
                 footer.status {
                     p {
-                        (lines.len()) @if lines.len() == 1 { " line" } @else { " lines" }
+                        @if selection.view == View::List && selection.group.is_none() && lines.len() > LINES {
+                            (LINES) " shown · " (lines.len()) " matching"
+                        } @else {
+                            (lines.len()) @if lines.len() == 1 { " line" } @else { " lines" }
+                        }
                         ", ↓ " (size(lines.iter().map(|line| line.received).sum())) " downloaded, ↑ "
                         (size(lines.iter().map(|line| line.sent).sum())) " uploaded"
                     }
-                    a.button href=(selection.address(Some("copy"))) { "Copy for an AI" }
+                    a.button href=(selection.address(Some("preview"))) { "Copy for an AI…" }
                     a.button href=(selection.address(Some("save"))) { "Save as a file…" }
                 }
                 (mode_switch(Mode::Advanced, false))
@@ -100,11 +95,25 @@ impl<D: Desktop> Pages<D> {
     }
 }
 
+impl<D: Desktop> Pages<D> {
+    /// Returns false if someone cancels.
+    fn save(&self, filter: &Filter, lines: &[Summary]) -> Result<bool, String> {
+        let table = csv(filter, lines, self.desktop.countries());
+        let is_saved = self.desktop.save("Doorman connections.csv", &table)?;
+        if is_saved {
+            Exported::new(self.desktop.folder()).add(lines).map_err(|error| error.to_string())?;
+        }
+        Ok(is_saved)
+    }
+}
+
 /// What the log has for a selection. Its views are in files of their own.
 pub(super) struct Found<'a> {
     pub(super) lines: &'a [Summary],
     pub(super) countries: &'a Countries,
     pub(super) selection: &'a Selection,
+    /// Of this selection.
+    pub(super) address: String,
     pub(super) in_use: Option<&'a Profile>,
     pub(super) today: Day,
 }
@@ -168,6 +177,7 @@ impl Selection {
                 _ => None,
             },
             without_exported: query.text("exported") == Some("no"),
+            without_addresses: false,
             by_domain: query.text("by") == Some("domain"),
             by_day: group == Some(GroupBy::Date),
         };
@@ -293,8 +303,9 @@ impl Selection {
         html! { @if self.view != View::Map { (closed.menu("Group by", "group", &choices, &key(self.group))) } }
     }
 
-    /// In a list, the titles of the columns do this.
+    /// In a list, the titles of the columns do this. A narrow window has none.
     fn order_choice(&self) -> Html {
+        let Order { column: present, is_reversed } = self.filter.order;
         let choices = [
             (Column::Last, "Last used"),
             (Column::Program, "Name"),
@@ -302,11 +313,21 @@ impl Selection {
             (Column::Speed, "Max speed"),
             (Column::Duration, "Duration"),
             (Column::Times, "Times"),
+            (Column::Site, "Where to"),
+            (Column::Country, "Country"),
         ];
+        let title = choices.iter().find(|(column, _)| *column == present).map_or("", |(_, title)| title);
+        let reversed = format!("{title}, the other way round");
         let choices = choices.map(|(column, title)| (Order { column, is_reversed: false }.to_string(), title));
         let present = self.filter.order.to_string();
+        let other = is_reversed.then(|| (present.clone(), reversed.as_str()));
+        let choices: Vec<_> = choices.into_iter().chain(other).collect();
         html! {
-            @if matches!(self.view, View::Icons | View::Columns) { (self.menu("Sort by", "sort", &choices, &present)) }
+            @match self.view {
+                View::Map => {}
+                View::List => { div.for-narrow { (self.menu("Sort by", "sort", &choices, &present)) } }
+                View::Icons | View::Columns => (self.menu("Sort by", "sort", &choices, &present)),
+            }
         }
     }
 
@@ -360,10 +381,10 @@ impl Selection {
     }
 
     /// The field for a regular expression about what a column shows. It belongs to the form before the table.
-    pub(super) fn column_search(&self, column: Column) -> Html {
+    pub(super) fn column_search(&self, column: Column, title: &str) -> Html {
         let pattern = self.filter.columns.iter().find(|(other, _)| *other == column).map(|(_, pattern)| pattern);
         html! {
-            input type="search" form="columns" name=(field(column)) value=[pattern]
+            input type="search" form="columns" name=(field(column)) value=[pattern] placeholder=(title)
                 aria-label={ "Regular expression for the column " (column) };
         }
     }

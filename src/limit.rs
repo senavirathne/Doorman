@@ -189,15 +189,37 @@ impl Limit {
         }
     }
 
+    /// The day on which the count starts again. None if the limit ends before that.
+    fn renewal(&self, now: Moment) -> Option<Day> {
+        let day = match self.period {
+            Period::Day => now.day.next(),
+            Period::Month => now.day.end_of_month().next(),
+            Period::Total => return None,
+        };
+        Some(day).filter(|day| self.until.is_none_or(|end| end.day >= *day))
+    }
+
     /// When apps can connect again once the limit is reached.
     pub(crate) fn next(&self, now: Moment) -> String {
-        let (again, name) = match self.period {
-            Period::Day => (Some(now.day.next()), "tomorrow"),
-            Period::Month => (Some(now.day.end_of_month().next()), "next month"),
-            Period::Total => (None, ""),
-        };
-        let ends_first = |end: &Moment| again.is_none_or(|again| end.day < again);
-        self.until.filter(ends_first).map_or(name.to_string(), |end| end.brief(now))
+        match (self.renewal(now), self.period) {
+            (Some(_), Period::Month) => "next month".to_string(),
+            (Some(_), _) => "tomorrow".to_string(),
+            (None, _) => self.until.map(|end| end.brief(now)).unwrap_or_default(),
+        }
+    }
+
+    /// What comes after the present count, such as `Ends tomorrow at 14:05` or `Renews at midnight`.
+    pub(crate) fn outlook(&self, now: Moment) -> String {
+        let end = self.until.map(|end| end.when(now));
+        let renewal = self.renewal(now).map(|day| match day {
+            _ if day == now.day.next() => "at midnight".to_string(),
+            _ => format!("on {} {}", day.day, day.month_name()),
+        });
+        match (renewal, end) {
+            (Some(renewal), None) => format!("Renews {renewal}"),
+            (Some(renewal), Some(end)) => format!("Renews {renewal}, ends {end}"),
+            (None, end) => format!("Ends {}", end.unwrap_or_default()),
+        }
     }
 
     pub(crate) fn has_ended(&self, now: Moment) -> bool {

@@ -6,8 +6,8 @@ use std::io;
 use maud::{Html, html};
 
 use super::{
-    Desktop, EVERYTHING, KINDS, Listed, Off, Page, Pages, Query, brief, explanation, limit, mode_switch, navigation,
-    opposite, pause, problem_note, speed, state, title,
+    Desktop, EVERYTHING, KINDS, Listed, Off, Page, Pages, Query, brief, decision, explanation, limit, mode_switch,
+    navigation, opposite, pause, problem_note, speed, state, title,
 };
 use crate::data_use::CALLS;
 use crate::{
@@ -60,7 +60,7 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
-                @if let Some(off) = off { (off.note(false)) }
+                @if let Some(off) = off { (off.note(&self.timetable(&profiles)?, now, false)) }
                 div.kinds role="radiogroup" {
                     @for kind in KINDS {
                         a role="radio" aria-checked=(kind == shown.kind) href=(shown.link(&[("kind", &kind.to_string())])) {
@@ -231,13 +231,8 @@ impl List<'_> {
 
     fn switch(&self, app: &App, to: &Destination, label: &str) -> Html {
         let state = state(self.rules, self.listed, app, to);
-        let checked = match state {
-            Some(Action::Allow) => "true",
-            Some(Action::Block) => "false",
-            None => "mixed",
-        };
-        let address = self.address(app, to, &opposite(state).to_string());
-        html! { a.switch role="checkbox" aria-checked=(checked) aria-label=(label) href=(address) {} }
+        let place = [("profile", self.profile.name.to_string()), ("app", app.to_string()), ("to", to.to_string())];
+        decision(state, label, &place.each_ref().map(|(key, value)| (*key, value.as_str())))
     }
 
     fn address(&self, app: &App, to: &Destination, set: &str) -> String {

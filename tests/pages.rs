@@ -6,8 +6,8 @@ use std::fs;
 
 use doorman::{
     AiChanges, Blocklist, BlocklistStatus, Countries, Filter, GUIDE, HELP, LIST_FORMAT, LogLimit, LoggedConnection,
-    Moment, OWN_PAGES, Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, Snapshot, VERSION, csv,
-    question_for_ai, summarize,
+    Moment, OWN_PAGES, Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, Snapshot, VERSION,
+    Warning, WarningKind, csv, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -137,17 +137,32 @@ fn a_switch_allows_an_app_in_an_allow_list() {
 }
 
 /// Without a rule for everything, an app is neither allowed nor blocked.
+/// On these pages, it stands in a corner, wherever someone has scrolled to.
+#[test]
+fn a_page_says_that_nothing_has_changed() {
+    let mac = FakeDesktop::new("cancelled", "allow * *\n", &["allow /usr/bin/curl example.com:443"]);
+    let said = |page: &str| page.split_once("role=\"status\"").unwrap().1.split_once("</p>").unwrap().0.to_string();
+    let page = mac.open("doorman://window/");
+    assert_eq!(said(&page), ">", "there is a place for it: {page}");
+    mac.cancels.set(true);
+    let page = mac.click(&page, "curl");
+    assert!(said(&page).ends_with(">Cancelled. Nothing has changed.") && state(&page, "curl") == "true", "{page}");
+    mac.cancels.set(false);
+    let page = mac.click(&page, "curl");
+    assert!(said(&page).ends_with(">Done.") && state(&page, "curl") == "false", "{page}");
+}
+
 #[test]
 fn an_app_can_go_back_to_being_asked_about() {
     let mac = FakeDesktop::new("ask", "", &["allow /usr/bin/curl example.com:443"]);
     let page = mac.open("doorman://window/");
-    assert_eq!(state(&page, "curl"), "mixed");
-    let page = mac.click(&page, "curl");
+    assert!(tag(&page, "curl").is_none() && choice(&page, "curl") == "Ask", "that is neither on nor off: {page}");
+    let page = mac.open("doorman://window/?profile=Default&app=%2Fusr%2Fbin%2Fcurl&to=*&set=allow");
     assert_eq!((state(&page, "curl"), mac.current_rules().as_str()), ("true", "allow /usr/bin/curl *\n"));
     let page = mac.click(&page, "curl");
     assert_eq!((state(&page, "curl"), mac.current_rules().as_str()), ("false", "block /usr/bin/curl *\n"));
     let page = mac.click(&page, "Ask again about curl");
-    assert_eq!((state(&page, "curl"), mac.current_rules().as_str()), ("mixed", ""));
+    assert_eq!((choice(&page, "curl"), mac.current_rules().as_str()), ("Ask", ""));
 }
 
 #[test]
@@ -230,7 +245,7 @@ fn doorman_can_quit_and_start_again() {
             mac.click(&mac.open("doorman://window/?menu"), "Quit Doorman…");
             assert!(mac.has_quit.take(), "{mode}");
             let page = mac.open(address);
-            assert!(texts(&page).contains(&"Doorman is off, so every app can connect.".into()), "{page}");
+            assert!(texts(&page).contains(&"Doorman isn’t running, so every app can connect.".into()), "{page}");
             let is_simple_or_menu = mode == "simple" || address.ends_with("menu");
             assert!(
                 !is_simple_or_menu || !page.contains("0 B") && !page.contains("Data limit"),
@@ -431,9 +446,9 @@ fn what_uses_a_lot_is_suggested_where_it_belongs() {
     let page = mac.open("doorman://window/?data");
     assert!(texts(&page).windows(3).any(|part| part == ["WhatsApp", "media*.whatsapp.net", "80.0 MB"]), "{page}");
     assert!(!page.contains("vod*.example.net") && !page.contains("scontent*"), "{page}");
-    let page = mac.click(&page, "Limit media*.whatsapp.net");
+    let page = mac.click(&page, "Pause large downloads from media*.whatsapp.net");
     assert!(page.contains("aria-label=\"Site\" value=\"media*.whatsapp.net\""), "{page}");
-    assert!(!mac.open("doorman://window/?data=year").contains("Limit "), "the log has older ones");
+    assert!(!mac.open("doorman://window/?data=year").contains("Pause large downloads"), "the log has older ones");
 }
 
 #[test]
@@ -485,6 +500,34 @@ fn the_connections_page_says_who_connects_where_and_why() {
     for part in ["curl", "started by router.sh", "http://192.168.8.1/api/status", ">↓ 1 KB<small>↑ 90 B</small>"] {
         assert!(rows[2].contains(part), "{part} in {}", rows[2]);
     }
+}
+
+/// A narrow window has no room for all columns. It shows the app, the place, the decision and the time, and the rest opens
+/// below them, with the titles that stand above the columns otherwise.
+#[test]
+fn a_line_has_details_for_a_narrow_window() {
+    let mac = with_log("narrow");
+    let page = mac.open("doorman://window/?connections");
+    let rows = rows(&page);
+    for title in ["Country", "Times", "Duration", "Data", "Max speed"] {
+        assert!(rows.iter().all(|row| row.contains(&format!("data-title=\"{title}\""))), "{title}: {page}");
+    }
+    assert!(rows[0].contains("<summary aria-label=\"Details of Safari at bank.example\">Details</summary>"), "{page}");
+    let is_allowed = |row: &&str| row.contains(">Allowed<");
+    assert_eq!(rows.iter().map(is_allowed).collect::<Vec<_>>(), [true, false, true], "a decision has a word: {page}");
+    for (sort, chosen) in [
+        ("", "Last used"),
+        ("&sort=site", "Where to"),
+        ("&sort=country", "Country"),
+        ("&sort=-data", "Data, the other way round"),
+    ] {
+        let page = mac.open(&format!("doorman://window/?connections{sort}"));
+        assert_eq!(choice(&page, "Sort by"), chosen, "without titles to click on");
+    }
+    let page = mac.open("doorman://window/?connections&regex=yes");
+    assert!(page.contains("placeholder=\"Where to\""), "{page}");
+    let page = mac.open("doorman://window/?connections&group=app");
+    assert!(page.contains("<span class=\"number\" data-title=\"Data\">"), "a group has these too: {page}");
 }
 
 /// An app that needs its own host, a tracker, and a host of criminals.
@@ -549,15 +592,15 @@ fn a_blocked_connection_has_an_explanation() {
     let proof = link(&page, "Anthropic says so ↗").unwrap();
     assert!(proof.starts_with("web?page=https%3A%2F%2Fcode.claude.com%2F"), "{proof}");
 
-    let allowed = mac.click(&page, "Allow for an hour");
+    let allowed = mac.click(&page, "Allow for an hour…");
     let rule = "allow /Applications/Claude.app s-cdn.anthropic.com";
     assert_eq!(mac.current_rules(), format!("allow * *\n{rule} until 2026-12-22 17:00\n"));
-    assert!(allowed.contains("Doorman allows this until 17:00."), "{allowed}");
-    let blocked = mac.click(&allowed, "Block it again");
-    assert!(mac.current_rules() == "allow * *\n" && link(&blocked, "Block it again").is_none(), "{blocked}");
-    let allowed = mac.click(&blocked, "Allow always");
+    assert!(allowed.contains("Allowed until 17:00") && allowed.contains("Only Claude can connect there."), "{allowed}");
+    let blocked = mac.click(&allowed, "Block again…");
+    assert!(mac.current_rules() == "allow * *\n" && link(&blocked, "Block again…").is_none(), "{blocked}");
+    let allowed = mac.click(&blocked, "Allow always…");
     assert_eq!(mac.current_rules(), format!("allow * *\n{rule}\n"));
-    assert!(allowed.contains("Doorman allows this now."), "{allowed}");
+    assert!(allowed.contains("Allowed now"), "{allowed}");
 }
 
 /// What a person can do depends on the advice. An AI can say more about each.
@@ -566,13 +609,13 @@ fn an_explanation_never_offers_to_allow_a_host_of_criminals() {
     let mac = with_blocked("why-not");
     let list = mac.open("doorman://window/?connections&days=1");
     let fine = mac.click(&list, "Why was browser-intake-datadoghq.com blocked for Claude?");
-    assert!(fine.contains("This block is fine.") && link(&fine, "Allow always").is_some(), "{fine}");
-    let left = mac.click(&fine, "Leave it blocked");
+    assert!(fine.contains("This block is fine.") && link(&fine, "Allow always…").is_some(), "{fine}");
+    let left = mac.click(&fine, "Done");
     assert!(left.contains("<h1>Connections</h1>") && mac.current_rules() == "allow * *\n", "{left}");
 
     let page = mac.click(&list, "Why was evil.example blocked for Claude?");
-    assert!(page.contains("Keep this blocked.") && link(&page, "Allow always").is_none(), "{page}");
-    assert!(link(&page, "Allow for an hour").is_none(), "{page}");
+    assert!(page.contains("Keep this blocked.") && link(&page, "Allow always…").is_none(), "{page}");
+    assert!(link(&page, "Allow for an hour…").is_none(), "{page}");
     mac.click(&page, "Copy a question for an AI");
     let question = mac.copied.borrow().clone();
     for part in ["Claude", "Anthropic PBC", "evil.example", "Phishing and scams", "what is proven"] {
@@ -581,6 +624,59 @@ fn an_explanation_never_offers_to_allow_a_host_of_criminals() {
 
     let gone = mac.open("doorman://window/?why&app=/usr/bin/curl&to=a.example");
     assert!(gone.contains("Doorman’s log says nothing about this in the last 30 days."), "{gone}");
+}
+
+/// Someone only wanted to know, and goes on where they were, whatever they have done on the page in between.
+#[test]
+fn an_explanation_leads_back_to_the_same_selection() {
+    let why = "Why was s-cdn.anthropic.com blocked for Claude?";
+    for (start, label) in [
+        ("?connections=&days=7&search=anthropic&browsers=no&only=blocked&sort=-data&group=app", why),
+        ("?connections=&from=2026-12-20&to=2026-12-22&view=columns&open=Claude%0Aclaude.ai", why),
+        ("?privacy=&app=%2FApplications%2FClaude.app", "Why was s-cdn.anthropic.com blocked?"),
+        ("?privacy=", why),
+        ("?warning=", why),
+    ] {
+        let mac = with_blocked("back");
+        let list = mac.open(&format!("doorman://window/{start}"));
+        // In columns, a host has no such link until someone opens it.
+        let first = link(&list, label)
+            .unwrap_or_else(|| format!("{WHY}&back={}", start.replace('%', "%25").replace('&', "%26")));
+        let page = mac.open(&format!("doorman://window/{first}"));
+        let done = |page: &str| link(page, "Done").unwrap();
+        let back = done(&page);
+        assert_eq!(back, start);
+        assert_eq!(done(&mac.click(&page, "Copy a question for an AI")), back);
+        let allowed = mac.click(&page, "Allow for an hour…");
+        assert_eq!((done(&allowed), done(&mac.click(&allowed, "Block again…"))), (back.clone(), back.clone()));
+        assert!(mac.open("doorman://window/?privacy").contains(why), "the warning is still there");
+        assert_eq!(done(&mac.click(&page, "Dismiss warning")), back);
+        assert_eq!(mac.current_rules(), "allow * *\n", "that changes nothing for the app");
+    }
+}
+
+const WHY: &str = "?why&app=%2FApplications%2FClaude.app&to=s-cdn.anthropic.com";
+
+/// It only leads to pages that show something. An address that changes something, or that isn't Doorman's, has no effect.
+#[test]
+fn an_explanation_leads_nowhere_else() {
+    let mac = with_blocked("back-only");
+    for (back, expected) in [
+        ("?settings%26reset=everything", "?connections=&days=30&only=blocked"),
+        ("?connections%26days=7%26do=save", "?connections=&days=7"),
+        ("?privacy%26block-app=*%26to=*", "?privacy="),
+        ("javascript:alert(1)", "?connections=&days=30&only=blocked"),
+        ("web?page=https://example.com", "?connections=&days=30&only=blocked"),
+        ("", "?connections=&days=30&only=blocked"),
+    ] {
+        let page = mac.open(&format!("doorman://window/{WHY}&back={back}"));
+        assert_eq!(link(&page, "Done").as_deref(), Some(expected), "{back}");
+    }
+    let page = mac.open(&format!("doorman://window/{WHY}"));
+    assert_eq!(link(&page, "Done").as_deref(), Some("?connections=&days=30&only=blocked"), "from the menu");
+    mac.open("doorman://window/?mode=simple");
+    let page = mac.open(&format!("doorman://window/{WHY}&back=?connections%26days=7"));
+    assert_eq!(link(&page, "Done").as_deref(), Some("?"), "that page is only in the advanced mode");
 }
 
 const WEATHER: &str = "/Applications/Weather.app";
@@ -675,7 +771,7 @@ fn what_is_worth_a_look_comes_first() {
     );
     assert!(macos.contains("cloudd") && !apps.contains("cloudd"), "{macos}");
     let why = mac.click(&page, "Why was s-cdn.anthropic.com blocked for Claude?");
-    mac.click(&why, "Allow always");
+    mac.click(&why, "Allow always…");
     assert!(!mac.open("doorman://window/?privacy").contains("Why was s-cdn.anthropic.com blocked"), "that is settled");
 }
 
@@ -684,8 +780,11 @@ fn a_warning_goes_away_once_someone_has_dealt_with_it() {
     let mac = with_blocked("dealt");
     let page = mac.open("doorman://window/?privacy");
     let why = mac.click(&page, "Why was evil.example blocked for Claude?");
-    let back = mac.click(&why, "Leave it blocked");
-    assert!(back.contains("<h1>Privacy</h1>") && link(&back, "Why was evil.example blocked for Claude?").is_none());
+    let back = mac.click(&why, "Done");
+    assert!(back.contains("<h1>Privacy</h1>") && link(&back, "Why was evil.example blocked for Claude?").is_some());
+    let why = mac.click(&mac.click(&back, "Why was evil.example blocked for Claude?"), "Dismiss warning");
+    let back = mac.click(&why, "Done");
+    assert!(link(&back, "Why was evil.example blocked for Claude?").is_none(), "only now: {back}");
     assert!(link(&back, "Why was s-cdn.anthropic.com blocked for Claude?").is_some(), "the other one is still there");
     let page = mac.click(&back, "Dismiss: Claude → s-cdn.anthropic.com");
     assert!(!page.contains("Worth a look") && mac.current_rules() == "allow * *\n", "{page}");
@@ -698,7 +797,7 @@ fn a_warning_goes_away_once_someone_has_dealt_with_it() {
 fn someone_can_switch_the_warnings_off() {
     let mac = with_blocked("quiet");
     let settings = mac.open("doorman://window/?settings");
-    assert_eq!(state(&settings, "Under Privacy"), "true");
+    assert_eq!(state(&settings, "In the window"), "true");
     let settings = mac.click(&settings, "No warnings");
     assert_eq!(state(&settings, "No warnings"), "true");
     let page = mac.open("doorman://window/?privacy");
@@ -724,6 +823,108 @@ fn someone_can_block_a_site_that_imitates_another_one_for_every_app() {
     );
 }
 
+/// A look-alike that Firefox has reached, and a host of criminals that Claude has tried to reach.
+fn with_warnings(name: &str) -> FakeDesktop {
+    let mut mac = with_blocked(name);
+    let line = "2026-12-22 08:00:00|0|allow|/Applications/Firefox.app/Contents/MacOS/firefox|-|www.paypa1.com|1.2.3.4:443|-|1|1|-|-";
+    mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
+    mac
+}
+
+/// As the notification has it.
+fn warning(kind: WarningKind, app: &str, to: &str) -> String {
+    let (app, to, text) = (app.parse().unwrap(), Some(to.parse().unwrap()), String::new());
+    Warning { kind, app, to, text }.address()
+}
+
+/// In both modes, and nobody ends up in the other one.
+#[test]
+fn a_notification_leads_to_its_own_warning() {
+    let imitation = warning(WarningKind::Imitation, "/Applications/Firefox.app", "www.paypa1.com");
+    let scam = warning(WarningKind::Scam, "/Applications/Claude.app", "evil.example");
+    assert_ne!(imitation, scam, "otherwise macOS would show only the latest");
+    for (mode, back) in [("simple", "?"), ("advanced", "?privacy")] {
+        let mac = with_warnings(&format!("own-{mode}"));
+        mac.open(&format!("doorman://window/?mode={mode}"));
+        let page = mac.open(&format!("doorman://window/{scam}"));
+        let words = texts(&page).join("|");
+        for text in ["|evil.example|Claude · Default profile|", "Keep this blocked.", "Phishing and scams", "09:09"] {
+            assert!(words.contains(text), "{mode}, {text}: {words}");
+        }
+        assert!(!words.contains("paypa1") && link(&page, "Allow for an hour…").is_none(), "{words}");
+        assert_eq!(link(&page, "Done").as_deref(), Some(back));
+        assert_eq!(link(&page, "Review 2 other warnings").as_deref(), Some("?warning"));
+
+        let page = mac.open(&format!("doorman://window/{imitation}"));
+        let words = texts(&page).join("|");
+        assert!(words.contains("|www.paypa1.com|Firefox · Default profile|"), "{words}");
+        assert!(words.contains("This looks like paypal.com, but it is another address."), "{words}");
+        assert!(!words.contains("evil.example"), "{words}");
+        let page = mac.click(&page, "Block in every app…");
+        assert_eq!(mac.current_rules(), "allow * *\nblock * *.paypa1.com\n");
+        assert!(page.contains("Doorman blocks www.paypa1.com for Firefox now."), "it says what became of it: {page}");
+        let settings = fs::read_to_string(mac.folder.join("settings")).unwrap();
+        assert!(settings.contains(&format!("mode {mode}\n")), "{settings}");
+    }
+}
+
+/// Such as when someone comes back to an old notification.
+#[test]
+fn a_resolved_warning_says_what_became_of_it() {
+    let mac = with_warnings("resolved");
+    let scam = warning(WarningKind::Scam, "/Applications/Claude.app", "evil.example");
+    let page = mac.click(&mac.open(&format!("doorman://window/{scam}")), "Dismiss warning");
+    assert!(page.contains("You have dismissed this warning.") && mac.current_rules() == "allow * *\n", "{page}");
+    assert!(link(&page, "Dismiss warning").is_none() && page.contains("Keep this blocked."), "{page}");
+    assert!(!mac.open("doorman://window/?privacy").contains("evil.example"));
+    let page = mac.click(&page, "Restore warning");
+    assert!(link(&page, "Dismiss warning").is_some(), "{page}");
+    assert!(mac.open("doorman://window/?privacy").contains("evil.example"));
+
+    let mistake = warning(WarningKind::Mistake, "/Applications/Claude.app", "s-cdn.anthropic.com");
+    let page = mac.click(&mac.open(&format!("doorman://window/{mistake}")), "Allow for an hour…");
+    assert!(page.contains("Allowed until 17:00") && link(&page, "Block again…").is_some(), "{page}");
+    let page = mac.click(&page, "Block again…");
+    assert!(page.contains("This may be a mistake in the list.") && mac.current_rules() == "allow * *\n", "{page}");
+
+    let old = warning(WarningKind::Imitation, "/Applications/Old App.app", "www.paypa1.com");
+    let page = mac.open(&format!("doorman://window/{old}"));
+    assert!(page.contains("This warning is no longer open."), "{page}");
+    assert!(page.contains("www.paypa1.com") && page.contains("Old App"), "it still says what it was: {page}");
+}
+
+/// The first page is there at once, and a long log is only read now and then.
+#[test]
+fn the_simple_window_counts_the_open_warnings() {
+    let mac = with_warnings("count");
+    let pages = mac.pages();
+    let window = || open(&pages, "doorman://window/?");
+    let first = open(&pages, "doorman://window/?mode=simple");
+    assert!(!first.contains("Review") && mac.reads.take().is_empty(), "nobody waits for the window: {first}");
+    let page = window();
+    assert_eq!(link(&page, "Review 3 warnings").as_deref(), Some("?warning"), "{page}");
+    mac.reads.take();
+    assert!(
+        link(&window(), "Review 3 warnings").is_some() && mac.reads.take().is_empty(),
+        "nobody reads the log again"
+    );
+    let list = open(&pages, "doorman://window/?warning");
+    assert!(!list.contains("<nav") && link(&list, "Done").as_deref() == Some("?"), "{list}");
+    for title in ["Firefox → www.paypa1.com", "Claude → evil.example"] {
+        open(&pages, &link(&list, &format!("Dismiss: {title}")).unwrap());
+    }
+    let page = window();
+    let address = link(&page, "Review 1 warning").unwrap();
+    assert!(open(&pages, &address).contains("s-cdn.anthropic.com"), "it leads to that one: {address}");
+    // Doorman allows it now, so there is nothing to look at any more.
+    open(&pages, "doorman://window/?why&app=%2FApplications%2FClaude.app&to=s-cdn.anthropic.com&allow=always");
+    assert!(!window().contains("Review 1 warning"));
+    fs::write(mac.folder.join("dismissed"), "").unwrap();
+    assert!(window().contains("Review 2 warnings"));
+    open(&pages, "doorman://window/?settings&warnings=off");
+    assert!(!window().contains("Review 2 warnings"));
+}
+
 /// Most people use that mode. The menu opens the window for it.
 #[test]
 fn the_simple_mode_explains_a_block_too() {
@@ -735,7 +936,7 @@ fn the_simple_mode_explains_a_block_too() {
     let window = mac.open("doorman://window/?");
     let page = mac.click(&window, "Why is Claude blocked?");
     assert!(page.contains("This may be a mistake in the list.") && !page.contains("<nav"), "{page}");
-    let allowed = mac.click(&page, "Allow always");
+    let allowed = mac.click(&page, "Allow always…");
     assert!(mac.current_rules().contains("allow /Applications/Claude.app s-cdn.anthropic.com"), "{allowed}");
     assert_eq!(link(&allowed, "Done").as_deref(), Some("?"));
 }
@@ -747,7 +948,7 @@ fn the_menu_leads_to_the_explanation_of_a_block() {
     let address = link(&menu, "Why is it blocked?").unwrap();
     let page = mac.open(&format!("doorman://window/{}", address.strip_prefix("open").unwrap()));
     assert!(page.contains("This may be a mistake in the list."), "{page}");
-    mac.click(&page, "Allow always");
+    mac.click(&page, "Allow always…");
     assert!(link(&mac.open("doorman://window/?menu"), "Why is it blocked?").is_none(), "it isn't any more");
 }
 
@@ -763,9 +964,10 @@ fn the_menu_explains_a_blocked_call() {
     let address = link(&mac.open("doorman://window/?menu"), "Why is it blocked?").unwrap();
     let page = mac.open(&format!("doorman://window/{}", address.strip_prefix("open").unwrap()));
     let words = texts(&page).join("|");
-    assert!(words.contains("|WhatsApp|→|Calls, games etc.|") && !words.contains("203.0.113.7"), "{words}");
+    assert!(words.contains("|Calls, games etc.|WhatsApp · Default profile|"), "{words}");
+    assert!(!words.contains("203.0.113.7"), "{words}");
     assert!(words.contains(&format!("Your rule is: block {app} calls")), "{words}");
-    mac.click(&page, "Allow always");
+    mac.click(&page, "Allow always…");
     assert_eq!(mac.current_rules(), format!("allow * *\nallow {app} calls\n"));
 }
 
@@ -841,7 +1043,7 @@ fn the_connections_page_shows_any_days_that_are_kept() {
     assert!(page.contains("The log begins today.") && page.contains("value=\"2026-12-22\""), "{page}");
     assert!(!page.contains("value=\"2026-12-21\"") && rows(&page).len() == 1, "there is nothing before: {page}");
 
-    let (pages, lines) = (mac.pages(), |body: &str| body.matches("<td class=\"number\">3</td>").count());
+    let (pages, lines) = (mac.pages(), |body: &str| body.matches("data-title=\"Times\">3</td>").count());
     let week = || pages.open("doorman://window/?connections&days=7").body;
     assert!(rows(&week())[0].contains("22 Dec<") && mac.reads.take().len() == 2, "this year goes without saying");
     let pages = mac.pages();
@@ -943,8 +1145,10 @@ fn the_connections_page_has_the_addresses_of_a_host() {
         line(4, "cdn.a.example", "1.2.3.9:443"),
     ];
     let page = mac.open("doorman://window/?connections&days=1");
-    let one = "www.a.example<small title=\"1.2.3.4, 1.2.3.5, 2001:db8::7\">1.2.3.5 and 2 more</small>";
-    assert!(page.contains(one) && page.contains("cdn.a.example<small>1.2.3.9</small>"), "{page}");
+    let one = "<small title=\"1.2.3.4, 1.2.3.5, 2001:db8::7\">1.2.3.5 and 2 more</small>";
+    let words = texts(&page).join("|");
+    assert!(page.contains(one) && words.contains("|www.a.example|Allowed|1.2.3.5 and 2 more|"), "{page}");
+    assert!(words.contains("|cdn.a.example|Allowed|1.2.3.9|"), "{words}");
     let page = mac.open("doorman://window/?connections&days=1&by=domain");
     assert!(texts(&page).contains(&"such as cdn.a.example, 1.2.3.9 and 3 more".into()), "{page}");
     let page = mac.open("doorman://window/?connections&days=1&view=columns&open=curl%0Aa.example%0Awww.a.example");
@@ -981,13 +1185,13 @@ fn the_connections_page_has_the_speed_of_downloads() {
     let fast = mac.open("doorman://window/?connections&days=1&faster=16");
     assert_eq!(speeds_of(&fast), [["120 Mbit/s"]], "16 isn't more than 16: {fast}");
     assert!(fast.contains("value=\"16\""), "{fast}");
-    mac.click(&fast, "Copy for an AI");
+    copy_for_ai(&mac, &fast);
     assert!(mac.copied.borrow().contains("b.example") && !mac.copied.borrow().contains("a.example"));
     assert_eq!(speeds_of(&mac.open("doorman://window/?connections&days=1&faster=")).len(), 3);
 
     let page = mac.click(&page, "7 days");
     assert!(page.contains("16.0 Mbit/s"), "{page}");
-    mac.click(&page, "Copy for an AI");
+    copy_for_ai(&mac, &page);
     let table = mac.copied.borrow();
     assert!(table.contains("Mbit/s while downloading,max Mbit/s") && table.contains(",4.80,16.00,"), "{table}");
 }
@@ -1125,15 +1329,107 @@ fn the_connections_can_be_narrowed_down() {
 #[test]
 fn exports_exactly_the_connections_on_the_page() {
     let mac = with_log("export");
-    let page = mac.open("doorman://window/?connections&days=7&browsers=no&search=curl");
+    let pages = mac.pages();
+    let page = open(&pages, "doorman://window/?connections&days=7&browsers=no&search=curl");
     let curl: Vec<LoggedConnection> = mac.log[..2].iter().map(|(_, line)| line.clone()).collect();
     let summaries = summarize(curl);
-    let copied = mac.click(&page, "Copy for an AI");
-    assert_eq!(*mac.copied.borrow(), question_for_ai(&Filter::default(), &summaries, &mac.countries));
-    assert!(copied.contains("Paste it into a chat") && rows(&copied).len() == 2, "{copied}");
+    let preview = open(&pages, &link(&page, "Copy for an AI…").unwrap());
+    let copied = open(&pages, &link(&preview, "Copy 2 rows").unwrap());
+    let table = csv(&Filter::default(), &summaries, &mac.countries);
+    assert_eq!(*mac.copied.borrow(), question_for_ai(&Filter::default()) + &table);
+    assert!(copied.contains("Copied 2 rows. Paste them into a chat with an AI."), "{copied}");
     mac.click(&page, "Save as a file…");
-    let table = csv(&summaries, &mac.countries);
     assert_eq!(*mac.saved.borrow(), [("Doorman connections.csv".to_string(), table)]);
+}
+
+/// 787 of them, 214 by a browser. Each has a host of its own, or an address without a name.
+fn with_many(name: &str) -> FakeDesktop {
+    let mut mac = FakeDesktop::new(name, "allow * *\n", &[]);
+    let line = |number: usize| {
+        let app = if number < 214 { "Safari.app/Contents/MacOS/Safari" } else { "Notes.app/Contents/MacOS/Notes" };
+        let host = if number == 300 { "-".to_string() } else { format!("host-{number}.example") };
+        let path = if number == 301 { "/private/page" } else { "-" };
+        let port = if number == 301 { 80 } else { 443 };
+        let address = format!("7.7.{}.{}:{port}", number / 200, number % 200);
+        let started_by = "/Users/ada/secret folder/sync.sh (/bin/bash) < /bin/zsh";
+        let text =
+            format!("2026-12-22 09:06:00|5|allow|/Applications/{app}|{started_by}|{host}|{address}|{path}|10|20");
+        (1, text.replace('|', "\t").parse().unwrap())
+    };
+    mac.log = (0..787).map(line).collect();
+    mac
+}
+
+/// Copies all connections of a page, after a look at them.
+fn copy_for_ai(mac: &FakeDesktop, page: &str) {
+    let pages = mac.pages();
+    open(&pages, &link(page, "Copy for an AI…").unwrap());
+    open(&pages, "doorman://window/?for-ai&copy");
+}
+
+/// The text on the page, as it goes to the clipboard.
+fn preview(page: &str) -> String {
+    let text = |part: &str| part.split_once('>').unwrap().1.split_once("</pre>").unwrap().0.to_string();
+    let text: String = page.split("<pre").skip(1).map(text).collect();
+    text.replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// What they have read is what they copy, whatever connects meanwhile. Only that counts as exported.
+#[test]
+fn people_read_what_an_ai_gets_before_they_copy_it() {
+    let mac = with_many("preview");
+    let pages = mac.pages();
+    let click = |page: &str, label: &str| open(&pages, &link(page, label).unwrap_or_else(|| panic!("{label}: {page}")));
+    let list = open(&pages, "doorman://window/?connections&days=7");
+    assert!(texts(&list).iter().any(|text| text.starts_with("300 shown · 787 matching")), "{list}");
+    let page = click(&list, "Copy for an AI…");
+    let words = texts(&page).join("|");
+    assert!(words.contains("|787 rows|") && words.contains("program, started by, signed by, decision"), "{words}");
+    assert!(words.contains("address, country, port, URL, connections"), "{words}");
+    assert!(preview(&page).contains("Which connections are unusual") && preview(&page).contains("host-0.example"));
+
+    let page = click(&page, "Hide web browsers");
+    assert!(tag(&page, "Copy 573 rows").is_some() && !preview(&page).contains("Safari"), "{page}");
+    let page = click(&page, "Remove paths and IP addresses");
+    let text = preview(&page);
+    let table = text.split_once("The connections:").unwrap().1;
+    for part in ["/Applications", "/Users", "/bin", "secret", "7.7.", "http", "URL"] {
+        assert!(!table.contains(part), "{part}: {table}");
+    }
+    assert!(text.contains("\nNotes,\"sync.sh, zsh\",,allow,,host-299.example,"), "{text}");
+    let fields = texts(&page).into_iter().find(|text| text.contains("Each has: ")).unwrap();
+    assert!(!fields.contains("URL") && !fields.contains("address"), "{fields}");
+
+    let new =
+        "2026-12-22 15:59:59|5|allow|/Applications/Notes.app/Contents/MacOS/Notes|-|new.example|7.7.9.9:443|-|1|1";
+    mac.new_lines.borrow_mut().push(new.replace('|', "\t").parse().unwrap());
+    assert!(!page.contains("data-live"), "it doesn't load again by itself");
+    assert!(mac.copied.borrow().is_empty() && !mac.folder.join("exported").exists(), "nothing has happened until then");
+    let page = click(&page, "Copy 573 rows");
+    assert!(page.contains("Copied 573 rows. Paste them into a chat with an AI."), "{page}");
+    assert_eq!((mac.copied.borrow().as_str(), preview(&page)), (text.as_str(), text.clone()));
+
+    let list = click(&page, "Done");
+    assert!(texts(&list).iter().any(|text| text.starts_with("300 shown · 788 matching")), "{list}");
+    let new = open(&pages, "doorman://window/?connections&days=7&exported=no");
+    assert!(texts(&new).iter().any(|text| text.starts_with("215 lines")), "the browser and the new one: {new}");
+}
+
+#[test]
+fn someone_can_leave_the_clipboard_as_it_is() {
+    let mac = with_many("preview-cancel");
+    let pages = mac.pages();
+    let address = "?connections=&days=7&search=host-2&browsers=no&sort=data&group=app";
+    let list = open(&pages, &format!("doorman://window/{address}"));
+    let page = open(&pages, &link(&list, "Copy for an AI…").unwrap());
+    assert!(link(&page, "Hide web browsers").is_none(), "there are none: {page}");
+    assert_eq!(link(&page, "Cancel").as_deref(), Some(address), "to the same selection");
+    open(&pages, address);
+    assert!(mac.copied.borrow().is_empty() && !mac.folder.join("exported").exists());
+    let gone = mac.open("doorman://window/?for-ai&copy");
+    assert!(gone.contains("There is nothing to copy any more.") && mac.copied.borrow().is_empty(), "{gone}");
+    let nothing = mac.open("doorman://window/?connections&days=7&search=nothing&do=preview");
+    assert!(nothing.contains("There are no connections to copy.") && link(&nothing, "Copy 0 rows").is_none());
 }
 
 /// Several profiles, each with as many times as someone wants. 2026-12-22 is a Tuesday.
@@ -1187,8 +1483,9 @@ fn a_page_has_the_times_of_all_profiles() {
 fn doorman_can_be_off_at_set_times_too() {
     let mac = FakeDesktop::new("off-times", "allow * *\n", &[]);
     let page = mac.open("doorman://window/?schedule");
-    let choices = "<option value=\"Default\">Default</option><option value=\"Off\" selected>Off</option>";
-    assert!(page.contains(choices), "Default is in use already: {page}");
+    assert_eq!(choice(&page, "Profile"), "Choose a profile…", "nobody has asked for time off yet");
+    let last = "<option value=\"Default\">Default</option><option value=\"Off\">Turn Doorman off</option></select>";
+    assert!(page.contains(last), "{page}");
     let page = mac.open("doorman://window/?schedule&profile=Off&tue=on&from=09:00&to=17:00");
     let question = "turn itself off, so that every app can connect, Tuesday, 09:00 to 17:00";
     assert_eq!(mac.questions.take(), [question]);
@@ -1200,7 +1497,6 @@ fn doorman_can_be_off_at_set_times_too() {
     assert!(page.contains("It stays off until 17:00, or until you choose a profile again."), "{page}");
     let page = mac.click(&page, "schedule");
     assert!(texts(&page).contains(&"Doorman is off until 17:00.".into()), "{page}");
-    assert!(page.contains("<option value=\"Default\" selected>"), "{page}");
     assert_eq!(link(&mac.open("doorman://window/?menu"), "until 17:00").as_deref(), Some("open?schedule"));
     mac.open("doorman://window/?schedule&profile=Default&wed=on&from=09:00&to=17:00");
     let page = mac.click(&page, "Remove Off, Tuesday, 09:00 to 17:00");
@@ -1215,6 +1511,59 @@ fn doorman_can_be_off_at_set_times_too() {
 }
 
 /// Otherwise nobody would know why another one is in use, and for how long.
+/// It says when every app could connect. Until someone approves that, the schedule stays as it is.
+#[test]
+fn a_time_says_what_it_means_before_anybody_approves_it() {
+    let mac = FakeDesktop::new("time-preview", "allow * *\n", &[]);
+    mac.open("doorman://window/?add=Work&kind=allow-list");
+    mac.questions.take();
+    let every_day = "mon=on&tue=on&wed=on&thu=on&fri=on&sat=on&sun=on";
+    for (fields, sentence, button) in [
+        (
+            "profile=Off&mon=on&tue=on&wed=on&thu=on&fri=on&from=09:00&to=17:00",
+            "Every app can connect on weekdays from 09:00 to 17:00.",
+            "Schedule time off…",
+        ),
+        (
+            "profile=Work&sat=on&sun=on&from=22:00&to=06:00",
+            "Doorman uses Work at weekends from 22:00 to 06:00.",
+            "Schedule Work…",
+        ),
+        (
+            &format!("profile=Off&{every_day}&from=00:00&to=00:00"),
+            "Every app can connect every day, all day.",
+            "Schedule time off…",
+        ),
+        (
+            "profile=Work&mon=on&wed=on&from=09:00&to=12:30",
+            "Doorman uses Work on Monday and Wednesday from 09:00 to 12:30.",
+            "Schedule Work…",
+        ),
+        (
+            "once=&profile=Off&from=2026-12-24T18:00&to=2026-12-27T08:00",
+            "Every app can connect from 24 December 18:00 to 27 December 08:00.",
+            "Schedule time off…",
+        ),
+        ("profile=Off&from=09:00&to=17:00", "Choose at least one day.", "Schedule time off…"),
+        ("profile=&mon=on&from=09:00&to=17:00", "Choose a profile, or turn Doorman off at that time.", "Add…"),
+    ] {
+        let page = mac.open(&format!("doorman://window/?schedule=&preview=&{fields}"));
+        assert!(texts(&page).contains(&sentence.into()) && tag(&page, button).is_some(), "{sentence}: {page}");
+        assert!(!page.contains("role=\"alert\""), "nothing is wrong yet: {page}");
+        let is_open = |name: &str| page.contains(&format!("name=\"{name}\" value=\"on\" checked"));
+        assert_eq!(is_open("wed"), fields.contains("wed=on"), "what someone has filled in stays: {page}");
+        let live = page.split_once("data-live=\"").unwrap().1.split_once('"').unwrap().0;
+        assert!(live.contains("preview") && live.contains("profile="), "also when the page loads again: {live}");
+        let cancel = if fields.contains("once") { "?schedule&once" } else { "?schedule" };
+        assert_eq!(link(&page, "Cancel").as_deref(), Some(cancel));
+        assert!(texts(&page).contains(&"There are no times yet.".into()) && mac.questions.borrow().is_empty());
+    }
+    mac.cancels.set(true);
+    let page = mac.open("doorman://window/?schedule&profile=Off&mon=on&from=09:00&to=17:00");
+    assert_eq!(mac.questions.borrow().len(), 1, "one approval for all of it");
+    assert!(texts(&page).contains(&"There are no times yet.".into()), "{page}");
+}
+
 #[test]
 fn the_menu_says_until_when_a_scheduled_profile_is_in_use() {
     let mac = FakeDesktop::new("until", "allow * *\n", &["allow /usr/bin/curl example.com:443"]);
@@ -1262,7 +1611,7 @@ fn a_profile_can_have_a_data_limit() {
     assert!(limit.from.is_some(), "it counts from now on: {}", mac.current_rules());
     assert_eq!(mac.questions.borrow()[0], "limit the profile “Default” to 1.5 GB a month");
     let words = texts(&page).join("|");
-    assert!(words.contains("|Everything|400.0 MB used today|1.5 GB a month|"), "{words}");
+    assert!(words.contains("|Everything|400.0 MB used today · Renews on 1 January|1.5 GB a month|"), "{words}");
     assert!(mac.open(&format!("{save}=much")).contains("“much” isn’t an amount."));
     mac.click(&page, "Remove the limit for Everything");
     assert_eq!(mac.current_rules(), "allow * *\n");
@@ -1280,7 +1629,7 @@ fn a_data_limit_can_end() {
     assert_eq!((limit.bytes, limit.period), (1_000_000_000, Period::Total));
     assert_eq!(limit.from.unwrap().in_minutes(24 * 60), limit.until.unwrap());
     let words = texts(&page).join("|");
-    assert!(words.contains("|Everything|120.0 MB used since 14:05, until "), "{words}");
+    assert!(words.contains("|Everything|120.0 MB used since 14:05 · Ends "), "{words}");
 
     mac.open(&format!("{save}=day&number=7&span=days"));
     let limit = mac.current_limit().unwrap();
@@ -1307,17 +1656,20 @@ fn a_data_limit_can_be_for_one_site() {
     let rules = mac.current_rules();
     assert!(rules.starts_with("allow * *\nlimit 500 MB a day\nlimit site:youtube.com 1 GB from "), "{rules}");
     let words = texts(&page).join("|");
-    assert!(words.contains("|Everything|500 MB a day|Remove|YouTube|120.0 MB used since 14:05, until "), "{words}");
+    assert!(
+        words.contains("|Everything|Renews at midnight|500 MB a day|Remove|YouTube|120.0 MB used since 14:05 · Ends "),
+        "{words}"
+    );
     assert!(mac.open(&format!("{save}=two+words")).contains("“two words” isn’t a site such as example.com."));
 
     for mode in ["simple", "advanced"] {
         mac.open(&format!("doorman://window/?mode={mode}"));
         let menu = texts(&mac.open("doorman://window/?menu"));
-        assert!(menu.contains(&"YouTube: 120.0 MB of 1.00 GB until tomorrow 14:05".into()), "{mode}: {menu:?}");
+        assert!(menu.join("|").contains("|YouTube:|880.0 MB left|of 1 GB|Ends tomorrow at 14:05|"), "{mode}: {menu:?}");
     }
     mac.activity = usage(1_000_000_000).parse().ok();
     let menu = texts(&mac.open("doorman://window/?menu"));
-    let reached = "YouTube has reached its limit of 1.00 GB. Doorman blocks it until tomorrow 14:05.";
+    let reached = "YouTube has reached its limit of 1 GB. Doorman blocks it until tomorrow 14:05.";
     assert!(menu.contains(&reached.into()), "{menu:?}");
     mac.click(&page, "Remove the limit for YouTube");
     assert_eq!(mac.current_rules(), "allow * *\nlimit 500 MB a day\n");
@@ -1337,7 +1689,11 @@ fn a_data_limit_can_be_for_one_app() {
     let rules = mac.current_rules();
     assert!(rules.starts_with("allow * *\nlimit /Applications/Google Chrome.app * 1 GB a day from "), "{rules}");
     assert_eq!(mac.questions.borrow()[0], "limit the app Google Chrome in the profile “Default” to 1 GB a day");
-    assert!(texts(&page).join("|").contains("|Google Chrome|1 GB a day|Remove|"), "{:?}", texts(&page));
+    assert!(
+        texts(&page).join("|").contains("|Google Chrome|Renews at midnight|1 GB a day|Remove|"),
+        "{:?}",
+        texts(&page)
+    );
     mac.open(&format!("{save}&app=/Applications/Google Chrome.app&site=https://www.youtube.com/"));
     mac.open(&format!("{save}&app=*&site=youtube.com"));
     let rules: Rules = mac.current_rules().parse().unwrap();
@@ -1349,7 +1705,10 @@ fn a_data_limit_can_be_for_one_app() {
     for mode in ["simple", "advanced"] {
         mac.open(&format!("doorman://window/?mode={mode}"));
         let menu = texts(&mac.open("doorman://window/?menu"));
-        assert!(menu.contains(&"Google Chrome: 210.3 MB of 1.00 GB today".into()), "{mode}: {menu:?}");
+        assert!(
+            menu.join("|").contains("|Google Chrome:|789.7 MB left|of 1 GB|Renews at midnight|"),
+            "{mode}: {menu:?}"
+        );
     }
     let page = mac.click(&mac.open("doorman://window/"), "Remove the limit for YouTube in Google Chrome");
     mac.click(&page, "Remove the limit for Google Chrome");
@@ -1634,7 +1993,7 @@ fn the_whole_app_can_be_reset() {
     mac.cancels.set(true);
     let page = mac.click(&page, "Reset everything");
     assert_eq!((state(&page, "MB/s"), mac.current_rules().as_str()), ("true", "block * *\n"));
-    assert!(exported.exists() && !page.contains("role=\"status\""), "{page}");
+    assert!(exported.exists() && page.contains(">Cancelled. Nothing has changed.<"), "{page}");
     mac.cancels.set(false);
 
     let first_rules = include_str!("../Resources/doorman.rules");
@@ -1659,7 +2018,7 @@ fn the_state_can_be_saved_to_a_file() {
         let warning = "The file shows which apps and sites you use, so keep it private.";
         assert_eq!(page.matches(warning).count(), 1, "before someone saves it: {page}");
         mac.cancels.set(true);
-        assert!(!mac.click(&page, "Save to a file…").contains("role=\"status\""));
+        assert!(!mac.click(&page, "Save to a file…").contains("Saved."));
         mac.cancels.set(false);
         let page = mac.click(&page, "Save to a file…");
         assert!(page.contains(&format!("Saved. {warning}")), "{page}");
@@ -1709,7 +2068,7 @@ fn a_state_can_be_loaded_and_taken_back() {
     mac.cancels.set(true);
     let refused = click(&click(&cancelled, "Load from a file…"), "Load…");
     assert_eq!((mac.questions.take().len(), mac.current_rules().as_str()), (1, "block * *\n"));
-    assert!(!refused.contains("role=\"status\"") && !refused.contains("alertdialog"), "{refused}");
+    assert!(refused.contains(">Cancelled. Nothing has changed.<") && !refused.contains("alertdialog"), "{refused}");
     mac.cancels.set(false);
     let page = click(&click(&refused, "Load from a file…"), "Load…");
     let questions = mac.questions.take();
@@ -1827,7 +2186,7 @@ fn speeds_can_be_in_bytes() {
     assert!(has(&mac.open("doorman://window/?menu"), &["1.1 MB/s</span> · 210.3 MB today"]));
     let connections = mac.open("doorman://window/?connections&days=1&faster=1.4");
     assert!(has(&connections, &["1.5 MB/s", "value=\"1.4\"", "</form></div></details>"]), "{connections}");
-    let profile = mac.click(&connections, "Limit curl at b.example");
+    let profile = mac.click(&connections, "Pause large downloads of curl at b.example");
     let expected = ["0.5 MB/s", " MB/s</label>"];
     assert!(has(&profile, &expected), "{profile}");
     mac.open("doorman://window/?profile=Default&slow&to=c.example&speed=0.125");
@@ -1936,7 +2295,7 @@ fn the_menu_can_block_only_the_calls_of_an_app() {
     let menu = mac.click(&from(&menu, label), "Always");
     assert_eq!(mac.current_rules(), "allow * *\nblock /Applications/WhatsApp.app calls\n");
     assert_eq!(mac.questions.borrow()[0], "block calls and games in WhatsApp");
-    assert!(row(&menu).starts_with("Calls, games etc.|blocked|Allow it|Always|"), "{menu}");
+    assert!(row(&menu).starts_with("Calls, games etc.|Blocked now|Allow it|Always|"), "{menu}");
 
     let page = mac.open("doorman://window/?profile=Default");
     assert!(texts(&page).contains(&"Calls, games etc.".into()), "{page}");
@@ -2050,7 +2409,7 @@ fn large_downloads_can_be_stopped() {
     let line = "2026-12-22 09:06:00|0|allow|/Applications/My Chat.app/Contents/MacOS/Chat|-|media.example.net|1.2.3.4:443|-|5|900000|-|-|1500000,900000,300000,150000|-|1";
     mac.log = vec![(1, line.replace('|', "\t").parse().unwrap())];
     let connections = mac.open("doorman://window/?connections&days=1&faster=5");
-    let page = mac.click(&connections, "Limit My Chat at media.example.net");
+    let page = mac.click(&connections, "Pause large downloads of My Chat at media.example.net");
     assert!(mac.questions.borrow().is_empty(), "nothing has changed yet");
     let form = page.split_once("name=\"pause\"").unwrap().1.split_once("</form>").unwrap().0;
     for part in [
@@ -2350,7 +2709,7 @@ fn says_when_the_clipboard_has_no_list() {
     assert!(mac.open(address).contains("There is no block list on the clipboard."));
     mac.clipboard = Some("Sorry, I can't help with that.".to_string());
     assert!(mac.open(address).contains("There is no block list on the clipboard."));
-    mac.click(&mac.open("doorman://window/?connections"), "Copy for an AI");
+    copy_for_ai(&mac, &mac.open("doorman://window/?connections"));
     mac.clipboard = Some(mac.copied.borrow().clone());
     let page = mac.open(address);
     assert!(page.contains("This is the question for the AI. Copy its answer instead."), "{page}");
@@ -2388,9 +2747,14 @@ fn an_ai_can_explain_what_doorman_has_seen() {
         let copied = mac.click(&page, &format!("Copy: {}", prompt.title));
         assert!(copied.contains("Copied. Paste it into a chat with an AI."), "{copied}");
         assert_eq!(*mac.copied.borrow(), prompt.text());
-        let copied = mac.click(&page, &format!("Copy with my data: {}", prompt.title));
-        assert!(copied.contains("It says which sites you visited, so read it first."), "{copied}");
-        assert_eq!(*mac.copied.borrow(), format!("output of prompt {} --with-data", prompt.name));
+        let pages = mac.pages();
+        let text = format!("output of prompt {} --with-data", prompt.name);
+        let page = open(&pages, &link(&page, &format!("Copy with my data: {}", prompt.title)).unwrap());
+        assert!(preview(&page) == text && *mac.copied.borrow() == prompt.text(), "people read it first: {page}");
+        assert_eq!(link(&page, "Cancel").as_deref(), Some("?terminal"));
+        let copied = open(&pages, &link(&page, "Copy").unwrap());
+        assert!(copied.contains("Copied. Paste it into a chat with an AI."), "{copied}");
+        assert_eq!(*mac.copied.borrow(), text);
     }
     mac.runs.set(false);
     let [first, ..] = Prompt::ALL;
@@ -2429,13 +2793,12 @@ fn an_export_can_leave_out_what_repeats() {
     let allowed = mac.open("doorman://window/?connections&days=1&by=domain&only=allowed");
     assert_eq!(choice(&allowed, "Show"), "Only allowed");
     let blocked = rows(&mac.open("doorman://window/?connections&days=1&only=blocked")).join(" ");
-    assert!(blocked.contains("Blocked") && !blocked.contains("Limit"), "{blocked}");
+    assert!(blocked.contains("Blocked") && !blocked.contains("Pause"), "{blocked}");
     assert!(rows(&allowed).len() == 4 && !allowed.contains("x.tracker.com"), "{allowed}");
     assert!(!allowed.contains("x.ads.com"), "a rule blocks it now: {allowed}");
     let new = mac.click(&allowed, "Hide what you exported before");
     assert_eq!(rows(&new).len(), 4, "there was no export yet");
-    let copied = mac.click(&new, "Copy for an AI");
-    assert_eq!(rows(&copied).len(), 4, "still there: {copied}");
+    copy_for_ai(&mac, &new);
     let line = "\n/Applications/Chat.app,,,allow,,*.example.co.uk,1.2.3.5,Sri Lanka,80 443,";
     assert!(mac.copied.borrow().contains(line), "{}", mac.copied.borrow());
 
@@ -2513,7 +2876,7 @@ fn says_what_went_wrong() {
     assert!(mac.open("doorman://window/?add=a%2Fb&kind=ask").contains("can’t be the name of a profile"));
     assert!(!mac.open("doorman://window/").contains("Doorman is off"));
     mac.activity = None;
-    assert!(mac.open("doorman://window/").contains("Doorman is off"));
+    assert!(mac.open("doorman://window/").contains("Doorman isn’t running"));
     fs::write(mac.folder.join("doorman.profiles/Default.rules"), "alow * *\n").unwrap();
     assert!(mac.open("doorman://window/").contains("line 1"));
 }

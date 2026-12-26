@@ -60,7 +60,7 @@ impl<D: Desktop> Pages<D> {
         let folder = self.desktop.folder();
         let file = folder.join("state.txt");
         fs::create_dir_all(&folder).and_then(|()| fs::write(&file, state.to_string())).map_err(error)?;
-        let is_loaded = self.desktop.change(&words(&[&"import", &file.display()]));
+        let is_loaded = self.ask(&words(&[&"import", &file.display()]));
         let _ = fs::remove_file(file);
         if !is_loaded? {
             return Ok(None);

@@ -39,24 +39,61 @@ async function follow(address) {
     })
 }
 
-// A long log can take seconds. The page says so, or people would click again.
+// VoiceOver says what has become of a click, once. The page shows it next to what someone has clicked, or here.
+const said = document.querySelector(".said")
+let note = ""
+function say(text) {
+    if (text !== note) said.textContent = note = text
+}
+if (said.textContent) {  // VoiceOver only says what is new on a page
+    const text = said.textContent
+    say(" ")
+    setTimeout(say, 100, text)
+    setTimeout(() => said.classList.remove("shown"), 6000)
+}
+
+// Someone has to approve a change, and a long log can take seconds. The page says so, or people would click again.
 async function loading(load) {
-    const patience = setTimeout(() => { document.body.ariaBusy = "true" }, 400)
+    let isOver = false
+    const patience = setTimeout(async () => {
+        // The app answers at once while macOS asks. While it is busy with something else, that can take a while.
+        const asking = fetch("asking").then(answer => answer.text())
+        const isAsking = await Promise.race([asking, new Promise(done => setTimeout(done, 200))]) === "yes"
+        const live = document.body.dataset.live
+        if (!isOver && isAsking && live) await show(live)
+        if (isOver || isAsking && main.querySelector(".answer")) return
+        say(isAsking ? "Waiting for macOS approval…" : "Loading…")
+        said.classList.add("shown")
+    }, 400)
     try {
         await load()
     } finally {
+        isOver = true
         clearTimeout(patience)
-        document.body.ariaBusy = null
+        said.classList.remove("shown")
     }
 }
 
+// The next step of a click, such as an editor, gets the focus. Without it, that goes back to where it came from.
+let opener
 function display(text) {
     const page = new DOMParser().parseFromString(text, "text/html")
+    const step = () => main.querySelector("[autofocus]")
+    const preview = () => main.querySelector(".previewed .cancel")
+    const [had, focused, wasPreview] = [step(), document.activeElement, preview()]
     if (page.body.dataset.mode !== document.body.dataset.mode) return location.replace("?")  // it has another design
     document.body.dataset.live = page.body.dataset.live ?? ""
     for (const part of document.querySelectorAll("nav, main")) update(part, page.querySelector(part.localName) ?? part)
+    say(main.querySelector(".answer")?.dataset.said ?? "")
     // A list that applies at once shows what applies, also if a choice didn't work.
     for (const list of main.querySelectorAll(".at-once select")) list.value = list.querySelector("[selected]").value
+    if (wasPreview && !preview()) main.querySelector(".previewed")?.reset()  // cancelled or done
+    if (step() && step() !== had) {
+        opener = focused.getAttribute("href")
+        step().focus()
+    } else if (had && !step()) main.querySelector(`a[href="${CSS.escape(opener)}"]`)?.focus()
+    // Such as a list that has become a switch, because someone has decided
+    else if (!focused.isConnected) main.querySelector(`[aria-label="${CSS.escape(focused.ariaLabel)}"]`)?.focus()
 }
 
 // The page follows what happens elsewhere while someone looks at it. A long log takes a while, so it gets more rest. But
@@ -87,9 +124,17 @@ if (document.body.dataset.mode) setInterval(async () => {
 
 // In the menu and in the simple mode, a click changes one thing, and everything else stays as it is.
 if (main.matches(".menu, .simple")) {
-    const change = async address => {
-        await follow(address)  // this can take a while, because someone has to approve it
-        rest()
+    // Someone has to approve most changes, which can take a while. So one comes after the other, and none twice.
+    const waiting = new Set()
+    let turn = Promise.resolve()
+    const change = address => {
+        if (waiting.has(address)) return
+        waiting.add(address)
+        turn = turn.then(async () => {
+            say("")
+            await follow(address)
+            rest()
+        }).catch(console.error).finally(() => waiting.delete(address))
     }
     addEventListener("click", event => {
         if (!event.target.closest(".profile summary")) main.querySelector(".profile")?.removeAttribute("open")
@@ -98,8 +143,9 @@ if (main.matches(".menu, .simple")) {
         event.preventDefault()
         const address = link.getAttribute("href")
         // Some pages stand on their own, because nothing else changes them.
-        const isAlone = /^\?(why|about)/.test(address) || !document.body.dataset.live
-        if (address.startsWith("?")) return isAlone ? location.assign(address) : change(address)
+        const isAlone = /^\?(why|warning|about)/.test(address) || !document.body.dataset.live
+        if (address.startsWith("?") && isAlone) return leave(address)
+        if (address.startsWith("?")) return change(address)
         // The app does what the others say: it opens its window, or gives the menu one of its own.
         if (link.ariaPressed) link.ariaPressed = link.ariaPressed === "false"
         fetch(address)
@@ -142,7 +188,7 @@ addEventListener("keydown", event => {
         ArrowLeft: column?.previousElementSibling?.querySelector("[aria-current]"),
     }[event.key]
     const search = event.metaKey && event.key === "f" && main.querySelector(".search input[type=search]")
-    if (event.key === "Escape") main.querySelector(".dialog .cancel")?.click()
+    if (event.key === "Escape") main.querySelector(".cancel")?.click()
     if (!next && !search) return
     event.preventDefault()
     if (search) return search.select()
@@ -168,20 +214,68 @@ main.addEventListener("submit", event => {
     find(event.target)
 })
 
+// What a form would do stands in it, and follows each change. Nothing happens until someone sends the form.
+main.addEventListener("change", ({ target }) => {
+    if (target.form?.matches(".previewed")) follow("?" + new URLSearchParams(new FormData(target.form)) + "&preview")
+})
+
 // So does what someone chooses from a list without a button, or a date. While they type a year, it isn't in the range yet.
 main.addEventListener("change", ({ target }) => {
     if (target.matches(".at-once select, .at-once input[type=date]") && target.form.checkValidity()) target.form.requestSubmit()
 })
 
-// What nobody has taken care of leads to a page that takes the place of this one, once it is there. Other pages than these
-// don't need the log, but some wait until someone has approved a change.
-const leave = event => { if (!event.defaultPrevented) loading(() => new Promise(() => {})) }
-const needsLog = link => main.matches(".finder") || link.matches("[href$=connections], [href$=privacy], [href$='rules=']")
+// What nobody has taken care of leads to a page that takes the place of this one, once it is there.
+function leave(address) {
+    loading(() => new Promise(() => {}))
+    if (address) location.assign(address)
+}
 addEventListener("click", event => {
-    const link = event.target.closest("a[href^='?']")
-    if (link && needsLog(link)) leave(event)
+    if (event.defaultPrevented || !event.target.closest("a[href^='?']")) return
+    if (event.detail > 1) event.preventDefault()  // people double-click, and macOS would ask twice
+    else leave()
 })
-addEventListener("submit", event => { if (event.target.matches(".finder .at-once")) leave(event) })
+addEventListener("submit", event => { if (!event.defaultPrevented) leave() })
+
+// With the keyboard, someone goes on where they were, also on the page that follows. An explanation leads back to a page as
+// it was: what was open there, and the link that someone has clicked.
+const nameOf = element => element.ariaLabel ?? element.textContent
+const focusOn = name => {
+    const wanted = [...document.querySelectorAll("a, select")].find(element => nameOf(element) === name)
+    wanted?.focus({ preventScroll: true })
+}
+const keyOf = details => details.closest("[data-key]")?.dataset.key
+addEventListener("click", ({ target, detail }) => {
+    const link = target.closest("a[href^='?']")
+    if (!link) return
+    if (!detail) sessionStorage.setItem("focus", nameOf(link))
+    const back = new URLSearchParams(link.getAttribute("href")).get("back")
+    if (!back || document.querySelector("h1")?.textContent.startsWith("Why")) return
+    const open = [...main.querySelectorAll("details[open]")].map(keyOf)
+    sessionStorage.setItem("place", JSON.stringify({ back, open, top: main.scrollTop, name: nameOf(link) }))
+}, true)
+if (document.activeElement === document.body) focusOn(sessionStorage.getItem("focus"))
+sessionStorage.removeItem("focus")
+const place = JSON.parse(sessionStorage.getItem("place"))
+if (place?.back === (location.search || "?")) {
+    sessionStorage.removeItem("place")
+    for (const details of main.querySelectorAll("details")) if (place.open.includes(keyOf(details))) details.open = true
+    main.scrollTop = place.top
+    focusOn(place.name)
+}
+
+// Space presses a switch or a choice, and the arrows go from one choice to the next, as with native ones.
+addEventListener("keydown", event => {
+    const control = document.activeElement
+    if (event.key === " " && control.matches("a[role]")) {
+        event.preventDefault()
+        control.click()
+    }
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key]
+    if (!step || !control.matches("a[role=radio]")) return
+    event.preventDefault()
+    const choices = [...control.closest("[role=radiogroup]").querySelectorAll("[role=radio]")]
+    choices.at((choices.indexOf(control) + step) % choices.length).focus()
+})
 
 // Changes only what differs. A click or what someone types would get lost with an element that is replaced.
 function update(old, wanted) {

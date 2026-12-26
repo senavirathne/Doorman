@@ -5,10 +5,10 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::overview::{
-    Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, blinking_dot, calls_icon, icon, is_high, marked, usage,
+    Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, blinking_dot, calls_icon, icon, is_high, marked, named, usage,
 };
 use super::speed::QUALITIES;
-use super::{EVERYTHING, brief, example, mode_switch, opposite, problem_note, quit_link, state, why};
+use super::{EVERYTHING, brief, decision, example, mode_switch, problem_note, quit_link, state, why};
 use crate::data_use::CALLS;
 use crate::{Action, App, Connection, Destination, End, Host, Mode, Rule, Speed, size};
 
@@ -39,8 +39,10 @@ impl Overview<'_> {
                         }
                     }
                 }
-                @if let Some(off) = off { (off.note(true)) }
+                @if let Some(off) = off { (off.note(self.timetable, *now, true)) }
                 @if let Some(problem) = problem { (problem_note(problem)) }
+                @if let Some(answer) = self.answer_about_profile() { p.state { (answer) } }
+                (self.other_answer())
                 @for limit in limits { (usage(limit, *now)) }
                 @if off.is_none() && apps.is_empty() && macos.is_empty() { p { "No app has connected yet." } }
                 div.apps data-list { @for entry in apps { (self.app(entry)) } }
@@ -63,38 +65,32 @@ impl Overview<'_> {
         let Entry { app: path, bytes, speed, sites, addresses, calls, is_trying } = entry;
         let app = App::At(path.clone());
         let state = state(self.rules, self.listed, &app, &EVERYTHING);
-        let checked = match state {
-            Some(Action::Allow) => "true",
-            Some(Action::Block) => "false",
-            None => "mixed",
-        };
-        let change = Serializer::new(String::new())
-            .append_pair("app", path.as_str())
-            .append_pair("set", &opposite(state).to_string())
-            .finish();
         let (when, unit) = (self.settings.menu_data.when(), self.settings.speed_unit);
         html! {
-            details data-key=(path) {
-                summary title=(path) aria-label={ "Connections of " (path.name()) } {
-                    (marked(html! { img src=(icon("app", path.as_str())) alt="" width="28" height="28"; }, *is_trying))
-                    span.app {
-                        strong { (path.name()) }
-                        // Always one line, so that nothing moves under the pointer.
-                        @let high_speed = entry.high_speed(unit);
-                        small {
-                            @if let Some(speed) = &high_speed { span.busy { (speed) } " · " }
-                            @if *bytes > 0 { (size(*bytes)) " " } @else { "No data " } (when)
-                            @if let Some(speed) = unit.text(*speed).filter(|_| high_speed.is_none()) { " · " (speed) }
+            div.entry data-key=(path) {
+                (decision(state, path.name(), &[("menu", ""), ("app", path.as_str())]))
+                details {
+                    summary title=(path) aria-label={ "Connections of " (path.name()) } {
+                        (marked(html! { img src=(icon("app", path.as_str())) alt="" width="28" height="28"; }, *is_trying))
+                        span.app {
+                            strong { (path.name()) }
+                            // Always one line, so that nothing moves under the pointer.
+                            @let high_speed = entry.high_speed(unit);
+                            @if let Some(answer) = self.answer_about(&app, &EVERYTHING, path.name()) { (answer) }
+                            @else { small {
+                                @if let Some(speed) = &high_speed { span.busy { (speed) } " · " }
+                                @if *bytes > 0 { (size(*bytes)) " " } @else { "No data " } (when)
+                                @if let Some(speed) = unit.text(*speed).filter(|_| high_speed.is_none()) { " · " (speed) }
+                            } }
                         }
                     }
-                    a.switch role="checkbox" aria-checked=(checked) aria-label=(path.name()) href={ "?menu&" (change) } {}
-                }
-                @if sites.is_empty() && addresses.is_empty() && calls.is_none() { p { "No connections lately." } }
-                div data-list {
-                    (self.place(&app, "All connections", &whole(EVERYTHING), false))
-                    @for site in sites { (self.site(&app, site)) }
-                    @for place in addresses { (self.place(&app, &place.to.to_string(), place, false)) }
-                    @if let Some(calls) = calls { (self.place(&app, CALLS, calls, false)) }
+                    @if sites.is_empty() && addresses.is_empty() && calls.is_none() { p { "No connections lately." } }
+                    div data-list {
+                        (self.place(&app, "All connections", &whole(EVERYTHING), false))
+                        @for site in sites { (self.site(&app, site)) }
+                        @for place in addresses { (self.place(&app, &place.to.to_string(), place, false)) }
+                        @if let Some(calls) = calls { (self.place(&app, CALLS, calls, false)) }
+                    }
                 }
             }
         }
@@ -114,8 +110,7 @@ impl Overview<'_> {
                 summary aria-label={ (site.name) ": " (count) @if count == 1 { " host" } @else { " hosts" } } {
                     @let icon = html! { img src=(icon("site", site.home.as_str())) alt="" width="18" height="18" loading="lazy"; };
                     (marked(icon, entry.is_trying()))
-                    span title=(site.name) { (site.name) }
-                    (self.facts(&note, entry.bytes(), entry.speed()))
+                    (named(&site.name, self.facts(&note, entry.bytes(), entry.speed())))
                 }
                 div data-list {
                     @let whole = whole(Destination { host: Host::Site(site.clone()), port: None });
@@ -138,7 +133,7 @@ impl Overview<'_> {
     /// A host, a whole site, the calls or everything, with what someone can do about it: allow or block it, or change its
     /// speed.
     fn place(&self, app: &App, name: &str, place: &PlaceEntry, is_open: bool) -> Html {
-        let PlaceEntry { to, bytes, speed: now, is_trying } = place;
+        let PlaceEntry { to, bytes, speed: now, is_trying, .. } = place;
         let (is_everything, is_calls) = (*to == EVERYTHING, *to == Destination::CALLS);
         let label = if is_everything || is_calls { format!("{name} of {}", app.name()) } else { name.to_string() };
         let is_blocked = state(self.rules, self.listed, app, to) == Some(Action::Block);
@@ -168,7 +163,10 @@ impl Overview<'_> {
                     @else if *is_trying { (blinking_dot()) }
                     @else { span.dot.blocked-dot[is_blocked] {} }
                     (name)
-                    (self.facts(&note, *bytes, if note.is_empty() { *now } else { 0 }))
+                    // The row of the app says it for all of its connections.
+                    @let who = if is_calls { label.clone() } else { format!("{name} in {}", app.name()) };
+                    @if let Some(answer) = self.answer_about(app, to, &who).filter(|_| !is_everything) { (answer) }
+                    @else { (self.facts(&note, *bytes, if note.is_empty() { *now } else { 0 })) }
                 }
                 div.choices {
                     small { @if is_paused { "Allow this large download" } @else { (verb) " it" } }
@@ -182,7 +180,7 @@ impl Overview<'_> {
                         }
                     }
                     @if is_blocked && !is_everything && let App::At(app) = app {
-                        a.quiet href={ "open" (why::link(app, to)) } { "Why is it blocked?" }
+                        a.quiet href={ "open" (why::link(app, to, None)) } { "Why is it blocked?" }
                     }
                     @if !is_blocked && !is_calls {
                         small { "Speed, in " (unit) }
@@ -207,7 +205,7 @@ impl Overview<'_> {
 
 /// Everything of an app or of a site. The line above it has the numbers.
 fn whole(to: Destination) -> PlaceEntry {
-    PlaceEntry { to, bytes: 0, speed: 0, is_trying: false }
+    PlaceEntry { to, bytes: 0, speed: 0, is_trying: false, was_blocked: false }
 }
 
 fn link(key: &str, value: &str) -> String {

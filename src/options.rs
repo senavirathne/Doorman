@@ -564,6 +564,7 @@ impl LogRequest {
                 }
                 "--new" => filter.without_exported = true,
                 "--by-domain" => filter.by_domain = true,
+                "--no-addresses" => filter.without_addresses = true,
                 "--faster-than" => {
                     let speed = value()?.to_string();
                     let unit = words.next_if(|word| ["Mbit/s", "MB/s"].contains(word)).copied();
@@ -581,6 +582,11 @@ impl LogRequest {
             }
         }
         filter.problem().map_or(Ok(()), |problem| Err(WrongArguments(problem)))?;
+        if filter.without_addresses && !matches!(form, LogForm::Table | LogForm::ForAi) {
+            // A group can have an address as its name.
+            let problem = "--no-addresses is only for the list of connections and --for-ai.";
+            return Err(WrongArguments(problem.to_string()));
+        }
         Ok(Self { days, filter, form })
     }
 }

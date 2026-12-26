@@ -1,16 +1,17 @@
 //! What the menu and the simple mode show: the apps that use data or connect, each with its sites.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
-use super::{Desktop, EVERYTHING, Listed, Off, Pages, in_use, percent};
+use super::answer::{Answer, Asked, Control, Fact, WAITING, decided};
+use super::{Desktop, EVERYTHING, Listed, Off, Pages, in_use, percent, state};
 use crate::data_use::CALLS;
 use crate::{
-    Action, Activity, App, AppPath, DataUse, Destination, Host, LimitUse, MenuData, Moment, Period, PlaceUse, Profile,
+    Action, Activity, App, AppPath, Choice, DataUse, Destination, Host, LimitUse, MenuData, Moment, PlaceUse, Profile,
     RecentConnection, Rules, Settings, Site, Speed, SpeedLimit, SpeedUnit, StreamingAddress, Timetable, size,
 };
 
@@ -41,6 +42,8 @@ pub(super) struct Overview<'a> {
     pub(super) speed: u64,
     pub(super) apps: Vec<Entry>,
     pub(super) macos: Vec<Entry>,
+    /// The last change that someone wanted, as long as that is new.
+    pub(super) asked: Option<Asked>,
 }
 
 pub(super) struct Entry {
@@ -71,6 +74,8 @@ pub(super) struct PlaceEntry {
     pub(super) speed: u64,
     /// Whether the app keeps trying to connect there, and Doorman keeps blocking it.
     pub(super) is_trying: bool,
+    /// Whether the latest connections have one that Doorman has blocked.
+    pub(super) was_blocked: bool,
 }
 
 impl Overview<'_> {
@@ -79,6 +84,31 @@ impl Overview<'_> {
         let planned = self.timetable.at(self.now)?;
         let until = self.timetable.next_change(self.now).filter(|_| *planned == in_use(self.profiles))?;
         Some(format!("until {}", until.brief_end(self.now)))
+    }
+
+    /// What has become of the last click, if that was on this place.
+    pub(super) fn answer_about(&self, app: &App, to: &Destination, who: &str) -> Option<Html> {
+        let state = decided(state(self.rules, self.listed, app, to));
+        let verb = if to.host == Host::Calls { "are" } else { "is" };
+        self.asked.as_ref()?.note(&Control::Place(app.clone(), to.clone()), Fact { who, verb, state })
+    }
+
+    pub(super) fn answer_about_profile(&self) -> Option<Html> {
+        let (who, state) = match in_use(self.profiles) {
+            Choice::Profile(name) => (name.to_string(), "in use"),
+            Choice::Off => ("Doorman".to_string(), "off"),
+        };
+        self.asked.as_ref()?.note(&Control::Profile, Fact { who: &who, verb: "is", state })
+    }
+
+    /// About a click on something that has no place of its own for it, such as a button that takes a change back.
+    pub(super) fn other_answer(&self) -> Html {
+        let text = match self.asked.as_ref().filter(|asked| asked.about == Control::Other) {
+            Some(Asked { answer: Answer::Waiting, .. }) => WAITING,
+            Some(Asked { answer: Answer::Cancelled(_), .. }) => "Cancelled. Nothing has changed.",
+            _ => return html! {},
+        };
+        html! { p.state { small class="answer" data-said=(text) { (text) } } }
     }
 
     /// Then nobody knows how much data apps use, and nothing can change.
@@ -101,6 +131,10 @@ impl Entry {
 }
 
 impl SiteEntry {
+    pub(super) fn destinations(&self) -> Vec<Destination> {
+        self.hosts.iter().map(|place| place.to.clone()).collect()
+    }
+
     pub(super) fn bytes(&self) -> u64 {
         self.hosts.iter().map(|host| host.bytes).sum()
     }
@@ -114,32 +148,31 @@ impl SiteEntry {
     }
 }
 
-/// Single streaming sites have speed limits of their own.
-pub(super) struct Different;
+/// These streaming sites have speed limits of their own.
+pub(super) struct Different(pub(super) Vec<String>);
 
 fn video_speed(rules: &Rules, streaming: &[StreamingAddress]) -> Result<Option<Speed>, Different> {
-    let own: Vec<&SpeedLimit> = own_speeds(rules, streaming).collect();
+    let own: Vec<(&SpeedLimit, String)> = own_speeds(rules, streaming).collect();
     match (own.first(), rules.streaming_speed()) {
         (None, speed) => Ok(speed),
         // Doorman 0.3 had a line for each of the hosts that it knew.
-        (Some(first), None) if own.len() == 8 && own.iter().all(|limit| limit.speed == first.speed) => {
+        (Some((first, _)), None) if own.len() == 8 && own.iter().all(|(limit, _)| limit.speed == first.speed) => {
             Ok(Some(first.speed))
         }
-        _ => Err(Different),
+        _ => Err(Different(own.into_iter().map(|(_, site)| site).collect::<BTreeSet<_>>().into_iter().collect())),
     }
 }
 
-/// The speed limits for single streaming sites, in every app. They come before the one for all of them.
+/// The speed limits for single streaming sites, in every app, and whose they are. They come before the one for all of them.
 pub(super) fn own_speeds<'a>(
     rules: &'a Rules,
     streaming: &'a [StreamingAddress],
-) -> impl Iterator<Item = &'a SpeedLimit> {
-    let is_streaming = |limit: &&SpeedLimit| {
+) -> impl Iterator<Item = (&'a SpeedLimit, String)> {
+    rules.speed_limits().filter(|limit| limit.app == App::Any).filter_map(|limit| {
         let host = &limit.destination.host;
         let is_part = |address: &Host| address == host || matches!(host, Host::Name(name) if address.has(name));
-        limit.app == App::Any && streaming.iter().any(|address| is_part(&address.host))
-    };
-    rules.speed_limits().filter(is_streaming)
+        Some((limit, streaming.iter().find(|address| is_part(&address.host))?.site.to_string()))
+    })
 }
 
 /// Worth pointing out.
@@ -187,6 +220,7 @@ impl<D: Desktop> Pages<D> {
             speed: activity.data.iter().map(|app| app.speed).sum(),
             apps,
             macos,
+            asked: self.asked(),
         }))
     }
 }
@@ -221,7 +255,9 @@ pub(super) fn places(activity: &Activity, app: &AppPath, time: MenuData) -> Vec<
     let place = |host: &Host, bytes, speed| {
         let is_there = |recent: &RecentConnection| recent.rule.destination.host == *host;
         let is_trying = recent_of(activity, app).any(|recent| is_there(recent) && recent.is_trying());
-        PlaceEntry { to: Destination { host: host.clone(), port: None }, bytes, speed, is_trying }
+        let was_blocked =
+            recent_of(activity, app).any(|recent| is_there(recent) && recent.rule.action == Action::Block);
+        PlaceEntry { to: Destination { host: host.clone(), port: None }, bytes, speed, is_trying, was_blocked }
     };
     let has_host = |PlaceUse { host, data }: &PlaceUse| Some(place(host.as_ref()?, time.of(data), data.speed));
     let mut places: Vec<PlaceEntry> = of_app.filter_map(has_host).collect();
@@ -245,7 +281,7 @@ pub(super) fn calls(rules: &Rules, activity: &Activity, app: &AppPath, time: Men
     let has_rule = rules.find(&App::At(app.clone()), &Destination::CALLS).is_some();
     let (bytes, speed) = data.map(|data| (time.of(data), data.speed)).unwrap_or_default();
     let is_known = data.is_some() || has_rule || recent.next().is_some();
-    is_known.then_some(PlaceEntry { to: Destination::CALLS, bytes, speed, is_trying })
+    is_known.then_some(PlaceEntry { to: Destination::CALLS, bytes, speed, is_trying, was_blocked: false })
 }
 
 fn recent_of<'a>(activity: &'a Activity, app: &AppPath) -> impl Iterator<Item = &'a RecentConnection> + Clone {
@@ -280,23 +316,27 @@ pub(super) fn by_site(places: Vec<PlaceEntry>) -> (Vec<SiteEntry>, Vec<PlaceEntr
 pub(super) fn usage(usage: &LimitUse, now: Moment) -> Html {
     let LimitUse { part, used, limit } = usage;
     let is_reached = used >= &limit.bytes;
+    let bar = html! {
+        span.bar.reached[is_reached] { i style={ "width:" (percent(*used, limit.bytes).min(100)) "%" } {} }
+    };
     html! {
         div.limit {
-            span.bar.reached[is_reached] { i style={ "width:" (percent(*used, limit.bytes).min(100)) "%" } {} }
-            small {
-                @if is_reached && part.is_everything() {
-                    "The limit of " (size(limit.bytes)) " is reached, so apps can’t connect until " (limit.next(now)) "."
-                } @else if is_reached {
-                    (part.label()) " has reached its limit of " (size(limit.bytes)) ". Doorman blocks it until " (limit.next(now)) "."
-                } @else {
-                    @if !part.is_everything() { (part.label()) ": " }
-                    (size(*used)) " of " (size(limit.bytes)) " "
-                    @match (limit.period, limit.until) {
-                        (Period::Total, Some(end)) => { "until " (end.brief(now)) }
-                        (_, None) => { (limit.span(now)) }
-                        (_, Some(end)) => { (limit.span(now)) ", until " (end.brief(now)) }
+            @if is_reached {
+                (bar)
+                small {
+                    @if part.is_everything() {
+                        "The limit of " (limit.size()) " is reached, so apps can’t connect until " (limit.next(now)) "."
+                    } @else {
+                        (part.label()) " has reached its limit of " (limit.size()) ". Doorman blocks it until " (limit.next(now)) "."
                     }
                 }
+            } @else {
+                p.left {
+                    @if !part.is_everything() { (part.label()) ": " }
+                    strong { (size(limit.bytes - used)) " left" } " of " (limit.size())
+                }
+                (bar)
+                small { (limit.outlook(now)) }
             }
         }
     }
@@ -310,6 +350,11 @@ pub(super) fn blinking_dot() -> Html {
 /// An icon, with that dot at its corner if there is something to mark.
 pub(super) fn marked(icon: Html, is_trying: bool) -> Html {
     html! { span.icon { (icon) @if is_trying { (blinking_dot()) } } }
+}
+
+/// A name in full, with what else there is to say about it. Without room for both, that stands below the name.
+pub(super) fn named(name: &str, facts: Html) -> Html {
+    html! { span.named { span.name { (name) } span.aside { (facts) } } }
 }
 
 /// A telephone, where a site has its icon.

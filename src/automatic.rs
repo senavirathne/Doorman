@@ -81,6 +81,19 @@ impl Schedule {
         }
     }
 
+    /// To come behind what happens then, such as `on weekdays from 09:00 to 17:00`.
+    pub(crate) fn when(&self, now: Moment) -> String {
+        let Self::EachWeek { days, from, to } = self else { return format!("from {}", self.label(now)) };
+        let days = match days {
+            [true, true, true, true, true, false, false] => "on weekdays".to_string(),
+            [false, false, false, false, false, true, true] => "at weekends".to_string(),
+            days if days.iter().all(|day| *day) => "every day".to_string(),
+            days => format!("on {}", list_of(&chosen(days).map(|day| NAMES[day].to_string()).collect::<Vec<_>>())),
+        };
+        let hours = format!(" from {} to {}", clock(*from), clock(end_of_hours(*to)));
+        days + if from == to { ", all day" } else { &hours }
+    }
+
     /// As in a file. Versions up to 0.7.5 can't read 24:00 behind a date.
     pub(crate) fn line(&self) -> String {
         match self {
@@ -109,10 +122,15 @@ fn at(day: Day, minutes: u16) -> Moment {
     Moment { day, hour: (minutes / 60) as u8, minute: (minutes % 60) as u8, second: 0 }
 }
 
+const NAMES: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+fn chosen(days: &[bool; 7]) -> impl Iterator<Item = usize> {
+    (0..7).filter(|day| days[*day])
+}
+
 /// Such as `Monday to Friday`, or `Monday, Wednesday and Friday`.
 fn days_label(days: &[bool; 7]) -> String {
-    const NAMES: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-    let chosen: Vec<usize> = (0..7).filter(|day| days[*day]).collect();
+    let chosen: Vec<usize> = chosen(days).collect();
     match chosen[..] {
         [0, .., 6] if chosen.len() == 7 => "Every day".to_string(),
         [first, _, .., last] if last - first + 1 == chosen.len() && chosen.len() > 2 => {

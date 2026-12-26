@@ -118,6 +118,12 @@ fn reads_the_filters_of_the_log() {
     let columns = vec![(Column::Program, "Edge".to_string()), (Column::Site, "^static".to_string())];
     let words = ["log", "--regex-in", "program", "Edge", "--regex-in", "site", "^static"];
     assert_eq!(command(&words), log(1, Filter { columns, ..Filter::default() }));
+    let names_only = Filter { without_addresses: true, ..Filter::default() };
+    assert_eq!(command(&["log", "--no-addresses"]), log(1, names_only));
+    for other in [&["--group-by", "host"][..], &["--by-country"]] {
+        let problem = mistake(&[&["log", "--no-addresses"], other].concat());
+        assert!(problem.contains("--no-addresses is only for the list of connections and --for-ai."), "{problem}");
+    }
     let form = LogForm::Groups(GroupBy::Site);
     let by_site = LogRequest { days: Days::Last(7), filter: Filter::default(), form };
     assert_eq!(command(&["log", "7", "--group-by", "site"]), Command::Log(by_site));

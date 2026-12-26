@@ -55,7 +55,7 @@ impl<D: Desktop> Pages<D> {
             Reset::History => "The log and the data use are empty now.",
             Reset::Everything => "Doorman is as on the first day.",
         };
-        if !self.desktop.change(&words(&[&"reset", &what]))? {
+        if !self.ask(&words(&[&"reset", &what]))? {
             return Ok(None);
         }
         what.for_user(&self.desktop.folder()).map_err(|error| error.to_string())?;
@@ -138,7 +138,7 @@ impl<D: Desktop> Pages<D> {
                 div.kinds role="radiogroup" aria-label="Warnings" {
                     @for (choice, title) in [
                         (Warnings::Off, "No warnings"),
-                        (Warnings::List, "Under Privacy"),
+                        (Warnings::List, "In the window"),
                         (Warnings::Notify, "Also as notifications"),
                     ] {
                         a role="radio" aria-checked=(choice == warnings) href={ "?settings&warnings=" (choice) } { (title) }

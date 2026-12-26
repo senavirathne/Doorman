@@ -22,6 +22,8 @@ pub struct FakeDesktop {
     pub questions: RefCell<Vec<String>>,
     /// Lines of the log. The number only tells whoever reads the test how many days it takes to go back to them.
     pub log: Vec<(u16, LoggedConnection)>,
+    /// What comes in while someone looks at a page.
+    pub new_lines: RefCell<Vec<LoggedConnection>>,
     /// Which days a page has asked for.
     pub reads: RefCell<Vec<String>>,
     pub copied: RefCell<String>,
@@ -44,6 +46,8 @@ pub struct FakeDesktop {
     pub has_quit: Cell<bool>,
     /// Whether the user cancels each question.
     pub cancels: Cell<bool>,
+    /// What happens in the app while macOS asks.
+    pub while_asking: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl Desktop for &FakeDesktop {
@@ -59,6 +63,9 @@ impl Desktop for &FakeDesktop {
         // Going back to what someone has approved needs no approval.
         if words[0] != "undo" {
             self.questions.borrow_mut().push(Question::new(&step, &changes, self.log_size().as_ref(), "")?.text);
+            if let Some(happens) = &*self.while_asking.borrow() {
+                happens();
+            }
             if self.cancels.get() {
                 return Ok(false);
             }
@@ -87,7 +94,8 @@ impl Desktop for &FakeDesktop {
         self.activity.as_ref()?;
         self.reads.borrow_mut().push(days.to_string());
         let days = days.range(self.now().day);
-        Some(Box::new(self.log.iter().map(|(_, line)| line.clone()).filter(move |line| days.contains(&line.start.day))))
+        let lines = self.log.iter().map(|(_, line)| line.clone()).chain(self.new_lines.borrow().clone());
+        Some(Box::new(lines.filter(move |line| days.contains(&line.start.day))))
     }
 
     fn data_history(&self, days: u16) -> Option<Vec<DayUse>> {
@@ -188,6 +196,7 @@ impl FakeDesktop {
             choice,
             questions,
             log,
+            new_lines: RefCell::default(),
             reads: RefCell::default(),
             copied,
             saved,
@@ -203,6 +212,7 @@ impl FakeDesktop {
             runs: Cell::new(true),
             has_quit: Cell::default(),
             cancels: Cell::default(),
+            while_asking: RefCell::default(),
         }
     }
 
@@ -266,7 +276,7 @@ pub fn from(page: &str, label: &str) -> String {
     format!("<main {rest}")
 }
 
-/// Whether the switch with this label is "true", "false" or "mixed".
+/// Whether the switch with this label is "true" or "false".
 pub fn state<'a>(page: &'a str, label: &str) -> &'a str {
     let (_, rest) =
         tag(page, label).unwrap_or_else(|| panic!("no {label:?} in {page}")).split_once("aria-checked=\"").unwrap();

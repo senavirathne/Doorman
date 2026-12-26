@@ -89,8 +89,7 @@ pub(super) fn section(
 fn entry(profile: &Profile, part: &Part, limit: &Limit, usage: Option<&LimitUse>, now: Moment) -> Html {
     let name = if part.is_everything() { "Everything".to_string() } else { part.label() };
     let used = usage.map(|usage| format!("{} used {}", size(usage.used), usage.limit.span(now)));
-    let end = limit.until.map(|end| format!("until {}", end.brief(now)));
-    let note = [used, end].into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let note = used.into_iter().chain([limit.outlook(now)]).collect::<Vec<_>>().join(" · ");
     html! {
         li {
             span.app { strong { (name) } small { (note) } }

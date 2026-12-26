@@ -3,11 +3,13 @@
 
 mod fake_desktop;
 
+use std::cell::RefCell;
 use std::fs;
+use std::rc::Rc;
 
-use doorman::{AiApps, AiChanges, Blocklist, Kind, ListsInUse, Options, Period, Profiles, Purpose, VERSION};
+use doorman::{AiApps, AiChanges, Blocklist, Kind, ListsInUse, Options, Pages, Period, Profiles, Purpose, VERSION};
 
-use fake_desktop::{FakeDesktop, choice, link, state, tag, texts};
+use fake_desktop::{FakeDesktop, choice, link, open, state, tag, texts};
 
 const EDGE: &str = "/Applications/Microsoft Edge.app";
 const DATA: [&str; 7] = [
@@ -96,6 +98,48 @@ fn every_page_can_change_the_mode() {
     assert!(!mac.open("doorman://window/?connections").contains("<nav"), "the window follows");
 }
 
+/// At a glance: whether it does something, what new apps may do, and what comes next.
+#[test]
+fn the_window_says_what_doorman_does() {
+    let mac = mac("state", "allow * *\n");
+    let state = || {
+        let page = mac.open("doorman://window/");
+        let (_, state) = page.split_once("<p class=\"state\">").unwrap_or(("", ""));
+        state.split_once("</p>").map(|(state, _)| state.to_string()).unwrap_or_default()
+    };
+    assert_eq!(state(), "Doorman is on. New apps can connect.");
+    let profiles = Profiles::new(mac.folder.join("doorman.rules"));
+    let [default, work, ask] = ["Default", "Work", "New"].map(|name| name.parse().unwrap());
+    profiles.add(&work, Kind::AllowList).unwrap();
+    profiles.add(&ask, Kind::Ask).unwrap();
+    mac.open("doorman://window/?schedule&profile=Work&wed=on&from=09:00&to=17:00");
+    assert_eq!(state(), "Doorman is on. New apps can connect. Next: Work, tomorrow 09:00.");
+    profiles.switch_to(&work).unwrap();
+    assert_eq!(state(), "Doorman is on. New apps can’t connect. Next: Work, tomorrow 09:00.");
+    profiles.switch_to(&ask).unwrap();
+    assert!(state().starts_with("Doorman is on. It asks you about new apps."), "{}", state());
+    profiles.switch_to(&default).unwrap();
+    mac.open("doorman://window/?schedule&profile=Work&tue=on&from=09:00&to=17:00");
+    let chosen = "It is time for Work, but someone has chosen Default. That stays until 17:00.";
+    assert_eq!(state(), format!("Doorman is on. New apps can connect. {chosen}"));
+}
+
+#[test]
+fn the_simple_mode_says_until_when_doorman_is_off() {
+    let mac = mac("off-until", "allow * *\n");
+    mac.open("doorman://window/?use=");
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        assert!(
+            mac.open(address).contains("Doorman is off, so every app can connect. Choose a profile to turn it on.")
+        );
+    }
+    mac.open("doorman://window/?schedule&profile=Off&tue=on&from=09:00&to=17:00");
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        let page = mac.open(address);
+        assert!(page.contains("Doorman is off until 17:00, so every app can connect."), "{page}");
+    }
+}
+
 /// Someone approves it with a fingerprint or the password, as in the menu.
 #[test]
 fn a_switch_blocks_an_app() {
@@ -113,6 +157,105 @@ fn a_switch_blocks_an_app() {
     assert!(state(&page, "Dropbox") == "true" && !page.contains("role=\"alert\""), "nothing has changed: {page}");
 }
 
+/// What the page shows and says about the last click.
+fn answer(page: &str) -> (String, String) {
+    let notes: Vec<&str> = page.split(" class=\"answer").skip(1).collect();
+    assert!(notes.len() < 2, "it says so only once: {page}");
+    let Some(note) = notes.first() else { return Default::default() };
+    let (attributes, rest) = note.split_once('>').unwrap();
+    let said = attributes.split_once("data-said=\"").unwrap().1.split_once('"').unwrap().0;
+    (rest.split_once('<').unwrap().0.to_string(), said.to_string())
+}
+
+/// Otherwise nobody knows whether something has changed, or whether Doorman has noticed the click at all.
+#[test]
+fn the_answer_to_a_click_stands_next_to_it() {
+    let call = "at - 0 0 60000000 60000000 /Applications/Dropbox.app";
+    let mac = FakeDesktop::simple("simple-answer", "allow * *\n", &[&DATA[..], &[call]].concat());
+    Profiles::new(mac.folder.join("doorman.rules")).add(&"Work".parse().unwrap(), Kind::AllowList).unwrap();
+    let app = "app=%2FApplications%2FDropbox.app";
+    let edge = "app=%2FApplications%2FMicrosoft+Edge.app";
+    for (click, before, after, name, verb) in [
+        (format!("{app}&set=block"), "allowed", "blocked", "Dropbox", "is"),
+        (format!("{app}&to=calls&set=allow"), "blocked", "allowed", "Calls, games etc. of Dropbox", "are"),
+        (format!("{edge}&site=www.facebook.com&set=block"), "allowed", "blocked", "Facebook in Microsoft Edge", "is"),
+        ("quality=1.1+Mbit/s".into(), "in full quality", "at most 1.1 Mbit/s", "Videos", "are"),
+        ("ads=on".into(), "allowed", "blocked", "Ads and trackers", "are"),
+        ("amount=2+GB&time=a+day".into(), "unlimited", "limited to 2 GB each day", "Data use", "is"),
+        ("use=Work".into(), "in use", "in use", "Work", "is"),
+    ] {
+        let address = format!("doorman://window/?{click}");
+        mac.cancels.set(true);
+        let name_before = if name == "Work" { "Default" } else { name };
+        let cancelled =
+            (format!("Cancelled · still {before}"), format!("Cancelled. {name_before} {verb} still {before}."));
+        assert_eq!(answer(&mac.open(&address)), cancelled, "{click}");
+        mac.cancels.set(false);
+        let (first, rest) = after.split_at(1);
+        let done = (format!("{}{rest} now", first.to_uppercase()), format!("{name} {verb} {after} now."));
+        assert_eq!(answer(&mac.open(&address)), done, "{click}");
+    }
+    assert_eq!(answer(&mac.open("doorman://window/")), Default::default(), "nobody has clicked");
+}
+
+/// Each page only speaks of what someone has clicked there.
+#[test]
+fn an_answer_doesnt_come_up_on_another_page() {
+    let mac = mac("answer-once", "allow * *\n");
+    let pages = mac.pages();
+    let cancelled = "Cancelled. Nothing has changed.";
+    mac.cancels.set(true);
+    open(&pages, "doorman://window/?app=%2FApplications%2FDropbox.app&set=block");
+    assert!(!open(&pages, "doorman://window/?settings").contains(cancelled));
+    let schedule = open(&pages, "doorman://window/?schedule&profile=Off&mon=on&from=09:00&to=17:00");
+    assert!(schedule.contains(cancelled), "{schedule}");
+    assert!(!open(&pages, "doorman://window/?").contains(cancelled));
+}
+
+/// It has other rows, with single hosts.
+#[test]
+fn the_advanced_menu_answers_too() {
+    let mac = mac("answer-menu", "allow * *\n");
+    fs::write(mac.folder.join("settings"), "mode advanced\n").unwrap();
+    let menu = "doorman://window/?menu";
+    let dropbox = format!("{menu}&app=%2FApplications%2FDropbox.app&set=block");
+    let host = format!("{menu}&rule={}", format!("block {EDGE} www.facebook.com").replace(' ', "+"));
+    mac.cancels.set(true);
+    assert_eq!(answer(&mac.open(&dropbox)).1, "Cancelled. Dropbox is still allowed.");
+    assert_eq!(answer(&mac.open(&host)).0, "Cancelled · still allowed");
+    mac.cancels.set(false);
+    assert_eq!(answer(&mac.open(&host)).1, "www.facebook.com in Microsoft Edge is blocked now.");
+    assert_eq!(answer(&mac.open(&dropbox)).0, "Blocked now");
+}
+
+/// The page loads again each second meanwhile. It shows what applies until someone approves the change, and another click
+/// doesn't make macOS ask twice.
+#[test]
+fn a_page_says_that_macos_asks() {
+    let mac: &'static FakeDesktop = Box::leak(Box::new(mac("waiting", "allow * *\n")));
+    let pages: &'static Pages<&FakeDesktop> = Box::leak(Box::new(mac.pages()));
+    let is_asking = move || pages.open("doorman://window/asking").body;
+    let seen: Rc<RefCell<Vec<String>>> = Rc::default();
+    let block = "doorman://window/?app=%2FApplications%2FDropbox.app&set=block";
+    let sees = Rc::clone(&seen);
+    *mac.while_asking.borrow_mut() = Some(Box::new(move || {
+        sees.borrow_mut().extend(["doorman://window/?", block].map(|address| open(pages, address)));
+        assert_eq!(is_asking(), "yes");
+    }));
+    let page = open(pages, block);
+    assert_eq!((mac.questions.borrow().len(), seen.borrow().len()), (1, 2));
+    for page in &*seen.borrow() {
+        assert_eq!((state(page, "Dropbox"), answer(page).0.as_str()), ("true", "Waiting for macOS approval…"));
+    }
+    assert!(seen.borrow()[1].contains("Answer the question that macOS shows first."), "the other click has no effect");
+    assert_eq!(
+        (state(&page, "Dropbox"), answer(&page).0.as_str(), is_asking().as_str()),
+        ("false", "Blocked now", "no")
+    );
+    assert_eq!(answer(&open(pages, "doorman://window/?")).0, "Blocked now", "it stays when the page loads again");
+    fs::remove_dir_all(&mac.folder).unwrap();
+}
+
 /// The app does what the pin says, and the page only shows it.
 #[test]
 fn the_menu_can_be_pinned() {
@@ -125,6 +268,23 @@ fn the_menu_can_be_pinned() {
         let (main, pin) = (menu.find("</main>").unwrap(), menu.find("aria-label=\"Pin\"").unwrap());
         assert!(main < pin, "it stays as it is when the numbers count on");
         assert_eq!(link(&mac.open("doorman://window/"), "Pin"), None, "the window is one already");
+    }
+}
+
+/// Whoever opens an app to look at its sites can't change anything by that. With the keyboard and VoiceOver, these are two
+/// controls.
+#[test]
+fn a_switch_is_apart_from_what_opens_an_app() {
+    let mac = mac("apart", "allow * *\n");
+    for mode in ["simple", "advanced"] {
+        fs::write(mac.folder.join("settings"), format!("mode {mode}\n")).unwrap();
+        let page = mac.open("doorman://window/?menu");
+        let openers: Vec<&str> =
+            page.split("<summary").skip(1).map(|part| part.split_once("</summary>").unwrap().0).collect();
+        assert!(openers.iter().any(|opener| opener.contains("of Dropbox\"")), "{page}");
+        assert!(!openers.iter().any(|opener| opener.contains("<a ") || opener.contains("<select")), "{page}");
+        let (switch, opener) = (page.find("aria-label=\"Dropbox\"").unwrap(), page.find("of Dropbox\"").unwrap());
+        assert!(switch < opener, "with the keyboard, the switch comes first, and then the sites: {page}");
     }
 }
 
@@ -148,9 +308,9 @@ fn a_red_dot_blinks_while_an_app_keeps_trying() {
     mac.activity = Some([&DATA[..], &new].concat().join("\n").parse().unwrap());
     for page in open(&mac) {
         let apps = ["Sites of Microsoft Edge", "Sites of Dropbox"];
-        assert_eq!(blinking(&page, "<details", &apps), ["Sites of Microsoft Edge"], "{page}");
-        let sites = ["title=\"Facebook\"", "title=\"WhatsApp\""];
-        assert_eq!(blinking(&page, "<li", &sites), ["title=\"Facebook\""], "{page}");
+        assert_eq!(blinking(&page, "<div class=\"entry\"", &apps), ["Sites of Microsoft Edge"], "{page}");
+        let sites = [">Facebook<", ">WhatsApp<"];
+        assert_eq!(blinking(&page, "<li", &sites), [">Facebook<"], "{page}");
         assert!(!page.contains(">Trying") && !page.contains("title=\"Trying"), "the dot has no text: {page}");
     }
 }
@@ -163,6 +323,19 @@ fn an_app_that_is_off_stays_on_the_list() {
     assert!(tag(&page, "Mail").is_none(), "that one may connect: {page}");
     assert_eq!(state(&mac.click(&page, "Chess"), "Dropbox"), "true");
     assert_eq!(mac.current_rules(), "allow * *\nblock /Applications/Mail.app example.com\n");
+}
+
+/// Also what someone has blocked long ago, or an AI. Without a try in the log, there is nothing to explain.
+#[test]
+fn a_site_that_a_rule_blocks_has_an_explanation() {
+    let rules = format!("allow * *\nblock {EDGE} site:facebook.com\nblock {EDGE} site:web.whatsapp.com\n");
+    let tried = "block /Applications/Microsoft Edge.app www.facebook.com:443";
+    let mac = FakeDesktop::simple("simple-ruled", &rules, &[&DATA[..], &[tried]].concat());
+    let page = mac.open("doorman://window/");
+    let why = "?why&app=%2FApplications%2FMicrosoft+Edge.app&to=www.facebook.com";
+    assert_eq!(link(&page, "Why is Facebook blocked?"), Some(format!("{why}&back=%3F")));
+    assert_eq!(link(&page, "Why is WhatsApp blocked?"), None);
+    assert_eq!(link(&mac.open("doorman://window/?menu"), "Why is Facebook blocked?"), Some(format!("open{why}")));
 }
 
 #[test]
@@ -281,17 +454,85 @@ fn a_site_is_on_or_off_whatever_the_rules_say_about_its_hosts() {
     );
     assert_eq!(mac.current_rules(), expected);
 
-    fs::write(mac.folder.join("doorman.rules"), format!("allow * *\nblock {EDGE} www.facebook.com\n")).unwrap();
+    fs::write(mac.folder.join("doorman.rules"), "allow * *\n").unwrap();
     mac.listed = Blocklist::from("whatsapp.com");
     let page = mac.open("doorman://window/");
-    assert_eq!((state(&page, facebook), state(&page, whatsapp)), ("mixed", "false"), "only a part of it is blocked");
-    assert!(
-        texts(&page).contains(&"on a blocklist".into()) && texts(&page).contains(&"partly blocked".into()),
-        "{page}"
-    );
-    assert_eq!(state(&mac.click(&page, facebook), facebook), "true");
+    assert!(state(&page, whatsapp) == "false" && texts(&page).contains(&"on a blocklist".into()), "{page}");
     assert_eq!(state(&mac.click(&page, whatsapp), whatsapp), "true");
     assert_eq!(mac.current_rules(), format!("allow * *\nallow {EDGE} site:web.whatsapp.com\n"));
+}
+
+/// The middle between on and off would say nothing, and a click on it could only guess.
+#[test]
+fn what_doorman_would_ask_about_is_no_switch() {
+    let mac = mac("ask", "");
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        fs::write(mac.folder.join("doorman.rules"), "").unwrap();
+        let page = mac.open(address);
+        for label in ["Dropbox", "Microsoft Edge to Facebook"] {
+            assert!(tag(&page, label).is_none() && choice(&page, label) == "Ask", "{label}: {page}");
+        }
+        assert!(texts(&page).contains(&"Ask on next connection".into()), "{page}");
+        let menu = if address.ends_with("menu") { "menu=&" } else { "" };
+        let page = mac.open(&format!("doorman://window/?{menu}app=%2FApplications%2FDropbox.app&set=block"));
+        assert!(state(&page, "Dropbox") == "false" && choice(&page, "Microsoft Edge") == "Ask", "{page}");
+        assert_eq!(mac.current_rules(), "block /Applications/Dropbox.app *\n");
+    }
+}
+
+/// People see what is different before they change the whole site, and what would be replaced.
+#[test]
+fn a_site_with_exceptions_can_be_reviewed() {
+    let rules =
+        format!("allow * *\nblock {EDGE} www.facebook.com until 2026-12-22 18:00\nblock {EDGE} video.xx.fbcdn.net\n");
+    let mac = mac("review", &rules);
+    let label = "Review Microsoft Edge to Facebook";
+    let menu = mac.open("doorman://window/?menu");
+    let page = mac.open("doorman://window/");
+    for page in [&page, &menu] {
+        assert!(tag(page, "Microsoft Edge to Facebook").is_none(), "neither on nor off: {page}");
+        assert!(
+            texts(page).contains(&"2 of 3 addresses blocked".into()),
+            "also the one that only a rule names: {page}"
+        );
+    }
+    assert_eq!(link(&menu, label).unwrap(), format!("open{}", link(&page, label).unwrap()), "in the window");
+
+    let review = mac.click(&page, label);
+    let dialog = review.split_once("role=\"dialog\"").unwrap().1;
+    let words = texts(&format!("<main {dialog}")).join("|");
+    assert!(words.starts_with("Facebook in Microsoft Edge|2 of 3 addresses blocked|"), "{words}");
+    assert!(words.contains("|www.facebook.com|blocked until 18:00|"), "{words}");
+    let hosts = ["www.facebook.com", "static.xx.fbcdn.net", "video.xx.fbcdn.net"];
+    let states = |page: &str| hosts.map(|host| state(page, &format!("Microsoft Edge to {host}")).to_string());
+    assert_eq!(states(&review), ["false", "true", "false"]);
+    let replaced = "“Allow all” and “Block all” replace your rules for www.facebook.com and video.xx.fbcdn.net.";
+    assert!(words.contains(replaced), "{words}");
+    assert!(review.contains("data-live=\"?review="), "it stays open: {review}");
+    assert_eq!((link(&review, "Done").as_deref(), mac.current_rules()), (Some("?"), rules.clone()));
+
+    mac.cancels.set(true);
+    mac.click(&review, "Allow all…");
+    assert_eq!(mac.current_rules(), rules, "nobody has approved it");
+    mac.cancels.set(false);
+    let one = mac.click(&review, "Microsoft Edge to video.xx.fbcdn.net");
+    assert_eq!(states(&one), ["false", "true", "true"], "only this one, and the others stay on the screen");
+    let blocked = mac.click(&one, "Block all…");
+    assert!(
+        state(&blocked, "Microsoft Edge to Facebook") == "false" && !blocked.contains("role=\"dialog\""),
+        "{blocked}"
+    );
+    fs::write(mac.folder.join("doorman.rules"), &rules).unwrap();
+    let allowed = mac.click(&review, "Allow all…");
+    assert_eq!((state(&allowed, "Microsoft Edge to Facebook"), mac.current_rules().as_str()), ("true", "allow * *\n"));
+
+    let ask = format!("allow {EDGE} www.facebook.com\nallow {EDGE} site:web.whatsapp.com\n");
+    fs::write(mac.folder.join("doorman.rules"), ask).unwrap();
+    let page = mac.open("doorman://window/");
+    assert!(texts(&page).contains(&"1 of 2 addresses allowed".into()), "Doorman asks about the other: {page}");
+    assert_eq!(choice(&mac.click(&page, label), "Microsoft Edge to static.xx.fbcdn.net"), "Ask");
+    let gone = mac.open("doorman://window/?review=www.facebook.com&app=%2FApplications%2FGone.app");
+    assert!(!gone.contains("role=\"dialog\""), "{gone}");
 }
 
 #[test]
@@ -304,9 +545,30 @@ fn videos_can_be_smaller_on_every_site() {
     assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 1.1 Mbit/s\n");
     mac.open("doorman://window/?quality=2.5+Mbit/s");
     assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 2.5 Mbit/s\n");
-    for rules in ["slow streaming to 3 Mbit/s", "slow streaming to 1.1 Mbit/s\nslow * *.googlevideo.com to 3 Mbit/s"] {
+    let instagram = "slow * instagram*.fbcdn.net to 5 Mbit/s\nslow * *.cdninstagram.com to 5 Mbit/s";
+    let netflix = "slow * *.nflxvideo.net to 5 Mbit/s";
+    for (rules, chosen, note) in [
+        ("slow streaming to 3 Mbit/s", "At most 3 Mbit/s", "On streaming sites"),
+        (
+            &format!("slow streaming to 1.1 Mbit/s\n{instagram}\n{netflix}\nslow * *.googlevideo.com to 3 Mbit/s"),
+            "Different speeds",
+            "3 sites have a speed of their own. A choice here replaces them.",
+        ),
+        (
+            &format!("{instagram}\n{netflix}"),
+            "Different speeds",
+            "Instagram and Netflix have a speed of their own. A choice here replaces them.",
+        ),
+        (
+            "slow streaming to 1.1 Mbit/s\nslow * *.googlevideo.com to 3 Mbit/s",
+            "Different speeds",
+            "YouTube has a speed of its own. A choice here replaces it.",
+        ),
+    ] {
         fs::write(mac.folder.join("doorman.rules"), format!("allow * *\n{rules}\n")).unwrap();
-        assert_eq!(choice(&mac.open("doorman://window/"), "Video quality"), "As in the advanced mode", "{rules}");
+        let page = mac.open("doorman://window/");
+        assert_eq!(choice(&page, "Video quality"), chosen, "{rules}");
+        assert!(texts(&page).contains(&note.into()), "{note}: {page}");
     }
     let page = mac.open("doorman://window/?quality=0.7+Mbit/s");
     assert_eq!(choice(&page, "Video quality"), "About 360p", "it applies to every site again");
@@ -332,64 +594,157 @@ fn the_video_quality_of_doorman_0_3_still_counts() {
     assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 2.5 Mbit/s\n");
 }
 
-/// It counts from now on, and most limits end by themselves.
+/// Someone fills in both before macOS asks, once. Until then, nothing changes.
 #[test]
-fn the_data_can_have_a_limit() {
-    let mut mac = mac("limit", "allow * *\n");
+fn a_new_limit_needs_one_approval() {
+    let mac = mac("limit", "allow * *\n");
     let page = mac.open("doorman://window/");
-    assert_eq!(choice(&page, "Data limit"), "None");
-    assert!(!page.contains("aria-label=\"Time of the limit\"") && page.contains("name=\"time\" value=\"for 24 h\""));
-    let page = mac.open("doorman://window/?amount=1+GB&time=for+24+h");
-    assert_eq!((choice(&page, "Data limit"), choice(&page, "Time of the limit")), ("1 GB", "For 24 hours"));
-    let limit = mac.current_limit().unwrap();
-    assert_eq!((limit.bytes, limit.period), (1_000_000_000, Period::Total));
-    assert_eq!(limit.from.unwrap().in_minutes(24 * 60), limit.until.unwrap());
-    for (time, title) in [("for 7 days", "For 7 days"), ("until midnight", "Until midnight"), ("a day", "Each day")] {
-        let page = mac.open(&format!("doorman://window/?amount=500+MB&time={}", time.replace(' ', "+")));
-        assert_eq!((choice(&page, "Data limit"), choice(&page, "Time of the limit")), ("500 MB", title));
-    }
-    mac.open("doorman://window/?amount=none&time=a+day");
-    assert_eq!(mac.current_rules(), "allow * *\n");
-    assert_eq!(mac.questions.borrow().last().unwrap(), "remove the limit of the profile “Default”");
-
-    for (limit, amount, time) in [
-        ("300 MB a day", "300 MB", "Each day"),
-        ("2 GB from 2026-12-22 14:05 until 2026-12-25 18:00", "2 GB", "Until 25 December 18:00"),
-        ("1 GB a day from 2026-12-22 14:05 until 2026-12-25 18:00", "1 GB", "Each day until 25 December 18:00"),
+    assert!(texts(&page).contains(&"Then every app stops".into()), "{page}");
+    let page = mac.click(&page, "Set a limit…");
+    assert_eq!((choice(&page, "Amount"), choice(&page, "Duration")), ("1 GB", "For 24 hours"));
+    assert!(page.contains("name=\"limit\""), "a choice only shows what it would mean: {page}");
+    for (amount, time, chosen, end) in [
+        ("500 MB", "a day", ("500 MB", "Each day"), "Renews at midnight"),
+        ("2 GB", "a month", ("2 GB", "Each month"), "Renews on 1 January"),
+        ("5 GB", "for 7 days", ("5 GB", "For 7 days"), "Ends on 29 December at 16:00"),
+        ("1 GB", "until midnight", ("1 GB", "Until midnight"), "Ends at midnight"),
+        ("500 MB", "a day", ("500 MB", "Each day"), "Renews at midnight"),
     ] {
-        fs::write(mac.folder.join("doorman.rules"), format!("allow * *\nlimit {limit}\n")).unwrap();
-        let page = mac.open("doorman://window/");
-        assert_eq!((choice(&page, "Data limit"), choice(&page, "Time of the limit")), (amount, time), "{limit}");
+        let page = mac.open(&editor(amount, time));
+        assert_eq!((choice(&page, "Amount"), choice(&page, "Duration")), chosen);
+        let words = texts(&page).join("|");
+        assert!(words.contains(&format!("|{amount} available from now|{end}|")), "{words}");
+        assert!(
+            page.contains(&format!(
+                "data-live=\"{}\"",
+                editor(amount, time).replace("doorman://window/", "").replace('&', "&amp;")
+            )),
+            "it stays open: {page}"
+        );
     }
+    assert!(mac.current_rules() == "allow * *\n" && mac.questions.borrow().is_empty());
 
-    let with_limit =
-        |used: u64, limit: &str| [&DATA[..], &[&format!("limit {used} {limit}")]].concat().join("\n").parse().ok();
-    mac.activity = with_limit(120_000_000, "300 MB a day");
-    assert!(texts(&mac.open("doorman://window/?menu")).contains(&"120.0 MB of 300.0 MB today".into()));
-    mac.activity = with_limit(300_000_000, "300 MB a day");
-    let reached = "The limit of 300.0 MB is reached, so apps can’t connect until tomorrow.";
+    let page = mac.click(&mac.open(&editor("500 MB", "a day")), "Set 500 MB limit…");
+    assert_eq!(*mac.questions.borrow(), ["limit the profile “Default” to 500 MB a day"]);
+    let limit = mac.current_limit().unwrap();
+    assert_eq!((limit.bytes, limit.period, limit.until), (500_000_000, Period::Day, None));
+    assert!(!page.contains("aria-label=\"Amount\""), "{page}");
+    assert!(texts(&mac.open("doorman://window/")).contains(&"500 MB each day".into()));
+}
+
+fn editor(amount: &str, time: &str) -> String {
+    format!("doorman://window/?limit=&amount={}&time={}", amount.replace(' ', "+"), time.replace(' ', "+"))
+}
+
+const LIMIT: &str = "1 GB from 2026-12-22 14:05 until 2026-12-23 14:05";
+
+/// So much of the limit is used.
+fn mac_with_limit(name: &str, used: u64, limit: &str) -> FakeDesktop {
+    let usage = format!("limit {used} {limit}");
+    let rules = format!("allow * *\nlimit {limit}\n");
+    FakeDesktop::simple(&format!("simple-{name}"), &rules, &[&DATA[..], &[&usage]].concat())
+}
+
+#[test]
+fn a_limit_says_what_is_left_and_until_when() {
+    for (index, (used, limit, left, end)) in [
+        (424_000_000, LIMIT, "576.0 MB left|of 1 GB", "Ends tomorrow at 14:05"),
+        (120_000_000, "300 MB a day", "180.0 MB left|of 300 MB", "Renews at midnight"),
+        (0, "2 GB a month", "2.00 GB left|of 2 GB", "Renews on 1 January"),
+        (
+            0,
+            "2 GB from 2026-12-22 14:05 until 2026-12-25 18:00",
+            "2.00 GB left|of 2 GB",
+            "Ends on 25 December at 18:00",
+        ),
+        (0, "2 GB from 2026-12-22 14:05 until 2026-12-22 18:00", "2.00 GB left|of 2 GB", "Ends at 18:00"),
+        (
+            0,
+            "1 GB a day from 2026-12-22 14:05 until 2026-12-25 18:00",
+            "1.00 GB left|of 1 GB",
+            "Renews at midnight, ends on 25 December at 18:00",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mac = mac_with_limit(&format!("left-{index}"), used, limit);
+        for address in ["doorman://window/", "doorman://window/?menu"] {
+            let words = texts(&mac.open(address)).join("|");
+            assert!(words.contains(&format!("|{left}|{end}|")), "{left}, {end}: {words}");
+        }
+    }
+    let mac = mac_with_limit("reached", 300_000_000, "300 MB a day");
+    let reached = "The limit of 300 MB is reached, so apps can’t connect until tomorrow.";
     assert!(texts(&mac.open("doorman://window/")).contains(&reached.into()), "{}", mac.open("doorman://window/"));
 }
 
-/// Such as after buying more. It needs one click, and no arithmetic.
+/// That isn't more on top of what is left, so it doesn't say so.
 #[test]
-fn there_can_be_more_of_the_same() {
-    let rules = "allow * *\nlimit 1 GB from 2026-12-22 14:05 until 2026-12-23 14:05\n";
-    let mut mac = mac("more", rules);
-    let usage = "limit 1000000000 1 GB from 2026-12-22 14:05 until 2026-12-23 14:05";
-    mac.activity = [&DATA[..], &[usage]].concat().join("\n").parse().ok();
+fn a_limit_can_start_again() {
+    let mac = mac_with_limit("again", 424_000_000, LIMIT);
+    assert_eq!(link(&mac.open("doorman://window/?menu"), "Edit limit…").as_deref(), Some("open?limit"));
+    let page = mac.click(&mac.open("doorman://window/"), "Edit limit…");
+    assert_eq!((choice(&page, "Amount"), choice(&page, "Duration")), ("1 GB", "For 24 hours"));
+    let words = texts(&page).join("|");
+    assert!(words.contains("|576.0 MB left|of 1 GB|Ends tomorrow at 14:05|"), "that still counts: {words}");
+    assert!(words.contains("|1 GB available from now|Ends tomorrow at 16:00|"), "{words}");
+    assert!(words.contains("The count starts at zero. What is left now isn’t added."), "{words}");
+
+    let before = mac.current_rules();
+    assert_eq!(link(&page, "Cancel").as_deref(), Some("?"));
+    mac.cancels.set(true);
+    let cancelled = mac.click(&page, "Restart 1 GB limit…");
+    assert_eq!(mac.current_rules(), before, "the count and the end stay");
+    assert!(texts(&cancelled).join("|").contains("|576.0 MB left|of 1 GB|Ends tomorrow at 14:05|"), "{cancelled}");
+    mac.cancels.set(false);
+    mac.click(&page, "Restart 1 GB limit…");
+    let limit = mac.current_limit().unwrap();
+    assert_eq!(limit.from, Some("2026-12-22 16:00".parse().unwrap()), "it counts from now on");
+    assert_eq!(limit.until, Some("2026-12-23 16:00".parse().unwrap()));
+    assert_eq!(mac.questions.borrow().len(), 2, "one for each time that someone wanted it");
+}
+
+/// Then people want to go on, and not to edit something.
+#[test]
+fn a_limit_that_is_reached_leads_to_a_new_one() {
+    let mac = mac_with_limit("reached-again", 1_000_000_000, LIMIT);
+    let reached = "The limit of 1 GB is reached, so apps can’t connect until tomorrow 14:05.";
     for address in ["doorman://window/", "doorman://window/?menu"] {
-        fs::write(mac.folder.join("doorman.rules"), rules).unwrap();
         let page = mac.open(address);
-        let usage = usage.replace("limit 1000000000", "limit 424000000");
-        let other = FakeDesktop::simple("more-used", rules, &[&DATA[..], &[&usage]].concat());
-        assert!(texts(&other.open(address)).contains(&"424.0 MB of 1.00 GB until tomorrow 14:05".into()));
-        let reached = "The limit of 1.00 GB is reached, so apps can’t connect until tomorrow 14:05.";
         assert!(texts(&page).contains(&reached.into()), "{page}");
-        mac.click(&page, "1 GB more");
-        let limit = mac.current_limit().unwrap();
-        assert_ne!(limit.from, Some("2026-12-22 14:05".parse().unwrap()), "it counts from now on");
-        assert_eq!(limit.from.unwrap().in_minutes(24 * 60), limit.until.unwrap());
+        assert!(link(&page, "Restart 1 GB limit…").unwrap().ends_with("?limit"), "{page}");
+    }
+}
+
+#[test]
+fn a_limit_can_go_away() {
+    let mac = mac_with_limit("none", 0, "500 MB a day");
+    let page = mac.click(&mac.open("doorman://window/?limit"), "Cancel");
+    assert!(!page.contains("aria-label=\"Amount\"") && mac.questions.borrow().is_empty(), "{page}");
+    let page = mac.open(&editor("none", "a day"));
+    assert!(texts(&page).join("|").contains("|No limit|Apps can use as much data as they want.|"), "{page}");
+    assert!(page.contains("name=\"time\" value=\"a day\""), "it is there again with another amount: {page}");
+    mac.click(&page, "Remove the limit…");
+    assert_eq!(mac.current_rules(), "allow * *\n");
+    assert_eq!(*mac.questions.borrow(), ["remove the limit of the profile “Default”"]);
+}
+
+/// Someone has filled these in elsewhere.
+#[test]
+fn the_editor_has_every_present_limit() {
+    for (index, (limit, amount, time)) in [
+        ("300 MB a day", "300 MB", "Each day"),
+        ("2 GB from 2026-12-22 14:05 until 2026-12-25 18:00", "2 GB", "Until 25 December 18:00"),
+        ("1 GB a day from 2026-12-22 14:05 until 2026-12-25 18:00", "1 GB", "Each day until 25 December 18:00"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mac = mac_with_limit(&format!("present-{index}"), 0, limit);
+        let page = mac.open("doorman://window/?limit");
+        assert_eq!((choice(&page, "Amount"), choice(&page, "Duration")), (amount, time), "{limit}");
+        assert!(link(&page, &format!("Restart {amount} limit…")).is_some(), "{page}");
     }
 }
 
@@ -462,8 +817,8 @@ fn the_time_can_be_the_session_or_the_month() {
 fn a_notification_leads_to_its_app() {
     let mac = mac("notification", "allow * *\n");
     let page = mac.open("doorman://window/?app=%2FApplications%2FMicrosoft+Edge.app#clicked");
-    let opened = page.split("<details").find(|part| part.contains("id=\"clicked\"")).unwrap();
-    assert!(opened.contains("Microsoft Edge") && opened.split_once('>').unwrap().0.contains(" open"), "{page}");
+    let entry = page.split("<div class=\"entry\"").find(|part| part.contains("id=\"clicked\"")).unwrap();
+    assert!(entry.contains("Microsoft Edge") && entry.contains("<details open"), "{page}");
 }
 
 #[test]
@@ -474,7 +829,7 @@ fn says_what_went_wrong() {
     assert!(link(&page, "Dropbox").is_some(), "everything else is still there");
     mac.activity = None;
     for address in ["doorman://window/", "doorman://window/?menu"] {
-        assert!(mac.open(address).contains("Doorman is off, so every app can connect."));
+        assert!(mac.open(address).contains("Doorman isn’t running, so every app can connect."));
     }
 }
 

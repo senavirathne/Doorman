@@ -103,6 +103,17 @@ impl Moment {
     }
 
     /// The day and the time at which something ends. Midnight belongs to the day before then, as 24:00.
+    /// Such as `at 18:00`, `tomorrow at 14:05` or `on 25 December at 18:00`, to come behind a verb.
+    pub(crate) fn when(self, now: Self) -> String {
+        let Self { day, hour, minute, .. } = self;
+        match day {
+            _ if day == now.day => format!("at {hour:02}:{minute:02}"),
+            _ if day == now.day.next() && (hour, minute) == (0, 0) => "at midnight".to_string(),
+            _ if day == now.day.next() => format!("tomorrow at {hour:02}:{minute:02}"),
+            _ => format!("on {} {} at {hour:02}:{minute:02}", day.day, day.month_name()),
+        }
+    }
+
     pub(crate) fn as_end(self) -> (Day, String) {
         match (self.hour, self.minute) {
             (0, 0) => (self.day.previous(), "24:00".to_string()),
