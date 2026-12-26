@@ -243,7 +243,7 @@ const focusOn = name => {
     const wanted = [...document.querySelectorAll("a, select")].find(element => nameOf(element) === name)
     wanted?.focus({ preventScroll: true })
 }
-const keyOf = details => details.dataset.key ?? details.parentElement.dataset.key
+const keyOf = details => details.closest("[data-key]")?.dataset.key
 addEventListener("click", ({ target, detail }) => {
     const link = target.closest("a[href^='?']")
     if (!link) return
