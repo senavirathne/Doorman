@@ -16,8 +16,8 @@ const UDP_SOCKETS: &CStr = c"net.inet.udp.pcblist_n";
 /// Stands for connections that macOS itself makes, such as those to a mounted network drive.
 const KERNEL: &str = "/System/Library/Kernels/kernel";
 
-/// Finds the app by its end of the connection. Its socket still has the address the app asked for. None without a socket:
-/// some apps try several ways at once, and give up on all but one.
+/// Finds the app by its end of the connection. Its socket still has the address the app asked for. None if nobody has the
+/// connection any more: some apps try several ways at once and give up on all but one, and some programs quit at once.
 pub fn origin(app_end: SocketAddr) -> io::Result<Option<Origin>> {
     let sockets = sockets(&socket_table(TCP_SOCKETS)?);
     let is_app_end = |socket: &&Socket| socket.local == app_end && !socket.remote.ip().is_unspecified();
@@ -34,9 +34,13 @@ pub fn origin(app_end: SocketAddr) -> io::Result<Option<Origin>> {
     if remote.ip().is_loopback() || process == std::process::id().cast_signed() {
         return Err(io::Error::other("the packet filter didn't redirect it"));
     }
-    let owner = owner(socket);
-    let (process, app) =
-        owner.map_err(|error| io::Error::other(format!("{error}, found process {process}, which wants {remote}")))?;
+    let (process, app) = match owner(socket) {
+        Ok(owner) => owner,
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
+        Err(error) => {
+            return Err(io::Error::other(format!("{error}, found process {process}, which wants {remote}")));
+        }
+    };
     Ok(Some(Origin { app, started_by: started_by(process), processes: lineage(process).collect(), address: remote }))
 }
 
