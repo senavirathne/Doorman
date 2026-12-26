@@ -899,9 +899,12 @@ fn the_connections_can_be_browsed_as_in_finder() {
     assert!(tag(&page, "Facebook").unwrap().contains("aria-current") && !page.contains("<dl>"), "{page}");
     let page = mac.click(&page, "www.facebook.com");
     let details = texts(&format!("<main{}", page.split_once("<dl>").unwrap().1)).join(" ");
-    for part in
-        ["Country United States", "Duration 2 h 5 min still open", "Download 7.0 MB Upload 400 B", "Speed 8.0 Mbit/s"]
-    {
+    for part in [
+        "Country United States",
+        "Duration 2 h 5 min still open",
+        "Download 7.0 MB Upload 400 B",
+        "Max speed 8.0 Mbit/s",
+    ] {
         assert!(details.contains(part), "{part} in {details}");
     }
     let blocked = mac.click(&mac.click(&page, "example.net"), "ads.example.net");
@@ -951,18 +954,18 @@ fn the_connections_page_has_the_addresses_of_a_host() {
     );
 }
 
-/// It says what a limit for a site would do.
+/// The highest one, and the one right now. Older versions have only recorded the average.
 #[test]
 fn the_connections_page_has_the_speed_of_downloads() {
     let mut mac = FakeDesktop::new("speed-log", "allow * *\n", &[]);
     let downloads = [
-        ("a.example", 6_000_000, 10, "75000"), // 4.8 Mbit/s on average
-        ("b.example", 15_000_000, 1, "-"),
-        ("c.example", 90, 0, "-"),
+        ("a.example", 6_000_000, 10, "75000", "2000000"), // 4.8 Mbit/s on average
+        ("b.example", 15_000_000, 1, "-", "-"),
+        ("c.example", 90, 0, "-", "-"),
     ];
-    for (host, bytes, seconds, now) in downloads {
+    for (host, bytes, seconds, now, most) in downloads {
         let line = format!(
-            "2026-12-22 09:06:00|60|allow|/usr/bin/curl|-|{host}|1.2.3.4:443|-|5|{bytes}|-|-|-|{now}|{seconds}"
+            "2026-12-22 09:06:00|60|allow|/usr/bin/curl|-|{host}|1.2.3.4:443|-|5|{bytes}|-|-|-|{now}|{seconds}|-|{most}"
         );
         mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
     }
@@ -971,18 +974,22 @@ fn the_connections_page_has_the_speed_of_downloads() {
         let speeds = |row: &&str| texts(&format!("<main{row}")).into_iter().filter(|text| text.contains("Mbit/s"));
         rows(page).iter().map(|row| speeds(row).collect()).collect()
     };
-    assert_eq!(speeds_of(&page), [vec!["4.8 Mbit/s", "0.60 Mbit/s now"], vec!["120 Mbit/s"], vec![]], "{page}");
-    let fast = mac.open("doorman://window/?connections&days=1&faster=4.8");
-    assert_eq!(speeds_of(&fast), [["120 Mbit/s"]], "4.8 isn't more than 4.8: {fast}");
-    assert!(fast.contains("value=\"4.8\""), "{fast}");
+    assert_eq!(speeds_of(&page), [vec!["16.0 Mbit/s", "0.60 Mbit/s now"], vec!["120 Mbit/s"], vec![]], "{page}");
+    assert!(texts(&page).contains(&"Max speed".into()), "{page}");
+    let on_average: Vec<bool> = rows(&page).iter().map(|row| row.contains("on average")).collect();
+    assert_eq!(on_average, [false, true, false]);
+    let fast = mac.open("doorman://window/?connections&days=1&faster=16");
+    assert_eq!(speeds_of(&fast), [["120 Mbit/s"]], "16 isn't more than 16: {fast}");
+    assert!(fast.contains("value=\"16\""), "{fast}");
     mac.click(&fast, "Copy for an AI");
     assert!(mac.copied.borrow().contains("b.example") && !mac.copied.borrow().contains("a.example"));
     assert_eq!(speeds_of(&mac.open("doorman://window/?connections&days=1&faster=")).len(), 3);
 
     let page = mac.click(&page, "7 days");
-    assert!(page.contains("4.8 Mbit/s"), "{page}");
+    assert!(page.contains("16.0 Mbit/s"), "{page}");
     mac.click(&page, "Copy for an AI");
-    assert!(mac.copied.borrow().contains("Mbit/s while downloading"));
+    let table = mac.copied.borrow();
+    assert!(table.contains("Mbit/s while downloading,max Mbit/s") && table.contains(",4.80,16.00,"), "{table}");
 }
 
 #[test]
