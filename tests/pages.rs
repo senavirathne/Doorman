@@ -1076,13 +1076,13 @@ fn the_connections_page_has_the_speed_of_downloads() {
     let fast = mac.open("doorman://window/?connections&days=1&faster=4.8");
     assert_eq!(speeds_of(&fast), [["120 Mbit/s"]], "4.8 isn't more than 4.8: {fast}");
     assert!(fast.contains("value=\"4.8\""), "{fast}");
-    mac.click(&fast, "Copy for an AI");
+    copy_for_ai(&mac, &fast);
     assert!(mac.copied.borrow().contains("b.example") && !mac.copied.borrow().contains("a.example"));
     assert_eq!(speeds_of(&mac.open("doorman://window/?connections&days=1&faster=")).len(), 3);
 
     let page = mac.click(&page, "7 days");
     assert!(page.contains("4.8 Mbit/s"), "{page}");
-    mac.click(&page, "Copy for an AI");
+    copy_for_ai(&mac, &page);
     assert!(mac.copied.borrow().contains("Mbit/s while downloading"));
 }
 
@@ -1219,15 +1219,107 @@ fn the_connections_can_be_narrowed_down() {
 #[test]
 fn exports_exactly_the_connections_on_the_page() {
     let mac = with_log("export");
-    let page = mac.open("doorman://window/?connections&days=7&browsers=no&search=curl");
+    let pages = mac.pages();
+    let page = open(&pages, "doorman://window/?connections&days=7&browsers=no&search=curl");
     let curl: Vec<LoggedConnection> = mac.log[..2].iter().map(|(_, line)| line.clone()).collect();
     let summaries = summarize(curl);
-    let copied = mac.click(&page, "Copy for an AI");
-    assert_eq!(*mac.copied.borrow(), question_for_ai(&Filter::default(), &summaries, &mac.countries));
-    assert!(copied.contains("Paste it into a chat") && rows(&copied).len() == 2, "{copied}");
+    let preview = open(&pages, &link(&page, "Copy for an AI…").unwrap());
+    let copied = open(&pages, &link(&preview, "Copy 2 rows").unwrap());
+    let table = csv(&Filter::default(), &summaries, &mac.countries);
+    assert_eq!(*mac.copied.borrow(), question_for_ai(&Filter::default()) + &table);
+    assert!(copied.contains("Copied 2 rows. Paste them into a chat with an AI."), "{copied}");
     mac.click(&page, "Save as a file…");
-    let table = csv(&summaries, &mac.countries);
     assert_eq!(*mac.saved.borrow(), [("Doorman connections.csv".to_string(), table)]);
+}
+
+/// 787 of them, 214 by a browser. Each has a host of its own, or an address without a name.
+fn with_many(name: &str) -> FakeDesktop {
+    let mut mac = FakeDesktop::new(name, "allow * *\n", &[]);
+    let line = |number: usize| {
+        let app = if number < 214 { "Safari.app/Contents/MacOS/Safari" } else { "Notes.app/Contents/MacOS/Notes" };
+        let host = if number == 300 { "-".to_string() } else { format!("host-{number}.example") };
+        let path = if number == 301 { "/private/page" } else { "-" };
+        let port = if number == 301 { 80 } else { 443 };
+        let address = format!("7.7.{}.{}:{port}", number / 200, number % 200);
+        let started_by = "/Users/ada/secret folder/sync.sh (/bin/bash) < /bin/zsh";
+        let text =
+            format!("2026-12-22 09:06:00|5|allow|/Applications/{app}|{started_by}|{host}|{address}|{path}|10|20");
+        (1, text.replace('|', "\t").parse().unwrap())
+    };
+    mac.log = (0..787).map(line).collect();
+    mac
+}
+
+/// Copies all connections of a page, after a look at them.
+fn copy_for_ai(mac: &FakeDesktop, page: &str) {
+    let pages = mac.pages();
+    open(&pages, &link(page, "Copy for an AI…").unwrap());
+    open(&pages, "doorman://window/?for-ai&copy");
+}
+
+/// The text on the page, as it goes to the clipboard.
+fn preview(page: &str) -> String {
+    let text = |part: &str| part.split_once('>').unwrap().1.split_once("</pre>").unwrap().0.to_string();
+    let text: String = page.split("<pre").skip(1).map(text).collect();
+    text.replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// What they have read is what they copy, whatever connects meanwhile. Only that counts as exported.
+#[test]
+fn people_read_what_an_ai_gets_before_they_copy_it() {
+    let mac = with_many("preview");
+    let pages = mac.pages();
+    let click = |page: &str, label: &str| open(&pages, &link(page, label).unwrap_or_else(|| panic!("{label}: {page}")));
+    let list = open(&pages, "doorman://window/?connections&days=7");
+    assert!(texts(&list).iter().any(|text| text.starts_with("300 shown · 787 matching")), "{list}");
+    let page = click(&list, "Copy for an AI…");
+    let words = texts(&page).join("|");
+    assert!(words.contains("|787 rows|") && words.contains("program, started by, signed by, decision"), "{words}");
+    assert!(words.contains("address, country, port, URL, connections"), "{words}");
+    assert!(preview(&page).contains("Which connections are unusual") && preview(&page).contains("host-0.example"));
+
+    let page = click(&page, "Hide web browsers");
+    assert!(tag(&page, "Copy 573 rows").is_some() && !preview(&page).contains("Safari"), "{page}");
+    let page = click(&page, "Remove paths and IP addresses");
+    let text = preview(&page);
+    let table = text.split_once("The connections:").unwrap().1;
+    for part in ["/Applications", "/Users", "/bin", "secret", "7.7.", "http", "URL"] {
+        assert!(!table.contains(part), "{part}: {table}");
+    }
+    assert!(text.contains("\nNotes,\"sync.sh, zsh\",,allow,,host-299.example,"), "{text}");
+    let fields = texts(&page).into_iter().find(|text| text.contains("Each has: ")).unwrap();
+    assert!(!fields.contains("URL") && !fields.contains("address"), "{fields}");
+
+    let new =
+        "2026-12-22 15:59:59|5|allow|/Applications/Notes.app/Contents/MacOS/Notes|-|new.example|7.7.9.9:443|-|1|1";
+    mac.new_lines.borrow_mut().push(new.replace('|', "\t").parse().unwrap());
+    assert!(!page.contains("data-live"), "it doesn't load again by itself");
+    assert!(mac.copied.borrow().is_empty() && !mac.folder.join("exported").exists(), "nothing has happened until then");
+    let page = click(&page, "Copy 573 rows");
+    assert!(page.contains("Copied 573 rows. Paste them into a chat with an AI."), "{page}");
+    assert_eq!((mac.copied.borrow().as_str(), preview(&page)), (text.as_str(), text.clone()));
+
+    let list = click(&page, "Done");
+    assert!(texts(&list).iter().any(|text| text.starts_with("300 shown · 788 matching")), "{list}");
+    let new = open(&pages, "doorman://window/?connections&days=7&exported=no");
+    assert!(texts(&new).iter().any(|text| text.starts_with("215 lines")), "the browser and the new one: {new}");
+}
+
+#[test]
+fn someone_can_leave_the_clipboard_as_it_is() {
+    let mac = with_many("preview-cancel");
+    let pages = mac.pages();
+    let address = "?connections=&days=7&search=host-2&browsers=no&sort=data&group=app";
+    let list = open(&pages, &format!("doorman://window/{address}"));
+    let page = open(&pages, &link(&list, "Copy for an AI…").unwrap());
+    assert!(link(&page, "Hide web browsers").is_none(), "there are none: {page}");
+    assert_eq!(link(&page, "Cancel").as_deref(), Some(address), "to the same selection");
+    open(&pages, address);
+    assert!(mac.copied.borrow().is_empty() && !mac.folder.join("exported").exists());
+    let gone = mac.open("doorman://window/?for-ai&copy");
+    assert!(gone.contains("There is nothing to copy any more.") && mac.copied.borrow().is_empty(), "{gone}");
+    let nothing = mac.open("doorman://window/?connections&days=7&search=nothing&do=preview");
+    assert!(nothing.contains("There are no connections to copy.") && link(&nothing, "Copy 0 rows").is_none());
 }
 
 /// Several profiles, each with as many times as someone wants. 2026-12-22 is a Tuesday.
@@ -2454,7 +2546,7 @@ fn says_when_the_clipboard_has_no_list() {
     assert!(mac.open(address).contains("There is no block list on the clipboard."));
     mac.clipboard = Some("Sorry, I can't help with that.".to_string());
     assert!(mac.open(address).contains("There is no block list on the clipboard."));
-    mac.click(&mac.open("doorman://window/?connections"), "Copy for an AI");
+    copy_for_ai(&mac, &mac.open("doorman://window/?connections"));
     mac.clipboard = Some(mac.copied.borrow().clone());
     let page = mac.open(address);
     assert!(page.contains("This is the question for the AI. Copy its answer instead."), "{page}");
@@ -2492,9 +2584,14 @@ fn an_ai_can_explain_what_doorman_has_seen() {
         let copied = mac.click(&page, &format!("Copy: {}", prompt.title));
         assert!(copied.contains("Copied. Paste it into a chat with an AI."), "{copied}");
         assert_eq!(*mac.copied.borrow(), prompt.text());
-        let copied = mac.click(&page, &format!("Copy with my data: {}", prompt.title));
-        assert!(copied.contains("It says which sites you visited, so read it first."), "{copied}");
-        assert_eq!(*mac.copied.borrow(), format!("output of prompt {} --with-data", prompt.name));
+        let pages = mac.pages();
+        let text = format!("output of prompt {} --with-data", prompt.name);
+        let page = open(&pages, &link(&page, &format!("Copy with my data: {}", prompt.title)).unwrap());
+        assert!(preview(&page) == text && *mac.copied.borrow() == prompt.text(), "people read it first: {page}");
+        assert_eq!(link(&page, "Cancel").as_deref(), Some("?terminal"));
+        let copied = open(&pages, &link(&page, "Copy").unwrap());
+        assert!(copied.contains("Copied. Paste it into a chat with an AI."), "{copied}");
+        assert_eq!(*mac.copied.borrow(), text);
     }
     mac.runs.set(false);
     let [first, ..] = Prompt::ALL;
@@ -2538,8 +2635,7 @@ fn an_export_can_leave_out_what_repeats() {
     assert!(!allowed.contains("x.ads.com"), "a rule blocks it now: {allowed}");
     let new = mac.click(&allowed, "Hide what you exported before");
     assert_eq!(rows(&new).len(), 4, "there was no export yet");
-    let copied = mac.click(&new, "Copy for an AI");
-    assert_eq!(rows(&copied).len(), 4, "still there: {copied}");
+    copy_for_ai(&mac, &new);
     let line = "\n/Applications/Chat.app,,,allow,,*.example.co.uk,1.2.3.5,Sri Lanka,80 443,";
     assert!(mac.copied.borrow().contains(line), "{}", mac.copied.borrow());
 

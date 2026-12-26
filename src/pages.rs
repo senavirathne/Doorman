@@ -9,6 +9,7 @@ mod blocklists;
 mod browse;
 mod connections;
 mod data;
+mod for_ai;
 mod limit;
 mod limit_editor;
 mod map;
@@ -135,6 +136,7 @@ pub struct Pages<D> {
     /// The blocklist that someone looks at, until they save it.
     draft: RefCell<Option<Draft>>,
     loading: RefCell<Option<Loading>>,
+    for_ai: RefCell<Option<for_ai::Draft>>,
     /// The connections of the days that someone looks at, with lines for each day or without.
     lines: RefCell<Option<Past<bool, Lines>>>,
     rule_uses: RefCell<Option<Past<Rules, RuleUses>>>,
@@ -154,6 +156,8 @@ enum Page {
     Off,
     Data,
     Connections,
+    /// What someone may copy, which stays as it is until then.
+    ForAi,
     /// Whom the apps have contacted.
     Privacy,
     /// One that is worth a look, or all of them.
@@ -178,7 +182,8 @@ impl<D: Desktop> Pages<D> {
     pub fn new(profiles: Profiles, desktop: D) -> Self {
         let (draft, loading, tallies) = (RefCell::default(), RefCell::default(), RefCell::default());
         let (lines, rule_uses, warnings) = (RefCell::default(), RefCell::default(), RefCell::default());
-        Self { profiles, desktop, draft, loading, lines, rule_uses, tallies, warnings }
+        let for_ai = RefCell::default();
+        Self { profiles, desktop, draft, loading, for_ai, lines, rule_uses, tallies, warnings }
     }
 
     /// Makes the change that the address asks for, and returns the page to show next. `SCRIPT_NAME` and `MODE` are the
@@ -215,6 +220,7 @@ impl<D: Desktop> Pages<D> {
         }
         let (page, problem) = match changed.and_then(|()| self.change(&query)) {
             Ok(page) => (page, None),
+            Err(problem) if query.has("for-ai") => (Page::ForAi, Some(problem)),
             Err(problem) if query.has("privacy") => (Page::Privacy, Some(problem)),
             Err(problem) if query.has("warning") => (Page::Warning, Some(problem)),
             Err(problem) if query.has("why") => (Page::Why, Some(problem)),
@@ -240,8 +246,10 @@ impl<D: Desktop> Pages<D> {
             Page::Off => self.off_page(problem),
             Page::Data => self.data_page(query.text("data").unwrap_or_default()),
             Page::Connections => {
-                self.connections_page(&Selection::of(&query, self.settings().speed_unit), query.text("do"))
+                let selection = Selection::of(&query, self.settings().speed_unit);
+                self.connections_page(&selection, query.text("do") == Some("save"))
             }
+            Page::ForAi => self.for_ai_page(&query, problem),
             Page::Privacy => self.privacy_page(&query, problem),
             Page::Warning => self.warning_page(&query, mode, problem),
             Page::Why => self.why_page(&query, mode, problem),
@@ -281,7 +289,9 @@ impl<D: Desktop> Pages<D> {
             }
             Page::Blocklists(_) => "?blocklists".to_string(),
             // The whole log takes a while, and nothing on the page changes by itself.
-            Page::List | Page::Privacy | Page::Warning | Page::Why | Page::About | Page::Report => return None,
+            Page::ForAi | Page::List | Page::Privacy | Page::Warning | Page::Why | Page::About | Page::Report => {
+                return None;
+            }
             Page::Streaming => "?streaming".to_string(),
             Page::Schedule if query.has("once") => "?schedule&once".to_string(),
             Page::Schedule => "?schedule".to_string(),
@@ -317,7 +327,13 @@ impl<D: Desktop> Pages<D> {
             return Ok(Page::Data);
         }
         if query.has("connections") {
-            return Ok(Page::Connections);
+            if query.text("do") != Some("preview") {
+                return Ok(Page::Connections);
+            }
+            return self.draft_connections(query).map(|()| Page::ForAi).map_err(|error| error.to_string());
+        }
+        if query.has("for-ai") {
+            return self.copy_for_ai(query).map(|()| Page::ForAi);
         }
         if query.has("privacy") {
             return self.change_contact(query).map(|()| Page::Privacy);
@@ -344,6 +360,9 @@ impl<D: Desktop> Pages<D> {
             return self.change_schedule(query).map(|()| Page::Schedule);
         }
         if query.has("terminal") {
+            if let Some(prompt) = terminal::prompt(query).filter(|_| query.has("with-data")) {
+                return self.draft_question(&prompt).map(|()| Page::ForAi);
+            }
             return self.change_scope(query).map(|()| Page::Terminal);
         }
         if query.has("settings") {

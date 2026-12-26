@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// More would make the page slow. The search finds the others.
-const LINES: usize = 300;
+pub(super) const LINES: usize = 300;
 const GROUPS: usize = 60;
 const LINES_OF_GROUP: usize = 20;
 const ADDRESSES: usize = 20;

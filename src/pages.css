@@ -205,6 +205,7 @@ dd { margin: 0; }
 .facts { display: grid; grid-template-columns: 90px 1fr; gap: 7px 14px; margin: 16px 0 18px; }
 .facts small { display: block; margin: 2px 0 0; }
 .license, pre.report { white-space: pre-wrap; }
+pre.text { box-sizing: border-box; height: 42vh; margin-top: 14px; overflow: auto; }
 form.report { display: grid !important; max-width: 560px; margin-top: 16px !important; }
 form.report p label { color: var(--text); }
 form.report select { margin-left: 4px; }

@@ -545,7 +545,7 @@ Click **Limit…** in a line to stop [large downloads](#large-downloads) from th
 
 Then export what is left:
 
-- **Copy for an AI** puts the list on the clipboard, with a question about unusual connections. If it shows only what was blocked, the question is whether that was right. The AI can answer with a [block list](#your-own-lists).
+- **Copy for an AI…** first shows the exact text, how many rows it has, and what each row says. You can leave out web browsers, and paths and IP addresses. Then **Copy 787 rows** puts it on the clipboard, and an AI gets it when you paste it into a chat. The question is about unusual connections, or whether the blocks were right if you show only those. The AI can answer with a [block list](#your-own-lists).
 - **Save as a file…** makes a table for a spreadsheet, or to attach to a chat.
 
 The countries come from public records about an address. For large services such as Google's, it can be the company's country rather than the server's.
@@ -714,7 +714,7 @@ doorman allow "*" "*.example.com"
 
 ### Your own lists
 
-1. Under **Connections**, choose **Copy for an AI**, and paste it into a chat. The AI explains your connections and answers with a block list.
+1. Under **Connections**, choose **Copy for an AI…**, look at the text, and copy it. Then paste it into a chat. The AI explains your connections and answers with a block list.
 2. Copy its whole answer.
 3. Under **Blocklists**, choose **Import from the clipboard**.
 
@@ -812,7 +812,7 @@ doorman do "add-profile Travel ask" "limit Travel 500 MB a day" "profile Travel"
 An AI can also explain what Doorman has seen. Under **Terminal and AI** are ready questions, such as what was blocked and whether that was right, what uses your data, and which companies your apps talk to. The AI gives advice, and changes nothing.
 
 - **Copy** is for an AI that can use Terminal. It reads your data itself.
-- **Copy with my data** is for all others. It says which sites you visited, so read it first.
+- **Copy with my data…** is for all others. It says which sites you visited, so Doorman shows you the text first.
 
 ```bash
 doorman prompts
@@ -858,7 +858,7 @@ Everything that you can click has a command:
 | Connections, with their groups and filters | `doorman log 7 --group-by app --no-browsers` |
 | [Privacy](#privacy), only in the beta | `doorman warnings`, `doorman dismiss /Applications/Slack.app`, `doorman privacy`, `doorman privacy /Applications/Slack.app` |
 | [Why something was blocked](#why-was-this-blocked), only in the beta | `doorman explain /Applications/Claude.app s-cdn.anthropic.com` |
-| Copy for an AI | `doorman log --for-ai` |
+| Copy for an AI, also without paths and IP addresses | `doorman log --for-ai --no-addresses` |
 | Map | `doorman log --by-country` |
 | Blocklists, and your own lists | `doorman blocklists`, `doorman add-blocklist Gambling`, `doorman update-blocklists`, `doorman check-blocklist`, `doorman import-blocklist` |
 | Profiles, their kind, limits, times and networks | `doorman profiles`, `doorman kind`, `doorman limit`, `doorman schedule`, `doorman unschedule`, `doorman add-network` |

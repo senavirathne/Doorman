@@ -22,6 +22,8 @@ pub struct FakeDesktop {
     pub questions: RefCell<Vec<String>>,
     /// Lines of the log. The number only tells whoever reads the test how many days it takes to go back to them.
     pub log: Vec<(u16, LoggedConnection)>,
+    /// What comes in while someone looks at a page.
+    pub new_lines: RefCell<Vec<LoggedConnection>>,
     /// Which days a page has asked for.
     pub reads: RefCell<Vec<String>>,
     pub copied: RefCell<String>,
@@ -87,7 +89,8 @@ impl Desktop for &FakeDesktop {
         self.activity.as_ref()?;
         self.reads.borrow_mut().push(days.to_string());
         let days = days.range(self.now().day);
-        Some(Box::new(self.log.iter().map(|(_, line)| line.clone()).filter(move |line| days.contains(&line.start.day))))
+        let lines = self.log.iter().map(|(_, line)| line.clone()).chain(self.new_lines.borrow().clone());
+        Some(Box::new(lines.filter(move |line| days.contains(&line.start.day))))
     }
 
     fn data_history(&self, days: u16) -> Option<Vec<DayUse>> {
@@ -188,6 +191,7 @@ impl FakeDesktop {
             choice,
             questions,
             log,
+            new_lines: RefCell::default(),
             reads: RefCell::default(),
             copied,
             saved,

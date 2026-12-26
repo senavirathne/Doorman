@@ -375,8 +375,8 @@ fn show_log(LogRequest { days, filter, form }: &LogRequest, rules: &RulesFile) -
     };
     let summaries = filter.summarize(log, &countries, &exported, are_blocked);
     show(&match form {
-        LogForm::Table => csv(&summaries, &countries),
-        LogForm::ForAi => question_for_ai(filter, &summaries, &countries),
+        LogForm::Table => csv(filter, &summaries, &countries),
+        LogForm::ForAi => question_for_ai(filter) + &csv(filter, &summaries, &countries),
         LogForm::ByCountry => countries_csv(&by_country(&summaries, &countries)),
         LogForm::Groups(by) => groups_csv(&group(summaries.clone(), *by, &countries, filter), *by),
     })?;

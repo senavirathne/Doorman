@@ -577,11 +577,17 @@ check "and everything again" choose Show E
 check "the command shows what was blocked" shows "^/usr/bin/curl,.*,block," doorman log --only-blocked
 check "and nothing else" refute grep -q ",allow," <(doorman log --only-blocked)
 check "the log names countries" grep -Eq "^/usr/bin/curl,.*,allow,,www.iana.org,[0-9a-f.:]+,[A-Z][A-Za-z ]+,443," <(doorman log)
-check "it can be copied for an AI" within 10 page "Copy for an AI" press
 is_copied() { pbpaste | grep -q "Which connections are unusual" && pbpaste | grep -q "^/usr/bin/curl,"; }
+check "it can be copied for an AI" within 10 page "Copy for an AI…" press
+check "the window shows the text first" within 10 page "The text"
+check "the clipboard is as before" refute is_copied
+screencapture -x for-ai.png
+check "a click copies it" within 10 page " rows*" press
 check "the clipboard has it, with a question" within 10 is_copied
+check "it leads back to the connections" within 10 page "Done" press
+sleep 1
 screencapture -x connections.png
-check "it can be saved as a file" page "Save as a file…" press
+check "it can be saved as a file" within 10 page "Save as a file…" press
 check "macOS asks for the place" within 15 is_shown 'window "Save" of process "Doorman"'
 osascript -e 'tell application "System Events" to get name of windows of process "Doorman"'
 sleep 1
@@ -590,6 +596,7 @@ saved_file() { find ~ -maxdepth 2 -name "Doorman connections.csv" 2>/dev/null | 
 check "the file is there" within 10 saved_file
 check "the window has questions for an AI" page "Terminal and AI" press
 check "one can be copied with the data" within 10 page "Copy with my data: What was blocked, and was it right?" press
+check "the window shows that text first too" within 15 page "Copy" press
 is_question() { pbpaste | grep -q "Whether the block is probably a mistake" && pbpaste | grep -q "^/usr/bin/curl,.*,block,"; }
 check "the clipboard has both" within 15 is_question
 sudo doorman profile Default
@@ -805,7 +812,7 @@ print_menu() { print_pictures 420 960 0 $((width - 960)) "$@"; }
 print_menu menu asked switched permission notification
 print_pictures 420 480 130 $(((width - 480) / 2)) question
 print_pictures 620 800 110 $(((width - 800) / 2)) list
-print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about report browser speed icons columns connections days map schedule blocklists pasted import privacy \
+print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about report browser speed icons columns for-ai connections days map schedule blocklists pasted import privacy \
     settings rules limit signer
 
 # Another process, WebKit's, makes Safari's connections.
