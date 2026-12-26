@@ -1179,7 +1179,7 @@ check "it closes the door" within 10 refute pgrep -x Doorman
 check "the redirect is gone then" refute redirects
 check "apps connect directly then" fetch https://example.net
 open /Applications/Doorman.app
-check "the app says that it is off" within 15 page "Doorman is off, so every app can connect*"
+check "the app says that it isn't running" within 15 page "Doorman isn’t running, so every app can connect*"
 screencapture -x stopped.png
 # There is no firewall yet that could ask, so macOS asks for an administrator's password itself.
 sudo security authorizationdb read system.privilege.admin >admin.plist 2>/dev/null

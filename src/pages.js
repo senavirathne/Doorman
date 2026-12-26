@@ -55,12 +55,14 @@ let opener
 function display(text) {
     const page = new DOMParser().parseFromString(text, "text/html")
     const step = () => main.querySelector("[autofocus]")
-    const [had, focused] = [step(), document.activeElement]
+    const preview = () => main.querySelector(".previewed .cancel")
+    const [had, focused, wasPreview] = [step(), document.activeElement, preview()]
     if (page.body.dataset.mode !== document.body.dataset.mode) return location.replace("?")  // it has another design
     document.body.dataset.live = page.body.dataset.live ?? ""
     for (const part of document.querySelectorAll("nav, main")) update(part, page.querySelector(part.localName) ?? part)
     // A list that applies at once shows what applies, also if a choice didn't work.
     for (const list of main.querySelectorAll(".at-once select")) list.value = list.querySelector("[selected]").value
+    if (wasPreview && !preview()) main.querySelector(".previewed")?.reset()  // cancelled or done
     if (step() && step() !== had) {
         opener = focused.getAttribute("href")
         step().focus()
@@ -174,6 +176,11 @@ main.addEventListener("submit", event => {
     if (![...event.target.elements].some(isForFinding)) return
     event.preventDefault()
     find(event.target)
+})
+
+// What a form would do stands in it, and follows each change. Nothing happens until someone sends the form.
+main.addEventListener("change", ({ target }) => {
+    if (target.form?.matches(".previewed")) follow("?" + new URLSearchParams(new FormData(target.form)) + "&preview")
 })
 
 // So does what someone chooses from a list without a button, or a date. While they type a year, it isn't in the range yet.

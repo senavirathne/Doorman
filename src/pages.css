@@ -236,6 +236,7 @@ a.blocked:hover { filter: brightness(1.15); }
 .finding header small { font-size: 12px; }
 .finding p { color: var(--text); }
 .finding .button { background: var(--page); border-color: var(--edge); }
+.state { margin-top: 10px; }
 .verdict { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; margin-top: 12px; }
 .level { display: flex; align-items: center; gap: 7px; color: var(--soft); font-weight: 600; }
 .level::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }

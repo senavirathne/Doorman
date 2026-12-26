@@ -33,7 +33,7 @@ impl fmt::Display for Status<'_> {
         let Some(Activity { questions, recent, data, limits, problems, .. }) = self.activity else {
             return writeln!(
                 formatter,
-                "Doorman is off, so every app can connect. “doorman start” starts it with the profile {profile}."
+                "Doorman isn't running, so every app can connect. “doorman start” starts it with the profile {profile}."
             );
         };
         if !self.profile.is_in_use {

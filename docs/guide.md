@@ -36,7 +36,7 @@ Doorman has two designs. The switch between them is at the top right of the wind
 - **Block ads and trackers** in every app.
 - **Video quality** for YouTube, Facebook, Netflix and others. Doorman slows them down, so they send smaller videos.
 - **Data limit,** such as 1 GB for 24 hours. You choose the amount and the duration, and see until when it lasts before macOS asks. At the limit, every app stops. **Edit limit…** changes it, or starts the same limit again: the count then begins at zero, and what was left isn't added.
-- **Profile,** at the top. One of the choices is **Off,** which [turns Doorman off](#turn-off).
+- **Profile,** at the top. One of the choices is **Off,** which [turns Doorman off](#turn-off). The line below says whether Doorman is on, what new apps may do, and what the [schedule](#schedule) does next.
 
 **Advanced** has everything else in this guide: single connections, your own blocklists and rules, times, networks, large downloads and the log. What you set there also applies in the simple mode.
 
@@ -249,10 +249,12 @@ doorman add-network Travel "Hotel Zur Post"
 - **Every week,** such as Work from Monday to Friday, 9:00 to 17:00. A time can go past midnight. For a whole day, choose 00:00 for both in the window, or write `00:00-24:00` in Terminal.
 - **On a date,** such as Travel from 24 December 18:00 to 27 December 8:00. It goes from the list when it is over.
 
+Choose what should happen first: one of your profiles, or **Turn Doorman off.** The page then says what that means, such as "Every app can connect on weekdays from 09:00 to 17:00", before macOS asks. **Cancel** leaves the schedule as it is.
+
 A notification says when a time begins and ends, because other apps may connect then. The menu shows until when it lasts.
 
 - When a time is over, what was in use before is back. If you choose something else in between, a profile or Off, that stays until the next time begins or ends.
-- To use Doorman only at set times, choose **Off**, and give your profile its times. Then it is on at these times, and off otherwise.
+- To use Doorman only at set times, choose **Off** in the list of profiles, and give your profile its times. Then it is on at these times, and off otherwise.
 - If two times overlap, a date comes before the days of the week. Otherwise, the one that began later counts, as with a break at work.
 - A time comes before a network.
 - In the simple mode, **Schedule…** is next to the profile.

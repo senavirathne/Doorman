@@ -12,14 +12,14 @@ use super::speed::QUALITIES;
 use super::terminal::undo;
 use super::warnings::count;
 use super::{
-    Desktop, EVERYTHING, Pages, Query, brief, example, mode_switch, opposite, percent, problem_note, quit_link, state,
-    why,
+    Desktop, EVERYTHING, Pages, Query, brief, example, in_use, mode_switch, opposite, percent, problem_note, quit_link,
+    schedule, state, why,
 };
 use crate::data_use::CALLS;
 use crate::limit::Stage;
 use crate::{
-    Action, App, BlocklistStatus, Destination, Limit, ListSource, ListsInUse, MenuData, Mode, Profile, Purpose, Speed,
-    Warning, size,
+    Action, App, BlocklistStatus, Destination, Kind, Limit, ListSource, ListsInUse, MenuData, Mode, Profile, Purpose,
+    Speed, Warning, size,
 };
 
 /// What the simple menu and the simple window have in common.
@@ -97,6 +97,7 @@ impl Simple<'_> {
                         }
                     }
                 }
+                (self.state())
                 (self.notes())
                 (ai_changes)
                 @if self.overview.off.is_none() { (self.parts(ads, warnings)) }
@@ -107,6 +108,20 @@ impl Simple<'_> {
                 (mode_switch(Mode::Simple, false))
             }
         }
+    }
+
+    /// Whether Doorman does something, and what comes next. While it is off, a note says that.
+    fn state(&self) -> Html {
+        let Overview { timetable, now, profiles, off, .. } = self.overview;
+        let Some(profile) = self.profile_in_use().filter(|_| off.is_none()) else { return html! {} };
+        let about_new = match profile.kind {
+            Kind::BlockList => "New apps can connect.",
+            Kind::AllowList => "New apps can’t connect.",
+            Kind::Ask => "It asks you about new apps.",
+        };
+        // Until when the present one is planned stands next to it.
+        let plan = schedule::state(&in_use(profiles), timetable, *now).filter(|_| self.overview.until().is_none());
+        html! { p.state { "Doorman is on. " (about_new) @if let Some(plan) = plan { " " (plan) } } }
     }
 
     /// What applies while a profile is in use.
@@ -149,7 +164,7 @@ impl Simple<'_> {
 
     fn notes(&self) -> Html {
         html! {
-            @if let Some(off) = self.overview.off { (off.note(self.is_menu)) }
+            @if let Some(off) = self.overview.off { (off.note(self.overview.timetable, self.overview.now, self.is_menu)) }
             @if let Some(problem) = &self.problem { (problem_note(problem)) }
             @for use_of_limit in &self.overview.limits {
                 div.limit-use {

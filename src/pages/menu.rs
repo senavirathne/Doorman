@@ -39,7 +39,7 @@ impl Overview<'_> {
                         }
                     }
                 }
-                @if let Some(off) = off { (off.note(true)) }
+                @if let Some(off) = off { (off.note(self.timetable, *now, true)) }
                 @if let Some(problem) = problem { (problem_note(problem)) }
                 @for limit in limits { (usage(limit, *now)) }
                 @if off.is_none() && apps.is_empty() && macos.is_empty() { p { "No app has connected yet." } }

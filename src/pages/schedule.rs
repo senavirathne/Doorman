@@ -10,36 +10,17 @@ use crate::automatic::are_ambiguous;
 use crate::{Choice, Mode, Moment, Profile, Schedule, Timetable};
 
 impl<D: Desktop> Pages<D> {
-    /// Adds a time or removes one, if someone has asked for that.
+    /// Adds a time or removes one, if someone has asked for that and not only for a preview.
     pub(super) fn change_schedule(&self, query: &Query) -> Result<(), String> {
-        let Some(choice) = query.get::<Choice>("profile") else { return Ok(()) };
-        let command = |command: &str, times: String| {
+        let Some(choice) = query.get::<Choice>("profile").filter(|_| !query.has("preview")) else { return Ok(()) };
+        let command = |command: &str, times: &str| {
             let times = times.split(' ').map(str::to_string);
             self.request_all(&[words(&[&command, &choice]).into_iter().chain(times).collect()])
         };
-        if let Some(times) = query.text("remove") {
-            return command("unschedule", times.to_string());
+        match query.text("remove") {
+            Some(times) => command("unschedule", times),
+            None => command("schedule", &times_of(query)?),
         }
-        let time =
-            |key| query.text(key).filter(|time| !time.is_empty()).ok_or("Choose when it begins and when it ends.");
-        let (from, to) = (time("from")?, time("to")?);
-        if query.has("once") {
-            let [from, to] = [from, to].map(|moment| moment.replace('T', " ")); // as in a field for a date and a time
-            let is_in_order = from.parse::<Moment>().ok().zip(to.parse().ok()).is_some_and(|(from, to)| from < to);
-            return if is_in_order {
-                command("schedule", format!("{from} to {to}"))
-            } else {
-                Err("It has to end after it begins.".into())
-            };
-        }
-        let days: Vec<&str> = DAYS.iter().map(|(day, _)| *day).filter(|day| query.has(day)).collect();
-        if days.is_empty() {
-            return Err("Choose at least one day.".to_string());
-        }
-        if are_ambiguous(&format!("{from}-{to}")) {
-            return Err("It begins and ends at the same time. For a whole day, choose 00:00 for both.".to_string());
-        }
-        command("schedule", format!("{} {from}-{to}", days.join(" ")))
     }
 
     pub(super) fn schedule_page(&self, query: &Query, mode: Mode, problem: Option<String>) -> io::Result<Html> {
@@ -54,7 +35,7 @@ impl<D: Desktop> Pages<D> {
                 @if let Some(state) = state(&in_use, &timetable, now) { p.note { (state) } }
                 (times(&timetable, now))
                 h2.section { "Add a time" }
-                (form(&profiles, &in_use, query.has("once"), now))
+                (form(&profiles, query, now))
                 @if is_simple { div.buttons { a.button href="?" { "Done" } } }
                 (mode_switch(mode, false))
             }
@@ -62,8 +43,27 @@ impl<D: Desktop> Pages<D> {
     }
 }
 
+/// What someone has filled in, as the command reads it.
+fn times_of(query: &Query) -> Result<String, String> {
+    let time = |key| query.text(key).filter(|time| !time.is_empty()).ok_or("Choose when it begins and when it ends.");
+    let (from, to) = (time("from")?, time("to")?);
+    if query.has("once") {
+        let [from, to] = [from, to].map(|moment| moment.replace('T', " ")); // as in a field for a date and a time
+        let is_in_order = from.parse::<Moment>().ok().zip(to.parse().ok()).is_some_and(|(from, to)| from < to);
+        return if is_in_order { Ok(format!("{from} to {to}")) } else { Err("It has to end after it begins.".into()) };
+    }
+    let days: Vec<&str> = DAYS.iter().map(|(day, _)| *day).filter(|day| query.has(day)).collect();
+    if days.is_empty() {
+        return Err("Choose at least one day.".to_string());
+    }
+    if are_ambiguous(&format!("{from}-{to}")) {
+        return Err("It begins and ends at the same time. For a whole day, choose 00:00 for both.".to_string());
+    }
+    Ok(format!("{} {from}-{to}", days.join(" ")))
+}
+
 /// What the schedule does right now, or next.
-fn state(in_use: &Choice, timetable: &Timetable, now: Moment) -> Option<String> {
+pub(super) fn state(in_use: &Choice, timetable: &Timetable, now: Moment) -> Option<String> {
     let change = timetable.next_change(now);
     let Some(planned) = timetable.at(now) else {
         let change = change?;
@@ -106,46 +106,77 @@ fn times(timetable: &Timetable, now: Moment) -> Html {
     }
 }
 
-fn form(profiles: &[Profile], in_use: &Choice, is_once: bool, now: Moment) -> Html {
+/// Someone has to choose what happens then, because every app can connect while Doorman is off. Below it stands what the time
+/// means, before anybody approves it.
+fn form(profiles: &[Profile], query: &Query, now: Moment) -> Html {
+    let (is_once, is_preview) = (query.has("once"), query.has("preview"));
     let field = |moment: Moment| format!("{}T{:02}:{:02}", moment.day, moment.hour, moment.minute);
     let next_hour = Moment { minute: 0, second: 0, ..now.in_an_hour() };
-    let choices = profiles.iter().map(|profile| Choice::Profile(profile.name.clone())).chain([Choice::Off]);
-    let choices: Vec<Choice> = choices.collect();
-    let suggested = choices.iter().find(|choice| *choice != in_use);
+    let value = |key: &str, usual: String| query.text(key).filter(|_| is_preview).map_or(usual, str::to_string);
+    let chosen: Option<Choice> = query.get("profile").filter(|_| is_preview);
+    let is_chosen = |choice: &Choice| chosen.as_ref() == Some(choice);
+    let start = if is_once { "?schedule&once" } else { "?schedule" };
     html! {
         div.kinds role="radiogroup" aria-label="How often" {
             a role="radio" aria-checked=(!is_once) href="?schedule" { "Every week" }
             a role="radio" aria-checked=(is_once) href="?schedule&once" { "On a date" }
         }
-        form.settings.times {
+        form.settings.times.previewed {
             input type="hidden" name="schedule" value="";
             label {
                 "Profile "
-                select name="profile" aria-label="Profile" {
-                    @for choice in &choices { option value=(choice) selected[suggested == Some(choice)] { (choice) } }
+                select name="profile" required aria-label="Profile" {
+                    option value="" selected[chosen.is_none()] { "Choose a profile…" }
+                    @for profile in profiles {
+                        @let choice = Choice::Profile(profile.name.clone());
+                        option value=(choice) selected[is_chosen(&choice)] { (choice) }
+                    }
+                    option value=(Choice::Off) selected[is_chosen(&Choice::Off)] { "Turn Doorman off" }
                 }
             }
             @if is_once {
                 input type="hidden" name="once" value="";
                 span {
-                    input type="datetime-local" name="from" required aria-label="From" value=(field(next_hour));
+                    input type="datetime-local" name="from" required aria-label="From" value=(value("from", field(next_hour)));
                     " to "
-                    input type="datetime-local" name="to" required aria-label="To" value=(field(next_hour.in_an_hour()));
+                    input type="datetime-local" name="to" required aria-label="To" value=(value("to", field(next_hour.in_an_hour())));
                 }
             } @else {
                 span.days {
                     @for (index, (day, name)) in DAYS.iter().enumerate() {
-                        label { input type="checkbox" name=(day) value="on" checked[index < 5]; (name) }
+                        @let is_on = if is_preview { query.has(day) } else { index < 5 };
+                        label { input type="checkbox" name=(day) value="on" checked[is_on]; (name) }
                     }
                 }
                 span {
-                    input type="time" name="from" required aria-label="From" value="09:00";
+                    input type="time" name="from" required aria-label="From" value=(value("from", "09:00".to_string()));
                     " to "
-                    input type="time" name="to" required aria-label="To" value="17:00";
+                    input type="time" name="to" required aria-label="To" value=(value("to", "17:00".to_string()));
                 }
             }
-            button.button { "Add…" }
+            div.preview aria-live="polite" { @if is_preview { strong { (meaning(chosen.as_ref(), query, now)) } } }
+            div.buttons {
+                @if is_preview { a.button.cancel href=(start) { "Cancel" } }
+                button.button.main[chosen.is_some()] {
+                    @match &chosen {
+                        None => { "Add…" }
+                        Some(Choice::Off) => { "Schedule time off…" }
+                        Some(Choice::Profile(name)) => { "Schedule " (name) "…" }
+                    }
+                }
+            }
         }
-        p { "While Doorman is off, every app can connect." }
+    }
+}
+
+/// What someone would approve, or what is still missing.
+fn meaning(chosen: Option<&Choice>, query: &Query, now: Moment) -> String {
+    let Some(choice) = chosen else { return "Choose a profile, or turn Doorman off at that time.".to_string() };
+    let schedule = times_of(query)
+        .and_then(|times| times.parse::<Schedule>().map_err(|_| "Choose when it begins and when it ends.".to_string()));
+    match (schedule, choice) {
+        (Err(missing), _) => missing,
+        (Ok(schedule), Choice::Off) => format!("Every app can connect {}.", schedule.when(now)),
+        (Ok(schedule), Choice::Profile(name)) => format!("Doorman uses {name} {}.", schedule.when(now)),
     }
 }

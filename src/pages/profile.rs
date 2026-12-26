@@ -60,7 +60,7 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
-                @if let Some(off) = off { (off.note(false)) }
+                @if let Some(off) = off { (off.note(&self.timetable(&profiles)?, now, false)) }
                 div.kinds role="radiogroup" {
                     @for kind in KINDS {
                         a role="radio" aria-checked=(kind == shown.kind) href=(shown.link(&[("kind", &kind.to_string())])) {

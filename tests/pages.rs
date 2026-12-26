@@ -230,7 +230,7 @@ fn doorman_can_quit_and_start_again() {
             mac.click(&mac.open("doorman://window/?menu"), "Quit Doorman…");
             assert!(mac.has_quit.take(), "{mode}");
             let page = mac.open(address);
-            assert!(texts(&page).contains(&"Doorman is off, so every app can connect.".into()), "{page}");
+            assert!(texts(&page).contains(&"Doorman isn’t running, so every app can connect.".into()), "{page}");
             let is_simple_or_menu = mode == "simple" || address.ends_with("menu");
             assert!(
                 !is_simple_or_menu || !page.contains("0 B") && !page.contains("Data limit"),
@@ -1373,8 +1373,9 @@ fn a_page_has_the_times_of_all_profiles() {
 fn doorman_can_be_off_at_set_times_too() {
     let mac = FakeDesktop::new("off-times", "allow * *\n", &[]);
     let page = mac.open("doorman://window/?schedule");
-    let choices = "<option value=\"Default\">Default</option><option value=\"Off\" selected>Off</option>";
-    assert!(page.contains(choices), "Default is in use already: {page}");
+    assert_eq!(choice(&page, "Profile"), "Choose a profile…", "nobody has asked for time off yet");
+    let last = "<option value=\"Default\">Default</option><option value=\"Off\">Turn Doorman off</option></select>";
+    assert!(page.contains(last), "{page}");
     let page = mac.open("doorman://window/?schedule&profile=Off&tue=on&from=09:00&to=17:00");
     let question = "turn itself off, so that every app can connect, Tuesday, 09:00 to 17:00";
     assert_eq!(mac.questions.take(), [question]);
@@ -1386,7 +1387,6 @@ fn doorman_can_be_off_at_set_times_too() {
     assert!(page.contains("It stays off until 17:00, or until you choose a profile again."), "{page}");
     let page = mac.click(&page, "schedule");
     assert!(texts(&page).contains(&"Doorman is off until 17:00.".into()), "{page}");
-    assert!(page.contains("<option value=\"Default\" selected>"), "{page}");
     assert_eq!(link(&mac.open("doorman://window/?menu"), "until 17:00").as_deref(), Some("open?schedule"));
     mac.open("doorman://window/?schedule&profile=Default&wed=on&from=09:00&to=17:00");
     let page = mac.click(&page, "Remove Off, Tuesday, 09:00 to 17:00");
@@ -1401,6 +1401,59 @@ fn doorman_can_be_off_at_set_times_too() {
 }
 
 /// Otherwise nobody would know why another one is in use, and for how long.
+/// It says when every app could connect. Until someone approves that, the schedule stays as it is.
+#[test]
+fn a_time_says_what_it_means_before_anybody_approves_it() {
+    let mac = FakeDesktop::new("time-preview", "allow * *\n", &[]);
+    mac.open("doorman://window/?add=Work&kind=allow-list");
+    mac.questions.take();
+    let every_day = "mon=on&tue=on&wed=on&thu=on&fri=on&sat=on&sun=on";
+    for (fields, sentence, button) in [
+        (
+            "profile=Off&mon=on&tue=on&wed=on&thu=on&fri=on&from=09:00&to=17:00",
+            "Every app can connect on weekdays from 09:00 to 17:00.",
+            "Schedule time off…",
+        ),
+        (
+            "profile=Work&sat=on&sun=on&from=22:00&to=06:00",
+            "Doorman uses Work at weekends from 22:00 to 06:00.",
+            "Schedule Work…",
+        ),
+        (
+            &format!("profile=Off&{every_day}&from=00:00&to=00:00"),
+            "Every app can connect every day, all day.",
+            "Schedule time off…",
+        ),
+        (
+            "profile=Work&mon=on&wed=on&from=09:00&to=12:30",
+            "Doorman uses Work on Monday and Wednesday from 09:00 to 12:30.",
+            "Schedule Work…",
+        ),
+        (
+            "once=&profile=Off&from=2026-12-24T18:00&to=2026-12-27T08:00",
+            "Every app can connect from 24 December 18:00 to 27 December 08:00.",
+            "Schedule time off…",
+        ),
+        ("profile=Off&from=09:00&to=17:00", "Choose at least one day.", "Schedule time off…"),
+        ("profile=&mon=on&from=09:00&to=17:00", "Choose a profile, or turn Doorman off at that time.", "Add…"),
+    ] {
+        let page = mac.open(&format!("doorman://window/?schedule=&preview=&{fields}"));
+        assert!(texts(&page).contains(&sentence.into()) && tag(&page, button).is_some(), "{sentence}: {page}");
+        assert!(!page.contains("role=\"alert\""), "nothing is wrong yet: {page}");
+        let is_open = |name: &str| page.contains(&format!("name=\"{name}\" value=\"on\" checked"));
+        assert_eq!(is_open("wed"), fields.contains("wed=on"), "what someone has filled in stays: {page}");
+        let live = page.split_once("data-live=\"").unwrap().1.split_once('"').unwrap().0;
+        assert!(live.contains("preview") && live.contains("profile="), "also when the page loads again: {live}");
+        let cancel = if fields.contains("once") { "?schedule&once" } else { "?schedule" };
+        assert_eq!(link(&page, "Cancel").as_deref(), Some(cancel));
+        assert!(texts(&page).contains(&"There are no times yet.".into()) && mac.questions.borrow().is_empty());
+    }
+    mac.cancels.set(true);
+    let page = mac.open("doorman://window/?schedule&profile=Off&mon=on&from=09:00&to=17:00");
+    assert_eq!(mac.questions.borrow().len(), 1, "one approval for all of it");
+    assert!(texts(&page).contains(&"There are no times yet.".into()), "{page}");
+}
+
 #[test]
 fn the_menu_says_until_when_a_scheduled_profile_is_in_use() {
     let mac = FakeDesktop::new("until", "allow * *\n", &["allow /usr/bin/curl example.com:443"]);
@@ -2713,7 +2766,7 @@ fn says_what_went_wrong() {
     assert!(mac.open("doorman://window/?add=a%2Fb&kind=ask").contains("can’t be the name of a profile"));
     assert!(!mac.open("doorman://window/").contains("Doorman is off"));
     mac.activity = None;
-    assert!(mac.open("doorman://window/").contains("Doorman is off"));
+    assert!(mac.open("doorman://window/").contains("Doorman isn’t running"));
     fs::write(mac.folder.join("doorman.profiles/Default.rules"), "alow * *\n").unwrap();
     assert!(mac.open("doorman://window/").contains("line 1"));
 }

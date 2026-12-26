@@ -96,6 +96,48 @@ fn every_page_can_change_the_mode() {
     assert!(!mac.open("doorman://window/?connections").contains("<nav"), "the window follows");
 }
 
+/// At a glance: whether it does something, what new apps may do, and what comes next.
+#[test]
+fn the_window_says_what_doorman_does() {
+    let mac = mac("state", "allow * *\n");
+    let state = || {
+        let page = mac.open("doorman://window/");
+        let (_, state) = page.split_once("<p class=\"state\">").unwrap_or(("", ""));
+        state.split_once("</p>").map(|(state, _)| state.to_string()).unwrap_or_default()
+    };
+    assert_eq!(state(), "Doorman is on. New apps can connect.");
+    let profiles = Profiles::new(mac.folder.join("doorman.rules"));
+    let [default, work, ask] = ["Default", "Work", "New"].map(|name| name.parse().unwrap());
+    profiles.add(&work, Kind::AllowList).unwrap();
+    profiles.add(&ask, Kind::Ask).unwrap();
+    mac.open("doorman://window/?schedule&profile=Work&wed=on&from=09:00&to=17:00");
+    assert_eq!(state(), "Doorman is on. New apps can connect. Next: Work, tomorrow 09:00.");
+    profiles.switch_to(&work).unwrap();
+    assert_eq!(state(), "Doorman is on. New apps can’t connect. Next: Work, tomorrow 09:00.");
+    profiles.switch_to(&ask).unwrap();
+    assert!(state().starts_with("Doorman is on. It asks you about new apps."), "{}", state());
+    profiles.switch_to(&default).unwrap();
+    mac.open("doorman://window/?schedule&profile=Work&tue=on&from=09:00&to=17:00");
+    let chosen = "It is time for Work, but someone has chosen Default. That stays until 17:00.";
+    assert_eq!(state(), format!("Doorman is on. New apps can connect. {chosen}"));
+}
+
+#[test]
+fn the_simple_mode_says_until_when_doorman_is_off() {
+    let mac = mac("off-until", "allow * *\n");
+    mac.open("doorman://window/?use=");
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        assert!(
+            mac.open(address).contains("Doorman is off, so every app can connect. Choose a profile to turn it on.")
+        );
+    }
+    mac.open("doorman://window/?schedule&profile=Off&tue=on&from=09:00&to=17:00");
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        let page = mac.open(address);
+        assert!(page.contains("Doorman is off until 17:00, so every app can connect."), "{page}");
+    }
+}
+
 /// Someone approves it with a fingerprint or the password, as in the menu.
 #[test]
 fn a_switch_blocks_an_app() {
@@ -566,7 +608,7 @@ fn says_what_went_wrong() {
     assert!(link(&page, "Dropbox").is_some(), "everything else is still there");
     mac.activity = None;
     for address in ["doorman://window/", "doorman://window/?menu"] {
-        assert!(mac.open(address).contains("Doorman is off, so every app can connect."));
+        assert!(mac.open(address).contains("Doorman isn’t running, so every app can connect."));
     }
 }
 

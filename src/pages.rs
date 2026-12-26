@@ -293,6 +293,12 @@ impl<D: Desktop> Pages<D> {
                 return None;
             }
             Page::Streaming => "?streaming".to_string(),
+            Page::Schedule if query.has("preview") => {
+                let days = DAYS.map(|(day, _)| day);
+                page_address(
+                    query.part(&[&["schedule", "once", "preview", "profile"], &days[..], &["from", "to"]].concat()),
+                )
+            }
             Page::Schedule if query.has("once") => "?schedule&once".to_string(),
             Page::Schedule => "?schedule".to_string(),
             Page::Terminal => "?terminal".to_string(),
@@ -556,7 +562,7 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
-                @if is_off { (Off::NoProfile.note(false)) }
+                @if is_off { (Off::NoProfile.note(&timetable, now, false)) }
                 p { "Every app can connect then. Doorman blocks nothing, limits nothing and counts no data." }
                 p { (until.map_or("It stays off until you choose a profile again.".to_string(), |until| {
                     format!("It stays off until {until}, or until you choose a profile again.")
@@ -636,15 +642,21 @@ enum Off {
 
 impl Off {
     /// With what turns it on, unless that is on the page anyway.
-    fn note(self, is_menu: bool) -> Html {
+    fn note(self, timetable: &Timetable, now: Moment, is_menu: bool) -> Html {
         let address = if is_menu { "?menu&start" } else { "?start" };
+        let until = timetable.next_change(now).map(|change| format!(" until {}", change.brief_end(now)));
         html! {
             @match self {
                 Self::NoFirewall => {
-                    (problem_note("Doorman is off, so every app can connect."))
+                    (problem_note("Doorman isn’t running, so every app can connect."))
                     div.buttons { a.button href=(address) { "Start Doorman…" } }
                 }
-                Self::NoProfile => { (problem_note("Doorman is off, so every app can connect. Choose a profile to turn it on.")) }
+                Self::NoProfile => {
+                    (problem_note(&format!(
+                        "Doorman is off{}, so every app can connect. Choose a profile to turn it on.",
+                        until.unwrap_or_default()
+                    )))
+                }
             }
         }
     }
