@@ -122,6 +122,16 @@ fn reads_the_filters_of_the_log() {
     }
 }
 
+#[test]
+fn the_log_has_either_what_is_blocked_or_the_rest() {
+    let [only, no] = ["--only-blocked", "--no-blocked"];
+    for words in [["log", only, no], ["log", no, only]] {
+        let expected = "--only-blocked and --no-blocked are opposites, so use only one of them.\n";
+        assert!(mistake(&words).starts_with(expected), "{words:?}: {}", mistake(&words));
+    }
+    assert_eq!(command(&["log", only, only]), command(&["log", only]));
+}
+
 /// Otherwise the log would just look empty.
 #[test]
 fn the_log_has_only_days_that_exist() {

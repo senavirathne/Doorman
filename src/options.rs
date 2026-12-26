@@ -485,8 +485,13 @@ impl LogRequest {
                 }
                 "--country" => filter.country = Some(read(value()?, COUNTRY)?),
                 "--no-browsers" => filter.without_browsers = true,
-                "--no-blocked" => filter.only = Some(Action::Allow),
-                "--only-blocked" => filter.only = Some(Action::Block),
+                "--no-blocked" | "--only-blocked" => {
+                    let only = if word == "--only-blocked" { Action::Block } else { Action::Allow };
+                    if filter.only.replace(only).is_some_and(|other| other != only) {
+                        let problem = "--only-blocked and --no-blocked are opposites, so use only one of them.";
+                        return Err(WrongArguments(problem.to_string()));
+                    }
+                }
                 "--new" => filter.without_exported = true,
                 "--by-domain" => filter.by_domain = true,
                 "--faster-than" => {
