@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::report::{cell, megabits};
+use crate::report::{cell, speeds};
 use crate::{Action, Countries, Country, Downloaded, Filter, Invalid, Moment, OpenTimes, Site, Summary};
 
 /// What comes first: names from A to Z, the largest numbers and the latest connections, or the other way round.
@@ -110,7 +110,7 @@ pub(crate) fn sort(lines: &mut [Summary], countries: &Countries, filter: &Filter
         times: line.count,
         seconds: line.open_times.seconds().unwrap_or_default(),
         data: line.sent + line.received,
-        speed: line.downloaded.speed(),
+        speed: line.downloaded.max_speed(),
         last: line.last,
     });
 }
@@ -153,7 +153,7 @@ pub fn group(lines: Vec<Summary>, by: GroupBy, countries: &Countries, filter: &F
         times: group.count,
         seconds: group.open_times.seconds().unwrap_or_default(),
         data: group.sent + group.received,
-        speed: group.downloaded.speed(),
+        speed: group.downloaded.max_speed(),
         last: group.last,
     });
     groups
@@ -180,10 +180,11 @@ fn name(line: &Summary, by: GroupBy, countries: &Countries) -> String {
 pub fn groups_csv(groups: &[Group], by: GroupBy) -> String {
     let lines = groups.iter().map(|Group { name, count, open_times, sent, received, downloaded, last, .. }| {
         let seconds = open_times.seconds().map(|seconds| seconds.to_string()).unwrap_or_default();
-        let speed = megabits(downloaded.speed());
-        format!("{},{count},{seconds},{sent},{received},{speed},{last}\n", cell(name.clone()))
+        let [average, most] = speeds(*downloaded);
+        format!("{},{count},{seconds},{sent},{received},{average},{most},{last}\n", cell(name.clone()))
     });
-    let titles = format!("{by},connections,seconds open,sent bytes,received bytes,Mbit/s while downloading,last\n");
+    let titles =
+        format!("{by},connections,seconds open,sent bytes,received bytes,Mbit/s while downloading,max Mbit/s,last\n");
     [titles].into_iter().chain(lines).collect()
 }
 

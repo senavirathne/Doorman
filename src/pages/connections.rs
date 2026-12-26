@@ -310,7 +310,7 @@ impl Selection {
             (Column::Last, "Last used"),
             (Column::Program, "Name"),
             (Column::Data, "Data"),
-            (Column::Speed, "Speed"),
+            (Column::Speed, "Max speed"),
             (Column::Duration, "Duration"),
             (Column::Times, "Times"),
             (Column::Site, "Where to"),

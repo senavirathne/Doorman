@@ -129,7 +129,7 @@ impl Filter {
             Column::Times => vec![line.count.to_string()],
             Column::Duration => line.open_times.seconds().map(duration).into_iter().collect(),
             Column::Data => vec![size(line.sent), size(line.received)],
-            Column::Speed => self.speed_unit.text(line.downloaded.speed()).into_iter().collect(),
+            Column::Speed => self.speed_unit.text(line.downloaded.max_speed()).into_iter().collect(),
             Column::Last => {
                 let Moment { day, hour, minute, .. } = line.last;
                 let texts = [format!("{hour:02}:{minute:02}"), format!("{} {}", day.short(), day.year)];
@@ -174,7 +174,7 @@ impl Filter {
         }
         let mut summaries = if self.by_domain { by_domain(summaries, self.by_day) } else { summaries };
         if let Some(limit) = self.faster_than {
-            summaries.retain(|line| line.downloaded.speed() * 8 > limit.bits_per_second());
+            summaries.retain(|line| line.downloaded.max_speed() * 8 > limit.bits_per_second());
         }
         let finds =
             |line: &Summary, (column, search): &(Column, Search)| search.finds(&self.texts(*column, line, countries));
@@ -453,13 +453,15 @@ impl Summary {
     }
 }
 
-/// What a table has for bytes a second.
-pub(crate) fn megabits(bytes: u64) -> String {
-    format!("{:.2}", bytes as f64 * 8.0 / 1e6)
+/// What a table has for the speed of downloads, on average and in the fastest second. Nothing if nobody has noted that one.
+pub(crate) fn speeds(downloaded: Downloaded) -> [String; 2] {
+    let megabits = |bytes: u64| format!("{:.2}", bytes as f64 * 8.0 / 1e6);
+    let most = if downloaded.has_max_speed() { megabits(downloaded.most) } else { String::new() };
+    [megabits(downloaded.speed()), most]
 }
 
 /// The columns of a table for a spreadsheet, and whether they say more than names.
-const COLUMNS: [(&str, bool); 19] = [
+const COLUMNS: [(&str, bool); 20] = [
     ("program", false),
     ("started by", false),
     ("signed by", false),
@@ -477,6 +479,7 @@ const COLUMNS: [(&str, bool); 19] = [
     ("sent bytes", false),
     ("received bytes", false),
     ("Mbit/s while downloading", false),
+    ("max Mbit/s", false),
     ("still open", false),
     ("proxy", false),
 ];
@@ -501,6 +504,7 @@ pub fn csv(filter: &Filter, summaries: &[Summary], countries: &Countries) -> Str
             true => (latest.program.name().to_string(), short_names(&latest.started_by)),
             false => (latest.program.to_string(), latest.started_by.clone()),
         };
+        let [average, most] = speeds(summary.downloaded);
         let row = [
             program,
             started_by,
@@ -518,7 +522,8 @@ pub fn csv(filter: &Filter, summaries: &[Summary], countries: &Countries) -> Str
             summary.open_times.seconds().map(|seconds| seconds.to_string()).unwrap_or_default(),
             sent.to_string(),
             received.to_string(),
-            megabits(summary.downloaded.speed()),
+            average,
+            most,
             if *is_open { "yes" } else { "no" }.to_string(),
             latest.proxy.as_ref().map(ToString::to_string).unwrap_or_default(),
         ];

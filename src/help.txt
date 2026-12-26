@@ -195,8 +195,7 @@ WHAT THE WORDS MEAN
                  --only-blocked     only what was blocked
                  --by-domain        one line for each app and domain
                  --faster-than <speed>
-                                    only what was downloaded faster than this. The speed is the average
-                                    of the seconds in which something was downloaded
+                                    only what was downloaded faster than this for at least a second
                  --new              without what an export or an earlier --new had
                  --sort <column>    by program, site, country, times, duration, data, speed or last. With a
                                     minus before it, the other way round, such as -last

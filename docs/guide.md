@@ -541,7 +541,7 @@ These choices belong to a profile, and the narrowest one counts.
 | Times | How often the app connected |
 | Duration | For how long the connections were open |
 | Data | ↓ downloaded and ↑ uploaded |
-| Speed | The average of a download. Seconds without data don't count, so it is as fast as the download really was. Below it is the speed right now. |
+| Max speed | The highest speed in the time that you have chosen, over all connections of the app to that site. Doorman measures it each second. Below it is the speed right now. Older versions only recorded the average. Lines with nothing else say "on average". |
 | Last | When it was used last |
 
 Click **Pause large downloads…** in a line to stop [these](#large-downloads) from there.

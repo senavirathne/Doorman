@@ -27,7 +27,7 @@ const TITLES: [(Column, &str); 8] = [
     (Column::Times, "Times"),
     (Column::Duration, "Duration"),
     (Column::Data, "Data"),
-    (Column::Speed, "Speed"),
+    (Column::Speed, "Max speed"),
     (Column::Last, "Last"),
 ];
 
@@ -89,7 +89,7 @@ impl Found<'_> {
                 span.number data-title="Times" { (count) }
                 span.number data-title="Duration" { (time_open(open_times, lines.iter().any(|line| line.is_open))) }
                 span.number data-title="Data" { (data(*sent, *received)) }
-                span.number data-title="Speed" { (speeds(*downloaded, *speed, self.selection.filter.speed_unit)) }
+                span.number data-title="Max speed" { (speeds(*downloaded, *speed, self.selection.filter.speed_unit)) }
                 span.number { (self.time(*last)) }
             }
         }
@@ -142,7 +142,7 @@ impl Found<'_> {
                 td.number data-title="Times" { (count) }
                 td.number data-title="Duration" { (time_open(open_times, line.is_open)) }
                 td.number data-title="Data" { (data(*sent, *received)) }
-                td.number data-title="Speed" {
+                td.number data-title="Max speed" {
                     (speeds(*downloaded, *speed, self.selection.filter.speed_unit))
                     @if let Some(limit) = self.limit(line) {
                         a.quiet aria-label={ "Pause large downloads of " (app.name()) " at " (place) } href=(limit) { "Pause large downloads…" }
@@ -198,10 +198,11 @@ fn data(sent: u64, received: u64) -> Html {
     }
 }
 
-/// The average of the downloads, and of the last seconds.
+/// The highest one of the downloads, and the one right now. Older versions have only recorded the average.
 pub(super) fn speeds(downloaded: Downloaded, now: u64, unit: SpeedUnit) -> Html {
     html! {
-        @if let Some(average) = unit.text(downloaded.speed()) { (average) }
+        @if let Some(highest) = unit.text(downloaded.max_speed()) { (highest) }
+        @if !downloaded.has_max_speed() { small { "on average" } }
         @if let Some(now) = unit.text(now) { small { (now) " now" } }
     }
 }
