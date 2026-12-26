@@ -35,7 +35,7 @@ Doorman has two designs. The switch between them is at the top right of the wind
 - **Apps,** with the data that each has used, and a switch. If one downloads a lot right now, Doorman names the site behind it, such as "7.7 Mbit/s · YouTube". Click an app to see its sites with their data, and to switch single ones.
 - **Block ads and trackers** in every app.
 - **Video quality** for YouTube, Facebook, Netflix and others. Doorman slows them down, so they send smaller videos.
-- **Data limit,** such as 1 GB for 24 hours. It counts from the moment you choose it. At the limit, every app stops. **1 GB more** starts the same limit again.
+- **Data limit,** such as 1 GB for 24 hours. You choose the amount and the duration, and see until when it lasts before macOS asks. At the limit, every app stops. **Edit limit…** changes it, or starts the same limit again: the count then begins at zero, and what was left isn't added.
 - **Profile,** at the top. One of the choices is **Off,** which [turns Doorman off](#turn-off).
 
 **Advanced** has everything else in this guide: single connections, your own blocklists and rules, times, networks, large downloads and the log. What you set there also applies in the simple mode.

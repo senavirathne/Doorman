@@ -52,6 +52,8 @@ impl<D: Desktop> Pages<D> {
             let own = own_speeds(&rules, &streaming);
             let own = own.map(|limit| words(&[&"slow", &limit.app, &limit.destination, &"never"]));
             own.chain([for_streaming(speed)]).collect()
+        } else if query.has("limit") {
+            Vec::new() // someone still chooses
         } else if let (Some(amount), Some(time)) = (query.text("amount"), query.text("time")) {
             let profile = self.profiles.current().map_err(error)?;
             let limit = if amount == "none" { amount.to_string() } else { format!("{amount} {time}") };

@@ -6,31 +6,21 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::blocklists::grouped;
+use super::limit_editor::{LimitEditor, label};
 use super::overview::{Entry, Overview, PlaceEntry, SiteEntry, calls_icon, icon, is_high, marked, usage};
 use super::speed::QUALITIES;
 use super::terminal::undo;
 use super::warnings::count;
 use super::{
-    Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, quit_link, state, why,
+    Desktop, EVERYTHING, Pages, Query, brief, example, mode_switch, opposite, percent, problem_note, quit_link, state,
+    why,
 };
 use crate::data_use::CALLS;
+use crate::limit::Stage;
 use crate::{
-    Action, App, BlocklistStatus, Destination, Limit, ListSource, ListsInUse, MenuData, Mode, Period, Profile, Purpose,
-    Speed, Warning, size,
+    Action, App, BlocklistStatus, Destination, Limit, ListSource, ListsInUse, MenuData, Mode, Profile, Purpose, Speed,
+    Warning, size,
 };
-
-const AMOUNTS: [&str; 9] = ["100 MB", "250 MB", "500 MB", "1 GB", "2 GB", "5 GB", "10 GB", "20 GB", "50 GB"];
-/// Most limits are for once, like a package of mobile data. The first one is for a new limit.
-const TIMES: [(&str, &str); 8] = [
-    ("for 24 h", "For 24 hours"),
-    ("for 1 h", "For 1 hour"),
-    ("for 3 h", "For 3 hours"),
-    ("until midnight", "Until midnight"),
-    ("for 7 days", "For 7 days"),
-    ("for 30 days", "For 30 days"),
-    ("a day", "Each day"),
-    ("a month", "Each month"),
-];
 
 /// What the simple menu and the simple window have in common.
 pub(super) struct Simple<'a> {
@@ -38,19 +28,21 @@ pub(super) struct Simple<'a> {
     pub(super) is_menu: bool,
     /// Its sites are open at first.
     pub(super) clicked: Option<App>,
+    /// Of the data limit, while someone edits it.
+    pub(super) editor: Option<LimitEditor>,
     /// What went wrong with the last click.
     pub(super) problem: Option<String>,
 }
 
 /// One of the things to choose from.
-struct Choice {
+pub(super) struct Choice {
     value: String,
     title: String,
     is_chosen: bool,
 }
 
 impl<D: Desktop> Pages<D> {
-    pub(super) fn simple_window(&self, clicked: Option<App>, problem: Option<String>) -> io::Result<Html> {
+    pub(super) fn simple_window(&self, query: &Query, problem: Option<String>) -> io::Result<Html> {
         let lists = ListsInUse::new(self.profiles.file_in_use()).list()?;
         let blocks_ads = lists.iter().any(|source| source.purpose() == Some(Purpose::Ads));
         let source = ListSource::Purpose(Purpose::Ads);
@@ -59,7 +51,9 @@ impl<D: Desktop> Pages<D> {
         let changes = self.ai_changes("changes", "Changed by an AI", |change| undo("?", change))?;
         let warnings = self.known_warnings()?;
         self.overview(|overview| {
-            Simple { overview, is_menu: false, clicked, problem }.window(&ads, &changes, &warnings)
+            let mut simple = Simple { overview, is_menu: false, clicked: query.get("app"), editor: None, problem };
+            simple.editor = LimitEditor::of(query, simple.limit().as_ref());
+            simple.window(&ads, &changes, &warnings)
         })
     }
 }
@@ -138,10 +132,7 @@ impl Simple<'_> {
                             span.app { strong { "Video quality" } small { "On streaming sites" } }
                             (self.qualities())
                         }
-                        li {
-                            span.app { strong { "Data limit" } small { "Then every app stops" } }
-                            (self.limits())
-                        }
+                        (self.limit_row())
                     }
                 }
             }
@@ -163,8 +154,11 @@ impl Simple<'_> {
             @for use_of_limit in &self.overview.limits {
                 div.limit-use {
                     (usage(use_of_limit, self.overview.now))
-                    @if let Some(limit) = self.limit().filter(|_| use_of_limit.part.is_everything()) {
-                        a.quiet href=(self.address(&[("amount", &limit.size()), ("time", &limit.time())])) { (limit.size()) " more" }
+                    @if use_of_limit.part.is_everything() {
+                        a.button href={ (if self.is_menu { "open" } else { "" }) "?limit" } {
+                            @if use_of_limit.stage() == Stage::Reached { "Restart " (use_of_limit.limit.size()) " limit…" }
+                            @else { "Edit limit…" }
+                        }
                     }
                 }
             }
@@ -301,12 +295,12 @@ impl Simple<'_> {
             let name = profile.name.to_string();
             Choice::new(&name, &name, profile.is_in_use)
         };
-        let off = Choice::new("", "Off", !self.has_profile());
+        let off = Choice::new("", "Off", self.profile_in_use().is_none());
         self.list("use", "Profile", self.overview.profiles.iter().map(choice).chain([off]).collect())
     }
 
-    fn has_profile(&self) -> bool {
-        self.overview.profiles.iter().any(|profile| profile.is_in_use)
+    fn profile_in_use(&self) -> Option<&Profile> {
+        self.overview.profiles.iter().find(|profile| profile.is_in_use)
     }
 
     /// One for the videos of every site.
@@ -320,41 +314,30 @@ impl Simple<'_> {
         self.list("quality", "Video quality", with_present(choices, "", "As in the advanced mode"))
     }
 
-    /// How much, and for how long. A new choice counts from now on.
-    fn limits(&self) -> Html {
-        let present = self.limit();
-        let is_amount = |amount: &str| present.is_some_and(|limit| limit.size() == amount);
-        let mut amounts = vec![Choice::new("none", "None", present.is_none())];
-        amounts.extend(AMOUNTS.map(|amount| Choice::new(amount, amount, is_amount(amount))));
-        let size = present.map(|limit| limit.size()).unwrap_or_default();
+    /// Instead of the row, someone can see the editor.
+    fn limit_row(&self) -> Html {
+        let (limit, now) = (self.limit(), self.overview.now);
         html! {
-            form.at-once {
-                (select("amount", "Data limit", &with_present(amounts, &size, &size)))
-                @if let Some(limit) = present {
-                    @let time = limit.time();
-                    @let times = TIMES.map(|(value, title)| Choice::new(value, title, value == time)).into();
-                    (select("time", "Time of the limit", &with_present(times, &time, &self.time_title(&limit))))
-                } @else {
-                    input type="hidden" name="time" value=(TIMES[0].0);
+            @if let (Some(editor), Some(profile)) = (&self.editor, self.profile_in_use()) {
+                li.editor { (editor.show(&profile.name, limit.as_ref(), now)) }
+            } @else {
+                li {
+                    span.app {
+                        strong { "Data limit" }
+                        small {
+                            @if let Some(limit) = &limit { (label(limit, now)) } @else { "Then every app stops" }
+                        }
+                    }
+                    a.button aria-label=[limit.map(|_| "Edit the data limit…")] href="?limit" {
+                        @if limit.is_some() { "Edit…" } @else { "Set a limit…" }
+                    }
                 }
             }
         }
     }
 
-    /// Of the profile in use.
     fn limit(&self) -> Option<Limit> {
-        self.overview.profiles.iter().find(|profile| profile.is_in_use)?.limit
-    }
-
-    /// For one from the advanced mode, such as `Each day until 25 December 18:00`.
-    fn time_title(&self, limit: &Limit) -> String {
-        let end = limit.until.map(|end| format!("until {}", end.brief(self.overview.now)));
-        let title = match limit.period {
-            Period::Day => ["Each day".to_string(), end.unwrap_or_default()].join(" "),
-            Period::Month => ["Each month".to_string(), end.unwrap_or_default()].join(" "),
-            Period::Total => end.unwrap_or_default().replacen('u', "U", 1),
-        };
-        title.trim_end().to_string()
+        self.profile_in_use()?.limit
     }
 
     /// What someone chooses applies at once.
@@ -362,7 +345,7 @@ impl Simple<'_> {
         html! {
             form.at-once {
                 @if self.is_menu { input type="hidden" name="menu"; }
-                (select(name, label, &choices))
+                (select(name, label, &choices, false))
             }
         }
     }
@@ -386,21 +369,21 @@ impl Simple<'_> {
 }
 
 impl Choice {
-    fn new(value: &str, title: &str, is_chosen: bool) -> Self {
+    pub(super) fn new(value: &str, title: &str, is_chosen: bool) -> Self {
         Self { value: value.to_string(), title: title.to_string(), is_chosen }
     }
 }
 
-fn select(name: &str, label: &str, choices: &[Choice]) -> Html {
+pub(super) fn select(name: &str, label: &str, choices: &[Choice], is_first: bool) -> Html {
     html! {
-        select name=(name) aria-label=(label) {
+        select name=(name) aria-label=(label) autofocus[is_first] {
             @for Choice { value, title, is_chosen } in choices { option value=(value) selected[*is_chosen] { (title) } }
         }
     }
 }
 
 /// Adds what is chosen if that is none of the choices.
-fn with_present(mut choices: Vec<Choice>, value: &str, title: &str) -> Vec<Choice> {
+pub(super) fn with_present(mut choices: Vec<Choice>, value: &str, title: &str) -> Vec<Choice> {
     if !choices.iter().any(|choice| choice.is_chosen) {
         choices.push(Choice::new(value, title, true));
     }

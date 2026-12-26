@@ -10,6 +10,7 @@ mod browse;
 mod connections;
 mod data;
 mod limit;
+mod limit_editor;
 mod map;
 mod menu;
 mod overview;
@@ -201,12 +202,16 @@ impl<D: Desktop> Pages<D> {
             let content = match (is_menu, mode) {
                 (true, Mode::Advanced) => self.overview(|overview| overview.menu(problem.as_deref())),
                 (true, Mode::Simple) => {
-                    self.overview(|overview| Simple { overview, is_menu, clicked: None, problem }.menu())
+                    self.overview(|overview| Simple { overview, is_menu, clicked: None, editor: None, problem }.menu())
                 }
-                (false, _) => self.simple_window(query.get("app"), problem),
+                (false, _) => self.simple_window(&query, problem),
             };
-            let again = if is_menu { "?menu" } else { "?" };
-            return document(content, Some(again.to_string()), mode, is_menu);
+            let again = match () {
+                () if is_menu => "?menu".to_string(),
+                () if query.has("limit") => page_address(query.part(&["limit", "amount", "time"])),
+                () => "?".to_string(),
+            };
+            return document(content, Some(again), mode, is_menu);
         }
         let (page, problem) = match changed.and_then(|()| self.change(&query)) {
             Ok(page) => (page, None),
@@ -257,10 +262,8 @@ impl<D: Desktop> Pages<D> {
     /// nothing else changes, such as the draft of a list or the connections of last week.
     fn again(&self, page: &Page, query: &Query) -> Option<String> {
         let profile = |name: &ProfileName, keys: &[&str]| {
-            let mut address = Serializer::new(String::new());
-            address.append_pair("profile", &name.to_string());
-            address.extend_pairs(keys.iter().filter_map(|key| Some((key, query.text(key)?))));
-            format!("?{}", address.finish())
+            let name = name.to_string();
+            page_address([("profile", name.as_str())].into_iter().chain(query.part(keys)))
         };
         Some(match page {
             Page::Profile(None) => "?".to_string(),
@@ -801,4 +804,14 @@ impl Query {
     fn get<T: FromStr>(&self, key: &str) -> Option<T> {
         self.text(key)?.parse().ok()
     }
+
+    /// Only what it says about these.
+    fn part<'a>(&'a self, keys: &[&'a str]) -> impl Iterator<Item = (&'a str, &'a str)> {
+        keys.iter().filter_map(|key| Some((*key, self.text(key)?))).collect::<Vec<_>>().into_iter()
+    }
+}
+
+/// Of a page, with what it should show or change first.
+fn page_address<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    format!("?{}", Serializer::new(String::new()).extend_pairs(pairs).finish())
 }

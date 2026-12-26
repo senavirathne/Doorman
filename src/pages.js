@@ -50,13 +50,21 @@ async function loading(load) {
     }
 }
 
+// The next step of a click, such as an editor, gets the focus. Without it, that goes back to where it came from.
+let opener
 function display(text) {
     const page = new DOMParser().parseFromString(text, "text/html")
+    const step = () => main.querySelector("[autofocus]")
+    const [had, focused] = [step(), document.activeElement]
     if (page.body.dataset.mode !== document.body.dataset.mode) return location.replace("?")  // it has another design
     document.body.dataset.live = page.body.dataset.live ?? ""
     for (const part of document.querySelectorAll("nav, main")) update(part, page.querySelector(part.localName) ?? part)
     // A list that applies at once shows what applies, also if a choice didn't work.
     for (const list of main.querySelectorAll(".at-once select")) list.value = list.querySelector("[selected]").value
+    if (step() && step() !== had) {
+        opener = focused.getAttribute("href")
+        step().focus()
+    } else if (had && !step()) main.querySelector(`a[href="${CSS.escape(opener)}"]`)?.focus()
 }
 
 // The page follows what happens elsewhere while someone looks at it. A long log takes a while, so it gets more rest. But
@@ -142,7 +150,7 @@ addEventListener("keydown", event => {
         ArrowLeft: column?.previousElementSibling?.querySelector("[aria-current]"),
     }[event.key]
     const search = event.metaKey && event.key === "f" && main.querySelector(".search input[type=search]")
-    if (event.key === "Escape") main.querySelector(".dialog .cancel")?.click()
+    if (event.key === "Escape") main.querySelector(".cancel")?.click()
     if (!next && !search) return
     event.preventDefault()
     if (search) return search.select()

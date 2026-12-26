@@ -2,12 +2,11 @@
 
 use std::io;
 
-use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::overview::icon;
 use super::why::{self, Card, Way, latest};
-use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note, state};
+use super::{Desktop, Page, Pages, Query, mode_switch, navigation, page_address, problem_note, state};
 use crate::{Action, App, Contact, Dismissed, Mode, Moment, ProfileName, Rule, Rules, Warning, WarningKind, Warnings};
 
 /// So many of them fit on a page that someone still reads.
@@ -26,15 +25,14 @@ pub(super) enum Known {
     Since(Moment, Vec<Warning>),
 }
 
-fn address(key: &str, change: &[(&str, &str)]) -> String {
-    let query = [("warning", key)].into_iter().chain(change.iter().copied());
-    format!("?{}", Serializer::new(String::new()).extend_pairs(query).finish())
+fn page_of(key: &str, change: &[(&str, &str)]) -> String {
+    page_address([("warning", key)].into_iter().chain(change.iter().copied()))
 }
 
 impl Warning {
     /// Of its page in the window. A notification leads there.
     pub fn address(&self) -> String {
-        address(&self.key(), &[])
+        page_of(&self.key(), &[])
     }
 
     /// What it is about, at a glance.
@@ -133,7 +131,7 @@ impl<D: Desktop> Pages<D> {
         let contact =
             to.as_ref().and_then(|to| contacts.iter().find(|contact| contact.app == app && contact.to == *to));
         let pair = to.as_ref().map(|to| [("app", app.to_string()), ("to", to.to_string())]);
-        let base = address(key, &pair.iter().flatten().map(|(key, value)| (*key, value.as_str())).collect::<Vec<_>>());
+        let base = page_of(key, &pair.iter().flatten().map(|(key, value)| (*key, value.as_str())).collect::<Vec<_>>());
         let way = Way { base: &base, back, has_asked };
         let dismissal = warning.map(|warning| self.dismissal(warning, &way));
         if let Some((contact, block)) = contact.and_then(|contact| Some((contact, contact.block.as_ref()?))) {
@@ -208,10 +206,7 @@ pub(super) fn worth_a_look(warnings: &[Warning], page: &str) -> Html {
 
 fn line(warning: &Warning, page: &str) -> Html {
     let title = warning.title();
-    let link = |change: &[(&str, &str)]| {
-        let query = [(page, "")].into_iter().chain(change.iter().copied());
-        format!("?{}", Serializer::new(String::new()).extend_pairs(query).finish())
-    };
+    let link = |change: &[(&str, &str)]| page_address([(page, "")].into_iter().chain(change.iter().copied()));
     html! {
         li {
             img src=(icon("app", warning.app.as_str())) alt="" width="28" height="28";

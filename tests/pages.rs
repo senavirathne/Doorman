@@ -1356,7 +1356,7 @@ fn a_profile_can_have_a_data_limit() {
     assert!(limit.from.is_some(), "it counts from now on: {}", mac.current_rules());
     assert_eq!(mac.questions.borrow()[0], "limit the profile “Default” to 1.5 GB a month");
     let words = texts(&page).join("|");
-    assert!(words.contains("|Everything|400.0 MB used today|1.5 GB a month|"), "{words}");
+    assert!(words.contains("|Everything|400.0 MB used today · Renews on 1 January|1.5 GB a month|"), "{words}");
     assert!(mac.open(&format!("{save}=much")).contains("“much” isn’t an amount."));
     mac.click(&page, "Remove the limit for Everything");
     assert_eq!(mac.current_rules(), "allow * *\n");
@@ -1374,7 +1374,7 @@ fn a_data_limit_can_end() {
     assert_eq!((limit.bytes, limit.period), (1_000_000_000, Period::Total));
     assert_eq!(limit.from.unwrap().in_minutes(24 * 60), limit.until.unwrap());
     let words = texts(&page).join("|");
-    assert!(words.contains("|Everything|120.0 MB used since 14:05, until "), "{words}");
+    assert!(words.contains("|Everything|120.0 MB used since 14:05 · Ends "), "{words}");
 
     mac.open(&format!("{save}=day&number=7&span=days"));
     let limit = mac.current_limit().unwrap();
@@ -1401,17 +1401,20 @@ fn a_data_limit_can_be_for_one_site() {
     let rules = mac.current_rules();
     assert!(rules.starts_with("allow * *\nlimit 500 MB a day\nlimit site:youtube.com 1 GB from "), "{rules}");
     let words = texts(&page).join("|");
-    assert!(words.contains("|Everything|500 MB a day|Remove|YouTube|120.0 MB used since 14:05, until "), "{words}");
+    assert!(
+        words.contains("|Everything|Renews at midnight|500 MB a day|Remove|YouTube|120.0 MB used since 14:05 · Ends "),
+        "{words}"
+    );
     assert!(mac.open(&format!("{save}=two+words")).contains("“two words” isn’t a site such as example.com."));
 
     for mode in ["simple", "advanced"] {
         mac.open(&format!("doorman://window/?mode={mode}"));
         let menu = texts(&mac.open("doorman://window/?menu"));
-        assert!(menu.contains(&"YouTube: 120.0 MB of 1.00 GB until tomorrow 14:05".into()), "{mode}: {menu:?}");
+        assert!(menu.join("|").contains("|YouTube:|880.0 MB left|of 1 GB|Ends tomorrow at 14:05|"), "{mode}: {menu:?}");
     }
     mac.activity = usage(1_000_000_000).parse().ok();
     let menu = texts(&mac.open("doorman://window/?menu"));
-    let reached = "YouTube has reached its limit of 1.00 GB. Doorman blocks it until tomorrow 14:05.";
+    let reached = "YouTube has reached its limit of 1 GB. Doorman blocks it until tomorrow 14:05.";
     assert!(menu.contains(&reached.into()), "{menu:?}");
     mac.click(&page, "Remove the limit for YouTube");
     assert_eq!(mac.current_rules(), "allow * *\nlimit 500 MB a day\n");
@@ -1431,7 +1434,11 @@ fn a_data_limit_can_be_for_one_app() {
     let rules = mac.current_rules();
     assert!(rules.starts_with("allow * *\nlimit /Applications/Google Chrome.app * 1 GB a day from "), "{rules}");
     assert_eq!(mac.questions.borrow()[0], "limit the app Google Chrome in the profile “Default” to 1 GB a day");
-    assert!(texts(&page).join("|").contains("|Google Chrome|1 GB a day|Remove|"), "{:?}", texts(&page));
+    assert!(
+        texts(&page).join("|").contains("|Google Chrome|Renews at midnight|1 GB a day|Remove|"),
+        "{:?}",
+        texts(&page)
+    );
     mac.open(&format!("{save}&app=/Applications/Google Chrome.app&site=https://www.youtube.com/"));
     mac.open(&format!("{save}&app=*&site=youtube.com"));
     let rules: Rules = mac.current_rules().parse().unwrap();
@@ -1443,7 +1450,10 @@ fn a_data_limit_can_be_for_one_app() {
     for mode in ["simple", "advanced"] {
         mac.open(&format!("doorman://window/?mode={mode}"));
         let menu = texts(&mac.open("doorman://window/?menu"));
-        assert!(menu.contains(&"Google Chrome: 210.3 MB of 1.00 GB today".into()), "{mode}: {menu:?}");
+        assert!(
+            menu.join("|").contains("|Google Chrome:|789.7 MB left|of 1 GB|Renews at midnight|"),
+            "{mode}: {menu:?}"
+        );
     }
     let page = mac.click(&mac.open("doorman://window/"), "Remove the limit for YouTube in Google Chrome");
     mac.click(&page, "Remove the limit for Google Chrome");

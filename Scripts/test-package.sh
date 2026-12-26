@@ -909,10 +909,14 @@ screencapture -x simple-menu.png
 print_menu paused busy typed simple-menu
 check "it leads to the window" within 10 menu "Open Doorman…" click
 sleep 2
-check "the data can have a limit there" within 10 page "Data limit" focus
-osascript -e 'tell application "System Events" to keystroke "1"'  # chooses the first that begins with it
-check "that is a limit" within 10 grep -Eqx "limit 100 MB from .* until .*" "$rules"
-check "it counts from now on" shows "^Limit: .* of 100.0 MB used since [0-9:]+$" doorman status
+check "the data can have a limit there" within 10 page "Set a limit…" press
+check "someone chooses the amount first" within 10 page "Amount" focus
+osascript -e 'tell application "System Events" to keystroke "2"'  # chooses the next that begins with it
+check "the page says what that means" within 10 page "2 GB available from now" show
+check "nothing has changed until then" refute grep -q "^limit" "$rules"
+check "a click asks for the approval" page "Set 2 GB limit…" press
+check "that is a limit" within 10 grep -Eqx "limit 2 GB from .* until .*" "$rules"
+check "it counts from now on" shows "^Limit: .* of 2.00 GB used since [0-9:]+$" doorman status
 sudo doorman limit Default 100 GB for 24 h  # the updates of macOS could reach the other one, and its notice takes the keyboard
 sudo doorman add-ai-app /usr/bin/curl
 check "a program may restrict an app that someone has chosen" \

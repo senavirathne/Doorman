@@ -10,7 +10,7 @@ use maud::{Html, html};
 use super::{Desktop, EVERYTHING, Listed, Off, Pages, in_use, percent};
 use crate::data_use::CALLS;
 use crate::{
-    Action, Activity, App, AppPath, DataUse, Destination, Host, LimitUse, MenuData, Moment, Period, PlaceUse, Profile,
+    Action, Activity, App, AppPath, DataUse, Destination, Host, LimitUse, MenuData, Moment, PlaceUse, Profile,
     RecentConnection, Rules, Settings, Site, Speed, SpeedLimit, SpeedUnit, StreamingAddress, Timetable, size,
 };
 
@@ -280,23 +280,27 @@ pub(super) fn by_site(places: Vec<PlaceEntry>) -> (Vec<SiteEntry>, Vec<PlaceEntr
 pub(super) fn usage(usage: &LimitUse, now: Moment) -> Html {
     let LimitUse { part, used, limit } = usage;
     let is_reached = used >= &limit.bytes;
+    let bar = html! {
+        span.bar.reached[is_reached] { i style={ "width:" (percent(*used, limit.bytes).min(100)) "%" } {} }
+    };
     html! {
         div.limit {
-            span.bar.reached[is_reached] { i style={ "width:" (percent(*used, limit.bytes).min(100)) "%" } {} }
-            small {
-                @if is_reached && part.is_everything() {
-                    "The limit of " (size(limit.bytes)) " is reached, so apps can’t connect until " (limit.next(now)) "."
-                } @else if is_reached {
-                    (part.label()) " has reached its limit of " (size(limit.bytes)) ". Doorman blocks it until " (limit.next(now)) "."
-                } @else {
-                    @if !part.is_everything() { (part.label()) ": " }
-                    (size(*used)) " of " (size(limit.bytes)) " "
-                    @match (limit.period, limit.until) {
-                        (Period::Total, Some(end)) => { "until " (end.brief(now)) }
-                        (_, None) => { (limit.span(now)) }
-                        (_, Some(end)) => { (limit.span(now)) ", until " (end.brief(now)) }
+            @if is_reached {
+                (bar)
+                small {
+                    @if part.is_everything() {
+                        "The limit of " (limit.size()) " is reached, so apps can’t connect until " (limit.next(now)) "."
+                    } @else {
+                        (part.label()) " has reached its limit of " (limit.size()) ". Doorman blocks it until " (limit.next(now)) "."
                     }
                 }
+            } @else {
+                p.left {
+                    @if !part.is_everything() { (part.label()) ": " }
+                    strong { (size(limit.bytes - used)) " left" } " of " (limit.size())
+                }
+                (bar)
+                small { (limit.outlook(now)) }
             }
         }
     }
