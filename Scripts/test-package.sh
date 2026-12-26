@@ -539,7 +539,7 @@ sudo doorman add-profile Another ask
 check "the window follows a command, also after the firewall was busy" within 10 page Another
 sudo doorman remove-profile Another
 check "also when a profile is gone" within 10 refute page Another
-check "it shows the speed, and leads to a limit" within 20 page "Limit curl at www.iana.org"
+check "it shows the speed, and leads to a limit" within 20 page "Pause large downloads of curl at www.iana.org"
 check "a column sorts the lines" within 10 page "Sort by data" press
 sleep 2
 choose() {  # choose <pop-up menu> <the first letter of a choice>, which applies at once

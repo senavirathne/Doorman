@@ -65,7 +65,7 @@ nav a[aria-current] { background: var(--button); }
 nav a.in-use::after { content: ""; float: right; width: 8px; height: 8px; margin: 5px 0 0 6px; border-radius: 50%; background: var(--on); }
 nav a.off.in-use::after { background: var(--busy); }
 nav a.quiet { margin-top: 8px; }
-span.in-use { color: var(--on); font-weight: 600; }
+span.in-use { color: var(--good); font-weight: 600; }
 
 .kinds { display: inline-flex; flex-wrap: wrap; margin-top: 14px; padding: 2px; border-radius: 8px; background: var(--button); }
 .kinds a { padding: 3px 14px; border-radius: 6px; white-space: nowrap; }
@@ -146,6 +146,10 @@ form.dates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
 .arrange .filters[open] { order: 2; flex-basis: 100%; }
 .status { position: sticky; bottom: 0; display: flex; align-items: center; gap: 10px; margin: auto -20px 0; padding: 8px 20px; border-top: 1px solid var(--line); background: var(--page); }
 .status p { flex: 1; margin: 0; font-size: 11px; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) {
+    .status { flex-wrap: wrap; }
+    .status p { flex-basis: 100%; }
+}
 .finder > :nth-last-child(3) { margin-bottom: 14px; }
 
 .connections, .groups { min-width: 700px; }
@@ -165,17 +169,46 @@ form.dates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
 .connections tbody tr:nth-child(odd) td { background: var(--side); }
 .connections td:first-child { border-radius: 6px 0 0 6px; }
 .connections td:last-child { border-radius: 0 6px 6px 0; }
-.connections .quiet { display: block; font-size: 11px; }
+.connections .quiet { display: block; font-size: 11px; white-space: normal; }
 .program { display: flex; gap: 8px; }
 .program > div { min-width: 0; }
 .group { margin: 10px 0 0; }
 .group .connections { margin: 0; }
-.group summary { display: grid; grid-template-columns: 38% 13% 6% 11% 12% 13% 7%; align-items: center; padding: 4px 0; color: inherit; font-size: 13px; list-style: none; }
-.group summary::-webkit-details-marker { display: none; }
-.group summary > * { box-sizing: border-box; padding-right: 8px; }
-.group summary > :first-child { display: flex; align-items: center; gap: 8px; padding-left: 8px; }
-.group summary > :first-child::before { content: ""; flex: none; width: 5px; height: 5px; margin-right: 1px; border: solid var(--soft); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }
-.group[open] summary > :first-child::before { transform: rotate(45deg); }
+.group > summary { display: grid; grid-template-columns: 38% 13% 6% 11% 12% 13% 7%; align-items: center; padding: 4px 0; color: inherit; font-size: 13px; list-style: none; }
+.group > summary::-webkit-details-marker { display: none; }
+.group > summary > * { box-sizing: border-box; padding-right: 8px; }
+.group > summary > :first-child { display: flex; align-items: center; gap: 8px; padding-left: 8px; }
+.group > summary > :first-child::before { content: ""; flex: none; width: 5px; height: 5px; margin-right: 1px; border: solid var(--soft); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }
+.group[open] > summary > :first-child::before { transform: rotate(45deg); }
+
+/* Without room for all columns, a line has the app, the place, the decision and the time. The rest opens below them. */
+.more, .for-narrow { display: none; }
+.allowed { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 919px) {
+    .for-narrow { display: block; }
+    .connections, .groups { min-width: 0; }
+    .connections, .connections :is(thead, tbody, tr, td, th) { display: block; }
+    .connections thead { position: static; box-shadow: none; }
+    .connections thead tr:first-child { display: none; }
+    .connections thead .searches { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+    .connections thead th:nth-child(n) { width: auto; padding: 0; }
+    .connections tbody tr { position: relative; padding: 8px 10px; border-radius: 8px; }
+    .connections tbody tr:nth-child(odd) { background: var(--side); }
+    .connections tbody tr td:nth-child(n) { width: auto; padding: 0; background: none; text-align: left; white-space: normal; }
+    .connections tbody tr td:nth-child(1) { padding-right: 76px; }
+    .connections tbody tr td:nth-child(2) { margin: 3px 0 0 26px; }
+    .connections tbody tr td:nth-child(8) { position: absolute; top: 8px; right: 10px; text-align: right; }
+    .allowed { position: static; width: auto; height: auto; margin-left: 6px; clip-path: none; color: var(--good); font-size: 11px; }
+    .more { display: block; margin: 3px 0 0; }
+    .more summary { width: max-content; min-height: 20px; }
+    .connections td[data-title] { display: none; }
+    .connections tbody tr:has(.more[open]) td[data-title]:not(:empty) { display: block; position: relative; margin-top: 3px; padding-left: 104px; }
+    [data-title]::before { content: attr(data-title); position: absolute; left: 26px; color: var(--soft); }
+    [data-title] > small, [data-title] > .quiet { display: inline; margin-left: 8px; }
+    .group > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 6px 10px 6px 0; }
+    .group > summary > [data-title] { display: none; }
+    .group[open] > summary > [data-title]:not(:empty) { display: block; grid-column: 1 / 3; position: relative; order: 1; padding-left: 104px; font-size: 12px; text-align: left; }
+}
 
 .columns-view { display: flex; flex: 1 0 260px; min-height: 0; margin-top: 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
 .column { box-sizing: border-box; flex: 1 0 160px; max-width: 280px; margin: 0; padding: 4px; overflow-y: auto; border-right: 1px solid var(--line); }

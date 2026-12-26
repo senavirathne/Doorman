@@ -298,7 +298,7 @@ doorman data
 doorman data hosts
 ```
 
-**These use a lot** names the sites that have used the most, apart from streaming sites. **Limit…** leads to a [limit for large downloads](#large-downloads) from there.
+**These use a lot** names the sites that have used the most, apart from streaming sites. **Pause large downloads…** leads to a [limit for large downloads](#large-downloads) from there.
 
 This counts downloads and uploads together. [Connections](#connections) has the same numbers, with ↓ and ↑ apart. A connection that is open at midnight counts for both days. It leaves out:
 
@@ -544,7 +544,9 @@ These choices belong to a profile, and the narrowest one counts.
 | Speed | The average of a download. Seconds without data don't count, so it is as fast as the download really was. Below it is the speed right now. |
 | Last | When it was used last |
 
-Click **Limit…** in a line to stop [large downloads](#large-downloads) from there.
+Click **Pause large downloads…** in a line to stop [these](#large-downloads) from there.
+
+In a narrow window, each line has the app, the site, the decision and the time. **Details** opens the rest.
 
 Then export what is left:
 

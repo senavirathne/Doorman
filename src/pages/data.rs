@@ -119,7 +119,7 @@ fn suggestions(profile: &Profile, heavy: &[HeavyAddress]) -> Html {
                 li {
                     span.app { strong { (site) } small { (host) } }
                     span.amount { (size(*bytes)) }
-                    a.quiet aria-label={ "Limit " (host) } href=(pause::link_for_site(profile, host)) { "Limit…" }
+                    a.quiet aria-label={ "Pause large downloads from " (host) } href=(pause::link_for_site(profile, host)) { "Pause large downloads…" }
                 }
             }
         }

@@ -446,9 +446,9 @@ fn what_uses_a_lot_is_suggested_where_it_belongs() {
     let page = mac.open("doorman://window/?data");
     assert!(texts(&page).windows(3).any(|part| part == ["WhatsApp", "media*.whatsapp.net", "80.0 MB"]), "{page}");
     assert!(!page.contains("vod*.example.net") && !page.contains("scontent*"), "{page}");
-    let page = mac.click(&page, "Limit media*.whatsapp.net");
+    let page = mac.click(&page, "Pause large downloads from media*.whatsapp.net");
     assert!(page.contains("aria-label=\"Site\" value=\"media*.whatsapp.net\""), "{page}");
-    assert!(!mac.open("doorman://window/?data=year").contains("Limit "), "the log has older ones");
+    assert!(!mac.open("doorman://window/?data=year").contains("Pause large downloads"), "the log has older ones");
 }
 
 #[test]
@@ -500,6 +500,34 @@ fn the_connections_page_says_who_connects_where_and_why() {
     for part in ["curl", "started by router.sh", "http://192.168.8.1/api/status", ">↓ 1 KB<small>↑ 90 B</small>"] {
         assert!(rows[2].contains(part), "{part} in {}", rows[2]);
     }
+}
+
+/// A narrow window has no room for all columns. It shows the app, the place, the decision and the time, and the rest opens
+/// below them, with the titles that stand above the columns otherwise.
+#[test]
+fn a_line_has_details_for_a_narrow_window() {
+    let mac = with_log("narrow");
+    let page = mac.open("doorman://window/?connections");
+    let rows = rows(&page);
+    for title in ["Country", "Times", "Duration", "Data", "Speed"] {
+        assert!(rows.iter().all(|row| row.contains(&format!("data-title=\"{title}\""))), "{title}: {page}");
+    }
+    assert!(rows[0].contains("<summary aria-label=\"Details of Safari at bank.example\">Details</summary>"), "{page}");
+    let is_allowed = |row: &&str| row.contains(">Allowed<");
+    assert_eq!(rows.iter().map(is_allowed).collect::<Vec<_>>(), [true, false, true], "a decision has a word: {page}");
+    for (sort, chosen) in [
+        ("", "Last used"),
+        ("&sort=site", "Where to"),
+        ("&sort=country", "Country"),
+        ("&sort=-data", "Data, the other way round"),
+    ] {
+        let page = mac.open(&format!("doorman://window/?connections{sort}"));
+        assert_eq!(choice(&page, "Sort by"), chosen, "without titles to click on");
+    }
+    let page = mac.open("doorman://window/?connections&regex=yes");
+    assert!(page.contains("placeholder=\"Where to\""), "{page}");
+    let page = mac.open("doorman://window/?connections&group=app");
+    assert!(page.contains("<span class=\"number\" data-title=\"Data\">"), "a group has these too: {page}");
 }
 
 /// An app that needs its own host, a tracker, and a host of criminals.
@@ -1010,7 +1038,7 @@ fn the_connections_page_shows_any_days_that_are_kept() {
     assert!(page.contains("The log begins today.") && page.contains("value=\"2026-12-22\""), "{page}");
     assert!(!page.contains("value=\"2026-12-21\"") && rows(&page).len() == 1, "there is nothing before: {page}");
 
-    let (pages, lines) = (mac.pages(), |body: &str| body.matches("<td class=\"number\">3</td>").count());
+    let (pages, lines) = (mac.pages(), |body: &str| body.matches("data-title=\"Times\">3</td>").count());
     let week = || pages.open("doorman://window/?connections&days=7").body;
     assert!(rows(&week())[0].contains("22 Dec<") && mac.reads.take().len() == 2, "this year goes without saying");
     let pages = mac.pages();
@@ -1109,8 +1137,10 @@ fn the_connections_page_has_the_addresses_of_a_host() {
         line(4, "cdn.a.example", "1.2.3.9:443"),
     ];
     let page = mac.open("doorman://window/?connections&days=1");
-    let one = "www.a.example<small title=\"1.2.3.4, 1.2.3.5, 2001:db8::7\">1.2.3.5 and 2 more</small>";
-    assert!(page.contains(one) && page.contains("cdn.a.example<small>1.2.3.9</small>"), "{page}");
+    let one = "<small title=\"1.2.3.4, 1.2.3.5, 2001:db8::7\">1.2.3.5 and 2 more</small>";
+    let words = texts(&page).join("|");
+    assert!(page.contains(one) && words.contains("|www.a.example|Allowed|1.2.3.5 and 2 more|"), "{page}");
+    assert!(words.contains("|cdn.a.example|Allowed|1.2.3.9|"), "{words}");
     let page = mac.open("doorman://window/?connections&days=1&by=domain");
     assert!(texts(&page).contains(&"such as cdn.a.example, 1.2.3.9 and 3 more".into()), "{page}");
     let page = mac.open("doorman://window/?connections&days=1&view=columns&open=curl%0Aa.example%0Awww.a.example");
@@ -2144,7 +2174,7 @@ fn speeds_can_be_in_bytes() {
     assert!(has(&mac.open("doorman://window/?menu"), &["1.1 MB/s</span> · 210.3 MB today"]));
     let connections = mac.open("doorman://window/?connections&days=1&faster=1.4");
     assert!(has(&connections, &["1.5 MB/s", "value=\"1.4\"", "</form></div></details>"]), "{connections}");
-    let profile = mac.click(&connections, "Limit curl at b.example");
+    let profile = mac.click(&connections, "Pause large downloads of curl at b.example");
     let expected = ["0.5 MB/s", " MB/s</label>"];
     assert!(has(&profile, &expected), "{profile}");
     mac.open("doorman://window/?profile=Default&slow&to=c.example&speed=0.125");
@@ -2367,7 +2397,7 @@ fn large_downloads_can_be_stopped() {
     let line = "2026-12-22 09:06:00|0|allow|/Applications/My Chat.app/Contents/MacOS/Chat|-|media.example.net|1.2.3.4:443|-|5|900000|-|-|1500000,900000,300000,150000|-|1";
     mac.log = vec![(1, line.replace('|', "\t").parse().unwrap())];
     let connections = mac.open("doorman://window/?connections&days=1&faster=5");
-    let page = mac.click(&connections, "Limit My Chat at media.example.net");
+    let page = mac.click(&connections, "Pause large downloads of My Chat at media.example.net");
     assert!(mac.questions.borrow().is_empty(), "nothing has changed yet");
     let form = page.split_once("name=\"pause\"").unwrap().1.split_once("</form>").unwrap().0;
     for part in [
@@ -2751,7 +2781,7 @@ fn an_export_can_leave_out_what_repeats() {
     let allowed = mac.open("doorman://window/?connections&days=1&by=domain&only=allowed");
     assert_eq!(choice(&allowed, "Show"), "Only allowed");
     let blocked = rows(&mac.open("doorman://window/?connections&days=1&only=blocked")).join(" ");
-    assert!(blocked.contains("Blocked") && !blocked.contains("Limit"), "{blocked}");
+    assert!(blocked.contains("Blocked") && !blocked.contains("Pause"), "{blocked}");
     assert!(rows(&allowed).len() == 4 && !allowed.contains("x.tracker.com"), "{allowed}");
     assert!(!allowed.contains("x.ads.com"), "a rule blocks it now: {allowed}");
     let new = mac.click(&allowed, "Hide what you exported before");

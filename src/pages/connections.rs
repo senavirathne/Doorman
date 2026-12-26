@@ -303,8 +303,9 @@ impl Selection {
         html! { @if self.view != View::Map { (closed.menu("Group by", "group", &choices, &key(self.group))) } }
     }
 
-    /// In a list, the titles of the columns do this.
+    /// In a list, the titles of the columns do this. A narrow window has none.
     fn order_choice(&self) -> Html {
+        let Order { column: present, is_reversed } = self.filter.order;
         let choices = [
             (Column::Last, "Last used"),
             (Column::Program, "Name"),
@@ -312,11 +313,21 @@ impl Selection {
             (Column::Speed, "Speed"),
             (Column::Duration, "Duration"),
             (Column::Times, "Times"),
+            (Column::Site, "Where to"),
+            (Column::Country, "Country"),
         ];
+        let title = choices.iter().find(|(column, _)| *column == present).map_or("", |(_, title)| title);
+        let reversed = format!("{title}, the other way round");
         let choices = choices.map(|(column, title)| (Order { column, is_reversed: false }.to_string(), title));
         let present = self.filter.order.to_string();
+        let other = is_reversed.then(|| (present.clone(), reversed.as_str()));
+        let choices: Vec<_> = choices.into_iter().chain(other).collect();
         html! {
-            @if matches!(self.view, View::Icons | View::Columns) { (self.menu("Sort by", "sort", &choices, &present)) }
+            @match self.view {
+                View::Map => {}
+                View::List => { div.for-narrow { (self.menu("Sort by", "sort", &choices, &present)) } }
+                View::Icons | View::Columns => (self.menu("Sort by", "sort", &choices, &present)),
+            }
         }
     }
 
@@ -370,10 +381,10 @@ impl Selection {
     }
 
     /// The field for a regular expression about what a column shows. It belongs to the form before the table.
-    pub(super) fn column_search(&self, column: Column) -> Html {
+    pub(super) fn column_search(&self, column: Column, title: &str) -> Html {
         let pattern = self.filter.columns.iter().find(|(other, _)| *other == column).map(|(_, pattern)| pattern);
         html! {
-            input type="search" form="columns" name=(field(column)) value=[pattern]
+            input type="search" form="columns" name=(field(column)) value=[pattern] placeholder=(title)
                 aria-label={ "Regular expression for the column " (column) };
         }
     }
