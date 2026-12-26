@@ -365,8 +365,8 @@ notification_log() {
     log show --last 2m --style compact --predicate 'eventMessage CONTAINS "com.local.doorman.menu"
         AND (subsystem == "com.apple.UserNotifications" OR subsystem == "com.apple.unc")' | cut -c1-300
 }
-can_be_clicked() {  # can_be_clicked <program>
-    within 20 notification "$1 can’t connect" AXPress && return
+can_be_clicked() {  # can_be_clicked <part of its text>
+    within 20 notification "$1" AXPress && return
     notification_log | tail -40
     return 1
 }
@@ -380,7 +380,7 @@ tells() {  # tells <seconds> <part of its text> <identifier>: macOS shows it onl
 check "a notification tells about curl" tells 20 "curl can’t connect" /usr/bin/curl
 within 10 refute notification "curl can’t connect" >/dev/null  # so that the next one doesn't cover it
 /usr/bin/openssl s_client -connect www.iana.org:443 </dev/null >/dev/null 2>&1
-check "a notification can be clicked" can_be_clicked openssl
+check "a notification can be clicked" can_be_clicked "openssl can’t connect"
 check "that leads to the app" within 30 page openssl
 echo | /usr/bin/nc -w 5 www.iana.org 80
 check "a notification comes while the window is in front" tells 20 "nc can’t connect" /usr/bin/nc
@@ -731,7 +731,9 @@ check "an own list can be deleted" sudo doorman delete-blocklist "From an AI"
 printf '%s paypa1.example\n' "$answering" | sudo tee -a /etc/hosts >/dev/null
 doorman set warnings notify
 check "an app reaches a site that imitates another one" fetch http://paypa1.example/
-check "a notification warns about it" tells 20 "curl → paypa1.example" "?warning=imitation+%2Fusr%2Fbin%2Fcurl+paypa1.example"
+check "a notification warns about it" can_be_clicked "curl → paypa1.example"
+check "that leads to the page of this warning" within 30 page "Block in every app…"
+screencapture -x warning.png
 check "so does the command" shows "^  This looks like paypal.com, but it is another address" doorman warnings
 check "the window has a page for this" within 10 page Privacy press
 sleep 1
@@ -812,7 +814,7 @@ print_menu() { print_pictures 420 960 0 $((width - 960)) "$@"; }
 print_menu menu asked switched permission notification
 print_pictures 420 480 130 $(((width - 480) / 2)) question
 print_pictures 620 800 110 $(((width - 800) / 2)) list
-print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about report browser speed icons columns for-ai connections days map schedule blocklists pasted import privacy \
+print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about report browser speed icons columns for-ai warning connections days map schedule blocklists pasted import privacy \
     settings rules limit signer
 
 # Another process, WebKit's, makes Safari's connections.
