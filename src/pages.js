@@ -124,17 +124,17 @@ if (document.body.dataset.mode) setInterval(async () => {
 
 // In the menu and in the simple mode, a click changes one thing, and everything else stays as it is.
 if (main.matches(".menu, .simple")) {
-    let isChanging = false
-    const change = async address => {
-        if (isChanging) return  // one click after the other, so that macOS asks only once
-        isChanging = true
-        say("")
-        try {
-            await follow(address)  // this can take a while, because someone has to approve it
-        } finally {
-            isChanging = false
-        }
-        rest()
+    // Someone has to approve most changes, which can take a while. So one comes after the other, and none twice.
+    const waiting = new Set()
+    let turn = Promise.resolve()
+    const change = address => {
+        if (waiting.has(address)) return
+        waiting.add(address)
+        turn = turn.then(async () => {
+            say("")
+            await follow(address)
+            rest()
+        }).catch(console.error).finally(() => waiting.delete(address))
     }
     addEventListener("click", event => {
         if (!event.target.closest(".profile summary")) main.querySelector(".profile")?.removeAttribute("open")

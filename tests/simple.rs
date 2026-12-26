@@ -247,6 +247,7 @@ fn a_page_says_that_macos_asks() {
     for page in &*seen.borrow() {
         assert_eq!((state(page, "Dropbox"), answer(page).0.as_str()), ("true", "Waiting for macOS approval…"));
     }
+    assert!(seen.borrow()[1].contains("Answer the question that macOS shows first."), "the other click has no effect");
     assert_eq!(
         (state(&page, "Dropbox"), answer(&page).0.as_str(), is_asking().as_str()),
         ("false", "Blocked now", "no")

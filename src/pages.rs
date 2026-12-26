@@ -244,7 +244,7 @@ impl<D: Desktop> Pages<D> {
     /// There are never two questions at once.
     fn wait_for(&self, question: impl FnOnce() -> Result<bool, String>) -> Result<bool, String> {
         if self.is_asking() {
-            return Ok(false);
+            return Err("Answer the question that macOS shows first.".to_string());
         }
         let about = self.control.borrow().clone();
         let remember = |answer: Option<Answer>| {
