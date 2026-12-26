@@ -313,7 +313,9 @@ open_menu
 check "the menu shows the app" within 10 menu curl click
 sleep 1  # nobody has decided about it, so a list with Ask, Allow and Block opens
 osascript -e 'tell application "System Events" to keystroke "al"' -e 'tell application "System Events" to key code 36'
-check "it can be allowed there" within 10 grep -qx "allow /usr/bin/curl \*" "$rules"
+is_allowed() { grep -qx "allow /usr/bin/curl \*" "$rules"; }
+within 10 is_allowed || cancel  # while a list is open, nothing else in the app works
+check "it can be allowed there" is_allowed
 sleep 1  # the page follows
 check "then it has a switch" menu curl click
 check "that blocks the app" within 10 grep -qx "block /usr/bin/curl \*" "$rules"
