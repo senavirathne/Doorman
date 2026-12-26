@@ -882,7 +882,12 @@ check "the page says that it is private" within 10 page "Saved. *"
 screencapture -x state.png
 check "a file can be loaded" within 10 page "Load from a file…" press
 check "macOS asks which one" within 15 is_shown 'window "Open" of process "Doorman"'
-cancel
+closes() {  # closes <window>: presses Escape, which a new one doesn't take at once
+    cancel
+    sleep 1
+    refute is_shown "$1"
+}
+check "someone can change their mind" within 10 closes 'window "Open" of process "Doorman"'
 check "without the limit, it downloads again" fetch --max-time 60 $large_file
 
 fetch --limit-rate 1200k $large_file & download=$!
