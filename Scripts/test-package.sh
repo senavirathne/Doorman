@@ -850,7 +850,8 @@ sudo doorman allow /usr/bin/curl static.rust-lang.org
 check "the icons come from the sites" sudo find /var/db/doorman/icons -size +0 -name "*.org" | grep .
 sudo ls -l /var/db/doorman/icons
 check "a new Doorman keeps connections for 30 days" shows "after 30 days[.]$" doorman keep-log
-check "it says how large the log is" shows "^The log has .* now[.] The oldest connections are from today" doorman keep-log
+check "it says how large the log is" \
+    shows "^The log has .* now[.] The oldest connections are from (today|yesterday)[.]" doorman keep-log  # after midnight
 check "the log can have another limit" sudo doorman keep-log 2 GB
 check "that one counts" shows "once the log is larger than 2 GB[.]$" doorman keep-log
 check "the window has the settings" within 10 page Settings press
