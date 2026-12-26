@@ -118,6 +118,7 @@ impl AiChanges {
 
     /// Does all of what a program asks for in the profile in use, or nothing. An error if that needs the password.
     pub fn make(&self, step: Step, by: &str, now: Moment) -> Result<Vec<AiChange>, String> {
+        step.check(now)?;
         let error = |error: io::Error| error.to_string();
         let profile = self.profiles.current().map_err(error)?;
         let lines = restrictions(step, &profile).ok_or(NEEDS_PASSWORD)?;

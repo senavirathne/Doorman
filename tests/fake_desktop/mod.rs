@@ -5,12 +5,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use doorman::{
-    Activity, AppPath, Blocklist, BlocklistStatus, Connection, Countries, DayUse, Days, Desktop, Limit, LogSize,
-    LoggedConnection, Moment, Options, Pages, Profiles, Question, Router, Rules, Subject, read_list,
+    Activity, AppPath, Blocklist, BlocklistStatus, Changes, Connection, Countries, DayUse, Days, Desktop, Limit,
+    LogSize, LoggedConnection, Moment, Options, Pages, Profiles, Question, Router, Rules, Subject, read_list,
 };
 
 /// A stand-in for the Mac. It changes files in a folder of its own, and notes what someone would have to approve.
@@ -67,10 +67,10 @@ impl Desktop for &FakeDesktop {
             self.runs.set(false);
             return Ok(true);
         }
+        let router = || Err(io::Error::other("this Mac isn't on a network"));
         let rules = self.folder.join("doorman.rules");
-        let output =
-            Command::new(env!("CARGO_BIN_EXE_doorman")).arg("--rules").arg(rules).args(words).output().unwrap();
-        if output.status.success() { Ok(true) } else { Err(String::from_utf8(output.stderr).unwrap()) }
+        let changes = Changes { rules: &rules, now: self.now(), router: &router, list: &list };
+        changes.make(step.real()).map(|_| true).map_err(|error| error.to_string())
     }
 
     fn start(&self) -> Result<(), String> {

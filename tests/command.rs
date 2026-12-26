@@ -181,6 +181,17 @@ fn a_rule_can_end() {
     );
 }
 
+/// Also shortly after midnight.
+#[test]
+fn a_time_without_a_day_is_the_next_one() {
+    let now = Moment::now();
+    for time in ["00:00", "00:01", "23:59"] {
+        let Command::Add(rule) = command(&["block", "/usr/bin/curl", "until", time]) else { panic!() };
+        let Some(End::At(until)) = rule.until else { panic!() };
+        assert!(until > now && until.day <= now.day.next().next(), "{time}: {until}");
+    }
+}
+
 #[test]
 fn a_rule_can_last_until_something_happens() {
     for end in ["quit", "restart"] {

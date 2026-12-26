@@ -44,6 +44,49 @@ fn adds_shows_and_removes_rules() {
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "block /usr/bin/curl example.com\n");
 }
 
+/// Otherwise the rule that still counts would be lost.
+#[test]
+fn a_rule_that_is_over_already_changes_nothing() {
+    let folder = Folder::new("over");
+    let rule = "allow /usr/bin/curl a.org until 2126-12-24 10:00\n";
+    fs::write(folder.rules(), rule).unwrap();
+    for command in [
+        "allow /usr/bin/curl a.org until 2020-01-01 10:00",
+        "allow /usr/bin/curl a.org until 2126-02-30 10:00",
+        "limit Default 1 GB until 2020-01-01 10:00",
+        "do 'block /usr/bin/curl' 'block /usr/bin/curl until 2020-01-01 10:00'",
+    ] {
+        let words = shell_words::split(command).unwrap();
+        let output = folder.doorman(&words.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(!output.status.success(), "{command}");
+        assert_eq!(fs::read_to_string(folder.rules()).unwrap(), rule, "{command}");
+    }
+}
+
+/// Older versions let them through.
+#[test]
+fn lines_with_a_time_that_never_comes_still_load() {
+    let folder = Folder::new("old-times");
+    let lines = "\
+allow /usr/bin/curl a.org until 2020-01-01 10:00
+allow /usr/bin/curl b.org until 2026-02-30 10:00
+use 2026-02-30 18:00 to 2126-02-31 08:00
+limit 1 GB from 2020-01-01 09:00 until 2020-02-30 10:00
+";
+    fs::write(folder.rules(), lines).unwrap();
+    assert_eq!(String::from_utf8(folder.doorman(&["rules"]).stdout).unwrap(), lines);
+    for command in [
+        "remove allow /usr/bin/curl a.org until 2020-01-01 10:00",
+        "remove allow /usr/bin/curl b.org until 2026-02-30 10:00",
+        "unschedule Default 2026-02-30 18:00 to 2126-02-31 08:00",
+        "limit Default none",
+    ] {
+        let output = folder.doorman(&command.split(' ').collect::<Vec<_>>());
+        assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "");
+}
+
 /// Someone may want to install it later, or has mistyped its path.
 #[test]
 fn says_that_no_app_is_there_yet() {
@@ -263,7 +306,7 @@ fn adds_uses_and_removes_profiles() {
     doorman(&["unschedule", "Travel", "sat-sun", "08:00-20:00"]);
     assert!(!folder.doorman(&["unschedule", "Travel", "sat-sun", "08:00-20:00"]).status.success(), "it is gone");
     let past = folder.doorman(&["schedule", "Travel", "2026-01-01", "08:00-09:00"]);
-    assert!(String::from_utf8_lossy(&past.stderr).contains("that time is over already"));
+    assert!(String::from_utf8_lossy(&past.stderr).contains("That time is over already"));
     doorman(&["schedule", "Travel", "never"]);
     assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n  Travel (allow-list)\n");
     doorman(&["slow", "*", "*.googlevideo.com", "to", "1.1", "Mbit/s"]);

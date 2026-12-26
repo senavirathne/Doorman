@@ -117,6 +117,46 @@ fn it_says_each_change_in_plain_words() {
     }
 }
 
+/// Such a change would do nothing, or only take a rule away that still counts. Removing what older versions let through
+/// works.
+#[test]
+fn nobody_is_asked_about_a_time_that_never_comes() {
+    let ask = |command: &str| {
+        let words = shell_words::split(command).unwrap();
+        asked_by(&words.iter().map(String::as_str).collect::<Vec<_>>(), "").map(drop)
+    };
+    let is_over = "That time is over already, so choose a later one.";
+    let no_day = |day: &str, last: &str| format!("There is no day {day}. That month ends on {last}.");
+    for (command, problem) in [
+        ("allow /usr/bin/curl a.org until 2020-01-01 10:00", is_over.to_string()),
+        ("block /usr/bin/curl a.org until 2026-12-24 14:00", is_over.to_string()),
+        ("limit Travel 1 GB until 2020-01-01 10:00", is_over.to_string()),
+        ("limit Travel a.org 500 MB a day until 2026-12-24 13:59", is_over.to_string()),
+        ("schedule Travel 2026-12-23 18:00 to 2026-12-24 14:00", is_over.to_string()),
+        ("schedule off 2026-12-23 18:00-19:00", is_over.to_string()),
+        ("allow /usr/bin/curl until 2027-02-30 10:00", no_day("2027-02-30", "2027-02-28")),
+        ("limit Travel 1 GB until 2028-02-30 10:00", no_day("2028-02-30", "2028-02-29")),
+        ("schedule Travel 2027-02-30 18:00 to 2027-02-31 08:00", no_day("2027-02-30", "2027-02-28")),
+        ("schedule Travel 2027-01-30 18:00 to 2027-02-31 08:00", no_day("2027-02-31", "2027-02-28")),
+        ("schedule Travel 2027-04-31 22:00-06:00", no_day("2027-04-31", "2027-04-30")),
+        ("do 'block /usr/bin/curl' 'allow /usr/bin/curl until 2020-01-01 10:00'", format!("step 2: {is_over}")),
+    ] {
+        assert_eq!(ask(command), Err(problem), "{command}");
+    }
+    for command in [
+        "allow /usr/bin/curl a.org until 2026-12-24 14:01",
+        "allow /usr/bin/curl a.org until 2028-02-29 10:00",
+        "limit Travel 1 GB until 2026-12-24 14:01",
+        "limit Travel 1 GB until 14:00", // tomorrow
+        "schedule Travel 2026-12-23 18:00 to 2026-12-24 14:01",
+        "remove allow /usr/bin/curl a.org until 2020-01-01 10:00",
+        "remove allow /usr/bin/curl a.org until 2027-02-30 10:00",
+        "unschedule Travel 2026-02-30 18:00 to 2026-02-31 08:00",
+    ] {
+        assert_eq!(ask(command), Ok(()), "{command}");
+    }
+}
+
 /// So one password is enough for an AI that sets up a lot.
 #[test]
 fn several_changes_are_one_question() {

@@ -2881,6 +2881,19 @@ async fn every_change_needs_an_approval() {
     }
 }
 
+/// It would do nothing, except take away the rule that still counts.
+#[tokio::test]
+async fn nobody_is_asked_about_a_rule_that_is_over() {
+    let rules = "allow /usr/bin/curl a.org until 2027-02-01 10:00\n";
+    let setup = Setup::new(rules, None, &[]).await;
+    fs::write(setup.rules.with_extension("ai-apps"), "/usr/bin/env\n").unwrap(); // an AI may restrict it
+    for command in ["allow /usr/bin/curl a.org until 2020-01-01 10:00", "block /usr/bin/env until 2020-01-01 10:00"] {
+        let problem = setup.change(command).await.unwrap_err();
+        assert_eq!(problem, "That time is over already, so choose a later one.", "{command}");
+    }
+    assert_eq!((setup.questions(), setup.rules().as_str()), (Vec::new(), rules));
+}
+
 /// Such as one that macOS has started, or that has just ended. It must not look like Doorman itself.
 #[tokio::test]
 async fn a_program_that_nobody_knows_is_not_doorman() {

@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 
 use crate::{
-    AiApps, AiChanges, App, Command, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Part,
+    AiApps, AiChanges, App, Command, End, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Part,
     Pause, Profiles, Router, Rule, RulesFile, Schedule, SpeedLimit, Step, StreamingSites,
 };
 
@@ -24,6 +24,7 @@ impl Changes<'_> {
     /// Returns what there is to say about it, which is nothing for most changes. Links to programs stay as they are, so
     /// `Step::real` comes first.
     pub fn make(&self, step: Step) -> io::Result<String> {
+        step.check(self.now).map_err(io::Error::other)?;
         let notes = step.notes();
         self.carry_out(step).map(|text| notes + &text)
     }
@@ -76,7 +77,6 @@ impl Changes<'_> {
             Command::RemoveProfile(name) => profiles.remove(&name),
             Command::ChangeKind(name, kind) => profiles.rules(&name)?.change(|rules| rules.set_kind(kind)),
             Command::AddSchedule(choice, schedule) => {
-                expect(!schedule.has_ended(self.now), || "that time is over already".to_string())?;
                 profiles.times_of(&choice)?.change(|times| times.add_schedule(schedule))
             }
             Command::RemoveSchedule(choice, which) => {
@@ -152,6 +152,20 @@ impl Changes<'_> {
 }
 
 impl Step {
+    /// An error if nobody can want this, such as a rule that is over already. It comes before anybody has to approve it.
+    /// Files can have such lines from older versions, and removing them works.
+    pub(crate) fn check(&self, now: Moment) -> Result<(), String> {
+        match &self.command {
+            Command::Add(Rule { until: Some(End::At(end)), .. }) => check_end(*end, now),
+            Command::Limit(_, _, Some(limit)) => limit.starting(now).until.map_or(Ok(()), |end| check_end(end, now)),
+            Command::AddSchedule(_, Schedule::Once { from, to }) => from.day.check().and_then(|()| check_end(*to, now)),
+            Command::Do(steps) => steps.iter().enumerate().try_for_each(|(index, step)| {
+                step.check(now).map_err(|problem| format!("step {}: {problem}", index + 1))
+            }),
+            _ => Ok(()),
+        }
+    }
+
     /// What someone should know, although the change works. Each note is a line.
     pub(crate) fn notes(&self) -> String {
         let mut notes = BTreeSet::new();
@@ -203,6 +217,11 @@ impl Step {
         };
         Self { command, ..self }
     }
+}
+
+fn check_end(end: Moment, now: Moment) -> Result<(), String> {
+    end.day.check()?;
+    if end > now { Ok(()) } else { Err("That time is over already, so choose a later one.".to_string()) }
 }
 
 /// Reads the text of a blocklist. An error if there is nothing in it to block.

@@ -36,6 +36,7 @@ impl Question {
         by: &str,
         now: Moment,
     ) -> Result<Self, String> {
+        step.check(now)?;
         let steps = match &step.command {
             Command::Do(steps) => steps,
             _ => std::slice::from_ref(step),
