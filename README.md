@@ -158,7 +158,7 @@ It counts calls and games, and stops them with their app, but it can't slow them
 With a VPN, your apps connect as usual, and Doorman still decides which of them may. The beta version can also send single apps, sites or countries [through a proxy](docs/guide.md#proxies).
 
 **What if Doorman itself has a problem?**<br>
-Choose **About → Report a problem**, and say what went wrong. You see the whole report first, and send it yourself, on GitHub.
+Choose **About → Report a problem**, and say what went wrong. You see the whole report first, and send it yourself, on GitHub or by mail.
 
 **Can I trust it?**<br>
 You don't have to: the code is all here. Each version is installed on real Macs with Apple silicon and Intel, on macOS 15 and 26. It has to pass more than 400 checks on each, from blocking a site to removing itself. On macOS 13, 14 and 27, Doorman is still untested.
