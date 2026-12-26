@@ -233,6 +233,7 @@ impl Step {
                 | Command::RemoveRule(_)
                 | Command::Slow(_)
                 | Command::FullSpeed(..)
+                | Command::SlowStreaming(_)
                 | Command::Pause(_)
                 | Command::Unpause(..)
         );

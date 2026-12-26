@@ -481,6 +481,8 @@ fn rules_can_be_for_another_profile() {
     let travel = Some("Travel".parse().unwrap());
     let step = Options::parse(["--profile", "Travel", "block", "/usr/bin/curl"]).unwrap().step;
     assert_eq!((step.profile, &step.command), (travel.clone(), &command(&["block", "/usr/bin/curl"])));
+    let step = Options::parse(["slow", "streaming", "never", "--profile", "Travel"]).unwrap().step;
+    assert_eq!((step.profile, step.command), (travel.clone(), Command::SlowStreaming(None)));
     let step = Options::parse(["rules", "--uses", "--profile", "Travel"]).unwrap().step;
     assert_eq!((step.profile, step.command), (travel, Command::RuleUses));
 }

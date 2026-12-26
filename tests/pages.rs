@@ -1149,6 +1149,19 @@ fn the_videos_of_all_streaming_sites_can_have_a_quality() {
 }
 
 /// Videos have a quality, and any other site a speed.
+/// Such as in the one for mobile data, before a journey.
+#[test]
+fn the_videos_can_have_a_quality_in_another_profile() {
+    let mac = FakeDesktop::new("other-quality", "allow * *\n", &DATA);
+    mac.open("doorman://window/?add=Travel&kind=block-list");
+    let page = mac.open("doorman://window/?profile=Travel&slow&site=&quality=1.1+Mbit%2Fs");
+    assert!(!page.contains("role=\"alert\""), "{page}");
+    assert!(mac.rules("Travel").contains("slow streaming to 1.1 Mbit/s"), "{}", mac.rules("Travel"));
+    mac.open("doorman://window/?profile=Travel&fast&to=streaming");
+    assert!(!mac.rules("Travel").contains("slow"), "{}", mac.rules("Travel"));
+    assert!(!mac.current_rules().contains("slow"));
+}
+
 #[test]
 fn a_streaming_site_can_have_a_quality_of_its_own() {
     let mac = FakeDesktop::new("quality", "allow * *\n", &[]);
