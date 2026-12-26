@@ -1166,6 +1166,7 @@ fn any_other_site_can_have_a_speed() {
     assert!(!mac.current_rules().contains("facebook"));
     for (fields, problem) in [
         ("&to=two+words&speed=2", "“two words” isn’t a site such as example.com."),
+        ("&to=-example-.com&speed=2", "There can’t be a host site:-example-.com. Write a name such as example.com"),
         ("&to=&speed=2", "Say which site."),
         ("&to=example.com&speed=fast", "“fast” isn’t a speed such as 2.5."),
     ] {

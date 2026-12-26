@@ -8,6 +8,7 @@ use std::net::Ipv4Addr;
 use std::str::FromStr;
 
 use crate::Purpose;
+use crate::site::domain_of;
 
 /// The text isn't a rule, or isn't the part of a rule it was read as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +164,14 @@ pub struct Hostname(String);
 impl Hostname {
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Whether there can be such a host. Nobody can register a domain with a hyphen at the edge, or an ending of digits,
+    /// as in a mistyped IP address. Below a domain, names such as `foo-.example.com` exist.
+    pub(crate) fn can_exist(&self) -> bool {
+        let is_number = |label: &str| label.bytes().all(|byte| byte.is_ascii_digit());
+        let has_loose_hyphen = |label: &str| label.starts_with('-') || label.ends_with('-');
+        !self.0.rsplit('.').next().is_some_and(is_number) && !domain_of(self).split('.').any(has_loose_hyphen)
     }
 
     /// Whether this is `domain` or a name below it.

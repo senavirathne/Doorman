@@ -87,6 +87,32 @@ limit 1 GB from 2020-01-01 09:00 until 2020-02-30 10:00
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "");
 }
 
+/// They never apply, but the others in the same file do.
+#[test]
+fn lines_with_a_place_that_cannot_exist_still_load() {
+    let folder = Folder::new("old-places");
+    let lines = "\
+block /usr/bin/curl 300.1.1.1
+block /usr/bin/curl example.com:0
+block /usr/bin/curl -example-.com
+slow * nosite to 1 Mbit/s
+pause * 300.1.1.1 above 5 Mbit/s over 5 s for 1 h
+";
+    fs::write(folder.rules(), lines).unwrap();
+    assert_eq!(String::from_utf8(folder.doorman(&["rules"]).stdout).unwrap(), lines);
+    for command in [
+        "remove /usr/bin/curl 300.1.1.1",
+        "remove /usr/bin/curl example.com:0",
+        "remove block /usr/bin/curl -example-.com",
+        "slow * Nosite never",
+        "pause * 300.1.1.1 never",
+    ] {
+        let output = folder.doorman(&command.split(' ').collect::<Vec<_>>());
+        assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "");
+}
+
 /// Someone may want to install it later, or has mistyped its path.
 #[test]
 fn says_that_no_app_is_there_yet() {

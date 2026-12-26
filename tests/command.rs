@@ -442,6 +442,14 @@ fn says_what_is_wrong() {
             "Doorman can block calls, but not slow them down.",
         ),
         (&["limit", "Travel", "/opt/chat", "calls", "1", "GB", "a", "day"], "“calls” isn’t a site such as"),
+        (
+            &["slow", "*", "Nosite", "to", "1", "Mbit/s"],
+            "“Nosite” isn’t an address such as example.com, or a streaming site such as YouTube.",
+        ),
+        (
+            &["slow", "*", "YouTube", "WhatsApp", "to", "1", "Mbit/s"],
+            "“WhatsApp” isn’t an address such as site:web.whatsapp.com, or a streaming site such as YouTube.",
+        ),
         (&["pause", "*", "a.com", "above", "5", "for", "1", "h"], "“5” isn’t a speed such as 1.1 Mbit/s."),
         (&["pause", "*", "a.com", "above", "5", "Mbit/s", "for", "ever"], "“ever” isn’t a time such as 30 min or 2 h."),
         (&["set", "speeds", "fast"], "“fast” isn’t one of these: Mbit/s, MB/s."),

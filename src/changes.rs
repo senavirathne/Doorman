@@ -152,12 +152,21 @@ impl Changes<'_> {
 }
 
 impl Step {
-    /// An error if nobody can want this, such as a rule that is over already. It comes before anybody has to approve it.
-    /// Files can have such lines from older versions, and removing them works.
+    /// An error if nobody can want this, such as a rule that is over already, or one for a place that can't exist. It comes
+    /// before anybody has to approve it. Files can have such lines from older versions, and removing them works.
     pub(crate) fn check(&self, now: Moment) -> Result<(), String> {
         match &self.command {
-            Command::Add(Rule { until: Some(End::At(end)), .. }) => check_end(*end, now),
-            Command::Limit(_, _, Some(limit)) => limit.starting(now).until.map_or(Ok(()), |end| check_end(end, now)),
+            Command::Add(Rule { destination, until, .. }) => {
+                destination.check()?;
+                if let Some(End::At(end)) = until { check_end(*end, now) } else { Ok(()) }
+            }
+            Command::Slow(limits) => limits.iter().try_for_each(|limit| limit.destination.check()),
+            Command::Pause(pauses) => pauses.iter().try_for_each(|pause| pause.destination.check()),
+            Command::AddStreamingSite(_, Some(host)) => host.check(),
+            Command::Limit(_, part, Some(limit)) => {
+                part.site.check()?;
+                limit.starting(now).until.map_or(Ok(()), |end| check_end(end, now))
+            }
             Command::AddSchedule(_, Schedule::Once { from, to }) => from.day.check().and_then(|()| check_end(*to, now)),
             Command::Do(steps) => steps.iter().enumerate().try_for_each(|(index, step)| {
                 step.check(now).map_err(|problem| format!("step {}: {problem}", index + 1))

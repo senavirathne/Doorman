@@ -8,7 +8,7 @@ use std::str::FromStr;
 use crate::streaming::hosts_of;
 use crate::{
     Action, App, AppPath, Choice, Days, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource,
-    Moment, NewLimit, Part, Pause, ProfileName, Prompt, Reset, Router, Rule, Schedule, Setting, SiteName, Speed,
+    Moment, NewLimit, Part, Pause, ProfileName, Prompt, Reset, Router, Rule, Schedule, Setting, Site, SiteName, Speed,
     SpeedLimit, Undo, Way, settings, typed_address, typed_site,
 };
 
@@ -295,7 +295,7 @@ impl Command {
                 let (places, speed) = split_at(rest, "to").ok_or_else(|| usage(&words))?;
                 let (app, speed) = (read::<App>(app, APP)?, read(&speed.join(" "), SPEED)?);
                 let limit = |destination| SpeedLimit { app: app.clone(), destination, speed };
-                Self::Slow(read_places(places)?.into_iter().map(limit).collect())
+                Self::Slow(read_places_to_slow(places)?.into_iter().map(limit).collect())
             }
             ["pause", app, ref places @ .., "never"] if !places.is_empty() => {
                 Self::Unpause(read(app, APP)?, read_places(places)?)
@@ -552,6 +552,17 @@ fn read_places(places: &[&str]) -> Result<Vec<Destination>> {
         return Err(WrongArguments("Doorman can block calls, but not slow them down.".to_string()));
     }
     Ok(places)
+}
+
+/// The same for a speed limit, where a name without a dot is always that of a site.
+fn read_places_to_slow(places: &[&str]) -> Result<Vec<Destination>> {
+    let is_name = |place: &str| matches!(place.parse(), Ok(Destination { host: Host::Name(name), .. }) if !name.as_str().contains('.'));
+    if let Some(place) = places.iter().find(|place| hosts_of(place).is_none() && is_name(place)) {
+        let example = Site::named(place).map_or("example.com".to_string(), |site| format!("site:{}", site.address()));
+        let expected = format!("an address such as {example}, or a streaming site such as YouTube");
+        return Err(WrongArguments(format!("“{place}” isn’t {expected}.")));
+    }
+    read_places(places)
 }
 
 /// None if there are too few or too many words.

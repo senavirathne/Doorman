@@ -157,6 +157,68 @@ fn nobody_is_asked_about_a_time_that_never_comes() {
     }
 }
 
+/// Such a rule would look right and never apply.
+#[test]
+fn nobody_is_asked_about_a_place_that_cannot_exist() {
+    let ask = |command: &str| {
+        let words = shell_words::split(command).unwrap();
+        asked_by(&words.iter().map(String::as_str).collect::<Vec<_>>(), "").map(drop)
+    };
+    let no_host = |host: &str| {
+        format!("There can’t be a host {host}. Write a name such as example.com, or an address such as 203.0.113.7.")
+    };
+    let no_port = |host: &str| format!("There is no port 0. Write one from 1 to 65535, such as {host}:443.");
+    for (command, problem) in [
+        ("block /usr/bin/curl 300.1.1.1", no_host("300.1.1.1")),
+        ("allow /usr/bin/curl 1.2.3", no_host("1.2.3")),
+        ("block /usr/bin/curl '*.300.1.1'", no_host("*.300.1.1")),
+        ("block /usr/bin/curl -example-.com", no_host("-example-.com")),
+        ("block /usr/bin/curl www.example-.co.uk", no_host("www.example-.co.uk")),
+        ("block /usr/bin/curl 'ads*.-x-.com'", no_host("ads*.-x-.com")),
+        ("block /usr/bin/curl site:-x-.com", no_host("site:-x-.com")),
+        ("slow '*' a.com 300.1.1.1 to 1 Mbit/s", no_host("300.1.1.1")),
+        ("pause /usr/bin/curl 300.1.1.1 above 5 Mbit/s for 1 h", no_host("300.1.1.1")),
+        ("limit Travel -example-.com 1 GB a day", no_host("site:-example-.com")),
+        ("add-streaming-site TV -example-.com", no_host("*.-example-.com")),
+        ("block /usr/bin/curl example.com:0", no_port("example.com")),
+        ("block /usr/bin/curl 203.0.113.7:0", no_port("203.0.113.7")),
+        ("slow '*' '*:0' to 1 Mbit/s", no_port("*")),
+    ] {
+        assert_eq!(ask(command), Err(problem), "{command}");
+    }
+    // Some sites have names such as foo-.example.com for their users.
+    for place in [
+        "nas",
+        "nas:5000",
+        "nas.local",
+        "foo-.example.com",
+        "_x._tcp.example.com",
+        "xn--mnchen-3ya.de",
+        "1und1.de",
+        "123.example.com",
+        "example.com:65535",
+        "203.0.113.7",
+        "203.0.113.0/24",
+        "203.0.113.*",
+        "[2001:db8::1]:443",
+        "ads.*",
+        "*-x-*.com",
+        "calls",
+    ] {
+        assert_eq!(ask(&format!("block /usr/bin/curl '{place}'")), Ok(()), "{place}");
+    }
+    for command in [
+        "remove /usr/bin/curl 300.1.1.1",
+        "remove block /usr/bin/curl example.com:0",
+        "slow '*' 300.1.1.1 never",
+        "pause '*' -example-.com never",
+        "limit Travel -example-.com none",
+        "remove-streaming-site TV -example-.com",
+    ] {
+        assert_eq!(ask(command), Ok(()), "{command}");
+    }
+}
+
 /// So one password is enough for an AI that sets up a lot.
 #[test]
 fn several_changes_are_one_question() {
