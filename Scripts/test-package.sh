@@ -458,7 +458,7 @@ download="https://github.com/senavirathne/Doorman/releases/download/v0.2.0/Doorm
 check "a file of 3.95 MB downloads in 8 seconds" fetch --location --limit-rate 500k "$download"
 is_average() {  # 500 KB a second are 4.1 Mbit. macOS holds a part of the file for curl, so Doorman has it a bit earlier.
     doorman log --search release-assets |
-        sed -nE 's/^.usr.bin.curl,.*,([0-9]+),[0-9]+,[0-9]+,([0-9.]+),(yes|no)$/\2 Mbit\/s, open for \1 s/p' |
+        sed -nE 's/^.usr.bin.curl,.*,([0-9]+),[0-9]+,[0-9]+,([0-9.]+),(yes|no),[^,]*$/\2 Mbit\/s, open for \1 s/p' |
         awk '{ print; is_right = $1 > 3 && $1 < 12 && $5 > 5 && $5 < 15 } END { exit !is_right }'
 }
 check "the log has its speed, and how long it was open" within 5 is_average  # Doorman measures once a second
