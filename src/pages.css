@@ -513,6 +513,9 @@ main:is(.simple, .menu) ~ .said.shown { left: 50%; }
 .preview strong { display: block; font-size: 15px; }
 .preview span { color: var(--soft); }
 .preview p { color: var(--text); }
+.times .preview { flex-basis: 100%; margin: 0; }
+.times .preview:empty { position: absolute; } /* takes no room, but VoiceOver already knows it */
+.times .buttons { margin: 0; }
 .editor .button.cancel { background: var(--page); border-color: var(--edge); }
 .button.main { color: #fff; background: #0a66d8; }
 @media (max-width: 680px) {
