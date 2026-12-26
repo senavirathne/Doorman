@@ -8,7 +8,7 @@ use super::overview::{
     Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, blinking_dot, calls_icon, icon, is_high, marked, named, usage,
 };
 use super::speed::QUALITIES;
-use super::{EVERYTHING, brief, example, mode_switch, opposite, problem_note, quit_link, state, why};
+use super::{EVERYTHING, brief, decision, example, mode_switch, problem_note, quit_link, state, why};
 use crate::data_use::CALLS;
 use crate::{Action, App, Connection, Destination, End, Host, Mode, Rule, Speed, size};
 
@@ -63,19 +63,10 @@ impl Overview<'_> {
         let Entry { app: path, bytes, speed, sites, addresses, calls, is_trying } = entry;
         let app = App::At(path.clone());
         let state = state(self.rules, self.listed, &app, &EVERYTHING);
-        let checked = match state {
-            Some(Action::Allow) => "true",
-            Some(Action::Block) => "false",
-            None => "mixed",
-        };
-        let change = Serializer::new(String::new())
-            .append_pair("app", path.as_str())
-            .append_pair("set", &opposite(state).to_string())
-            .finish();
         let (when, unit) = (self.settings.menu_data.when(), self.settings.speed_unit);
         html! {
             div.entry data-key=(path) {
-                a.switch role="checkbox" aria-checked=(checked) aria-label=(path.name()) href={ "?menu&" (change) } {}
+                (decision(state, path.name(), &[("menu", ""), ("app", path.as_str())]))
                 details {
                     summary title=(path) aria-label={ "Connections of " (path.name()) } {
                         (marked(html! { img src=(icon("app", path.as_str())) alt="" width="28" height="28"; }, *is_trying))

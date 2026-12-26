@@ -20,6 +20,7 @@ mod pause;
 mod privacy;
 mod profile;
 mod report;
+mod review;
 mod rules;
 mod schedule;
 mod settings;
@@ -206,14 +207,13 @@ impl<D: Desktop> Pages<D> {
             let problem = changed.and_then(|()| self.change_at_once(&query)).err();
             let content = match (is_menu, mode) {
                 (true, Mode::Advanced) => self.overview(|overview| overview.menu(problem.as_deref())),
-                (true, Mode::Simple) => {
-                    self.overview(|overview| Simple { overview, is_menu, clicked: None, editor: None, problem }.menu())
-                }
+                (true, Mode::Simple) => self.overview(|overview| Simple::new(overview, is_menu, problem).menu()),
                 (false, _) => self.simple_window(&query, problem),
             };
             let again = match () {
                 () if is_menu => "?menu".to_string(),
                 () if query.has("limit") => page_address(query.part(&["limit", "amount", "time"])),
+                () if query.has("review") => page_address(query.part(&["review", "app", "to"])),
                 () => "?".to_string(),
             };
             return document(content, Some(again), mode, is_menu);
@@ -740,6 +740,26 @@ impl Profile {
             Serializer::new(String::new()).append_pair("profile", &self.name.to_string()).extend_pairs(change).finish()
         )
     }
+}
+
+/// A switch for what is on or off. What Doorman would ask about is neither, so that has a list instead. Someone can decide
+/// there before it asks.
+fn decision(state: Option<Action>, label: &str, place: &[(&str, &str)]) -> Html {
+    let Some(action) = state else {
+        return html! {
+            form.at-once.decision {
+                @for (key, value) in place { input type="hidden" name=(key) value=(value); }
+                select name="set" aria-label=(label) {
+                    option value="" selected { "Ask" }
+                    option value=(Action::Allow) { "Allow" }
+                    option value=(Action::Block) { "Block" }
+                }
+            }
+        };
+    };
+    let set = opposite(state).to_string();
+    let address = page_address(place.iter().copied().chain([("set", set.as_str())]));
+    html! { a.switch role="checkbox" aria-checked=(action == Action::Allow) aria-label=(label) href=(address) {} }
 }
 
 /// The switch between the two modes, which every page has.

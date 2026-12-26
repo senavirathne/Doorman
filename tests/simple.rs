@@ -340,17 +340,85 @@ fn a_site_is_on_or_off_whatever_the_rules_say_about_its_hosts() {
     );
     assert_eq!(mac.current_rules(), expected);
 
-    fs::write(mac.folder.join("doorman.rules"), format!("allow * *\nblock {EDGE} www.facebook.com\n")).unwrap();
+    fs::write(mac.folder.join("doorman.rules"), "allow * *\n").unwrap();
     mac.listed = Blocklist::from("whatsapp.com");
     let page = mac.open("doorman://window/");
-    assert_eq!((state(&page, facebook), state(&page, whatsapp)), ("mixed", "false"), "only a part of it is blocked");
-    assert!(
-        texts(&page).contains(&"on a blocklist".into()) && texts(&page).contains(&"partly blocked".into()),
-        "{page}"
-    );
-    assert_eq!(state(&mac.click(&page, facebook), facebook), "true");
+    assert!(state(&page, whatsapp) == "false" && texts(&page).contains(&"on a blocklist".into()), "{page}");
     assert_eq!(state(&mac.click(&page, whatsapp), whatsapp), "true");
     assert_eq!(mac.current_rules(), format!("allow * *\nallow {EDGE} site:web.whatsapp.com\n"));
+}
+
+/// The middle between on and off would say nothing, and a click on it could only guess.
+#[test]
+fn what_doorman_would_ask_about_is_no_switch() {
+    let mac = mac("ask", "");
+    for address in ["doorman://window/", "doorman://window/?menu"] {
+        fs::write(mac.folder.join("doorman.rules"), "").unwrap();
+        let page = mac.open(address);
+        for label in ["Dropbox", "Microsoft Edge to Facebook"] {
+            assert!(tag(&page, label).is_none() && choice(&page, label) == "Ask", "{label}: {page}");
+        }
+        assert!(texts(&page).contains(&"Ask on next connection".into()), "{page}");
+        let menu = if address.ends_with("menu") { "menu=&" } else { "" };
+        let page = mac.open(&format!("doorman://window/?{menu}app=%2FApplications%2FDropbox.app&set=block"));
+        assert!(state(&page, "Dropbox") == "false" && choice(&page, "Microsoft Edge") == "Ask", "{page}");
+        assert_eq!(mac.current_rules(), "block /Applications/Dropbox.app *\n");
+    }
+}
+
+/// People see what is different before they change the whole site, and what would be replaced.
+#[test]
+fn a_site_with_exceptions_can_be_reviewed() {
+    let rules =
+        format!("allow * *\nblock {EDGE} www.facebook.com until 2026-12-22 18:00\nblock {EDGE} video.xx.fbcdn.net\n");
+    let mac = mac("review", &rules);
+    let label = "Review Microsoft Edge to Facebook";
+    let menu = mac.open("doorman://window/?menu");
+    let page = mac.open("doorman://window/");
+    for page in [&page, &menu] {
+        assert!(tag(page, "Microsoft Edge to Facebook").is_none(), "neither on nor off: {page}");
+        assert!(
+            texts(page).contains(&"2 of 3 addresses blocked".into()),
+            "also the one that only a rule names: {page}"
+        );
+    }
+    assert_eq!(link(&menu, label).unwrap(), format!("open{}", link(&page, label).unwrap()), "in the window");
+
+    let review = mac.click(&page, label);
+    let dialog = review.split_once("role=\"dialog\"").unwrap().1;
+    let words = texts(&format!("<main {dialog}")).join("|");
+    assert!(words.starts_with("Facebook in Microsoft Edge|2 of 3 addresses blocked|"), "{words}");
+    assert!(words.contains("|www.facebook.com|blocked until 18:00|"), "{words}");
+    let hosts = ["www.facebook.com", "static.xx.fbcdn.net", "video.xx.fbcdn.net"];
+    let states = |page: &str| hosts.map(|host| state(page, &format!("Microsoft Edge to {host}")).to_string());
+    assert_eq!(states(&review), ["false", "true", "false"]);
+    let replaced = "“Allow all” and “Block all” replace your rules for www.facebook.com and video.xx.fbcdn.net.";
+    assert!(words.contains(replaced), "{words}");
+    assert!(review.contains("data-live=\"?review="), "it stays open: {review}");
+    assert_eq!((link(&review, "Done").as_deref(), mac.current_rules()), (Some("?"), rules.clone()));
+
+    mac.cancels.set(true);
+    mac.click(&review, "Allow all…");
+    assert_eq!(mac.current_rules(), rules, "nobody has approved it");
+    mac.cancels.set(false);
+    let one = mac.click(&review, "Microsoft Edge to video.xx.fbcdn.net");
+    assert_eq!(states(&one), ["false", "true", "true"], "only this one, and the others stay on the screen");
+    let blocked = mac.click(&one, "Block all…");
+    assert!(
+        state(&blocked, "Microsoft Edge to Facebook") == "false" && !blocked.contains("role=\"dialog\""),
+        "{blocked}"
+    );
+    fs::write(mac.folder.join("doorman.rules"), &rules).unwrap();
+    let allowed = mac.click(&review, "Allow all…");
+    assert_eq!((state(&allowed, "Microsoft Edge to Facebook"), mac.current_rules().as_str()), ("true", "allow * *\n"));
+
+    let ask = format!("allow {EDGE} www.facebook.com\nallow {EDGE} site:web.whatsapp.com\n");
+    fs::write(mac.folder.join("doorman.rules"), ask).unwrap();
+    let page = mac.open("doorman://window/");
+    assert!(texts(&page).contains(&"1 of 2 addresses allowed".into()), "Doorman asks about the other: {page}");
+    assert_eq!(choice(&mac.click(&page, label), "Microsoft Edge to static.xx.fbcdn.net"), "Ask");
+    let gone = mac.open("doorman://window/?review=www.facebook.com&app=%2FApplications%2FGone.app");
+    assert!(!gone.contains("role=\"dialog\""), "{gone}");
 }
 
 #[test]
@@ -363,9 +431,30 @@ fn videos_can_be_smaller_on_every_site() {
     assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 1.1 Mbit/s\n");
     mac.open("doorman://window/?quality=2.5+Mbit/s");
     assert_eq!(mac.current_rules(), "allow * *\nslow streaming to 2.5 Mbit/s\n");
-    for rules in ["slow streaming to 3 Mbit/s", "slow streaming to 1.1 Mbit/s\nslow * *.googlevideo.com to 3 Mbit/s"] {
+    let instagram = "slow * instagram*.fbcdn.net to 5 Mbit/s\nslow * *.cdninstagram.com to 5 Mbit/s";
+    let netflix = "slow * *.nflxvideo.net to 5 Mbit/s";
+    for (rules, chosen, note) in [
+        ("slow streaming to 3 Mbit/s", "At most 3 Mbit/s", "On streaming sites"),
+        (
+            &format!("slow streaming to 1.1 Mbit/s\n{instagram}\n{netflix}\nslow * *.googlevideo.com to 3 Mbit/s"),
+            "Different speeds",
+            "3 sites have a speed of their own. A choice here replaces them.",
+        ),
+        (
+            &format!("{instagram}\n{netflix}"),
+            "Different speeds",
+            "Instagram and Netflix have a speed of their own. A choice here replaces them.",
+        ),
+        (
+            "slow streaming to 1.1 Mbit/s\nslow * *.googlevideo.com to 3 Mbit/s",
+            "Different speeds",
+            "YouTube has a speed of its own. A choice here replaces it.",
+        ),
+    ] {
         fs::write(mac.folder.join("doorman.rules"), format!("allow * *\n{rules}\n")).unwrap();
-        assert_eq!(choice(&mac.open("doorman://window/"), "Video quality"), "As in the advanced mode", "{rules}");
+        let page = mac.open("doorman://window/");
+        assert_eq!(choice(&page, "Video quality"), chosen, "{rules}");
+        assert!(texts(&page).contains(&note.into()), "{note}: {page}");
     }
     let page = mac.open("doorman://window/?quality=0.7+Mbit/s");
     assert_eq!(choice(&page, "Video quality"), "About 360p", "it applies to every site again");

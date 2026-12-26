@@ -62,8 +62,8 @@ In Terminal, `sudo` in front of a command works too, such as over SSH. The quest
 
 Click the door to see your apps, with the ones that use the most data first. The numbers count on while you watch. At the top, you can choose between today, this month and the current session.
 
-- **The switch** turns an app's connections on or off. If you have allowed one of its sites on its own, that site stays on. In the simple mode, the app then says "Off, except Facebook", for example.
-- **Click an app** to see the sites that it uses, such as Facebook or WhatsApp in a browser, with the most data first. Doorman knows which hosts belong to well-known sites. Others go by their domain. In the simple mode, each site has a switch.
+- **The switch** turns an app's connections on or off. If you have allowed one of its sites on its own, that site stays on. In the simple mode, the app then says "Off, except Facebook", for example. In a profile that asks, an app without a decision has a list instead of a switch: **Ask,** **Allow** or **Block.**
+- **Click an app** to see the sites that it uses, such as Facebook or WhatsApp in a browser, with the most data first. Doorman knows which hosts belong to well-known sites. Others go by their domain. In the simple mode, each site has a switch. If only some of its addresses are blocked, it says so, such as "1 of 3 addresses blocked". **Review…** shows them, each with a switch, and which of your rules the whole site would replace.
 - **Orange** marks what downloads at 1 Mbit/s or more. The app names the site that makes up most of it.
 - **A blinking red dot** at an app's icon means that the app keeps trying to connect, and Doorman keeps blocking it. Open the app, and the dot shows you which site it tries. It ends ten seconds after the last try. If your Mac has **Reduce motion** switched on, the dot doesn't blink.
 - **Click a site** in the advanced mode to see its hosts, each with its data and its speed right now. A green dot means allowed, a red one blocked. The red one blinks while the app keeps trying.
@@ -338,7 +338,7 @@ Set the same limit again to begin at zero, such as after you have bought more. `
 
 ## Speed limits
 
-Streaming sites choose the video quality by the speed they get. If you slow their videos down, they use less data. **Streaming sites** in the window has one speed for all of them, which is also the video quality in the simple mode:
+Streaming sites choose the video quality by the speed they get. If you slow their videos down, they use less data. **Streaming sites** in the window has one speed for all of them, which is also the video quality in the simple mode. If a site has a speed of its own, the simple mode says so, because a choice there replaces it.
 
 | Speed | Quality | Data in an hour, at most |
 | --- | --- | --- |

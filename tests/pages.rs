@@ -141,13 +141,13 @@ fn a_switch_allows_an_app_in_an_allow_list() {
 fn an_app_can_go_back_to_being_asked_about() {
     let mac = FakeDesktop::new("ask", "", &["allow /usr/bin/curl example.com:443"]);
     let page = mac.open("doorman://window/");
-    assert_eq!(state(&page, "curl"), "mixed");
-    let page = mac.click(&page, "curl");
+    assert!(tag(&page, "curl").is_none() && choice(&page, "curl") == "Ask", "that is neither on nor off: {page}");
+    let page = mac.open("doorman://window/?profile=Default&app=%2Fusr%2Fbin%2Fcurl&to=*&set=allow");
     assert_eq!((state(&page, "curl"), mac.current_rules().as_str()), ("true", "allow /usr/bin/curl *\n"));
     let page = mac.click(&page, "curl");
     assert_eq!((state(&page, "curl"), mac.current_rules().as_str()), ("false", "block /usr/bin/curl *\n"));
     let page = mac.click(&page, "Ask again about curl");
-    assert_eq!((state(&page, "curl"), mac.current_rules().as_str()), ("mixed", ""));
+    assert_eq!((choice(&page, "curl"), mac.current_rules().as_str()), ("Ask", ""));
 }
 
 #[test]

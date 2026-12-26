@@ -1,7 +1,7 @@
 //! What the menu and the simple mode show: the apps that use data or connect, each with its sites.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use form_urlencoded::Serializer;
@@ -101,6 +101,10 @@ impl Entry {
 }
 
 impl SiteEntry {
+    pub(super) fn destinations(&self) -> Vec<Destination> {
+        self.hosts.iter().map(|place| place.to.clone()).collect()
+    }
+
     pub(super) fn bytes(&self) -> u64 {
         self.hosts.iter().map(|host| host.bytes).sum()
     }
@@ -114,32 +118,31 @@ impl SiteEntry {
     }
 }
 
-/// Single streaming sites have speed limits of their own.
-pub(super) struct Different;
+/// These streaming sites have speed limits of their own.
+pub(super) struct Different(pub(super) Vec<String>);
 
 fn video_speed(rules: &Rules, streaming: &[StreamingAddress]) -> Result<Option<Speed>, Different> {
-    let own: Vec<&SpeedLimit> = own_speeds(rules, streaming).collect();
+    let own: Vec<(&SpeedLimit, String)> = own_speeds(rules, streaming).collect();
     match (own.first(), rules.streaming_speed()) {
         (None, speed) => Ok(speed),
         // Doorman 0.3 had a line for each of the hosts that it knew.
-        (Some(first), None) if own.len() == 8 && own.iter().all(|limit| limit.speed == first.speed) => {
+        (Some((first, _)), None) if own.len() == 8 && own.iter().all(|(limit, _)| limit.speed == first.speed) => {
             Ok(Some(first.speed))
         }
-        _ => Err(Different),
+        _ => Err(Different(own.into_iter().map(|(_, site)| site).collect::<BTreeSet<_>>().into_iter().collect())),
     }
 }
 
-/// The speed limits for single streaming sites, in every app. They come before the one for all of them.
+/// The speed limits for single streaming sites, in every app, and whose they are. They come before the one for all of them.
 pub(super) fn own_speeds<'a>(
     rules: &'a Rules,
     streaming: &'a [StreamingAddress],
-) -> impl Iterator<Item = &'a SpeedLimit> {
-    let is_streaming = |limit: &&SpeedLimit| {
+) -> impl Iterator<Item = (&'a SpeedLimit, String)> {
+    rules.speed_limits().filter(|limit| limit.app == App::Any).filter_map(|limit| {
         let host = &limit.destination.host;
         let is_part = |address: &Host| address == host || matches!(host, Host::Name(name) if address.has(name));
-        limit.app == App::Any && streaming.iter().any(|address| is_part(&address.host))
-    };
-    rules.speed_limits().filter(is_streaming)
+        Some((limit, streaming.iter().find(|address| is_part(&address.host))?.site.to_string()))
+    })
 }
 
 /// Worth pointing out.

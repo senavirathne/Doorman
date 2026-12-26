@@ -2,21 +2,24 @@
 
 use std::io;
 
-use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::blocklists::grouped;
 use super::limit_editor::{LimitEditor, label};
-use super::overview::{Entry, Overview, PlaceEntry, SiteEntry, calls_icon, icon, is_high, marked, named, usage};
+use super::overview::{
+    Different, Entry, Overview, PlaceEntry, SiteEntry, calls_icon, icon, is_high, marked, named, usage,
+};
+use super::review::{Review, summary};
 use super::speed::QUALITIES;
 use super::terminal::undo;
 use super::warnings::count;
 use super::{
-    Desktop, EVERYTHING, Pages, Query, brief, example, in_use, mode_switch, opposite, percent, problem_note, quit_link,
+    Desktop, EVERYTHING, Pages, Query, brief, decision, example, in_use, mode_switch, percent, problem_note, quit_link,
     schedule, state, why,
 };
 use crate::data_use::CALLS;
 use crate::limit::Stage;
+use crate::question::list_of;
 use crate::{
     Action, App, BlocklistStatus, Destination, Kind, Limit, ListSource, ListsInUse, MenuData, Mode, Profile, Purpose,
     Speed, Warning, size,
@@ -29,7 +32,9 @@ pub(super) struct Simple<'a> {
     /// Its sites are open at first.
     pub(super) clicked: Option<App>,
     /// Of the data limit, while someone edits it.
-    pub(super) editor: Option<LimitEditor>,
+    editor: Option<LimitEditor>,
+    /// A site with exceptions, while someone looks at them.
+    pub(super) review: Option<Review>,
     /// What went wrong with the last click.
     pub(super) problem: Option<String>,
 }
@@ -51,10 +56,18 @@ impl<D: Desktop> Pages<D> {
         let changes = self.ai_changes("changes", "Changed by an AI", |change| undo("?", change))?;
         let warnings = self.known_warnings()?;
         self.overview(|overview| {
-            let mut simple = Simple { overview, is_menu: false, clicked: query.get("app"), editor: None, problem };
+            let mut simple = Simple::new(overview, false, problem);
+            simple.clicked = query.get("app");
             simple.editor = LimitEditor::of(query, simple.limit().as_ref());
+            simple.review = Review::of(query);
             simple.window(&ads, &changes, &warnings)
         })
+    }
+}
+
+impl<'a> Simple<'a> {
+    pub(super) fn new(overview: &'a Overview<'a>, is_menu: bool, problem: Option<String>) -> Self {
+        Self { overview, is_menu, clicked: None, editor: None, review: None, problem }
     }
 }
 
@@ -106,6 +119,7 @@ impl Simple<'_> {
                     a.quiet href="?about" { "About Doorman" }
                 }
                 (mode_switch(Mode::Simple, false))
+                (self.review_dialog())
             }
         }
     }
@@ -144,7 +158,7 @@ impl Simple<'_> {
                     ul.card {
                         li { (ads) }
                         li {
-                            span.app { strong { "Video quality" } small { "On streaming sites" } }
+                            span.app { strong { "Video quality" } small { (self.quality_note()) } }
                             (self.qualities())
                         }
                         (self.limit_row())
@@ -223,6 +237,7 @@ impl Simple<'_> {
                                 }
                             }
                             @match exceptions[..] {
+                                [] if state(&EVERYTHING).is_none() => { small { "Ask on next connection" } }
                                 [] => {}
                                 [one] => { small { "Off, except " (one) } }
                                 [one, other] => { small { "Off, except " (one) " and " (other) } }
@@ -276,12 +291,12 @@ impl Simple<'_> {
 
     /// All of its hosts together.
     fn site(&self, app: &App, entry: &SiteEntry) -> Html {
-        let SiteEntry { site, hosts } = entry;
+        let SiteEntry { site, .. } = entry;
         let Overview { rules, listed, now, .. } = self.overview;
-        let states: Vec<_> = hosts.iter().map(|place| state(rules, listed, app, &place.to)).collect();
-        let state = states[0].filter(|_| states.iter().all(|state| *state == states[0]));
-        let blocked = hosts.iter().zip(&states).filter(|(_, state)| **state == Some(Action::Block));
-        let blocked: Vec<_> = blocked.filter_map(|(place, _)| example(app, &place.to)).collect();
+        let addresses = self.addresses(app, site, &entry.destinations());
+        let is_same = addresses.iter().all(|address| address.state == addresses[0].state);
+        let blocked = addresses.iter().filter(|address| address.state == Some(Action::Block));
+        let blocked: Vec<_> = blocked.filter_map(|address| example(app, &address.to)).collect();
         let is_blocking = |connection| rules.deciding_rule(connection).filter(|rule| rule.action == Action::Block);
         let until = blocked.iter().find_map(|connection| is_blocking(connection)?.until);
         let on_list = blocked.iter().find(|connection| listed.contains_key(connection)).filter(|_| until.is_none());
@@ -289,12 +304,12 @@ impl Simple<'_> {
             let to = Destination { port: None, ..Destination::of(connection) };
             format!("{}{}", if self.is_menu { "open" } else { "" }, why::link(&connection.app, &to))
         });
-        let note = if let Some(end) = until {
+        let note = if !is_same {
+            Some(summary(&addresses))
+        } else if let Some(end) = until {
             Some(format!("blocked until {}", brief(end, *now)))
-        } else if on_list.is_some() {
-            Some("on a blocklist".to_string())
         } else {
-            (!blocked.is_empty() && blocked.len() < hosts.len()).then(|| "partly blocked".to_string())
+            on_list.map(|_| "on a blocklist".to_string())
         };
         let (label, home) = (format!("{} to {}", app.name(), site.name), site.home.as_str());
         html! {
@@ -305,7 +320,12 @@ impl Simple<'_> {
                     @if let Some(why) = why { small { a.quiet aria-label={ "Why is " (site.name) " blocked?" } href=(why) { "Why?" } } }
                     (self.use_of(entry.speed(), entry.bytes()))
                 }))
-                (self.switch(&label, state, &[("app", &app.to_string()), ("site", home)]))
+                @if is_same {
+                    (self.switch(&label, addresses[0].state, &[("app", &app.to_string()), ("site", home)]))
+                } @else {
+                    a.button.review aria-label={ "Review " (label) }
+                        href={ (if self.is_menu { "open" } else { "" }) (Review::address(app, site)) } { "Review…" }
+                }
             }
         }
     }
@@ -324,15 +344,33 @@ impl Simple<'_> {
         self.overview.profiles.iter().find(|profile| profile.is_in_use)
     }
 
+    /// Which speeds a choice replaces.
+    fn quality_note(&self) -> String {
+        let (sites, replaced) = match &self.overview.video_speed {
+            Ok(_) => return "On streaming sites".to_string(),
+            Err(Different(sites)) if sites.len() > 2 => (format!("{} sites have", sites.len()), "them"),
+            Err(Different(sites)) if sites.len() == 2 => (format!("{} have", list_of(sites)), "them"),
+            Err(Different(sites)) => {
+                return format!("{} has a speed of its own. A choice here replaces it.", list_of(sites));
+            }
+        };
+        format!("{sites} a speed of their own. A choice here replaces {replaced}.")
+    }
+
     /// One for the videos of every site.
     fn qualities(&self) -> Html {
         let present = &self.overview.video_speed;
         let is_present = |speed: Option<Speed>| present.as_ref().is_ok_and(|present| *present == speed);
+        let unit = self.overview.settings.speed_unit;
+        let (value, title) = match present {
+            Ok(Some(speed)) => (speed.to_string(), format!("At most {}", unit.limit(*speed))),
+            _ => (String::new(), "Different speeds".to_string()),
+        };
         let mut choices = vec![Choice::new("never", "Full", is_present(None))];
         choices.extend(QUALITIES.iter().rev().map(|(speed, quality, _)| {
             Choice::new(speed, &format!("About {quality}"), speed.parse().is_ok_and(|speed| is_present(Some(speed))))
         }));
-        self.list("quality", "Video quality", with_present(choices, "", "As in the advanced mode"))
+        self.list("quality", "Video quality", with_present(choices, &value, &title))
     }
 
     /// Instead of the row, someone can see the editor.
@@ -371,21 +409,10 @@ impl Simple<'_> {
         }
     }
 
-    fn switch(&self, label: &str, state: Option<Action>, place: &[(&str, &str)]) -> Html {
-        let checked = match state {
-            Some(Action::Allow) => "true",
-            Some(Action::Block) => "false",
-            None => "mixed",
-        };
-        let set = opposite(state).to_string();
-        let address = self.address(&[place, &[("set", &set)]].concat());
-        html! { a.switch role="checkbox" aria-checked=(checked) aria-label=(label) href=(address) {} }
-    }
-
     /// Changes something, and shows the page again.
-    fn address(&self, change: &[(&str, &str)]) -> String {
-        let menu = self.is_menu.then_some(("menu", ""));
-        format!("?{}", Serializer::new(String::new()).extend_pairs(menu).extend_pairs(change).finish())
+    fn switch(&self, label: &str, state: Option<Action>, place: &[(&str, &str)]) -> Html {
+        let menu: &[(&str, &str)] = if self.is_menu { &[("menu", "")] } else { &[] };
+        decision(state, label, &[menu, place].concat())
     }
 }
 

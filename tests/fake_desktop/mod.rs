@@ -270,7 +270,7 @@ pub fn from(page: &str, label: &str) -> String {
     format!("<main {rest}")
 }
 
-/// Whether the switch with this label is "true", "false" or "mixed".
+/// Whether the switch with this label is "true" or "false".
 pub fn state<'a>(page: &'a str, label: &str) -> &'a str {
     let (_, rest) =
         tag(page, label).unwrap_or_else(|| panic!("no {label:?} in {page}")).split_once("aria-checked=\"").unwrap();

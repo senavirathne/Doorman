@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 use std::io;
 
 use super::overview::{own_speeds, places};
+use super::review::is_about;
 use super::speed::{for_streaming, speed_of};
-use super::{Desktop, EVERYTHING, Listed, Pages, Query, example, state, words};
+use super::{Desktop, EVERYTHING, Listed, Pages, Query, state, words};
 use crate::{Action, App, Destination, Host, MenuData, ProfileName, Purpose, Rule, Rules, Site, Speed};
 
 type Command = Vec<String>;
@@ -50,7 +51,7 @@ impl<D: Desktop> Pages<D> {
             let streaming = self.streaming_sites().list().map_err(error)?;
             // Those for single sites would come first.
             let own = own_speeds(&rules, &streaming);
-            let own = own.map(|limit| words(&[&"slow", &limit.app, &limit.destination, &"never"]));
+            let own = own.map(|(limit, _)| words(&[&"slow", &limit.app, &limit.destination, &"never"]));
             own.chain([for_streaming(speed)]).collect()
         } else if query.has("limit") {
             Vec::new() // someone still chooses
@@ -79,11 +80,7 @@ impl<D: Desktop> Pages<D> {
 
         let mut rules = rules.clone();
         let mut commands = Vec::new();
-        let is_about_site = |rule: &Rule| {
-            let host = example(app, &rule.destination).and_then(|connection| connection.host);
-            host.is_some_and(|host| Site::of(&host) == *site)
-        };
-        let is_contrary = |rule: &&Rule| rule.app == *app && rule.action != wanted && is_about_site(rule);
+        let is_contrary = |rule: &&Rule| rule.app == *app && rule.action != wanted && is_about(rule, app, site);
         for Rule { destination, .. } in rules.clone().iter().filter(is_contrary) {
             rules.remove(app, destination);
             commands.push(words(&[&"remove", app, destination]));
