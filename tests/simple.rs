@@ -310,6 +310,19 @@ fn an_app_that_is_off_stays_on_the_list() {
     assert_eq!(mac.current_rules(), "allow * *\nblock /Applications/Mail.app example.com\n");
 }
 
+/// Also what someone has blocked long ago, or an AI. Without a try in the log, there is nothing to explain.
+#[test]
+fn a_site_that_a_rule_blocks_has_an_explanation() {
+    let rules = format!("allow * *\nblock {EDGE} site:facebook.com\nblock {EDGE} site:web.whatsapp.com\n");
+    let tried = "block /Applications/Microsoft Edge.app www.facebook.com:443";
+    let mac = FakeDesktop::simple("simple-ruled", &rules, &[&DATA[..], &[tried]].concat());
+    let page = mac.open("doorman://window/");
+    let why = "?why&app=%2FApplications%2FMicrosoft+Edge.app&to=www.facebook.com";
+    assert_eq!(link(&page, "Why is Facebook blocked?"), Some(format!("{why}&back=%3F")));
+    assert_eq!(link(&page, "Why is WhatsApp blocked?"), None);
+    assert_eq!(link(&mac.open("doorman://window/?menu"), "Why is Facebook blocked?"), Some(format!("open{why}")));
+}
+
 #[test]
 fn a_site_of_an_app_has_a_switch() {
     let mac = mac("site", "allow * *\n");

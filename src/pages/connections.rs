@@ -38,7 +38,8 @@ impl<D: Desktop> Pages<D> {
         let is_saved = if should_save { self.save(&selection.filter, &lines) } else { Ok(false) };
         let profiles = self.profiles.list()?;
         let in_use = profiles.iter().find(|profile| profile.is_in_use);
-        let found = Found { lines: &lines, countries, selection, in_use, today: now.day };
+        let address = selection.address(None);
+        let found = Found { lines: &lines, countries, selection, address, in_use, today: now.day };
         Ok(html! {
             (navigation(&profiles, &Page::Connections))
             main.finder {
@@ -111,6 +112,8 @@ pub(super) struct Found<'a> {
     pub(super) lines: &'a [Summary],
     pub(super) countries: &'a Countries,
     pub(super) selection: &'a Selection,
+    /// Of this selection.
+    pub(super) address: String,
     pub(super) in_use: Option<&'a Profile>,
     pub(super) today: Day,
 }

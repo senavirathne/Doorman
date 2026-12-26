@@ -133,7 +133,7 @@ impl Overview<'_> {
     /// A host, a whole site, the calls or everything, with what someone can do about it: allow or block it, or change its
     /// speed.
     fn place(&self, app: &App, name: &str, place: &PlaceEntry, is_open: bool) -> Html {
-        let PlaceEntry { to, bytes, speed: now, is_trying } = place;
+        let PlaceEntry { to, bytes, speed: now, is_trying, .. } = place;
         let (is_everything, is_calls) = (*to == EVERYTHING, *to == Destination::CALLS);
         let label = if is_everything || is_calls { format!("{name} of {}", app.name()) } else { name.to_string() };
         let is_blocked = state(self.rules, self.listed, app, to) == Some(Action::Block);
@@ -180,7 +180,7 @@ impl Overview<'_> {
                         }
                     }
                     @if is_blocked && !is_everything && let App::At(app) = app {
-                        a.quiet href={ "open" (why::link(app, to)) } { "Why is it blocked?" }
+                        a.quiet href={ "open" (why::link(app, to, None)) } { "Why is it blocked?" }
                     }
                     @if !is_blocked && !is_calls {
                         small { "Speed, in " (unit) }
@@ -205,7 +205,7 @@ impl Overview<'_> {
 
 /// Everything of an app or of a site. The line above it has the numbers.
 fn whole(to: Destination) -> PlaceEntry {
-    PlaceEntry { to, bytes: 0, speed: 0, is_trying: false }
+    PlaceEntry { to, bytes: 0, speed: 0, is_trying: false, was_blocked: false }
 }
 
 fn link(key: &str, value: &str) -> String {

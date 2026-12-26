@@ -74,6 +74,8 @@ pub(super) struct PlaceEntry {
     pub(super) speed: u64,
     /// Whether the app keeps trying to connect there, and Doorman keeps blocking it.
     pub(super) is_trying: bool,
+    /// Whether the latest connections have one that Doorman has blocked.
+    pub(super) was_blocked: bool,
 }
 
 impl Overview<'_> {
@@ -253,7 +255,9 @@ pub(super) fn places(activity: &Activity, app: &AppPath, time: MenuData) -> Vec<
     let place = |host: &Host, bytes, speed| {
         let is_there = |recent: &RecentConnection| recent.rule.destination.host == *host;
         let is_trying = recent_of(activity, app).any(|recent| is_there(recent) && recent.is_trying());
-        PlaceEntry { to: Destination { host: host.clone(), port: None }, bytes, speed, is_trying }
+        let was_blocked =
+            recent_of(activity, app).any(|recent| is_there(recent) && recent.rule.action == Action::Block);
+        PlaceEntry { to: Destination { host: host.clone(), port: None }, bytes, speed, is_trying, was_blocked }
     };
     let has_host = |PlaceUse { host, data }: &PlaceUse| Some(place(host.as_ref()?, time.of(data), data.speed));
     let mut places: Vec<PlaceEntry> = of_app.filter_map(has_host).collect();
@@ -277,7 +281,7 @@ pub(super) fn calls(rules: &Rules, activity: &Activity, app: &AppPath, time: Men
     let has_rule = rules.find(&App::At(app.clone()), &Destination::CALLS).is_some();
     let (bytes, speed) = data.map(|data| (time.of(data), data.speed)).unwrap_or_default();
     let is_known = data.is_some() || has_rule || recent.next().is_some();
-    is_known.then_some(PlaceEntry { to: Destination::CALLS, bytes, speed, is_trying })
+    is_known.then_some(PlaceEntry { to: Destination::CALLS, bytes, speed, is_trying, was_blocked: false })
 }
 
 fn recent_of<'a>(activity: &'a Activity, app: &AppPath) -> impl Iterator<Item = &'a RecentConnection> + Clone {

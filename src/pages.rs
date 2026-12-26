@@ -6,6 +6,7 @@
 mod about;
 mod answer;
 mod at_once;
+mod back;
 mod blocklists;
 mod browse;
 mod connections;

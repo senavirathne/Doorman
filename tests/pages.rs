@@ -598,6 +598,59 @@ fn an_explanation_never_offers_to_allow_a_host_of_criminals() {
     assert!(gone.contains("Doorman’s log says nothing about this in the last 30 days."), "{gone}");
 }
 
+/// Someone only wanted to know, and goes on where they were, whatever they have done on the page in between.
+#[test]
+fn an_explanation_leads_back_to_the_same_selection() {
+    let why = "Why was s-cdn.anthropic.com blocked for Claude?";
+    for (start, label) in [
+        ("?connections=&days=7&search=anthropic&browsers=no&only=blocked&sort=-data&group=app", why),
+        ("?connections=&from=2026-12-20&to=2026-12-22&view=columns&open=Claude%0Aclaude.ai", why),
+        ("?privacy=&app=%2FApplications%2FClaude.app", "Why was s-cdn.anthropic.com blocked?"),
+        ("?privacy=", why),
+        ("?warning=", why),
+    ] {
+        let mac = with_blocked("back");
+        let list = mac.open(&format!("doorman://window/{start}"));
+        // In columns, a host has no such link until someone opens it.
+        let first = link(&list, label)
+            .unwrap_or_else(|| format!("{WHY}&back={}", start.replace('%', "%25").replace('&', "%26")));
+        let page = mac.open(&format!("doorman://window/{first}"));
+        let done = |page: &str| link(page, "Done").unwrap();
+        let back = done(&page);
+        assert_eq!(back, start);
+        assert_eq!(done(&mac.click(&page, "Copy a question for an AI")), back);
+        let allowed = mac.click(&page, "Allow for an hour…");
+        assert_eq!((done(&allowed), done(&mac.click(&allowed, "Block again…"))), (back.clone(), back.clone()));
+        assert!(mac.open("doorman://window/?privacy").contains(why), "the warning is still there");
+        assert_eq!(done(&mac.click(&page, "Dismiss warning")), back);
+        assert_eq!(mac.current_rules(), "allow * *\n", "that changes nothing for the app");
+    }
+}
+
+const WHY: &str = "?why&app=%2FApplications%2FClaude.app&to=s-cdn.anthropic.com";
+
+/// It only leads to pages that show something. An address that changes something, or that isn't Doorman's, has no effect.
+#[test]
+fn an_explanation_leads_nowhere_else() {
+    let mac = with_blocked("back-only");
+    for (back, expected) in [
+        ("?settings%26reset=everything", "?connections=&days=30&only=blocked"),
+        ("?connections%26days=7%26do=save", "?connections=&days=7"),
+        ("?privacy%26block-app=*%26to=*", "?privacy="),
+        ("javascript:alert(1)", "?connections=&days=30&only=blocked"),
+        ("web?page=https://example.com", "?connections=&days=30&only=blocked"),
+        ("", "?connections=&days=30&only=blocked"),
+    ] {
+        let page = mac.open(&format!("doorman://window/{WHY}&back={back}"));
+        assert_eq!(link(&page, "Done").as_deref(), Some(expected), "{back}");
+    }
+    let page = mac.open(&format!("doorman://window/{WHY}"));
+    assert_eq!(link(&page, "Done").as_deref(), Some("?connections=&days=30&only=blocked"), "from the menu");
+    mac.open("doorman://window/?mode=simple");
+    let page = mac.open(&format!("doorman://window/{WHY}&back=?connections%26days=7"));
+    assert_eq!(link(&page, "Done").as_deref(), Some("?"), "that page is only in the advanced mode");
+}
+
 const WEATHER: &str = "/Applications/Weather.app";
 
 /// An app that nobody has signed: it has contacted two companies that collect data, one that takes payments, and a host

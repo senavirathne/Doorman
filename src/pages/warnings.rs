@@ -216,7 +216,7 @@ fn line(warning: &Warning, page: &str) -> Html {
                     a.button aria-label={ "Block " (title) } href=(link(&[("block-app", &app.to_string()), ("to", &destination.to_string())])) { "Block…" }
                 }
                 (None, Some(to)) if warning.kind != WarningKind::Unusual => {
-                    a.button aria-label={ "Why was " (to) " blocked for " (warning.app.name()) "?" } href={ (why::link(&warning.app, to)) "&from=" (page) } { "Why?" }
+                    a.button aria-label={ "Why was " (to) " blocked for " (warning.app.name()) "?" } href=(why::link(&warning.app, to, Some(&page_address([(page, "")])))) { "Why?" }
                 }
                 _ => {}
             }

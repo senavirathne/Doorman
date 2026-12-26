@@ -147,7 +147,7 @@ impl Found<'_> {
                 dd {
                     @if latest.action == Action::Block {
                         @let to = latest.place();
-                        a.quiet.why aria-label={ "Why was " (to) " blocked?" } href=(why::link(&latest.program.bundle(), &to)) { "Why?" }
+                        a.quiet.why aria-label={ "Why was " (to) " blocked?" } href=(why::link(&latest.program.bundle(), &to, Some(&self.address))) { "Why?" }
                     }
                     @match (latest.action, &latest.list) {
                         (Action::Allow, _) => { "allowed it" }

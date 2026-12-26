@@ -7,6 +7,7 @@ use std::io;
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
+use super::back::Back;
 use super::overview::icon;
 use super::warnings::worth_a_look;
 use super::why::{self, DAYS};
@@ -171,7 +172,7 @@ fn contact_line(contact: &Contact, today: Day, is_new: bool) -> Html {
             }
             @if contact.is_blocked {
                 @if block.is_some() {
-                    a.button aria-label={ "Why was " (to) " blocked?" } href={ (why::link(app, to)) "&from=privacy" } { "Why?" }
+                    a.button aria-label={ "Why was " (to) " blocked?" } href=(why::link(app, to, Some(&Back::Privacy(Some(app.clone())).address()))) { "Why?" }
                 } @else {
                     a.button aria-label={ "Allow " (to) } href=(set("allow")) { "Allow" }
                 }

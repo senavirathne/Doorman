@@ -5,8 +5,9 @@ use std::io;
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
+use super::back::Back;
 use super::overview::icon;
-use super::{Desktop, Page, Pages, Query, brief, mode_switch, navigation, problem_note, state};
+use super::{Desktop, Pages, Query, brief, mode_switch, navigation, problem_note, state};
 use crate::{
     Action, Advice, App, AppPath, Connection, Contact, Days, Destination, End, Explanation, Mode, Moment, ProfileName,
     Rule, Rules, Source, Tallies, Warning,
@@ -14,10 +15,11 @@ use crate::{
 
 pub(super) const DAYS: u32 = 30;
 
-/// Leads to the page.
-pub(super) fn link(app: &AppPath, to: &Destination) -> String {
+/// Leads to the page, and from there back to this address. The menu has none.
+pub(super) fn link(app: &AppPath, to: &Destination, back: Option<&str>) -> String {
     let query = [("app", app.to_string()), ("to", to.to_string())];
-    format!("?why&{}", Serializer::new(String::new()).extend_pairs(query).finish())
+    let back = back.map(|back| ("back", back.to_string()));
+    format!("?why&{}", Serializer::new(String::new()).extend_pairs(query).extend_pairs(back).finish())
 }
 
 impl<D: Desktop> Pages<D> {
@@ -59,13 +61,8 @@ impl<D: Desktop> Pages<D> {
 
     pub(super) fn why_page(&self, query: &Query, mode: Mode, problem: Option<String>) -> io::Result<Html> {
         let is_simple = mode == Mode::Simple;
-        let (page, back) = match query.text("from") {
-            Some("warning") => (Page::Privacy, "?warning"),
-            _ if is_simple => (Page::Connections, "?"),
-            Some("privacy") => (Page::Privacy, "?privacy"),
-            _ => (Page::Connections, "?connections&days=30&only=blocked"),
-        };
-        let from = query.text("from").map(|from| format!("&from={from}")).unwrap_or_default();
+        let back = Back::of(query, mode, self.settings().speed_unit);
+        let (page, back) = (back.page(), back.address());
         let profile = self.profiles.current()?;
         let rules = self.rules(&profile)?;
         Ok(html! {
@@ -74,7 +71,8 @@ impl<D: Desktop> Pages<D> {
                 h1 { "Why was this blocked?" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 @if let Some((contact, explanation)) = self.blocked(query, &rules) {
-                    @let way = Way { base: &(link(&contact.app, &contact.to) + &from), back, has_asked: query.has("ask") };
+                    @let base = link(&contact.app, &contact.to, Some(&back));
+                    @let way = Way { base: &base, back: &back, has_asked: query.has("ask") };
                     @let warning = self.open_warnings(Warning::about(&contact).into_iter().collect()).pop();
                     @let dismissal = warning.map(|warning| self.dismissal(&warning, &way));
                     (self.explained(&contact, &explanation, &rules, &profile, &way, dismissal))

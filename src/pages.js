@@ -236,16 +236,31 @@ addEventListener("click", event => {
 })
 addEventListener("submit", event => { if (!event.defaultPrevented) leave() })
 
-// With the keyboard, someone goes on where they were, also on the page that follows.
+// With the keyboard, someone goes on where they were, also on the page that follows. An explanation leads back to a page as
+// it was: what was open there, and the link that someone has clicked.
 const nameOf = element => element.ariaLabel ?? element.textContent
+const focusOn = name => {
+    const wanted = [...document.querySelectorAll("a, select")].find(element => nameOf(element) === name)
+    wanted?.focus({ preventScroll: true })
+}
+const keyOf = details => details.dataset.key ?? details.parentElement.dataset.key
 addEventListener("click", ({ target, detail }) => {
     const link = target.closest("a[href^='?']")
-    if (link && !detail) sessionStorage.setItem("focus", nameOf(link))
+    if (!link) return
+    if (!detail) sessionStorage.setItem("focus", nameOf(link))
+    const back = new URLSearchParams(link.getAttribute("href")).get("back")
+    if (!back || document.querySelector("h1")?.textContent.startsWith("Why")) return
+    const open = [...main.querySelectorAll("details[open]")].map(keyOf)
+    sessionStorage.setItem("place", JSON.stringify({ back, open, top: main.scrollTop, name: nameOf(link) }))
 }, true)
-const last = sessionStorage.getItem("focus")
+if (document.activeElement === document.body) focusOn(sessionStorage.getItem("focus"))
 sessionStorage.removeItem("focus")
-if (document.activeElement === document.body) {
-    [...document.querySelectorAll("a, select")].find(element => nameOf(element) === last)?.focus()
+const place = JSON.parse(sessionStorage.getItem("place"))
+if (place?.back === (location.search || "?")) {
+    sessionStorage.removeItem("place")
+    for (const details of main.querySelectorAll("details")) if (place.open.includes(keyOf(details))) details.open = true
+    main.scrollTop = place.top
+    focusOn(place.name)
 }
 
 // Space presses a switch or a choice, and the arrows go from one choice to the next, as with native ones.

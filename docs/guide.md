@@ -616,7 +616,7 @@ Click **Why?** next to something that was blocked, in the list or in the menu. D
 
 Below that, it says who made the app, whose host it is, what that is for, what has blocked it, and what is missing without it. If the company itself says what the host is for, there is a link to its page. If Doorman only guesses from the name, it says so.
 
-**Done** leaves everything as it is. You can also allow it for this app, for an hour or always. Then the page says until when, and **Block again…** ends that earlier. Doorman never changes it by itself. It looks everything up on your Mac and asks nobody.
+**Done** changes nothing, and leads back to where you were, with the same days, search, order and open groups. You can also allow it for this app, for an hour or always. Then the page says until when, and **Block again…** ends that earlier. Doorman never changes it by itself. It looks everything up on your Mac and asks nobody.
 
 A host of the app's maker isn't harmless for that alone, because companies collect data on their own hosts too.
 

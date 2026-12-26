@@ -271,7 +271,7 @@ impl Simple<'_> {
         }
     }
 
-    fn calls(&self, app: &App, PlaceEntry { to, bytes, speed, is_trying }: &PlaceEntry) -> Html {
+    fn calls(&self, app: &App, PlaceEntry { to, bytes, speed, is_trying, .. }: &PlaceEntry) -> Html {
         let Overview { rules, listed, now, .. } = self.overview;
         let until = rules.find(app, to).filter(|rule| rule.action == Action::Block).and_then(|rule| rule.until);
         let place = [("app", app.to_string()), ("to", to.to_string())];
@@ -313,9 +313,13 @@ impl Simple<'_> {
         let is_blocking = |connection| rules.deciding_rule(connection).filter(|rule| rule.action == Action::Block);
         let until = blocked.iter().find_map(|connection| is_blocking(connection)?.until);
         let on_list = blocked.iter().find(|connection| listed.contains_key(connection)).filter(|_| until.is_none());
-        let why = on_list.map(|connection| {
-            let to = Destination { port: None, ..Destination::of(connection) };
-            format!("{}{}", if self.is_menu { "open" } else { "" }, why::link(&connection.app, &to))
+        // Without a try, the log has nothing that Doorman could explain.
+        let tried = entry.hosts.iter().filter(|place| place.was_blocked).filter_map(|place| example(app, &place.to));
+        let tried = tried.filter(|connection| blocked.contains(connection)).next();
+        let why = on_list.cloned().or(tried).map(|connection| {
+            let to = Destination { port: None, ..Destination::of(&connection) };
+            let link = why::link(&connection.app, &to, (!self.is_menu).then_some("?"));
+            format!("{}{link}", if self.is_menu { "open" } else { "" })
         });
         let note = if !is_same {
             Some(summary(&addresses))

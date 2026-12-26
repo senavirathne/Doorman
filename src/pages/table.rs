@@ -129,7 +129,7 @@ impl Found<'_> {
                     @if latest.action == Action::Block {
                         @let by = latest.list.as_ref().map(|list| format!(" by {}", title(list))).unwrap_or_default();
                         @let to = latest.place();
-                        " " a.blocked aria-label={ "Why was " (to) " blocked for " (app.name()) "?" } href=(why::link(&app, &to)) { "Blocked" (by) u { "Why?" } }
+                        " " a.blocked aria-label={ "Why was " (to) " blocked for " (app.name()) "?" } href=(why::link(&app, &to, Some(&self.address))) { "Blocked" (by) u { "Why?" } }
                     }
                     @if !is_one_place { small title=[others] { "such as " (Destination::of(&latest.connection()).host) @if latest.host.is_some() { ", " (addresses) } } }
                     @else if latest.host.is_some() { small title=[others] { (addresses) } }
