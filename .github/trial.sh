@@ -15,7 +15,7 @@ counters() {  # the packet filter's states, and its counters that aren't zero
 look() {
     dns=$(works look_up); tcp=$(works exempt nc -z -G 2 8.8.8.8 443)
     echo "LOOK $(now) $1 dns $dns tcp $tcp | $(counters)| $(netstat -I "$interface" -b -n | awk 'NR == 2 {print "in", $5, $6, $7, "out", $8, $9, $10}')"
-    [ "$dns$tcp" = okok ]
+    [ "$dns" = ok ]  # the test takes the route to other networks away for 5 seconds, which only stops the other one
 }
 looks() { for _ in 1 2 3 4; do look "$1"; done; }
 
@@ -48,6 +48,8 @@ while ((SECONDS < 330)) || { [ "$is_dead" ] && ((SECONDS < 1000)); }; do
             sudo pfctl -d 2>&1 | tail -1; looks "pf off"
             sudo pfctl -e 2>&1 | tail -1
             sudo ifconfig "$interface" down; sleep 1; sudo ifconfig "$interface" up; sleep 3; looks "again "
+            log show --last 4m --style compact --predicate 'process == "kernel" OR process == "configd"' 2>/dev/null |
+                grep -i "$interface\|arp\|duplicate\|conflict\|dhcp\|link \|watchdog" | grep -vi "necp\|sandbox" | tail -40 | cut -c1-220
         fi
     fi
     sleep 1
