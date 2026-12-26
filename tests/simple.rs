@@ -3,11 +3,13 @@
 
 mod fake_desktop;
 
+use std::cell::RefCell;
 use std::fs;
+use std::rc::Rc;
 
-use doorman::{AiApps, AiChanges, Blocklist, Kind, ListsInUse, Options, Period, Profiles, Purpose, VERSION};
+use doorman::{AiApps, AiChanges, Blocklist, Kind, ListsInUse, Options, Pages, Period, Profiles, Purpose, VERSION};
 
-use fake_desktop::{FakeDesktop, choice, link, state, tag, texts};
+use fake_desktop::{FakeDesktop, choice, link, open, state, tag, texts};
 
 const EDGE: &str = "/Applications/Microsoft Edge.app";
 const DATA: [&str; 7] = [
@@ -153,6 +155,90 @@ fn a_switch_blocks_an_app() {
     mac.cancels.set(true);
     let page = mac.click(&mac.open("doorman://window/"), "Dropbox");
     assert!(state(&page, "Dropbox") == "true" && !page.contains("role=\"alert\""), "nothing has changed: {page}");
+}
+
+/// What the page shows and says about the last click.
+fn answer(page: &str) -> (String, String) {
+    let notes: Vec<&str> = page.split(" class=\"answer").skip(1).collect();
+    assert!(notes.len() < 2, "it says so only once: {page}");
+    let Some(note) = notes.first() else { return Default::default() };
+    let (attributes, rest) = note.split_once('>').unwrap();
+    let said = attributes.split_once("data-said=\"").unwrap().1.split_once('"').unwrap().0;
+    (rest.split_once('<').unwrap().0.to_string(), said.to_string())
+}
+
+/// Otherwise nobody knows whether something has changed, or whether Doorman has noticed the click at all.
+#[test]
+fn the_answer_to_a_click_stands_next_to_it() {
+    let call = "at - 0 0 60000000 60000000 /Applications/Dropbox.app";
+    let mac = FakeDesktop::simple("simple-answer", "allow * *\n", &[&DATA[..], &[call]].concat());
+    Profiles::new(mac.folder.join("doorman.rules")).add(&"Work".parse().unwrap(), Kind::AllowList).unwrap();
+    let app = "app=%2FApplications%2FDropbox.app";
+    let edge = "app=%2FApplications%2FMicrosoft+Edge.app";
+    for (click, before, after, name, verb) in [
+        (format!("{app}&set=block"), "allowed", "blocked", "Dropbox", "is"),
+        (format!("{app}&to=calls&set=allow"), "blocked", "allowed", "Calls, games etc. of Dropbox", "are"),
+        (format!("{edge}&site=www.facebook.com&set=block"), "allowed", "blocked", "Facebook in Microsoft Edge", "is"),
+        ("quality=1.1+Mbit/s".into(), "in full quality", "at most 1.1 Mbit/s", "Videos", "are"),
+        ("ads=on".into(), "allowed", "blocked", "Ads and trackers", "are"),
+        ("amount=2+GB&time=a+day".into(), "unlimited", "limited to 2 GB each day", "Data use", "is"),
+        ("use=Work".into(), "in use", "in use", "Work", "is"),
+    ] {
+        let address = format!("doorman://window/?{click}");
+        mac.cancels.set(true);
+        let name_before = if name == "Work" { "Default" } else { name };
+        let cancelled =
+            (format!("Cancelled · still {before}"), format!("Cancelled. {name_before} {verb} still {before}."));
+        assert_eq!(answer(&mac.open(&address)), cancelled, "{click}");
+        mac.cancels.set(false);
+        let (first, rest) = after.split_at(1);
+        let done = (format!("{}{rest} now", first.to_uppercase()), format!("{name} {verb} {after} now."));
+        assert_eq!(answer(&mac.open(&address)), done, "{click}");
+    }
+    assert_eq!(answer(&mac.open("doorman://window/")), Default::default(), "nobody has clicked");
+}
+
+/// It has other rows, with single hosts.
+#[test]
+fn the_advanced_menu_answers_too() {
+    let mac = mac("answer-menu", "allow * *\n");
+    fs::write(mac.folder.join("settings"), "mode advanced\n").unwrap();
+    let menu = "doorman://window/?menu";
+    let dropbox = format!("{menu}&app=%2FApplications%2FDropbox.app&set=block");
+    let host = format!("{menu}&rule={}", format!("block {EDGE} www.facebook.com").replace(' ', "+"));
+    mac.cancels.set(true);
+    assert_eq!(answer(&mac.open(&dropbox)).1, "Cancelled. Dropbox is still allowed.");
+    assert_eq!(answer(&mac.open(&host)).0, "Cancelled · still allowed");
+    mac.cancels.set(false);
+    assert_eq!(answer(&mac.open(&host)).1, "www.facebook.com in Microsoft Edge is blocked now.");
+    assert_eq!(answer(&mac.open(&dropbox)).0, "Blocked now");
+}
+
+/// The page loads again each second meanwhile. It shows what applies until someone approves the change, and another click
+/// doesn't make macOS ask twice.
+#[test]
+fn a_page_says_that_macos_asks() {
+    let mac: &'static FakeDesktop = Box::leak(Box::new(mac("waiting", "allow * *\n")));
+    let pages: &'static Pages<&FakeDesktop> = Box::leak(Box::new(mac.pages()));
+    let is_asking = move || pages.open("doorman://window/asking").body;
+    let seen: Rc<RefCell<Vec<String>>> = Rc::default();
+    let block = "doorman://window/?app=%2FApplications%2FDropbox.app&set=block";
+    let sees = Rc::clone(&seen);
+    *mac.while_asking.borrow_mut() = Some(Box::new(move || {
+        sees.borrow_mut().extend(["doorman://window/?", block].map(|address| open(pages, address)));
+        assert_eq!(is_asking(), "yes");
+    }));
+    let page = open(pages, block);
+    assert_eq!((mac.questions.borrow().len(), seen.borrow().len()), (1, 2));
+    for page in &*seen.borrow() {
+        assert_eq!((state(page, "Dropbox"), answer(page).0.as_str()), ("true", "Waiting for macOS approval…"));
+    }
+    assert_eq!(
+        (state(&page, "Dropbox"), answer(&page).0.as_str(), is_asking().as_str()),
+        ("false", "Blocked now", "no")
+    );
+    assert_eq!(answer(&open(pages, "doorman://window/?")).0, "Blocked now", "it stays when the page loads again");
+    fs::remove_dir_all(&mac.folder).unwrap();
 }
 
 /// The app does what the pin says, and the page only shows it.
@@ -514,7 +600,8 @@ fn a_new_limit_needs_one_approval() {
     assert_eq!(*mac.questions.borrow(), ["limit the profile “Default” to 500 MB a day"]);
     let limit = mac.current_limit().unwrap();
     assert_eq!((limit.bytes, limit.period, limit.until), (500_000_000, Period::Day, None));
-    assert!(texts(&page).contains(&"500 MB each day".into()) && !page.contains("aria-label=\"Amount\""), "{page}");
+    assert!(!page.contains("aria-label=\"Amount\""), "{page}");
+    assert!(texts(&mac.open("doorman://window/")).contains(&"500 MB each day".into()));
 }
 
 fn editor(amount: &str, time: &str) -> String {

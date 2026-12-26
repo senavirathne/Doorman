@@ -50,6 +50,7 @@ Whoever can change Doorman decides what your Mac lets out. So nothing about your
 
 macOS shows you what will change, such as "Doorman is trying to block Dropbox everywhere". You approve it with your fingerprint, if your Mac has Touch ID, or with your password. macOS checks that, and Doorman never sees either.
 
+- **While macOS asks,** every switch shows what still applies, with "Waiting for macOS approval…" next to it. Then it says what has become of it, such as "Blocked now" or "Cancelled · still allowed". VoiceOver says the same.
 - **Cancel** changes nothing. After that, other programs have to wait for 20 seconds before they can ask you again.
 - **When another program asks,** such as an AI, the question names it: "Asked by claude, Terminal". If you didn't expect that, cancel.
 - **Many changes at once** need only one approval. If there are too many for the question, Doorman shows you the whole list first.

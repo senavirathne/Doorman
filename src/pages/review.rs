@@ -107,8 +107,10 @@ impl Simple<'_> {
         let place = [("review", site.home.as_str()), ("app", label.as_str()), ("to", &to.to_string())];
         html! {
             li {
+                @let answer = self.overview.answer_about(app, to, &format!("{host} in {}", app.name()));
                 (named(&host, html! {
-                    @if let Some(end) = until { small { "blocked until " (brief(end, now)) } }
+                    @if let Some(answer) = answer { (answer) }
+                    @else if let Some(end) = until { small { "blocked until " (brief(end, now)) } }
                     @else if is_listed { small { "on a blocklist" } }
                 }))
                 (super::decision(*state, &format!("{} to {host}", app.name()), &place))

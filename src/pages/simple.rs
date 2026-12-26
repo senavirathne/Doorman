@@ -4,6 +4,7 @@ use std::io;
 
 use maud::{Html, html};
 
+use super::answer::{Control, Fact};
 use super::blocklists::grouped;
 use super::limit_editor::{LimitEditor, label};
 use super::overview::{
@@ -21,8 +22,8 @@ use crate::data_use::CALLS;
 use crate::limit::Stage;
 use crate::question::list_of;
 use crate::{
-    Action, App, BlocklistStatus, Destination, Kind, Limit, ListSource, ListsInUse, MenuData, Mode, Profile, Purpose,
-    Speed, Warning, size,
+    Action, App, BlocklistStatus, Destination, Host, Kind, Limit, ListSource, ListsInUse, MenuData, Mode, Profile,
+    Purpose, Speed, Warning, size,
 };
 
 /// What the simple menu and the simple window have in common.
@@ -52,7 +53,10 @@ impl<D: Desktop> Pages<D> {
         let blocks_ads = lists.iter().any(|source| source.purpose() == Some(Purpose::Ads));
         let source = ListSource::Purpose(Purpose::Ads);
         let list = self.desktop.blocklists().into_iter().find(|list| list.source == source);
-        let ads = ads(blocks_ads, list.as_ref());
+        let state = if blocks_ads { "blocked" } else { "allowed" };
+        let fact = Fact { who: "Ads and trackers", verb: "are", state };
+        let answer = self.asked().and_then(|asked| asked.note(&Control::Ads, fact));
+        let ads = ads(blocks_ads, list.as_ref(), answer);
         let changes = self.ai_changes("changes", "Changed by an AI", |change| undo("?", change))?;
         let warnings = self.known_warnings()?;
         self.overview(|overview| {
@@ -84,6 +88,7 @@ impl Simple<'_> {
                         }
                     }
                 }
+                @if let Some(answer) = self.overview.answer_about_profile() { p.state { (answer) } }
                 (self.notes())
                 (self.apps())
                 footer {
@@ -127,6 +132,9 @@ impl Simple<'_> {
     /// Whether Doorman does something, and what comes next. While it is off, a note says that.
     fn state(&self) -> Html {
         let Overview { timetable, now, profiles, off, .. } = self.overview;
+        if let Some(answer) = self.overview.answer_about_profile() {
+            return html! { p.state { (answer) } };
+        }
         let Some(profile) = self.profile_in_use().filter(|_| off.is_none()) else { return html! {} };
         let about_new = match profile.kind {
             Kind::BlockList => "New apps can connect.",
@@ -158,7 +166,7 @@ impl Simple<'_> {
                     ul.card {
                         li { (ads) }
                         li {
-                            span.app { strong { "Video quality" } small { (self.quality_note()) } }
+                            span.app { strong { "Video quality" } (self.quality_note()) }
                             (self.qualities())
                         }
                         (self.limit_row())
@@ -180,6 +188,7 @@ impl Simple<'_> {
         html! {
             @if let Some(off) = self.overview.off { (off.note(self.overview.timetable, self.overview.now, self.is_menu)) }
             @if let Some(problem) = &self.problem { (problem_note(problem)) }
+            (self.overview.other_answer())
             @for use_of_limit in &self.overview.limits {
                 div.limit-use {
                     (usage(use_of_limit, self.overview.now))
@@ -230,7 +239,9 @@ impl Simple<'_> {
                             strong { (path.name()) }
                             // Either of them has the same place, so that nothing moves under the pointer.
                             span.share {
-                                @if let Some(speed) = entry.high_speed(self.overview.settings.speed_unit) {
+                                @if let Some(answer) = self.overview.answer_about(&app, &EVERYTHING, path.name()) {
+                                    (answer)
+                                } @else if let Some(speed) = entry.high_speed(self.overview.settings.speed_unit) {
                                     small.busy { (speed) }
                                 } @else {
                                     span.bar { i style={ "width:" (percent(*bytes, most)) "%" } {} }
@@ -267,12 +278,14 @@ impl Simple<'_> {
         html! {
             li data-key="calls" {
                 (marked(calls_icon(), *is_trying))
+                @let label = format!("{CALLS} of {}", app.name());
                 (named(CALLS, html! {
-                    @if let Some(end) = until { small { "blocked until " (brief(end, *now)) } }
+                    @if let Some(answer) = self.overview.answer_about(app, to, &label) { (answer) }
+                    @else if let Some(end) = until { small { "blocked until " (brief(end, *now)) } }
                     (self.use_of(*speed, *bytes))
                 }))
                 (self.switch(
-                    &format!("{CALLS} of {}", app.name()),
+                    &label,
                     state(rules, listed, app, to),
                     &place.each_ref().map(|(key, value)| (*key, value.as_str())),
                 ))
@@ -315,8 +328,11 @@ impl Simple<'_> {
         html! {
             li data-key=(site.name) {
                 (marked(html! { img src=(icon("site", home)) alt="" width="18" height="18" loading="lazy"; }, entry.is_trying()))
+                @let whole = Destination { host: Host::Site(site.clone()), port: None };
+                @let answer = self.overview.answer_about(app, &whole, &format!("{} in {}", site.name, app.name()));
                 (named(&site.name, html! {
-                    @if let Some(note) = note { small { (note) } }
+                    @if let Some(answer) = answer { (answer) }
+                    @else if let Some(note) = note { small { (note) } }
                     @if let Some(why) = why { small { a.quiet aria-label={ "Why is " (site.name) " blocked?" } href=(why) { "Why?" } } }
                     (self.use_of(entry.speed(), entry.bytes()))
                 }))
@@ -345,16 +361,31 @@ impl Simple<'_> {
     }
 
     /// Which speeds a choice replaces.
-    fn quality_note(&self) -> String {
-        let (sites, replaced) = match &self.overview.video_speed {
-            Ok(_) => return "On streaming sites".to_string(),
-            Err(Different(sites)) if sites.len() > 2 => (format!("{} sites have", sites.len()), "them"),
-            Err(Different(sites)) if sites.len() == 2 => (format!("{} have", list_of(sites)), "them"),
+    fn quality_note(&self) -> Html {
+        let unit = self.overview.settings.speed_unit;
+        let state = match &self.overview.video_speed {
+            Ok(None) => "in full quality".to_string(),
+            Ok(Some(speed)) => format!("at most {}", unit.limit(*speed)),
+            Err(_) => "at different speeds".to_string(),
+        };
+        let note = match &self.overview.video_speed {
+            Ok(_) => "On streaming sites".to_string(),
             Err(Different(sites)) => {
-                return format!("{} has a speed of its own. A choice here replaces it.", list_of(sites));
+                let (who, own, them) = match sites.len() {
+                    1 => (format!("{} has", sites[0]), "its", "it"),
+                    2 => (format!("{} have", list_of(sites)), "their", "them"),
+                    several => (format!("{several} sites have"), "their", "them"),
+                };
+                format!("{who} a speed of {own} own. A choice here replaces {them}.")
             }
         };
-        format!("{sites} a speed of their own. A choice here replaces {replaced}.")
+        let fact = Fact { who: "Videos", verb: "are", state: &state };
+        self.answer(&Control::Quality, fact).unwrap_or(html! { small { (note) } })
+    }
+
+    /// What has become of the last click, if that was on this.
+    fn answer(&self, about: &Control, fact: Fact) -> Option<Html> {
+        self.overview.asked.as_ref()?.note(about, fact)
     }
 
     /// One for the videos of every site.
@@ -376,6 +407,9 @@ impl Simple<'_> {
     /// Instead of the row, someone can see the editor.
     fn limit_row(&self) -> Html {
         let (limit, now) = (self.limit(), self.overview.now);
+        let label = limit.map(|limit| label(&limit, now));
+        let state = label.as_ref().map_or("unlimited".to_string(), |label| format!("limited to {label}"));
+        let fact = Fact { who: "Data use", verb: "is", state: &state };
         html! {
             @if let (Some(editor), Some(profile)) = (&self.editor, self.profile_in_use()) {
                 li.editor { (editor.show(&profile.name, limit.as_ref(), now)) }
@@ -383,9 +417,8 @@ impl Simple<'_> {
                 li {
                     span.app {
                         strong { "Data limit" }
-                        small {
-                            @if let Some(limit) = &limit { (label(limit, now)) } @else { "Then every app stops" }
-                        }
+                        @if let Some(answer) = self.answer(&Control::Limit, fact) { (answer) }
+                        @else { small { (label.as_deref().unwrap_or("Then every app stops")) } }
                     }
                     a.button aria-label=[limit.map(|_| "Edit the data limit…")] href="?limit" {
                         @if limit.is_some() { "Edit…" } @else { "Set a limit…" }
@@ -438,7 +471,7 @@ pub(super) fn with_present(mut choices: Vec<Choice>, value: &str, title: &str) -
     choices
 }
 
-fn ads(is_blocked: bool, list: Option<&BlocklistStatus>) -> Html {
+fn ads(is_blocked: bool, list: Option<&BlocklistStatus>, answer: Option<Html>) -> Html {
     let note = match list.filter(|_| is_blocked) {
         Some(BlocklistStatus { problem: Some(problem), .. }) => format!("Couldn’t download the list. {problem}"),
         Some(list) if list.entries > 0 => format!("{} hosts", grouped(list.entries)),
@@ -446,7 +479,10 @@ fn ads(is_blocked: bool, list: Option<&BlocklistStatus>) -> Html {
         _ => "In every app".to_string(),
     };
     html! {
-        span.app { strong { "Block ads and trackers" } small { (note) } }
+        span.app {
+            strong { "Block ads and trackers" }
+            @if let Some(answer) = answer { (answer) } @else { small { (note) } }
+        }
         a.switch role="checkbox" aria-checked=(is_blocked) aria-label="Block ads and trackers"
             href={ "?ads=" (if is_blocked { "off" } else { "on" }) } {}
     }

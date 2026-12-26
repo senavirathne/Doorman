@@ -137,6 +137,21 @@ fn a_switch_allows_an_app_in_an_allow_list() {
 }
 
 /// Without a rule for everything, an app is neither allowed nor blocked.
+/// On these pages, it stands in a corner, wherever someone has scrolled to.
+#[test]
+fn a_page_says_that_nothing_has_changed() {
+    let mac = FakeDesktop::new("cancelled", "allow * *\n", &["allow /usr/bin/curl example.com:443"]);
+    let said = |page: &str| page.split_once("role=\"status\"").unwrap().1.split_once("</p>").unwrap().0.to_string();
+    let page = mac.open("doorman://window/");
+    assert_eq!(said(&page), ">", "there is a place for it: {page}");
+    mac.cancels.set(true);
+    let page = mac.click(&page, "curl");
+    assert!(said(&page).ends_with(">Cancelled. Nothing has changed.") && state(&page, "curl") == "true", "{page}");
+    mac.cancels.set(false);
+    let page = mac.click(&page, "curl");
+    assert!(said(&page).ends_with(">Done.") && state(&page, "curl") == "false", "{page}");
+}
+
 #[test]
 fn an_app_can_go_back_to_being_asked_about() {
     let mac = FakeDesktop::new("ask", "", &["allow /usr/bin/curl example.com:443"]);
@@ -1883,7 +1898,7 @@ fn the_whole_app_can_be_reset() {
     mac.cancels.set(true);
     let page = mac.click(&page, "Reset everything");
     assert_eq!((state(&page, "MB/s"), mac.current_rules().as_str()), ("true", "block * *\n"));
-    assert!(exported.exists() && !page.contains("role=\"status\""), "{page}");
+    assert!(exported.exists() && page.contains(">Cancelled. Nothing has changed.<"), "{page}");
     mac.cancels.set(false);
 
     let first_rules = include_str!("../Resources/doorman.rules");
@@ -1908,7 +1923,7 @@ fn the_state_can_be_saved_to_a_file() {
         let warning = "The file shows which apps and sites you use, so keep it private.";
         assert_eq!(page.matches(warning).count(), 1, "before someone saves it: {page}");
         mac.cancels.set(true);
-        assert!(!mac.click(&page, "Save to a file…").contains("role=\"status\""));
+        assert!(!mac.click(&page, "Save to a file…").contains("Saved."));
         mac.cancels.set(false);
         let page = mac.click(&page, "Save to a file…");
         assert!(page.contains(&format!("Saved. {warning}")), "{page}");
@@ -1958,7 +1973,7 @@ fn a_state_can_be_loaded_and_taken_back() {
     mac.cancels.set(true);
     let refused = click(&click(&cancelled, "Load from a file…"), "Load…");
     assert_eq!((mac.questions.take().len(), mac.current_rules().as_str()), (1, "block * *\n"));
-    assert!(!refused.contains("role=\"status\"") && !refused.contains("alertdialog"), "{refused}");
+    assert!(refused.contains(">Cancelled. Nothing has changed.<") && !refused.contains("alertdialog"), "{refused}");
     mac.cancels.set(false);
     let page = click(&click(&refused, "Load from a file…"), "Load…");
     let questions = mac.questions.take();
@@ -2185,7 +2200,7 @@ fn the_menu_can_block_only_the_calls_of_an_app() {
     let menu = mac.click(&from(&menu, label), "Always");
     assert_eq!(mac.current_rules(), "allow * *\nblock /Applications/WhatsApp.app calls\n");
     assert_eq!(mac.questions.borrow()[0], "block calls and games in WhatsApp");
-    assert!(row(&menu).starts_with("Calls, games etc.|blocked|Allow it|Always|"), "{menu}");
+    assert!(row(&menu).starts_with("Calls, games etc.|Blocked now|Allow it|Always|"), "{menu}");
 
     let page = mac.open("doorman://window/?profile=Default");
     assert!(texts(&page).contains(&"Calls, games etc.".into()), "{page}");

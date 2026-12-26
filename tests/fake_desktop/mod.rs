@@ -46,6 +46,8 @@ pub struct FakeDesktop {
     pub has_quit: Cell<bool>,
     /// Whether the user cancels each question.
     pub cancels: Cell<bool>,
+    /// What happens in the app while macOS asks.
+    pub while_asking: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl Desktop for &FakeDesktop {
@@ -61,6 +63,9 @@ impl Desktop for &FakeDesktop {
         // Going back to what someone has approved needs no approval.
         if words[0] != "undo" {
             self.questions.borrow_mut().push(Question::new(&step, &changes, self.log_size().as_ref(), "")?.text);
+            if let Some(happens) = &*self.while_asking.borrow() {
+                happens();
+            }
             if self.cancels.get() {
                 return Ok(false);
             }
@@ -207,6 +212,7 @@ impl FakeDesktop {
             runs: Cell::new(true),
             has_quit: Cell::default(),
             cancels: Cell::default(),
+            while_asking: RefCell::default(),
         }
     }
 

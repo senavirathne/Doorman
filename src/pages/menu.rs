@@ -41,6 +41,8 @@ impl Overview<'_> {
                 }
                 @if let Some(off) = off { (off.note(self.timetable, *now, true)) }
                 @if let Some(problem) = problem { (problem_note(problem)) }
+                @if let Some(answer) = self.answer_about_profile() { p.state { (answer) } }
+                (self.other_answer())
                 @for limit in limits { (usage(limit, *now)) }
                 @if off.is_none() && apps.is_empty() && macos.is_empty() { p { "No app has connected yet." } }
                 div.apps data-list { @for entry in apps { (self.app(entry)) } }
@@ -74,11 +76,12 @@ impl Overview<'_> {
                             strong { (path.name()) }
                             // Always one line, so that nothing moves under the pointer.
                             @let high_speed = entry.high_speed(unit);
-                            small {
+                            @if let Some(answer) = self.answer_about(&app, &EVERYTHING, path.name()) { (answer) }
+                            @else { small {
                                 @if let Some(speed) = &high_speed { span.busy { (speed) } " · " }
                                 @if *bytes > 0 { (size(*bytes)) " " } @else { "No data " } (when)
                                 @if let Some(speed) = unit.text(*speed).filter(|_| high_speed.is_none()) { " · " (speed) }
-                            }
+                            } }
                         }
                     }
                     @if sites.is_empty() && addresses.is_empty() && calls.is_none() { p { "No connections lately." } }
@@ -160,7 +163,10 @@ impl Overview<'_> {
                     @else if *is_trying { (blinking_dot()) }
                     @else { span.dot.blocked-dot[is_blocked] {} }
                     (name)
-                    (self.facts(&note, *bytes, if note.is_empty() { *now } else { 0 }))
+                    // The row of the app says it for all of its connections.
+                    @let who = if is_calls { label.clone() } else { format!("{name} in {}", app.name()) };
+                    @if let Some(answer) = self.answer_about(app, to, &who).filter(|_| !is_everything) { (answer) }
+                    @else { (self.facts(&note, *bytes, if note.is_empty() { *now } else { 0 })) }
                 }
                 div.choices {
                     small { @if is_paused { "Allow this large download" } @else { (verb) " it" } }

@@ -7,10 +7,11 @@ use std::io;
 use form_urlencoded::Serializer;
 use maud::{Html, html};
 
-use super::{Desktop, EVERYTHING, Listed, Off, Pages, in_use, percent};
+use super::answer::{Answer, Asked, Control, Fact, WAITING, decided};
+use super::{Desktop, EVERYTHING, Listed, Off, Pages, in_use, percent, state};
 use crate::data_use::CALLS;
 use crate::{
-    Action, Activity, App, AppPath, DataUse, Destination, Host, LimitUse, MenuData, Moment, PlaceUse, Profile,
+    Action, Activity, App, AppPath, Choice, DataUse, Destination, Host, LimitUse, MenuData, Moment, PlaceUse, Profile,
     RecentConnection, Rules, Settings, Site, Speed, SpeedLimit, SpeedUnit, StreamingAddress, Timetable, size,
 };
 
@@ -41,6 +42,8 @@ pub(super) struct Overview<'a> {
     pub(super) speed: u64,
     pub(super) apps: Vec<Entry>,
     pub(super) macos: Vec<Entry>,
+    /// The last change that someone wanted, as long as that is new.
+    pub(super) asked: Option<Asked>,
 }
 
 pub(super) struct Entry {
@@ -79,6 +82,31 @@ impl Overview<'_> {
         let planned = self.timetable.at(self.now)?;
         let until = self.timetable.next_change(self.now).filter(|_| *planned == in_use(self.profiles))?;
         Some(format!("until {}", until.brief_end(self.now)))
+    }
+
+    /// What has become of the last click, if that was on this place.
+    pub(super) fn answer_about(&self, app: &App, to: &Destination, who: &str) -> Option<Html> {
+        let state = decided(state(self.rules, self.listed, app, to));
+        let verb = if to.host == Host::Calls { "are" } else { "is" };
+        self.asked.as_ref()?.note(&Control::Place(app.clone(), to.clone()), Fact { who, verb, state })
+    }
+
+    pub(super) fn answer_about_profile(&self) -> Option<Html> {
+        let (who, state) = match in_use(self.profiles) {
+            Choice::Profile(name) => (name.to_string(), "in use"),
+            Choice::Off => ("Doorman".to_string(), "off"),
+        };
+        self.asked.as_ref()?.note(&Control::Profile, Fact { who: &who, verb: "is", state })
+    }
+
+    /// About a click on something that has no place of its own for it, such as a button that takes a change back.
+    pub(super) fn other_answer(&self) -> Html {
+        let text = match self.asked.as_ref().filter(|asked| asked.about == Control::Other) {
+            Some(Asked { answer: Answer::Waiting, .. }) => WAITING,
+            Some(Asked { answer: Answer::Cancelled(_), .. }) => "Cancelled. Nothing has changed.",
+            _ => return html! {},
+        };
+        html! { p.state { small class="answer" data-said=(text) { (text) } } }
     }
 
     /// Then nobody knows how much data apps use, and nothing can change.
@@ -190,6 +218,7 @@ impl<D: Desktop> Pages<D> {
             speed: activity.data.iter().map(|app| app.speed).sum(),
             apps,
             macos,
+            asked: self.asked(),
         }))
     }
 }
