@@ -166,11 +166,14 @@ doorman about
 
 ### Report a problem
 
-Choose **About → Report a problem**, and say what went wrong. Doorman shows you the whole report first. Then it opens it as a new issue on GitHub, and you send it yourself. You need an account there. Everyone can read the report, and you can follow the answer.
+Choose **About → Report a problem**, and say what went wrong. Doorman shows you the whole report first. You send it yourself, in one of two ways:
+
+- **On GitHub,** with an account there. Everyone can read it, and you can follow the answer.
+- **By mail,** without an account. Only the people behind Doorman read it. It opens as a draft in your mail app.
 
 Doorman never sends anything by itself. The report has your words, the versions of Doorman and macOS, your kind of Mac, when you installed and updated Doorman, whether it is on, and the latest errors of its firewall. If you choose an app, it also has that app's 20 latest connections, with the sites. It leaves out your user name in paths, your Mac's own addresses, the names of your networks, and names and passwords for proxies.
 
-Reports by mail aren't possible yet. If you choose **By mail**, Doorman asks you to use GitHub instead.
+The mail address isn't in Doorman. It reads it [from GitHub](https://github.com/senavirathne/Doorman/blob/main/report-address.txt), and only when you choose the mail.
 
 ```bash
 doorman report "My chat app can't connect after my Mac wakes up."
