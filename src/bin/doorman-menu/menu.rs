@@ -134,10 +134,14 @@ define_class!(
             }
         }
 
-        /// Someone has opened the app although it runs already.
+        /// Someone has opened the app although it runs already. macOS says so after a click on a notification too, and then
+        /// the window already shows the page of that one.
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn reopen(&self, _: &NSApplication, _: bool) -> bool {
-            self.show_window("");
+            match self.ivars().window.get() {
+                Some(window) if window.is_open() => window.bring_to_front(),
+                _ => self.show_window(""),
+            }
             false
         }
     }
