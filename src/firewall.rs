@@ -68,7 +68,8 @@ const RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 /// What the firewall needs from macOS.
 pub trait Mac: Send + Sync + 'static {
-    /// The app that has this end of a connection, and the address it wants. None if it has closed the connection already.
+    /// The app that has this end of a connection, and the address it wants. None if it has closed the connection already, or
+    /// has quit.
     fn origin(&self, app_end: SocketAddr) -> io::Result<Option<Origin>>;
 
     /// Who has signed the app. It can take many seconds to find out.
