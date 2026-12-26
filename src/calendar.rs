@@ -207,6 +207,14 @@ impl Day {
         Some(Self { year: year.try_into().ok()?, month: month as u8, day })
     }
 
+    /// An error for a day that isn't on any calendar, such as 2026-02-30. Files from before can have one.
+    pub(crate) fn check(self) -> Result<(), String> {
+        if self.in_days(0) == Some(self) {
+            return Ok(());
+        }
+        Err(format!("There is no day {self}. That month ends on {}.", self.end_of_month()))
+    }
+
     /// The last day of its month.
     pub(crate) fn end_of_month(self) -> Self {
         let first = Self { day: 1, ..self };

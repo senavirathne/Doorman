@@ -501,7 +501,7 @@ impl LogRequest {
                 "--by-country" => form = LogForm::ByCountry,
                 _ => {
                     let last = words.next_if(|word| **word == "to").map(|_| words.next().copied().unwrap_or_default());
-                    days = read(&last.map_or(word.to_string(), |last| format!("{word} to {last}")), DAYS_OR_FILTER)?;
+                    days = read_days(&last.map_or(word.to_string(), |last| format!("{word} to {last}")))?;
                 }
             }
         }
@@ -525,6 +525,14 @@ fn split_at<'a, 'b>(words: &'a [&'b str], word: &str) -> Option<(&'a [&'b str], 
 
 fn read<T: FromStr>(text: &str, expected: &str) -> Result<T> {
     text.parse().map_err(|_| WrongArguments(format!("“{text}” isn’t {expected}.")))
+}
+
+fn read_days(text: &str) -> Result<Days> {
+    let days = read(text, DAYS_OR_FILTER)?;
+    if let Days::Between(first, last) = days {
+        first.check().and_then(|()| last.check()).map_err(WrongArguments)?;
+    }
+    Ok(days)
 }
 
 fn read_address(text: &str) -> Result<Host> {

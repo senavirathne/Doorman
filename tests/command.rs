@@ -122,6 +122,26 @@ fn reads_the_filters_of_the_log() {
     }
 }
 
+/// Otherwise the log would just look empty.
+#[test]
+fn the_log_has_only_days_that_exist() {
+    for (day, last) in [
+        ("2026-02-30", "2026-02-28"),
+        ("2026-02-29", "2026-02-28"),
+        ("2028-02-30", "2028-02-29"),
+        ("2100-02-29", "2100-02-28"),
+        ("2026-04-31", "2026-04-30"),
+    ] {
+        let expected = format!("There is no day {day}. That month ends on {last}.\n");
+        for words in [&["log", day][..], &["log", "2026-01-01", "to", day], &["log", day, "to", "2126-01-01"]] {
+            assert!(mistake(words).starts_with(&expected), "{words:?}: {}", mistake(words));
+        }
+    }
+    for day in ["2028-02-29", "2000-02-29", "2026-02-28", "2026-01-31", "2026-12-31", "65535-12-31"] {
+        command(&["log", day]);
+    }
+}
+
 #[test]
 fn removes_what_the_same_words_added() {
     let any = Command::Remove("/usr/bin/curl".parse().unwrap(), "*".parse().unwrap());
