@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use crate::automatic::are_ambiguous;
+use crate::networks::network_name;
 use crate::streaming::{hosts_of, without_scheme};
 use crate::{
     Action, App, AppPath, Choice, Days, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource,
@@ -340,9 +341,9 @@ impl Command {
             ["unschedule", name, ref times @ ..] if !times.is_empty() => {
                 Self::RemoveSchedule(read(name, PROFILE)?, Some(read(&times.join(" "), SCHEDULE)?))
             }
-            ["add-network", name, network] => Self::AddNetwork(read(name, PROFILE)?, network.to_string(), None),
+            ["add-network", name, network] => Self::AddNetwork(read(name, PROFILE)?, read_network(network)?, None),
             ["add-network", name, network, router] => {
-                Self::AddNetwork(read(name, PROFILE)?, network.to_string(), Some(read(router, ROUTER)?))
+                Self::AddNetwork(read(name, PROFILE)?, read_network(network)?, Some(read(router, ROUTER)?))
             }
             ["remove-network", name, network] => Self::RemoveNetwork(read(name, PROFILE)?, network.to_string()),
             ["streaming-sites"] => Self::StreamingSites,
@@ -542,6 +543,11 @@ fn read_days(text: &str) -> Result<Days> {
         first.check().and_then(|()| last.check()).map_err(WrongArguments)?;
     }
     Ok(days)
+}
+
+fn read_network(name: &str) -> Result<String> {
+    let problem = "The network needs a name on a single line, such as Home.";
+    network_name(name).map(str::to_string).ok_or_else(|| WrongArguments(problem.to_string()))
 }
 
 fn read_times(text: &str) -> Result<Schedule> {

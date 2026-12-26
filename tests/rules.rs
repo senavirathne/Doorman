@@ -176,6 +176,18 @@ fn names_the_line_with_the_mistake() {
         error.to_string(),
         "line 3: expected \"allow|block <app> <destination>\", found \"deny /usr/bin/curl *\""
     );
+    // Other lines have another form, and people can edit the file.
+    for (line, example) in [
+        ("use mon 9-17", "use mon-fri 09:00-17:00"),
+        ("use network Home", "use network a4:91:b1:00:11:22 Home"),
+        ("limit 1 GB", "limit 1 GB a day"),
+        ("slow * a.com 1 Mbit/s", "slow * example.com to 1.1 Mbit/s"),
+        ("pause * a.com", "pause * example.com above 5 Mbit/s over 30 s for 1 h"),
+    ] {
+        let error = line.parse::<Rules>().unwrap_err().to_string();
+        assert_eq!(error, format!("line 1: expected a line such as \"{example}\", found \"{line}\""));
+        example.parse::<Rules>().unwrap();
+    }
 }
 
 #[test]

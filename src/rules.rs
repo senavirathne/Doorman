@@ -303,7 +303,15 @@ impl fmt::Display for Rules {
 
 impl fmt::Display for InvalidLine {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "line {}: {}, found {:?}", self.number, crate::Invalid, self.text)
+        let expected = match self.text.split_whitespace().take(2).collect::<Vec<_>>()[..] {
+            ["use", "network"] => "a line such as \"use network a4:91:b1:00:11:22 Home\"",
+            ["use", ..] => "a line such as \"use mon-fri 09:00-17:00\"",
+            ["limit", ..] => "a line such as \"limit 1 GB a day\"",
+            ["slow", ..] => "a line such as \"slow * example.com to 1.1 Mbit/s\"",
+            ["pause", ..] => "a line such as \"pause * example.com above 5 Mbit/s over 30 s for 1 h\"",
+            _ => "\"allow|block <app> <destination>\"",
+        };
+        write!(formatter, "line {}: expected {expected}, found {:?}", self.number, self.text)
     }
 }
 

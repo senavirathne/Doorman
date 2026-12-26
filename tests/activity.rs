@@ -4,7 +4,23 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::{env, fs, process, thread};
 
-use doorman::Router;
+use doorman::{Activity, Router};
+
+/// Such as after an update, until the Mac restarts.
+#[test]
+fn a_firewall_of_another_version_has_an_answer_of_its_own() {
+    let socket = env::temp_dir().join(format!("doorman-other-{}.sock", process::id()));
+    let firewall = UnixListener::bind(&socket).unwrap();
+    thread::spawn(move || {
+        let (client, _) = firewall.accept().unwrap();
+        let mut client = BufReader::new(client);
+        client.read_line(&mut String::new()).unwrap();
+        client.get_mut().write_all(b"something new\n").unwrap();
+    });
+    let expected = "the firewall seems to have another version, so restart this Mac";
+    assert_eq!(Activity::read(&socket).unwrap_err().to_string(), expected);
+    fs::remove_file(socket).unwrap();
+}
 
 /// The firewall can answer and close its end before the question has quite ended.
 #[test]

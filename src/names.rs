@@ -10,13 +10,13 @@ use std::str::FromStr;
 use crate::Purpose;
 use crate::site::domain_of;
 
-/// The text isn't a rule, or isn't the part of a rule it was read as.
+/// The text isn't what it was read as. Whoever has read it knows best what to say about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Invalid;
 
 impl fmt::Display for Invalid {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str("expected \"allow|block <app> <destination>\"")
+        formatter.write_str("Doorman can’t read this")
     }
 }
 

@@ -61,7 +61,8 @@ impl Activity {
     /// Asks a running firewall.
     pub fn read(socket: impl AsRef<Path>) -> io::Result<Self> {
         let text = ask(socket.as_ref(), "activity")?;
-        text.parse().map_err(|error: Invalid| io::Error::new(io::ErrorKind::InvalidData, error))
+        let problem = "the firewall seems to have another version, so restart this Mac";
+        text.parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, problem))
     }
 
     /// Has a running firewall count the data of the session from zero.

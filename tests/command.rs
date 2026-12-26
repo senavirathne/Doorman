@@ -548,6 +548,12 @@ fn says_what_is_wrong() {
         (&["add-streaming-site", "My TV", "*.com"], "“*.com” isn’t an address such as *.example.com."),
         (&["slow", "streaming", "to", "fast"], "“fast” isn’t a speed such as 1.1 Mbit/s."),
         (&["add-network", "Travel", "Hotel", "192.168.1.1"], "“192.168.1.1” isn’t the hardware address of a router"),
+        (&["add-network", "Travel", ""], "The network needs a name on a single line, such as Home."),
+        (&["add-network", "Travel", " \t"], "The network needs a name on a single line, such as Home."),
+        (
+            &["add-network", "Travel", "Ho\nme", "a4:91:b1:00:11:22"],
+            "The network needs a name on a single line, such as Home.",
+        ),
         (&["log", "--country", "Sri Lanka"], "“Sri Lanka” isn’t a country’s two letters such as LK."),
         (&["schedule", "Travel"], "\n  doorman schedule <name> <times>"),
         (&["log", "--search"], "--search needs a value."),
