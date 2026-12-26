@@ -3,7 +3,7 @@ name: Build
 on:
   push:
     branches: ["**"]
-    paths-ignore: ["**.md", "docs/**"]
+    paths-ignore: ["**.md", "docs/**", "report-address.txt"]
   workflow_dispatch:
 
 permissions:
