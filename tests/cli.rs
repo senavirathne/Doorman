@@ -44,6 +44,33 @@ fn adds_shows_and_removes_rules() {
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "block /usr/bin/curl example.com\n");
 }
 
+/// Someone may want to install it later, or has mistyped its path.
+#[test]
+fn says_that_no_app_is_there_yet() {
+    let folder = Folder::new("missing-app");
+    let said = |command: &str| {
+        let words = shell_words::split(command).unwrap();
+        let output = folder.doorman(&words.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let note = "There is no app at /Applications/Nope.app yet, so check the path.\n";
+    for command in [
+        "block /Applications/Nope.app",
+        "allow /Applications/Nope.app example.com",
+        "slow /Applications/Nope.app a.com b.com to 1 Mbit/s",
+        "do 'block /Applications/Nope.app a.com' 'block /Applications/Nope.app b.com' 'block /usr'",
+    ] {
+        assert_eq!(said(command), note, "{command}");
+    }
+    for command in ["block '*' a.com", "block '/Applications/Nope*' a.com", "slow '*' a.com to 1 Mbit/s", "block /usr"]
+    {
+        assert_eq!(said(command), "", "{command}");
+    }
+    assert_eq!(said("remove /Applications/Nope.app"), "", "that is over");
+    assert!(said("rules").contains("allow /Applications/Nope.app example.com\n"), "it works all the same");
+}
+
 #[test]
 fn says_which_version_it_is() {
     let folder = Folder::new("version");
@@ -352,22 +379,27 @@ fn sets_up_another_profile_in_one_go() {
         (output.status.success(), String::from_utf8([output.stdout, output.stderr].concat()).unwrap())
     };
     doorman(&["allow", "*"]);
+    let app = folder.0.join("Web Browser.app");
+    fs::create_dir(&app).unwrap();
     let steps = [
         "add-profile Travel ask",
         "kind Travel allow-list",
-        "allow \"/Applications/Google Chrome.app\" --profile Travel",
+        &format!("allow {app:?} --profile Travel"),
         "--profile Travel slow * YouTube to 1.1 Mbit/s",
         "limit Travel 500 MB a day",
     ];
     assert_eq!(doorman(&[&["do"][..], &steps].concat()), (true, String::new()));
     let (_, travel) = doorman(&["--profile", "Travel", "rules"]);
-    let expected = "\
+    let expected = format!(
+        "\
 block * *
-allow /Applications/Google Chrome.app *
+allow {} *
 slow * *.googlevideo.com to 1.1 Mbit/s
-limit 500 MB a day";
+limit 500 MB a day",
+        app.display()
+    );
     let (rules, start) = travel.rsplit_once(" from ").unwrap();
-    assert!(rules.ends_with(expected) && start.trim().parse::<Moment>().is_ok(), "{travel}");
+    assert!(rules.ends_with(&expected) && start.trim().parse::<Moment>().is_ok(), "{travel}");
     assert_eq!(doorman(&["rules"]), (true, "allow * *\n".to_string()), "the profile in use stays as it is");
     doorman(&["slow", "*", "youtube", "never", "--profile", "Travel"]);
     assert!(!doorman(&["rules", "--profile", "Travel"]).1.contains("slow"));

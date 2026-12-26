@@ -538,8 +538,8 @@ impl<M: Mac> Firewall<M> {
         if let Some(by) = by
             && self.restrict(step.clone(), by).is_ok()
         {
-            let text = "Done without asking. “doorman undo” takes it back.\n";
-            return Ok((text.to_string(), Afterwards::GoOn));
+            let text = step.notes() + "Done without asking. “doorman undo” takes it back.\n";
+            return Ok((text, Afterwards::GoOn));
         }
         let (list, log) = (|file: &Path| request.list(file), self.log.lock().unwrap().size());
         let question = Question::new(&step, &list, Some(&log), by.unwrap_or_default(), self.mac.now());

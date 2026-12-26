@@ -152,7 +152,9 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         }
         Command::About => show(&About::load(rules).to_string()),
         Command::Report { what, app, to } => {
-            let report = ProblemReport::new(&what, &facts(&profiles, rules, app));
+            let facts = facts(&profiles, rules, app);
+            facts.check().map_err(io::Error::other)?;
+            let report = ProblemReport::new(&what, &facts);
             if let Some(way) = to {
                 leave_out_sudo("the browser and the mail app are yours")?;
                 return show(&sending::open(&report, way)?);

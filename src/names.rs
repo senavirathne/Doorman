@@ -36,6 +36,11 @@ impl AppPath {
         target.unwrap_or(self)
     }
 
+    /// Whether nothing is there. If Doorman may not look, it doesn't say so.
+    pub(crate) fn is_missing(&self) -> bool {
+        matches!(fs::exists(&self.0), Ok(false))
+    }
+
     /// The outermost app bundle around a program, or the program itself. An app's helpers count as the app.
     pub fn bundle(&self) -> Self {
         Self(self.bundle_path().to_string())

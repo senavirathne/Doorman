@@ -91,6 +91,16 @@ impl ProblemReport {
 }
 
 impl Facts {
+    /// An error if they are about an app that nobody knows, as after a mistake in its path.
+    pub fn check(&self) -> Result<(), String> {
+        match &self.connections {
+            Some((app, Ok(connections))) if connections.is_empty() && app.is_missing() => {
+                Err(format!("There is no app at {app}, and it has had no connections lately. Check the path."))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// On GitHub, the indented lines are blocks of code. So nothing in them means anything there.
     fn text(&self) -> String {
         let state = match self.state {

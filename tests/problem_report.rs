@@ -62,6 +62,22 @@ fn has_the_errors_of_the_firewall() {
     assert!(text.ends_with(expected), "an earlier address of the Mac could be among them: {text}");
 }
 
+/// Someone can have mistyped the path. An app that is gone by now can still be in the log.
+#[test]
+fn is_about_an_app_that_is_there_or_was() {
+    let line = "2026-12-25 20:31:05\t2\tallow\t/Applications/Nope.app\t-\tchat.example.com\t93.184.216.34:443\t-\t1\t2";
+    let check = |app: &str, connections: io::Result<Vec<LoggedConnection>>| {
+        Facts { connections: Some((app.parse().unwrap(), connections)), ..facts() }.check()
+    };
+    let expected =
+        "There is no app at /Applications/Nope.app, and it has had no connections lately. Check the path.".to_string();
+    assert_eq!(check("/Applications/Nope.app", Ok(Vec::new())), Err(expected));
+    assert_eq!(check("/Applications/Nope.app", Ok(vec![line.parse().unwrap()])), Ok(()));
+    assert_eq!(check("/Applications/Nope.app", Err(io::Error::other("the firewall is off"))), Ok(()), "who knows");
+    assert_eq!(check("/usr", Ok(Vec::new())), Ok(()), "it is there");
+    assert_eq!(facts().check(), Ok(()));
+}
+
 /// They show which sites an app contacts, so someone has to ask for them.
 #[test]
 fn can_have_the_latest_connections_of_an_app() {

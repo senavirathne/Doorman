@@ -2901,7 +2901,7 @@ async fn a_no_to_doormans_own_app_keeps_nobody_waiting() {
     *setup.mac.senders.lock().unwrap() = [[1; 8]; 2].into();
     assert_eq!(setup.change("off").await.unwrap_err(), "cancelled, so nothing has changed");
     setup.mac.says_no.store(false, Ordering::Relaxed);
-    assert_eq!(setup.change("block /usr/bin/nc.example").await, Ok(String::new()));
+    assert_eq!(setup.change("block /usr/bin/env").await, Ok(String::new()));
 }
 
 /// So an AI needs one approval for all that it sets up.
@@ -2948,8 +2948,8 @@ async fn a_question_goes_away_with_the_program_that_asks() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     setup.mac.thinks.store(false, Ordering::Relaxed);
     assert_eq!(setup.rules(), "allow * *\n");
-    assert_eq!(setup.change("block /usr/bin/nc.example").await, Ok(String::new()), "nobody has said no");
-    assert_eq!(setup.rules(), "allow * *\nblock /usr/bin/nc.example *\n");
+    assert_eq!(setup.change("block /usr/bin/env").await, Ok(String::new()), "nobody has said no");
+    assert_eq!(setup.rules(), "allow * *\nblock /usr/bin/env *\n");
 }
 
 /// The file could change between the question and the import, and Doorman reads as root.

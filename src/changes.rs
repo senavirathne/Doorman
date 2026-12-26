@@ -1,5 +1,6 @@
 //! Carries out what someone wants to change. The command does so as root, and the firewall once someone has approved it.
 
+use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
@@ -22,7 +23,12 @@ pub struct Changes<'a> {
 impl Changes<'_> {
     /// Returns what there is to say about it, which is nothing for most changes. Links to programs stay as they are, so
     /// `Step::real` comes first.
-    pub fn make(&self, Step { profile, command }: Step) -> io::Result<String> {
+    pub fn make(&self, step: Step) -> io::Result<String> {
+        let notes = step.notes();
+        self.carry_out(step).map(|text| notes + &text)
+    }
+
+    fn carry_out(&self, Step { profile, command }: Step) -> io::Result<String> {
         let rules = self.rules;
         let profiles = Profiles::new(rules);
         let file = profile.map_or_else(|| Ok(RulesFile::new(rules)), |name| profiles.rules(&name))?;
@@ -136,8 +142,8 @@ impl Changes<'_> {
             Command::KeepLog(change) => LogLimit::change(rules, change),
             Command::Reset(what) => what.for_mac(rules),
             Command::Do(steps) => {
-                let make = |(index, step)| self.make(step).map_err(|error| in_step(index + 1, &error));
-                return steps.into_iter().enumerate().map(make).collect();
+                let carry_out = |(index, step)| self.carry_out(step).map_err(|error| in_step(index + 1, &error));
+                return steps.into_iter().enumerate().map(carry_out).collect();
             }
             _ => Err(io::Error::other("this changes nothing")),
         }?;
@@ -146,6 +152,27 @@ impl Changes<'_> {
 }
 
 impl Step {
+    /// What someone should know, although the change works. Each note is a line.
+    pub(crate) fn notes(&self) -> String {
+        let mut notes = BTreeSet::new();
+        self.add_notes(&mut notes);
+        notes.into_iter().collect()
+    }
+
+    fn add_notes(&self, notes: &mut BTreeSet<String>) {
+        let app = match &self.command {
+            Command::Add(rule) => Some(&rule.app),
+            Command::Slow(limits) => limits.first().map(|limit| &limit.app),
+            Command::Do(steps) => return steps.iter().for_each(|step| step.add_notes(notes)),
+            _ => None,
+        };
+        if let Some(App::At(app)) = app
+            && app.is_missing()
+        {
+            notes.insert(format!("There is no app at {app} yet, so check the path.\n"));
+        }
+    }
+
     /// Names programs instead of links to them. Whoever approves it sees the program then, and nobody can put another one
     /// behind the link afterwards.
     pub fn real(self) -> Self {
