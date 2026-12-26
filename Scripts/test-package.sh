@@ -380,7 +380,7 @@ check "a notification tells about curl" tells 20 "curl can’t connect" /usr/bin
 within 10 refute notification "curl can’t connect" >/dev/null  # so that the next one doesn't cover it
 /usr/bin/openssl s_client -connect www.iana.org:443 </dev/null >/dev/null 2>&1
 check "a notification can be clicked" can_be_clicked openssl
-check "that leads to the app" within 30 page openssl
+check "that leads to the app, with its sites" within 30 page "openssl to *"
 echo | /usr/bin/nc -w 5 www.iana.org 80
 check "a notification comes while the window is in front" tells 20 "nc can’t connect" /usr/bin/nc
 open_menu

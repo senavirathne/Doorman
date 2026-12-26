@@ -63,6 +63,15 @@ impl Window {
     /// empty address the profile in use.
     pub fn show(&self, address: &str) {
         load(&self.web_view, address);
+        self.bring_to_front();
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.window.isVisible()
+    }
+
+    /// With the page that it shows.
+    pub fn bring_to_front(&self) {
         #[allow(deprecated)] // its successor needs macOS 14
         NSApplication::sharedApplication(self.main_thread).activateIgnoringOtherApps(true);
         self.window.makeKeyAndOrderFront(None);
