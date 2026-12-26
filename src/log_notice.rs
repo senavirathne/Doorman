@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use crate::reset::delete;
+use crate::files::delete;
 use crate::{Day, KeepLog, LogLimit, LogNotice};
 
 /// Some people have no icon in the menu bar, and nobody else shows notifications. So many days later, connections go without

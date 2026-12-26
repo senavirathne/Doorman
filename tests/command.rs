@@ -302,6 +302,9 @@ fn reads_the_commands_for_profiles() {
         let command = command(&["reset", name]);
         assert_eq!((command.is_change(), command), (is_change, Command::Reset(what)));
     }
+    assert_eq!(command(&["export", "a b.txt"]), Command::Export("a b.txt".into()));
+    assert_eq!(command(&["import", "a b.txt"]), Command::Import("a b.txt".into()));
+    assert!(!command(&["export", "a.txt"]).is_change() && command(&["import", "a.txt"]).is_change());
     let choices = "“all” isn’t one of these: settings, rules, history, everything.\n";
     assert!(mistake(&["reset", "all"]).starts_with(choices), "{}", mistake(&["reset", "all"]));
     assert_eq!(command(&["add-profile", "Travel light", "allow-list"]), Command::AddProfile(travel(), Kind::AllowList));
@@ -533,6 +536,7 @@ fn says_what_is_wrong() {
         (&["pause", "*", "a.com", "above", "5", "Mbit/s", "for", "ever"], "“ever” isn’t a time such as 30 min or 2 h."),
         (&["set", "speeds", "fast"], "“fast” isn’t one of these: Mbit/s, MB/s."),
         (&["do", "set speeds MB/s"], "set speeds MB/s: This only works on its own."),
+        (&["do", "import a.txt"], "import a.txt: This only works on its own."),
         (&["log", "week"], "“week” isn’t a number of days, a day such as 2026-12-24, or a filter such as --by-domain."),
         (&["schedule", "Travel", "now"], "“now” isn’t a time such as mon-fri 09:00-17:00, or 2026-12-24 18:00 to"),
         (&["limit", "Travel", "1.5", "GB"], "“1.5 GB” isn’t a limit such as 1 GB for 24 h or 500 MB a day."),

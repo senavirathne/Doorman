@@ -6,6 +6,7 @@
 //! People can also choose Off, by hand or for set times. Then `/etc/doorman.off` is there, and the link leads to the
 //! profile to go back to.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::fs::{self, File};
@@ -14,7 +15,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use crate::reset::delete;
+use crate::files::{self, delete, read_if_there};
 use crate::{End, Invalid, Limit, Network, ProfileName, Router, Rule, Rules, RulesFile, Schedule, Switch};
 
 /// What the rules are before anyone adds a profile.
@@ -63,11 +64,12 @@ impl Profile {
     }
 }
 
-/// What was in use before Doorman switched by itself.
-struct Before {
-    /// If Doorman was off, the one behind it.
-    profile: ProfileName,
-    is_off: bool,
+/// What someone has chosen. Doorman goes back to it after it has switched by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Chosen {
+    /// If Doorman is off, the one behind it.
+    pub profile: ProfileName,
+    pub is_off: bool,
 }
 
 pub struct Profiles {
@@ -89,22 +91,27 @@ impl Profiles {
 
     /// All profiles, sorted by name. None of them is in use while Doorman is off.
     pub fn list(&self) -> io::Result<Vec<Profile>> {
-        let is_on = !self.is_off();
-        let Some(in_use) = self.in_use()? else {
-            return Ok(vec![Profile::new(default_name(), &RulesFile::new(&self.in_use).load()?, is_on)]);
+        let (is_on, in_use) = (!self.is_off(), self.current()?);
+        let profile = |name: ProfileName| {
+            let (rules, is_in_use) = (RulesFile::new(self.file(&name)?).load()?, is_on && name == in_use);
+            Ok(Profile::new(name, &rules, is_in_use))
         };
-        let mut profiles = Vec::new();
-        for entry in fs::read_dir(&self.folder)? {
-            let file = PathBuf::from(entry?.file_name());
-            if file.extension().is_some_and(|extension| extension == "rules")
-                && let Some(Ok(name)) = file.file_stem().and_then(|name| name.to_str()).map(str::parse)
-            {
-                let (rules, is_in_use) = (RulesFile::new(self.path(&name)).load()?, is_on && name == in_use);
-                profiles.push(Profile::new(name, &rules, is_in_use));
-            }
+        self.names()?.into_iter().map(profile).collect()
+    }
+
+    /// Sorted.
+    fn names(&self) -> io::Result<Vec<ProfileName>> {
+        if self.in_use()?.is_none() {
+            return Ok(vec![default_name()]);
         }
-        profiles.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(profiles)
+        let files = fs::read_dir(&self.folder)?.map(|entry| Ok(PathBuf::from(entry?.file_name())));
+        let name = |file: PathBuf| {
+            file.extension().filter(|extension| *extension == "rules")?;
+            file.file_stem()?.to_str()?.parse().ok()
+        };
+        let mut names: Vec<ProfileName> = files.collect::<io::Result<Vec<_>>>()?.into_iter().filter_map(name).collect();
+        names.sort();
+        Ok(names)
     }
 
     /// The file that the firewall reads.
@@ -128,8 +135,29 @@ impl Profiles {
     /// A profile's rules.
     pub fn rules(&self, name: &ProfileName) -> io::Result<RulesFile> {
         self.find(name)?;
+        self.file(name).map(RulesFile::new)
+    }
+
+    /// Of a profile that is there.
+    fn file(&self, name: &ProfileName) -> io::Result<PathBuf> {
         let is_only_one = self.in_use()?.is_none();
-        Ok(RulesFile::new(if is_only_one { self.in_use.clone() } else { self.path(name) }))
+        Ok(if is_only_one { self.in_use.clone() } else { self.path(name) })
+    }
+
+    /// The rules of each profile as they are in its file, also with a mistake.
+    pub(crate) fn texts(&self) -> io::Result<BTreeMap<ProfileName, String>> {
+        self.names()?.into_iter().map(|name| Ok((name.clone(), read_if_there(&self.file(&name)?)?))).collect()
+    }
+
+    /// Has these profiles from now on, and no others. The firewall finds rules there all the time.
+    pub(crate) fn replace(&self, texts: &BTreeMap<ProfileName, String>, chosen: &Chosen) -> io::Result<()> {
+        let old = self.names()?;
+        fs::create_dir_all(&self.folder)?;
+        texts.iter().try_for_each(|(name, text)| files::replace(&self.path(name), text))?;
+        self.link(&chosen.profile)?;
+        old.iter().filter(|name| !texts.contains_key(name)).try_for_each(|name| delete(&self.path(name)))?;
+        [BEFORE, PLAN].iter().try_for_each(|file| delete(&self.folder.join(file)))?;
+        if chosen.is_off { self.switch_off() } else { self.switch_on() }
     }
 
     pub fn add(&self, name: &ProfileName, kind: Kind) -> io::Result<()> {
@@ -183,9 +211,7 @@ impl Profiles {
         if now == *choice {
             return Ok(None);
         }
-        let (known, is_off) = (self.before()?, self.is_off_by_hand());
-        let profile = known.as_ref().map_or_else(|| self.current(), |before| Ok(before.profile.clone()))?;
-        let before = Before { profile, is_off: is_off || known.is_some_and(|before| before.is_off) };
+        let before = self.chosen()?;
         fs::create_dir_all(&self.folder)?;
         fs::write(self.folder.join(BEFORE), before.to_string())?;
         match choice {
@@ -201,10 +227,16 @@ impl Profiles {
         Ok(Some(choice.clone()))
     }
 
+    pub(crate) fn chosen(&self) -> io::Result<Chosen> {
+        let before = self.before()?;
+        let is_off = self.is_off_by_hand() || before.as_ref().is_some_and(|before| before.is_off);
+        Ok(Chosen { profile: before.map_or_else(|| self.current(), |before| Ok(before.profile))?, is_off })
+    }
+
     /// Returns what is in use again, if that is a change.
     pub(crate) fn switch_back(&self) -> io::Result<Option<Choice>> {
-        let is_there = |before: &Before| self.find(&before.profile).is_ok();
-        let Some(Before { profile, is_off }) = self.take_one_before()?.filter(is_there) else { return Ok(None) };
+        let is_there = |before: &Chosen| self.find(&before.profile).is_ok();
+        let Some(Chosen { profile, is_off }) = self.take_one_before()?.filter(is_there) else { return Ok(None) };
         let last = self.choice_now()?;
         self.link(&profile)?;
         if !self.is_off_by_hand() {
@@ -224,11 +256,12 @@ impl Profiles {
         fs::write(self.folder.join(PLAN), plan.to_string())
     }
 
-    fn before(&self) -> io::Result<Option<Before>> {
+    /// None unless Doorman has switched by itself.
+    fn before(&self) -> io::Result<Option<Chosen>> {
         read(&self.folder.join(BEFORE))
     }
 
-    fn take_one_before(&self) -> io::Result<Option<Before>> {
+    fn take_one_before(&self) -> io::Result<Option<Chosen>> {
         let before = self.before()?;
         delete(&self.folder.join(BEFORE)).map(|()| before)
     }
@@ -339,7 +372,7 @@ fn default_name() -> ProfileName {
 
 impl Kind {
     /// What a new profile of this kind starts with.
-    fn first_rules(self) -> &'static str {
+    pub(crate) fn first_rules(self) -> &'static str {
         match self {
             Self::AllowList => {
                 "\
@@ -380,7 +413,7 @@ fn read<T: FromStr>(file: &Path) -> io::Result<Option<T>> {
 }
 
 /// The name of the profile, and a second line if Doorman was off.
-impl FromStr for Before {
+impl FromStr for Chosen {
     type Err = Invalid;
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
@@ -389,7 +422,7 @@ impl FromStr for Before {
     }
 }
 
-impl fmt::Display for Before {
+impl fmt::Display for Chosen {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         write!(formatter, "{}{}", self.profile, if self.is_off { "\noff" } else { "" })
     }

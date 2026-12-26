@@ -9,7 +9,8 @@ use crate::ai::SHELLS;
 use crate::firewall::random_code;
 use crate::{
     Action, App, AppPath, Changes, Choice, Command, Destination, End, Host, Kind, LogLimit, LogSize, Moment,
-    NotChanged, Part, Pause, ProfileName, Profiles, Reset, Rule, Signer, SpeedLimit, Step, short_names, size,
+    NotChanged, Part, Pause, ProfileName, Profiles, Reset, Rule, Setting, Signer, SpeedLimit, Step, Theme, read_list,
+    short_names, size,
 };
 
 /// So much of the text macOS shows. It drops the rest without a word.
@@ -30,19 +31,18 @@ impl Question {
     /// that is Doorman's own app.
     pub fn new(step: &Step, changes: &Changes, log: Option<&LogSize>, by: &str) -> Result<Self, String> {
         step.check(changes.now)?;
-        let steps = match &step.command {
-            Command::Do(steps) => steps,
-            _ => std::slice::from_ref(step),
-        };
-        let mut asked = Vec::<Change>::new();
-        for step in steps {
-            let new = Change::of(step, changes, log).map_err(|error| error.to_string())?;
-            match asked.last_mut().filter(|last| !new.places.is_empty() && last.is_alike(&new)) {
-                Some(last) => last.places.extend(new.places),
-                None => asked.push(new),
+        // Someone chooses a state as a whole, however much it changes.
+        let (state, asked) = match &step.command {
+            Command::Import(file) => {
+                let new = changes.snapshot(file).map_err(|error| error.to_string())?;
+                let present = changes.present().map_err(|error| error.to_string())?;
+                let state = format!("load the state from {}, with", new.saved.with_date(changes.now));
+                (Some(state), new.preview(&present, log)?.changes)
             }
-        }
-        if asked.len() > CHANGES {
+            Command::Do(steps) => (None, sentences(steps, changes, log)?),
+            _ => (None, sentences(std::slice::from_ref(step), changes, log)?),
+        };
+        if state.is_none() && asked.len() > CHANGES {
             let advice = "Make fewer changes at once, or put sudo in front of the command.";
             return Err(format!("That is too much for one question. {advice}"));
         }
@@ -50,30 +50,50 @@ impl Question {
             "" => String::new(),
             by => format!("\n\nAsked by {}", printable(&programs(by))),
         };
-        let (all, count) = match &asked[..] {
-            [change] => (printable(&change.text()), "change".to_string()),
-            asked => {
-                let line = |(index, change): (usize, &Change)| format!("{}. {}", index + 1, printable(&change.text()));
-                let lines: Vec<String> = asked.iter().enumerate().map(line).collect();
-                (lines.join("\n"), format!("{} changes", asked.len()))
+        let count = if asked.len() == 1 { "change".to_string() } else { format!("{} changes", asked.len()) };
+        let (start, all) = match (&state, &asked[..]) {
+            (None, [change]) => (String::new(), change.clone()),
+            (state, asked) => {
+                let these = if asked.len() == 1 { "this" } else { "these" };
+                (format!("{} {these} {count}:\n", state.as_deref().unwrap_or("make")), numbered(asked))
             }
         };
-        let text = if asked.len() == 1 { format!("{all}{by}") } else { format!("make these {count}:\n{all}{by}") };
+        let text = format!("{start}{all}{by}");
         if text.encode_utf16().count() <= LENGTH {
             return Ok(Self { text, list: None });
         }
         let list = format!("{}\n\n{all}", by.trim_start()).trim_start().to_string();
-        Ok(Self { text: format!("make the {count} that you have just read{by}"), list: Some(list) })
+        let start = state.as_deref().unwrap_or("make");
+        Ok(Self { text: format!("{start} the {count} that you have just read{by}"), list: Some(list) })
     }
 }
 
-impl Question {
-    /// Where macOS asks for the password of an administrator instead, and shows no list.
-    pub fn for_password(&self) -> Result<String, String> {
-        match self {
-            Self { text, list: None } => Ok(format!("Doorman is trying to {text}.")),
-            _ => Err("That is too much for one question. Make fewer changes at once.".to_string()),
+/// What each of these commands does. Those that differ only in the place are one sentence.
+pub(crate) fn sentences(steps: &[Step], changes: &Changes, log: Option<&LogSize>) -> Result<Vec<String>, String> {
+    let mut all = Vec::<Change>::new();
+    for step in steps {
+        let new = Change::of(step, changes, log).map_err(|error| error.to_string())?;
+        match all.last_mut().filter(|last| !new.places.is_empty() && last.is_alike(&new)) {
+            Some(last) => last.places.extend(new.places),
+            None => all.push(new),
         }
+    }
+    Ok(all.iter().map(|change| printable(&change.text())).collect())
+}
+
+/// Each on a line of its own.
+pub fn numbered(sentences: &[String]) -> String {
+    let line = |(index, sentence): (usize, &String)| format!("{}. {sentence}", index + 1);
+    sentences.iter().enumerate().map(line).collect::<Vec<_>>().join("\n")
+}
+
+impl Question {
+    /// Where macOS asks for the password of an administrator instead. It shows no list, so people need to have read that.
+    pub fn for_password(&self, has_shown_list: bool) -> Result<String, String> {
+        if self.list.is_some() && !has_shown_list {
+            return Err("That is too much for one question. Make fewer changes at once.".to_string());
+        }
+        Ok(format!("Doorman is trying to {}.", self.text))
     }
 
     /// For the answer to an alert that lasts.
@@ -389,7 +409,7 @@ impl Change {
                 Self::plain(format!("no longer block what is on the list {source}", source = quoted(source)))
             }
             Command::ImportBlocklist(name, file) => {
-                let list = (changes.list)(file)?;
+                let list = read_list(&(changes.file)(file)?, file)?;
                 let first: Vec<String> = list.lines().take(3).map(|line| line.text.clone()).collect();
                 let count = list.lines().count();
                 let entries = if count == 1 { "entry".to_string() } else { format!("{count} entries") };
@@ -417,6 +437,15 @@ impl Change {
                 "no longer let programs block or slow down {} without asking you",
                 name(&App::At(app.clone()))
             )),
+            Command::Set(setting) => Self::plain(match setting {
+                Setting::Speeds(unit) => format!("show speeds in {unit}"),
+                Setting::MenuData(data) => format!("show the data of {} in its menu", data.when()),
+                Setting::Mode(mode) => format!("use the {mode} mode"),
+                Setting::Pin(true) => "keep its menu open".to_string(),
+                Setting::Pin(false) => "let its menu close again".to_string(),
+                Setting::Theme(Theme::System) => "use the theme of the Mac".to_string(),
+                Setting::Theme(theme) => format!("use the {theme} theme"),
+            }),
             _ => return Err(io::Error::other("This changes nothing.")),
         })
     }

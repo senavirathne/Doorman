@@ -257,6 +257,13 @@ impl NewLimit {
     }
 }
 
+/// What someone would ask for to have the same end.
+impl From<Limit> for NewLimit {
+    fn from(Limit { bytes, period, until, .. }: Limit) -> Self {
+        Self { bytes, period, end: until.map(NewEnd::At) }
+    }
+}
+
 /// Reads the start of a limit, such as `1 GB` or `500 MB a day`.
 fn amount_and_period(text: &str) -> Result<(u64, Period), Invalid> {
     let words: Vec<&str> = text.split_whitespace().collect();

@@ -7,6 +7,8 @@ use form_urlencoded::byte_serialize;
 use maud::{Html, html};
 
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note, words};
+use crate::changes::NOT_A_LIST;
+use crate::snapshot::is_saved_state;
 use crate::{
     BlocklistStatus, Coverage, Days, Difference, LIST_FORMAT, LineCoverage, ListName, ListSource, ListsInUse, Mode,
     Moment, OwnList, OwnLists, PublicList, Purpose, format_for_ai,
@@ -41,6 +43,9 @@ impl<D: Desktop> Pages<D> {
                 _ => (Some(self.desktop.paste().unwrap_or_default()), "on the clipboard"),
             };
             let Some(text) = text else { return Ok(Page::Blocklists(None)) };
+            if is_saved_state(&text) {
+                return Err(NOT_A_LIST.to_string());
+            }
             let list = OwnList::from(text.as_str());
             if text.contains(LIST_FORMAT) {
                 return Err("This is the question for the AI. Copy its answer instead.".to_string());

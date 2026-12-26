@@ -92,7 +92,18 @@ impl LogLimit {
     /// Takes the path of the rules.
     pub fn load(rules: &Path) -> Self {
         let text = fs::read_to_string(file(rules)).unwrap_or_default();
-        let lines: Vec<KeepLog> = text.lines().filter_map(|line| line.parse().ok()).collect();
+        Self::of(&text.lines().filter_map(|line| line.parse().ok()).collect::<Vec<_>>())
+    }
+
+    /// Given the text of the file. Unlike `load`, this doesn't pass over mistakes.
+    pub(crate) fn load_from(text: &str) -> Result<Self, String> {
+        let lines = text.lines().filter(|line| !line.trim().is_empty());
+        let read =
+            |line: &str| line.trim().parse().map_err(|_| format!("“{line}” isn’t a time, a size or the word forever"));
+        lines.map(read).collect::<Result<Vec<KeepLog>, _>>().map(|lines| Self::of(&lines))
+    }
+
+    fn of(lines: &[KeepLog]) -> Self {
         match lines[..] {
             // Up to version 0.7.2, both counted. They stay until someone chooses again.
             [choice @ KeepLog::Time(minutes), KeepLog::Size(bytes)] => {

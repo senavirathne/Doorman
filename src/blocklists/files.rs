@@ -1,5 +1,6 @@
 //! The files that say which lists to use, and those with the lists that someone has imported.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -7,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::{ListSource, OwnList, Purpose};
 use crate::ListName;
+use crate::files::{read_if_there, read_text, replace};
 
 /// The lists to use, in a file with an address or a name on each line. The address of a list that is off is a comment.
 pub struct ListsInUse {
@@ -37,11 +39,12 @@ impl ListsInUse {
 
     /// Also those that are off. Each says whether it is in use.
     pub fn known(&self) -> io::Result<Vec<(ListSource, bool)>> {
-        let lists = self.lines()?.into_iter().filter_map(|line| match line {
-            Line::List { source, is_in_use } => Some((source, is_in_use)),
-            Line::Note(_) => None,
-        });
-        Ok(lists.collect())
+        Ok(self.lines()?.into_iter().filter_map(Line::list).collect())
+    }
+
+    /// The same, given the text of the file.
+    pub(crate) fn known_in(text: &str) -> Result<Vec<(ListSource, bool)>, String> {
+        Ok(Line::all(text)?.into_iter().filter_map(Line::list).collect())
     }
 
     /// For a purpose, uses the lists that were in use for it before, or else the usual ones.
@@ -97,12 +100,24 @@ impl ListsInUse {
     fn rename(&self, old: &str, new: &ListName) -> io::Result<()> {
         let rename =
             |line: &str| if line.trim().eq_ignore_ascii_case(old) { new.to_string() } else { line.to_string() };
-        let text = self.read()?;
+        let text = read_if_there(&self.file)?;
         let renamed: String = text.lines().map(|line| rename(line) + "\n").collect();
-        if renamed == text { Ok(()) } else { replace(&self.file, renamed) }
+        if renamed == text { Ok(()) } else { replace(&self.file, &renamed) }
     }
 
     fn lines(&self) -> io::Result<Vec<Line>> {
+        let named = |mistake| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {mistake}", self.file.display()));
+        Line::all(&read_if_there(&self.file)?).map_err(named)
+    }
+
+    fn save(&self, lines: &[Line]) -> io::Result<()> {
+        let new: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        if new == read_if_there(&self.file)? { Ok(()) } else { replace(&self.file, &new) }
+    }
+}
+
+impl Line {
+    fn all(text: &str) -> Result<Vec<Self>, String> {
         let parse = |line: &str| {
             let address = |text: &str| text.trim().parse().map(ListSource::Address);
             let source = match line.trim().strip_prefix('#') {
@@ -111,31 +126,19 @@ impl ListsInUse {
             };
             let is_in_use = !line.trim().starts_with('#');
             match source {
-                Ok(source) => Ok(Line::List { source, is_in_use }),
-                Err(_) if !is_in_use || line.trim().is_empty() => Ok(Line::Note(line.to_string())),
-                Err(_) => {
-                    let mistake = format!("“{}” is neither the address nor the name of a list", line.trim());
-                    Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: {mistake}", self.file.display())))
-                }
+                Ok(source) => Ok(Self::List { source, is_in_use }),
+                Err(_) if !is_in_use || line.trim().is_empty() => Ok(Self::Note(line.to_string())),
+                Err(_) => Err(format!("“{}” is neither the address nor the name of a list", line.trim())),
             }
         };
-        self.read()?.lines().map(parse).collect()
+        text.lines().map(parse).collect()
     }
 
-    fn save(&self, lines: &[Line]) -> io::Result<()> {
-        let new: String = lines.iter().map(|line| format!("{line}\n")).collect();
-        if new == self.read()? { Ok(()) } else { replace(&self.file, new) }
+    /// With whether it is in use.
+    fn list(self) -> Option<(ListSource, bool)> {
+        if let Self::List { source, is_in_use } = self { Some((source, is_in_use)) } else { None }
     }
 
-    fn read(&self) -> io::Result<String> {
-        match fs::read_to_string(&self.file) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-            text => text,
-        }
-    }
-}
-
-impl Line {
     /// A purpose stands for each of its lists.
     fn is_about(&self, wanted: &ListSource) -> bool {
         let Self::List { source, .. } = self else { return false };
@@ -218,7 +221,22 @@ impl OwnLists {
     pub fn save(&self, name: &ListName, mut list: OwnList) -> io::Result<()> {
         list.name = Some(name.clone());
         fs::create_dir_all(&self.folder)?;
-        replace(&self.file(name), list.to_string())
+        replace(&self.file(name), &list.to_string())
+    }
+
+    /// The text of each list.
+    pub(crate) fn texts(&self) -> io::Result<BTreeMap<ListName, String>> {
+        self.names()?.into_iter().map(|name| Ok((name.clone(), read_text(&self.file(&name))?))).collect()
+    }
+
+    /// Has these lists from now on, and no others.
+    pub(crate) fn replace(&self, texts: &BTreeMap<ListName, String>) -> io::Result<()> {
+        let old = self.names()?;
+        for (name, text) in texts {
+            fs::create_dir_all(&self.folder)?;
+            replace(&self.file(name), text)?;
+        }
+        old.iter().filter(|name| !texts.contains_key(name)).try_for_each(|name| self.delete(name).map(drop))
     }
 
     /// Whatever is in it. Says whether it was there.
@@ -232,11 +250,4 @@ impl OwnLists {
     pub fn file(&self, name: &ListName) -> PathBuf {
         self.folder.join(format!("{name}.txt"))
     }
-}
-
-/// Changes the file in one step: a reader sees the old text or the new one.
-pub(super) fn replace(file: &Path, text: String) -> io::Result<()> {
-    let new = file.with_extension(format!("new-{}", std::process::id()));
-    fs::write(&new, text)?;
-    fs::rename(new, file)
 }

@@ -131,9 +131,30 @@ doorman keep-log forever
 
 An update from version 0.7.2 or older leaves the limits as they are, 30 days and 100 MB, until you choose again. If you go back to one of these versions, it deletes what is older or larger at once, so save it as a file first.
 
+### Save and load
+
+Under **Settings**, **Save to a file…** saves your rules, profiles with their schedules, networks and limits, blocklists, streaming sites, the apps for an AI, and settings. The log of connections and the data use aren't in the file. It shows which apps and sites you use, so keep it private.
+
+**Load from a file…** brings all of it back, also on another Mac. It takes the place of what is there now. Doorman first shows what changes, and then macOS asks for your approval. A wrong or damaged file changes nothing, and Doorman says what is wrong with it.
+
+Before Doorman loads a file or resets something, it saves what was there. The latest five are below the buttons, and **Go back…** loads one of them.
+
+```bash
+doorman export ~/Documents/Doorman.txt
+```
+
+```bash
+doorman import ~/Documents/Doorman.txt
+```
+
+- In Terminal, the answer says how to go back. What was there before is in `/etc/doorman.saved`.
+- A rule for an app works on another Mac if the app is in the same place there. If there is no app, Doorman says so.
+- If the file has a shorter limit for the log, that deletes older connections. They don't come back with the state from before.
+- A newer Doorman loads files from older ones. If a file is from a newer one, update Doorman first.
+
 ### Reset
 
-At the end of **Settings**, you can go back to how Doorman was on the first day. macOS asks you before anything is deleted, because nobody can take that back.
+At the end of **Settings**, you can go back to how Doorman was on the first day. macOS asks you before anything is deleted. Doorman saves what was there before, so you can [go back](#save-and-load). Only the history is gone for good.
 
 | What | What happens |
 | --- | --- |
@@ -706,6 +727,7 @@ Everything that you can click has a command:
 | Apps for an AI, and what it has changed | `doorman ai-apps`, `doorman add-ai-app`, `doorman ai-changes`, `doorman undo` |
 | Settings, and the pin | `doorman set speeds MB/s`, `doorman set pin on` |
 | Questions for an AI | `doorman prompts`, `doorman prompt blocked` |
+| Save and load | `doorman export <file>`, `doorman import <file>` |
 | Reset | `doorman reset settings`, `doorman reset rules`, `doorman reset history`, `doorman reset everything` |
 | Large downloads | `doorman pause "*" "*" above 1.34 Mbit/s over 120 s for 1 h` |
 | All rules, and how often they were used | `doorman rules --uses` |

@@ -3,11 +3,11 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use crate::files::{read_if_there, replace};
 use crate::rule::specificity;
 use crate::site::domain_of;
 use crate::{
@@ -67,7 +67,13 @@ impl AiApps {
     }
 
     pub fn list(&self) -> io::Result<Vec<AppPath>> {
-        Ok(read(&self.file)?.lines().filter_map(|line| line.parse().ok()).collect())
+        Ok(read_if_there(&self.file)?.lines().filter_map(|line| line.parse().ok()).collect())
+    }
+
+    /// Given the text of the file. Unlike `list`, this doesn't pass over mistakes.
+    pub(crate) fn list_in(text: &str) -> Result<Vec<AppPath>, String> {
+        let lines = text.lines().filter(|line| !line.trim().is_empty());
+        lines.map(|line| line.parse().map_err(|_| format!("“{line}” isn’t the full path of an app"))).collect()
     }
 
     pub fn add(&self, app: &AppPath) -> io::Result<()> {
@@ -98,7 +104,8 @@ impl AiChanges {
     /// Those that are still in the rules, because someone can have changed these. An error if the rules have a mistake,
     /// because that says nothing about them.
     pub fn list(&self) -> io::Result<Vec<AiChange>> {
-        let mut changes: Vec<AiChange> = read(&self.file)?.lines().filter_map(|line| line.parse().ok()).collect();
+        let mut changes: Vec<AiChange> =
+            read_if_there(&self.file)?.lines().filter_map(|line| line.parse().ok()).collect();
         let profiles: HashSet<ProfileName> = changes.iter().map(|change| change.profile.clone()).collect();
         for profile in profiles {
             let rules = match self.profiles.rules(&profile).and_then(|file| file.load()) {
@@ -113,7 +120,7 @@ impl AiChanges {
     /// Forgets those that aren't in the rules any more. If a person sets the same later, it's theirs.
     pub(crate) fn forget_gone(&self) -> io::Result<()> {
         let changes = self.list()?;
-        if changes.len() == read(&self.file)?.lines().count() { Ok(()) } else { write(&self.file, &changes) }
+        if changes.len() == read_if_there(&self.file)?.lines().count() { Ok(()) } else { write(&self.file, &changes) }
     }
 
     /// Does all of what a program asks for in the profile in use, or nothing. An error if that needs the password.
@@ -374,16 +381,7 @@ impl fmt::Display for AiChange {
     }
 }
 
-fn read(file: &Path) -> io::Result<String> {
-    match fs::read_to_string(file) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        text => text,
-    }
-}
-
 /// Changes the file in one step: a reader sees the old lines or the new ones.
 fn write(file: &Path, lines: &[impl ToString]) -> io::Result<()> {
-    let new = file.with_extension(format!("new-{}", std::process::id()));
-    fs::write(&new, lines.iter().map(|line| line.to_string() + "\n").collect::<String>())?;
-    fs::rename(new, file)
+    replace(file, &lines.iter().map(|line| line.to_string() + "\n").collect::<String>())
 }

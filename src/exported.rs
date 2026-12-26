@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+use crate::files::delete;
 use crate::report::surroundings;
-use crate::reset::delete;
 use crate::{Host, Summary};
 
 /// Where Doorman keeps files for the current user.

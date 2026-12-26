@@ -71,11 +71,19 @@ const ON_OR_OFF: [&str; 2] = ["on", "off"];
 impl Settings {
     /// Those in the user's folder. What is missing there, or a mistake, is as it was at first.
     pub fn load(folder: &Path) -> Self {
-        let mut settings = Self::default();
-        let text = fs::read_to_string(folder.join(FILE)).unwrap_or_default();
-        let lines = text.lines().filter_map(|line| line.split_once(' '));
-        lines.filter_map(|(name, value)| Setting::parse(name, value).ok()).for_each(|setting| settings.set(setting));
-        settings
+        fs::read_to_string(folder.join(FILE)).unwrap_or_default().as_str().into()
+    }
+
+    /// Each of them.
+    pub(crate) fn all(&self) -> [Setting; 5] {
+        let Self { speed_unit, menu_data, mode, is_pinned, theme } = *self;
+        [
+            Setting::Speeds(speed_unit),
+            Setting::MenuData(menu_data),
+            Setting::Mode(mode),
+            Setting::Pin(is_pinned),
+            Setting::Theme(theme),
+        ]
     }
 
     /// When something has changed the last time. None if nothing has.
@@ -96,6 +104,16 @@ impl Settings {
             Setting::Pin(is_pinned) => self.is_pinned = is_pinned,
             Setting::Theme(theme) => self.theme = theme,
         }
+    }
+}
+
+/// The text of the file.
+impl From<&str> for Settings {
+    fn from(text: &str) -> Self {
+        let mut settings = Self::default();
+        let lines = text.lines().filter_map(|line| line.split_once(' '));
+        lines.filter_map(|(name, value)| Setting::parse(name, value).ok()).for_each(|setting| settings.set(setting));
+        settings
     }
 }
 

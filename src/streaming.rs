@@ -4,10 +4,10 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fmt;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::files::{read_if_there, replace};
 use crate::{Destination, Host, Hostname, Invalid, Site, SiteName, blocklists, site};
 
 /// Doorman's own list. Where pictures come from the same address, such as on Instagram, they are slower too.
@@ -82,8 +82,18 @@ impl StreamingSites {
 
     /// All addresses. Those of a site are next to each other.
     pub fn list(&self) -> io::Result<Vec<StreamingAddress>> {
+        self.lines().map(Self::with)
+    }
+
+    /// The same, given the text of the file.
+    pub(crate) fn list_in(text: &str) -> Result<Vec<StreamingAddress>, String> {
+        Line::all(text).map(Self::with)
+    }
+
+    /// Doorman's own list with these changes.
+    fn with(lines: Vec<Line>) -> Vec<StreamingAddress> {
         let mut list = known();
-        for line in self.lines()? {
+        for line in lines {
             let Line::Address { host, site, is_on } = line else { continue };
             if let Some(own) = list.iter_mut().find(|address| address.host == host) {
                 own.is_on = is_on;
@@ -93,7 +103,7 @@ impl StreamingSites {
             let new = StreamingAddress { site, host, is_on, is_added: true };
             list.insert(last.map_or(list.len(), |last| last + 1), new);
         }
-        Ok(list)
+        list
     }
 
     /// The addresses that are on.
@@ -165,34 +175,30 @@ impl StreamingSites {
     }
 
     fn lines(&self) -> io::Result<Vec<Line>> {
-        let text = match fs::read_to_string(&self.file) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            text => text?,
-        };
-        let parse = |line: &str| {
-            let comment = line.trim().strip_prefix('#');
-            let (host, site) = comment.unwrap_or(line).trim().split_once(' ')?;
-            Some(Line::Address { host: typed_address(host).ok()?, site: site.parse().ok()?, is_on: comment.is_none() })
-        };
-        let line = |line: &str| match parse(line) {
-            Some(address) => Ok(address),
-            None if line.trim().is_empty() || line.trim().starts_with('#') => Ok(Line::Note(line.to_string())),
-            None => {
-                let mistake = format!("“{}” isn’t an address and the name of its site", line.trim());
-                Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: {mistake}", self.file.display())))
-            }
-        };
-        text.lines().map(line).collect()
+        let named = |mistake| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {mistake}", self.file.display()));
+        Line::all(&read_if_there(&self.file)?).map_err(named)
     }
 
     fn save(&self, lines: &[Line]) -> io::Result<()> {
-        let new = self.file.with_extension(format!("new-{}", std::process::id()));
-        fs::write(&new, lines.iter().map(|line| format!("{line}\n")).collect::<String>())?;
-        fs::rename(new, &self.file)
+        replace(&self.file, &lines.iter().map(|line| format!("{line}\n")).collect::<String>())
     }
 }
 
 impl Line {
+    fn all(text: &str) -> Result<Vec<Self>, String> {
+        let parse = |line: &str| {
+            let comment = line.trim().strip_prefix('#');
+            let (host, site) = comment.unwrap_or(line).trim().split_once(' ')?;
+            Some(Self::Address { host: typed_address(host).ok()?, site: site.parse().ok()?, is_on: comment.is_none() })
+        };
+        let line = |line: &str| match parse(line) {
+            Some(address) => Ok(address),
+            None if line.trim().is_empty() || line.trim().starts_with('#') => Ok(Self::Note(line.to_string())),
+            None => Err(format!("“{}” isn’t an address and the name of its site", line.trim())),
+        };
+        text.lines().map(line).collect()
+    }
+
     fn is_about(&self, wanted: &Host) -> bool {
         matches!(self, Self::Address { host, .. } if host == wanted)
     }

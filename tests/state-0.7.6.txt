@@ -1,0 +1,50 @@
+Saved by Doorman 0.7.6 on 2026-12-26 18:00:05
+# Rules, profiles, lists and settings. They show which apps and sites you use, so keep this file private.
+# To load it, click “Load from a file…” in Doorman’s settings, or type “doorman import <file>” in Terminal.
+
+use Work
+
+profile Default
+    allow * *
+    limit 1 GB a day from 2026-12-20 10:00
+
+profile Work
+    block * *
+    allow /usr/bin/curl 300.1.1.1
+    use mon tue 09:00-00:00
+    slow streaming to 1.1 Mbit/s
+
+ai-apps
+    /usr/bin/curl
+
+blocklists
+    https://raw.githubusercontent.com/hectorm/hmirror/master/data/adaway.org/list.txt
+    # https://lists.example/off.txt
+    My ads
+
+keep-log
+    30 days
+    100 MB
+
+off-times
+    use 2030-12-24 18:00 to 2030-12-27 00:00
+
+streaming-sites
+    *.tv.example TV
+    # *.googlevideo.com YouTube
+
+list My ads
+    # Name: My ads
+    ads.example  # ads
+
+    # Trackers
+    *.track.example
+
+settings
+    speeds MB/s
+    menu-data month
+    mode advanced
+    pin off
+    theme dark
+
+end

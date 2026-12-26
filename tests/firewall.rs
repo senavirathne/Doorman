@@ -16,8 +16,8 @@ use doorman::{
     Difference, Download, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress, ListName,
     ListSource, ListsInUse, Log, LogLimit, LogNotice, LogSize, LoggedConnection, Mac, MailAddress, Moment, Network,
     NewLimit, News, NotChanged, OlderConnection, Origin, OwnLists, Part, PlaceUse, Profiles, Purpose, Question,
-    REPORT_ADDRESS, Router, RulesFile, Scope, Signer, Site, Stopped, StreamingSites, Subject, Unverified, WayOut,
-    summarize, uninstalled_text,
+    REPORT_ADDRESS, Router, RulesFile, Scope, Settings, Signer, Site, Snapshot, Snapshots, Stopped, StreamingSites,
+    Subject, Unverified, WayOut, read_text, summarize, uninstalled_text, user_folder,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
@@ -505,8 +505,9 @@ impl Drop for Setup {
         for file in ["blocklists", "ai-apps", "ai-changes", "off"] {
             let _ = fs::remove_file(self.rules.with_extension(file));
         }
-        let _ = fs::remove_dir_all(self.rules.with_extension("lists"));
-        let _ = fs::remove_dir_all(&self.usage);
+        for folder in ["lists", "profiles", "saved", "usage"] {
+            let _ = fs::remove_dir_all(self.rules.with_extension(folder));
+        }
     }
 }
 
@@ -1524,7 +1525,6 @@ async fn uses_a_profile_at_its_times_and_says_so() {
     assert_eq!(news.recv().await.unwrap().to_string(), "on");
     assert_eq!(news.recv().await.unwrap().to_string(), "scheduled again Default");
     assert!(exchange(setup.connect().await, b"hello").await.is_err());
-    fs::remove_dir_all(setup.rules.with_extension("profiles")).unwrap();
 }
 
 #[tokio::test]
@@ -1538,7 +1538,6 @@ async fn uses_the_profile_of_a_network() {
     tokio::time::sleep(Duration::from_millis(1_100)).await;
     assert!(exchange(setup.connect().await, b"hello").await.is_err());
     assert!(setup.mac.log.lock().unwrap().contains(&"uses the profile Travel from now on".to_string()));
-    fs::remove_dir_all(setup.rules.with_extension("profiles")).unwrap();
 }
 
 /// A network belongs to one profile. Someone could wonder later why the other one isn't used there any more.
@@ -2249,7 +2248,6 @@ async fn a_profile_counts_only_its_own_data() {
     assert_eq!(setup.activity().await.limits.remove(0).used, 200);
     setup.firewall.save();
     assert_eq!(setup.restart().await.activity().await.limits.remove(0).used, 200, "a restart changes nothing");
-    fs::remove_dir_all(setup.rules.with_extension("profiles")).unwrap();
 }
 
 #[tokio::test]
@@ -3025,6 +3023,47 @@ async fn an_imported_list_is_the_one_that_was_approved() {
     assert!(question.starts_with("block the 2 entries of the list “My ads”: ads.example.com and track.example.com"));
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert!(!setup.reaches("ads.example.com").await && setup.reaches("example.com").await);
+    fs::remove_file(file).unwrap();
+}
+
+/// Someone reads what changes, and can go back.
+#[tokio::test]
+async fn a_saved_state_takes_the_place_of_the_present_one() {
+    let setup = Setup::new("allow * *\nblock * ads.com\n", Some(echo_server().await), &[]).await;
+    setup.change("add-profile Work ask").await.unwrap();
+    setup.change("schedule off 2027-01-31 11:00-13:00").await.unwrap();
+    let file = setup.usage.with_extension("state");
+    let state = || Snapshot::of(&setup.rules, None, on(LAST_OF_JANUARY)).unwrap().to_string();
+    let first = state();
+    fs::write(&file, &first).unwrap();
+    setup.change("reset rules").await.unwrap();
+    assert!(setup.reaches("ads.com").await);
+    setup.questions();
+
+    let import = format!("import {}", file.display());
+    let saved = Snapshots::of_mac(&setup.rules);
+    let answer = setup.change(&import).await.unwrap();
+    let copy = saved.list().remove(0).1;
+    assert_eq!(answer, format!("What was there before is saved. To go back: doorman import {}\n", copy.display()));
+    let questions = setup.questions();
+    let question = questions.last().unwrap();
+    assert!(question.starts_with("load the state from today "), "{question}");
+    assert!(question.contains("block every app at ads.com, in the profile “Default”"), "{question}");
+    assert!(question.ends_with("\n\nAsked by claude, Terminal"), "{question}");
+    assert_eq!(state(), first);
+    let copy: Snapshot = read_text(&copy).unwrap().parse().unwrap();
+    assert_eq!(copy.settings, Some(Settings::load(&user_folder())), "the command has sent those of its user");
+
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(Profiles::new(&setup.rules).is_off(), "it is the time for that");
+    *setup.mac.now.lock().unwrap() = Moment { hour: 14, ..on(LAST_OF_JANUARY) };
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(!setup.reaches("ads.com").await && setup.reaches("example.com").await);
+
+    setup.change("block /usr/bin/env").await.unwrap();
+    let (before, count) = (state(), saved.list().len());
+    assert_eq!(setup.restrict(&import).await, Err("cancelled, so nothing has changed".to_string()));
+    assert_eq!((state(), saved.list().len()), (before, count), "nothing has to be saved then");
     fs::remove_file(file).unwrap();
 }
 

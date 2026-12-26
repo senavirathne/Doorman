@@ -2,11 +2,11 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use doorman::{AiChanges, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP, VERSION};
+use doorman::{AiChanges, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP, Snapshot, VERSION};
 
 /// A folder of its own for each test, removed afterwards.
 struct Folder(PathBuf);
@@ -256,10 +256,58 @@ fn goes_back_to_how_it_was_on_the_first_day() {
     fs::write(&backup, "mine").unwrap();
 
     doorman("reset rules");
-    assert_eq!(files(), ["rules", "rules.backup"].map(String::from).into(), "nobody else's files");
+    let expected = ["rules", "rules.backup", "rules.saved"].map(String::from);
+    assert_eq!(files(), expected.into(), "nobody else's files, and what was there before");
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), include_str!("../Resources/doorman.rules"));
     assert!(!fs::symlink_metadata(folder.rules()).unwrap().is_symlink());
     doorman("rules"); // they have no mistake
+}
+
+/// Each step says what it does, for people and for AIs.
+#[test]
+fn saves_the_state_and_loads_it_again() {
+    let folder = Folder::new("state");
+    fs::write(folder.rules(), "allow * *\nblock /usr/bin/env a.com\n").unwrap();
+    let run = |arguments: &[&str]| {
+        let output = folder.doorman(arguments);
+        (output.status.success(), String::from_utf8([output.stdout, output.stderr].concat()).unwrap())
+    };
+    let file = folder.0.join("state.txt");
+    let path = file.to_str().unwrap();
+    let (is_saved, answer) = run(&["export", path]);
+    // SAFETY: this only returns a number.
+    if unsafe { libc::geteuid() } == 0 {
+        assert_eq!((is_saved, answer.contains("leave out sudo")), (false, true), "{answer}");
+        let state = Snapshot::of(&folder.rules(), None, Moment::now()).unwrap();
+        fs::write(&file, state.to_string()).unwrap();
+    } else {
+        assert_eq!(answer, format!("Saved in {path}. It shows which apps and sites you use, so keep it private.\n"));
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600, "nobody else can read it");
+        let taken = format!("doorman: There already is a file {path}. Choose another name.\n");
+        assert_eq!(run(&["export", path]), (false, taken));
+        fs::write(folder.rules(), "alow * *\n").unwrap();
+        let (is_saved, answer) = run(&["export", &format!("{path}.new")]);
+        assert!(!is_saved && answer.contains("line 1: expected"), "nobody could load it: {answer}");
+    }
+
+    fs::write(folder.rules(), "allow * *\n").unwrap();
+    let (is_loaded, answer) = run(&["import", path]);
+    let saved = folder.0.join("rules.saved");
+    let expected = format!(
+        "Loading {path} changes this:\n1. block env (/usr/bin/env) at a.com, in the profile “Default”\n\n\
+         What was there before is saved. To go back: doorman import {}/",
+        saved.display()
+    );
+    assert!(is_loaded && answer.starts_with(&expected), "{answer}");
+    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "allow * *\nblock /usr/bin/env a.com\n");
+    let nothing = "doorman: Doorman is already set up like this, so there is nothing to load.\n";
+    assert_eq!(run(&["import", path]), (false, nothing.to_string()));
+    let missing = folder.0.join("nothing.txt").display().to_string();
+    assert!(run(&["import", &missing]).1.starts_with(&format!("doorman: {missing}: No such file")));
+
+    let (_, go_back) = answer.trim_end().rsplit_once(' ').unwrap();
+    assert!(run(&["import", go_back]).0);
+    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "allow * *\n");
 }
 
 /// Homebrew's commands are links, and macOS reports the program they lead to.
@@ -334,6 +382,12 @@ fn the_settings_belong_to_whoever_runs_the_command() {
             (answer.as_str(), doorman(&["settings"]).as_str()),
             ("", "speeds MB/s\nmenu-data today\nmode simple\npin off\ntheme system\n")
         );
+        let answer = doorman(&["reset", "settings"]);
+        let saved = folder.0.join("Library/Application Support/Doorman/saved");
+        let expected = format!("What was there before is saved. To go back: doorman import '{}/", saved.display());
+        assert!(answer.starts_with(&expected), "ready to paste, although the path has a space: {answer}");
+        assert_eq!(doorman(&["reset", "settings"]), "", "nothing is left to reset");
+        assert_eq!(fs::read_dir(saved).unwrap().count(), 1);
     }
 }
 
