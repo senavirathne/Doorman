@@ -8,16 +8,11 @@ use maud::{Html, html};
 use super::overview::icon;
 use super::{Desktop, Page, Pages, Query, brief, mode_switch, navigation, problem_note, state};
 use crate::{
-    Action, Advice, App, AppPath, Connection, Contact, Days, Destination, End, Explanation, Mode, Moment, Rule, Rules,
-    Source, Tallies, Warning,
+    Action, Advice, App, AppPath, Connection, Contact, Days, Destination, End, Explanation, Mode, Moment, ProfileName,
+    Rule, Rules, Source, Tallies, Warning,
 };
 
 pub(super) const DAYS: u32 = 30;
-
-/// What to add to the address of a page, so that a warning doesn't come again.
-pub(super) fn dismissal(warning: &Warning) -> String {
-    format!("&{}", Serializer::new(String::new()).append_pair("dismiss", &warning.key()).finish())
-}
 
 /// Leads to the page.
 pub(super) fn link(app: &AppPath, to: &Destination) -> String {
@@ -63,48 +58,26 @@ impl<D: Desktop> Pages<D> {
     }
 
     pub(super) fn why_page(&self, query: &Query, mode: Mode, problem: Option<String>) -> io::Result<Html> {
-        let (is_simple, now) = (mode == Mode::Simple, self.desktop.now());
+        let is_simple = mode == Mode::Simple;
         let (page, back) = match query.text("from") {
+            Some("warning") => (Page::Privacy, "?warning"),
             _ if is_simple => (Page::Connections, "?"),
             Some("privacy") => (Page::Privacy, "?privacy"),
             _ => (Page::Connections, "?connections&days=30&only=blocked"),
         };
         let from = query.text("from").map(|from| format!("&from={from}")).unwrap_or_default();
-        let rules = self.rules(&self.profiles.current()?)?;
+        let profile = self.profiles.current()?;
+        let rules = self.rules(&profile)?;
         Ok(html! {
             @if !is_simple { (navigation(&self.profiles.list()?, &page)) }
             main.simple[is_simple] {
                 h1 { "Why was this blocked?" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
-                @if query.has("ask") { p.note role="status" { "Copied. Paste it into a chat with an AI." } }
                 @if let Some((contact, explanation)) = self.blocked(query, &rules) {
-                    @let Contact { app: path, to, .. } = &contact;
-                    @let app = App::At(path.clone());
-                    @let link = |key, value| format!("{}&{key}={value}{from}", link(path, to));
-                    (heading(path, &explanation))
-                    (facts(&contact, &explanation, now))
-                    @if state(&rules, &self.listed([(&app, to)]), &app, to) == Some(Action::Allow) {
-                        @let until = rules.find(&app, to).and_then(|rule| rule.until);
-                        p.note role="status" {
-                            "Doorman allows this " (until.map_or("now".to_string(), |end| format!("until {}", brief(end, now)))) ". "
-                            "If " (path.name()) " doesn’t notice, open it again."
-                        }
-                        div.buttons {
-                            a.button href=(link("block", "")) { "Block it again" }
-                            a.button href=(back) { "Done" }
-                        }
-                    } @else {
-                        div.buttons {
-                            // Then it isn't worth a look any more.
-                            @let warning = Warning::about(&contact).filter(|_| !is_simple);
-                            a.button href={ (back) (warning.map(|warning| dismissal(&warning)).unwrap_or_default()) } { "Leave it blocked" }
-                            @if explanation.advice != Advice::Keep {
-                                a.button href=(link("allow", "hour")) { "Allow for an hour" }
-                                a.button href=(link("allow", "always")) { "Allow always" }
-                            }
-                        }
-                    }
-                    p { "Not sure? " a.quiet href=(link("ask", "")) { "Copy a question for an AI" } }
+                    @let way = Way { base: &(link(&contact.app, &contact.to) + &from), back, has_asked: query.has("ask") };
+                    @let warning = self.open_warnings(Warning::about(&contact).into_iter().collect()).pop();
+                    @let dismissal = warning.map(|warning| self.dismissal(&warning, &way));
+                    (self.explained(&contact, &explanation, &rules, &profile, &way, dismissal))
                 } @else {
                     p { "Doorman’s log says nothing about this in the last " (DAYS) " days." }
                     div.buttons { a.button href=(back) { "Back" } }
@@ -113,21 +86,115 @@ impl<D: Desktop> Pages<D> {
             }
         })
     }
+
+    /// About what Doorman has blocked, although someone can have allowed it since.
+    pub(super) fn explained(
+        &self,
+        contact: &Contact,
+        explanation: &Explanation,
+        rules: &Rules,
+        profile: &ProfileName,
+        way: &Way,
+        dismissal: Option<Html>,
+    ) -> Html {
+        let Contact { app: path, to, .. } = contact;
+        let (app, now) = (App::At(path.clone()), self.desktop.now());
+        let is_allowed = state(rules, &self.listed([(&app, to)]), &app, to) == Some(Action::Allow);
+        let until = rules.find(&app, to).and_then(|rule| rule.until).map(|end| brief(end, now));
+        let (status, text) = match (is_allowed, until) {
+            (true, Some(end)) => (
+                ("fine", format!("Allowed until {end}")),
+                format!(
+                    "Only {} can connect there. After that, it is blocked as before. If the app doesn’t notice, open it again.",
+                    path.name()
+                ),
+            ),
+            (true, None) => {
+                (("fine", "Allowed now".to_string()), format!("If {} doesn’t notice, open it again.", path.name()))
+            }
+            (false, _) => ((level(explanation.advice), explanation.headline().to_string()), explanation.reason()),
+        };
+        let actions = html! {
+            a.button href=(way.back) { "Done" }
+            @if is_allowed {
+                a.button href=(way.with(&[("block", "")])) { "Block again…" }
+            } @else if explanation.advice != Advice::Keep {
+                a.button href=(way.with(&[("allow", "hour")])) { "Allow for an hour…" }
+                a.button href=(way.with(&[("allow", "always")])) { "Allow always…" }
+            }
+        };
+        let (title, subtitle) = (explanation.blocked.place().label(), subtitle(path, profile));
+        let facts = facts(contact, explanation, now);
+        html! {
+            (Card { app: path, title, subtitle, status: Some(status), dismissal, text, facts, actions }.show())
+            @if way.has_asked { p.note role="status" { "Copied. Paste it into a chat with an AI." } }
+            p { "Not sure? " a.quiet href=(way.with(&[("ask", "")])) { "Copy a question for an AI" } }
+        }
+    }
 }
 
-fn heading(app: &AppPath, explanation: &Explanation) -> Html {
-    let level = match explanation.advice {
+/// Where the links of a card lead.
+pub(super) struct Way<'a> {
+    /// The page that shows it. What to change first comes behind that.
+    pub(super) base: &'a str,
+    pub(super) back: &'a str,
+    /// Whether someone has just copied a question about it.
+    pub(super) has_asked: bool,
+}
+
+impl Way<'_> {
+    pub(super) fn with(&self, change: &[(&str, &str)]) -> String {
+        format!("{}&{}", self.base, Serializer::new(String::new()).extend_pairs(change).finish())
+    }
+}
+
+/// One thing that an app has done: where, what Doorman says about it, and what someone can do. The buttons with three dots
+/// change what the app may do, so macOS asks first.
+pub(super) struct Card<'a> {
+    pub(super) app: &'a AppPath,
+    pub(super) title: String,
+    pub(super) subtitle: String,
+    /// How it looks, and what it means in a few words.
+    pub(super) status: Option<(&'static str, String)>,
+    /// Only about the warning. It changes nothing for the app.
+    pub(super) dismissal: Option<Html>,
+    pub(super) text: String,
+    pub(super) facts: Html,
+    pub(super) actions: Html,
+}
+
+impl Card<'_> {
+    pub(super) fn show(self) -> Html {
+        let Self { app, title, subtitle, status, dismissal, text, facts, actions } = self;
+        html! {
+            section.finding {
+                header {
+                    img src=(icon("app", app.as_str())) alt="" width="32" height="32";
+                    div { h2 { (title) } small { (subtitle) } }
+                }
+                div.verdict {
+                    @if let Some((level, status)) = status { span.level.(level) { (status) } }
+                    @if let Some(dismissal) = dismissal { (dismissal) }
+                }
+                p { (text) }
+                (facts)
+                div.buttons { (actions) }
+            }
+        }
+    }
+}
+
+/// Such as `Claude · Default profile`.
+pub(super) fn subtitle(app: &AppPath, profile: &ProfileName) -> String {
+    format!("{} · {profile} profile", app.name())
+}
+
+fn level(advice: Advice) -> &'static str {
+    match advice {
         Advice::Keep => "keep",
         Advice::Review => "review",
         Advice::Fine => "fine",
         Advice::OwnChoice | Advice::Unclear => "unclear",
-    };
-    html! {
-        p.ways {
-            img src=(icon("app", app.as_str())) alt="" width="32" height="32";
-            strong { (app.name()) } " → " strong { (explanation.blocked.place().label()) }
-        }
-        p class={ "advice " (level) } { strong { (explanation.headline()) } " " (explanation.reason()) }
     }
 }
 
@@ -161,9 +228,14 @@ fn facts(contact: &Contact, explanation: &Explanation, now: Moment) -> Html {
             dd { (cause) }
             @if let Some(loss) = explanation.loss() { dt { "Without it" } dd { (loss) } }
             dt { "Tried" }
-            dd { (times(contact.blocked)) " in the last " (DAYS) " days. Latest: " (blocked.start.brief(now)) }
+            dd { (times(contact.blocked)) (latest(blocked.start, now)) }
         }
     }
+}
+
+/// Comes behind how often something has happened.
+pub(super) fn latest(moment: Moment, now: Moment) -> String {
+    format!(" in the last {DAYS} days. Latest: {}", moment.brief(now))
 }
 
 pub(super) fn times(number: usize) -> String {

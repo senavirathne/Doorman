@@ -127,6 +127,13 @@ impl Warning {
         let to = self.to.as_ref().map(ToString::to_string).unwrap_or_default();
         format!("{} {} {to}", self.kind, self.app)
     }
+
+    /// The app and the destination that a key is about.
+    pub(crate) fn subject(key: &str) -> Option<(AppPath, Option<Destination>)> {
+        let (_, rest) = key.split_once(' ')?;
+        let (app, to) = rest.rsplit_once(' ')?; // an app's path can hold spaces
+        Some((app.parse().ok()?, (!to.is_empty()).then(|| to.parse()).transpose().ok()?))
+    }
 }
 
 /// Nobody can confirm who has made these apps. A check that macOS couldn't finish says nothing about them.
@@ -313,8 +320,22 @@ impl Dismissed {
     pub fn add(&self, key: &str) -> io::Result<()> {
         let mut lines = self.lines();
         lines.insert(hash(key));
+        self.save(&lines)
+    }
+
+    fn save(&self, lines: &HashSet<String>) -> io::Result<()> {
         self.file.parent().map_or(Ok(()), fs::create_dir_all)?;
         fs::write(&self.file, lines.iter().map(|line| format!("{line}\n")).collect::<String>())
+    }
+
+    /// Takes it back.
+    pub(crate) fn remove(&self, key: &str) -> io::Result<()> {
+        let mut lines = self.lines();
+        if lines.remove(&hash(key)) { self.save(&lines) } else { Ok(()) }
+    }
+
+    pub(crate) fn has(&self, key: &str) -> bool {
+        self.lines().contains(&hash(key))
     }
 
     pub fn leave_out(&self, mut warnings: Vec<Warning>) -> Vec<Warning> {

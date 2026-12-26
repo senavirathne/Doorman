@@ -6,8 +6,8 @@ use std::fs;
 
 use doorman::{
     AiChanges, Blocklist, BlocklistStatus, Countries, Filter, GUIDE, HELP, LIST_FORMAT, LogLimit, LoggedConnection,
-    Moment, OWN_PAGES, Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, Snapshot, VERSION, csv,
-    question_for_ai, summarize,
+    Moment, OWN_PAGES, Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, Snapshot, VERSION,
+    Warning, WarningKind, csv, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -549,15 +549,15 @@ fn a_blocked_connection_has_an_explanation() {
     let proof = link(&page, "Anthropic says so ↗").unwrap();
     assert!(proof.starts_with("web?page=https%3A%2F%2Fcode.claude.com%2F"), "{proof}");
 
-    let allowed = mac.click(&page, "Allow for an hour");
+    let allowed = mac.click(&page, "Allow for an hour…");
     let rule = "allow /Applications/Claude.app s-cdn.anthropic.com";
     assert_eq!(mac.current_rules(), format!("allow * *\n{rule} until 2026-12-22 17:00\n"));
-    assert!(allowed.contains("Doorman allows this until 17:00."), "{allowed}");
-    let blocked = mac.click(&allowed, "Block it again");
-    assert!(mac.current_rules() == "allow * *\n" && link(&blocked, "Block it again").is_none(), "{blocked}");
-    let allowed = mac.click(&blocked, "Allow always");
+    assert!(allowed.contains("Allowed until 17:00") && allowed.contains("Only Claude can connect there."), "{allowed}");
+    let blocked = mac.click(&allowed, "Block again…");
+    assert!(mac.current_rules() == "allow * *\n" && link(&blocked, "Block again…").is_none(), "{blocked}");
+    let allowed = mac.click(&blocked, "Allow always…");
     assert_eq!(mac.current_rules(), format!("allow * *\n{rule}\n"));
-    assert!(allowed.contains("Doorman allows this now."), "{allowed}");
+    assert!(allowed.contains("Allowed now"), "{allowed}");
 }
 
 /// What a person can do depends on the advice. An AI can say more about each.
@@ -566,13 +566,13 @@ fn an_explanation_never_offers_to_allow_a_host_of_criminals() {
     let mac = with_blocked("why-not");
     let list = mac.open("doorman://window/?connections&days=1");
     let fine = mac.click(&list, "Why was browser-intake-datadoghq.com blocked for Claude?");
-    assert!(fine.contains("This block is fine.") && link(&fine, "Allow always").is_some(), "{fine}");
-    let left = mac.click(&fine, "Leave it blocked");
+    assert!(fine.contains("This block is fine.") && link(&fine, "Allow always…").is_some(), "{fine}");
+    let left = mac.click(&fine, "Done");
     assert!(left.contains("<h1>Connections</h1>") && mac.current_rules() == "allow * *\n", "{left}");
 
     let page = mac.click(&list, "Why was evil.example blocked for Claude?");
-    assert!(page.contains("Keep this blocked.") && link(&page, "Allow always").is_none(), "{page}");
-    assert!(link(&page, "Allow for an hour").is_none(), "{page}");
+    assert!(page.contains("Keep this blocked.") && link(&page, "Allow always…").is_none(), "{page}");
+    assert!(link(&page, "Allow for an hour…").is_none(), "{page}");
     mac.click(&page, "Copy a question for an AI");
     let question = mac.copied.borrow().clone();
     for part in ["Claude", "Anthropic PBC", "evil.example", "Phishing and scams", "what is proven"] {
@@ -675,7 +675,7 @@ fn what_is_worth_a_look_comes_first() {
     );
     assert!(macos.contains("cloudd") && !apps.contains("cloudd"), "{macos}");
     let why = mac.click(&page, "Why was s-cdn.anthropic.com blocked for Claude?");
-    mac.click(&why, "Allow always");
+    mac.click(&why, "Allow always…");
     assert!(!mac.open("doorman://window/?privacy").contains("Why was s-cdn.anthropic.com blocked"), "that is settled");
 }
 
@@ -684,8 +684,11 @@ fn a_warning_goes_away_once_someone_has_dealt_with_it() {
     let mac = with_blocked("dealt");
     let page = mac.open("doorman://window/?privacy");
     let why = mac.click(&page, "Why was evil.example blocked for Claude?");
-    let back = mac.click(&why, "Leave it blocked");
-    assert!(back.contains("<h1>Privacy</h1>") && link(&back, "Why was evil.example blocked for Claude?").is_none());
+    let back = mac.click(&why, "Done");
+    assert!(back.contains("<h1>Privacy</h1>") && link(&back, "Why was evil.example blocked for Claude?").is_some());
+    let why = mac.click(&mac.click(&back, "Why was evil.example blocked for Claude?"), "Dismiss warning");
+    let back = mac.click(&why, "Done");
+    assert!(link(&back, "Why was evil.example blocked for Claude?").is_none(), "only now: {back}");
     assert!(link(&back, "Why was s-cdn.anthropic.com blocked for Claude?").is_some(), "the other one is still there");
     let page = mac.click(&back, "Dismiss: Claude → s-cdn.anthropic.com");
     assert!(!page.contains("Worth a look") && mac.current_rules() == "allow * *\n", "{page}");
@@ -698,7 +701,7 @@ fn a_warning_goes_away_once_someone_has_dealt_with_it() {
 fn someone_can_switch_the_warnings_off() {
     let mac = with_blocked("quiet");
     let settings = mac.open("doorman://window/?settings");
-    assert_eq!(state(&settings, "Under Privacy"), "true");
+    assert_eq!(state(&settings, "In the window"), "true");
     let settings = mac.click(&settings, "No warnings");
     assert_eq!(state(&settings, "No warnings"), "true");
     let page = mac.open("doorman://window/?privacy");
@@ -724,6 +727,103 @@ fn someone_can_block_a_site_that_imitates_another_one_for_every_app() {
     );
 }
 
+/// A look-alike that Firefox has reached, and a host of criminals that Claude has tried to reach.
+fn with_warnings(name: &str) -> FakeDesktop {
+    let mut mac = with_blocked(name);
+    let line = "2026-12-22 08:00:00|0|allow|/Applications/Firefox.app/Contents/MacOS/firefox|-|www.paypa1.com|1.2.3.4:443|-|1|1|-|-";
+    mac.log.push((1, line.replace('|', "\t").parse().unwrap()));
+    mac
+}
+
+/// As the notification has it.
+fn warning(kind: WarningKind, app: &str, to: &str) -> String {
+    let (app, to, text) = (app.parse().unwrap(), Some(to.parse().unwrap()), String::new());
+    Warning { kind, app, to, text }.address()
+}
+
+/// In both modes, and nobody ends up in the other one.
+#[test]
+fn a_notification_leads_to_its_own_warning() {
+    let imitation = warning(WarningKind::Imitation, "/Applications/Firefox.app", "www.paypa1.com");
+    let scam = warning(WarningKind::Scam, "/Applications/Claude.app", "evil.example");
+    assert_ne!(imitation, scam, "otherwise macOS would show only the latest");
+    for (mode, back) in [("simple", "?"), ("advanced", "?privacy")] {
+        let mac = with_warnings(&format!("own-{mode}"));
+        mac.open(&format!("doorman://window/?mode={mode}"));
+        let page = mac.open(&format!("doorman://window/{scam}"));
+        let words = texts(&page).join("|");
+        for text in ["|evil.example|Claude · Default profile|", "Keep this blocked.", "Phishing and scams", "09:09"] {
+            assert!(words.contains(text), "{mode}, {text}: {words}");
+        }
+        assert!(!words.contains("paypa1") && link(&page, "Allow for an hour…").is_none(), "{words}");
+        assert_eq!(link(&page, "Done").as_deref(), Some(back));
+        assert_eq!(link(&page, "Review 2 other warnings").as_deref(), Some("?warning"));
+
+        let page = mac.open(&format!("doorman://window/{imitation}"));
+        let words = texts(&page).join("|");
+        assert!(words.contains("|www.paypa1.com|Firefox · Default profile|"), "{words}");
+        assert!(words.contains("This looks like paypal.com, but it is another address."), "{words}");
+        assert!(!words.contains("evil.example"), "{words}");
+        let page = mac.click(&page, "Block in every app…");
+        assert_eq!(mac.current_rules(), "allow * *\nblock * *.paypa1.com\n");
+        assert!(page.contains("Doorman blocks www.paypa1.com for Firefox now."), "it says what became of it: {page}");
+        let settings = fs::read_to_string(mac.folder.join("settings")).unwrap();
+        assert!(settings.contains(&format!("mode {mode}\n")), "{settings}");
+    }
+}
+
+/// Such as when someone comes back to an old notification.
+#[test]
+fn a_resolved_warning_says_what_became_of_it() {
+    let mac = with_warnings("resolved");
+    let scam = warning(WarningKind::Scam, "/Applications/Claude.app", "evil.example");
+    let page = mac.click(&mac.open(&format!("doorman://window/{scam}")), "Dismiss warning");
+    assert!(page.contains("You have dismissed this warning.") && mac.current_rules() == "allow * *\n", "{page}");
+    assert!(link(&page, "Dismiss warning").is_none() && page.contains("Keep this blocked."), "{page}");
+    assert!(!mac.open("doorman://window/?privacy").contains("evil.example"));
+    let page = mac.click(&page, "Restore warning");
+    assert!(link(&page, "Dismiss warning").is_some(), "{page}");
+    assert!(mac.open("doorman://window/?privacy").contains("evil.example"));
+
+    let mistake = warning(WarningKind::Mistake, "/Applications/Claude.app", "s-cdn.anthropic.com");
+    let page = mac.click(&mac.open(&format!("doorman://window/{mistake}")), "Allow for an hour…");
+    assert!(page.contains("Allowed until 17:00") && link(&page, "Block again…").is_some(), "{page}");
+    let page = mac.click(&page, "Block again…");
+    assert!(page.contains("This may be a mistake in the list.") && mac.current_rules() == "allow * *\n", "{page}");
+
+    let old = warning(WarningKind::Imitation, "/Applications/Old App.app", "www.paypa1.com");
+    let page = mac.open(&format!("doorman://window/{old}"));
+    assert!(page.contains("This warning is no longer open."), "{page}");
+    assert!(page.contains("www.paypa1.com") && page.contains("Old App"), "it still says what it was: {page}");
+}
+
+/// The first page is there at once, and a long log is only read now and then.
+#[test]
+fn the_simple_window_counts_the_open_warnings() {
+    let mac = with_warnings("count");
+    let pages = mac.pages();
+    let window = || open(&pages, "doorman://window/?");
+    let first = open(&pages, "doorman://window/?mode=simple");
+    assert!(!first.contains("Review") && mac.reads.take().is_empty(), "nobody waits for the window: {first}");
+    let page = window();
+    assert_eq!(link(&page, "Review 3 warnings").as_deref(), Some("?warning"), "{page}");
+    mac.reads.take();
+    assert!(
+        link(&window(), "Review 3 warnings").is_some() && mac.reads.take().is_empty(),
+        "nobody reads the log again"
+    );
+    let list = open(&pages, "doorman://window/?warning");
+    assert!(!list.contains("<nav") && link(&list, "Done").as_deref() == Some("?"), "{list}");
+    for title in ["Firefox → www.paypa1.com", "Claude → evil.example"] {
+        open(&pages, &link(&list, &format!("Dismiss: {title}")).unwrap());
+    }
+    let page = window();
+    let address = link(&page, "Review 1 warning").unwrap();
+    assert!(open(&pages, &address).contains("s-cdn.anthropic.com"), "it leads to that one: {address}");
+    open(&pages, "doorman://window/?settings&warnings=off");
+    assert!(!window().contains("Review 1 warning"));
+}
+
 /// Most people use that mode. The menu opens the window for it.
 #[test]
 fn the_simple_mode_explains_a_block_too() {
@@ -735,7 +835,7 @@ fn the_simple_mode_explains_a_block_too() {
     let window = mac.open("doorman://window/?");
     let page = mac.click(&window, "Why is Claude blocked?");
     assert!(page.contains("This may be a mistake in the list.") && !page.contains("<nav"), "{page}");
-    let allowed = mac.click(&page, "Allow always");
+    let allowed = mac.click(&page, "Allow always…");
     assert!(mac.current_rules().contains("allow /Applications/Claude.app s-cdn.anthropic.com"), "{allowed}");
     assert_eq!(link(&allowed, "Done").as_deref(), Some("?"));
 }
@@ -747,7 +847,7 @@ fn the_menu_leads_to_the_explanation_of_a_block() {
     let address = link(&menu, "Why is it blocked?").unwrap();
     let page = mac.open(&format!("doorman://window/{}", address.strip_prefix("open").unwrap()));
     assert!(page.contains("This may be a mistake in the list."), "{page}");
-    mac.click(&page, "Allow always");
+    mac.click(&page, "Allow always…");
     assert!(link(&mac.open("doorman://window/?menu"), "Why is it blocked?").is_none(), "it isn't any more");
 }
 
@@ -763,9 +863,10 @@ fn the_menu_explains_a_blocked_call() {
     let address = link(&mac.open("doorman://window/?menu"), "Why is it blocked?").unwrap();
     let page = mac.open(&format!("doorman://window/{}", address.strip_prefix("open").unwrap()));
     let words = texts(&page).join("|");
-    assert!(words.contains("|WhatsApp|→|Calls, games etc.|") && !words.contains("203.0.113.7"), "{words}");
+    assert!(words.contains("|Calls, games etc.|WhatsApp · Default profile|"), "{words}");
+    assert!(!words.contains("203.0.113.7"), "{words}");
     assert!(words.contains(&format!("Your rule is: block {app} calls")), "{words}");
-    mac.click(&page, "Allow always");
+    mac.click(&page, "Allow always…");
     assert_eq!(mac.current_rules(), format!("allow * *\nallow {app} calls\n"));
 }
 

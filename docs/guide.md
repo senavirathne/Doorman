@@ -88,7 +88,7 @@ A site's icon comes from the site itself, once a month. Doorman only asks sites 
 - **Theme:** like the Mac, light or dark.
 - **Speeds** in Mbit/s or in MB/s. 8 Mbit/s are 1 MB/s.
 - **Data in the menu** of the current session, of today or of this month.
-- **Warnings** of what is [worth a look](#privacy): none, under Privacy, or also as notifications. This is only in the beta.
+- **Warnings** of what is [worth a look](#privacy): none, in the window, or also as notifications. This is only in the beta.
 - **Old data:** when Doorman deletes old connections. See [below](#old-data).
 
 ```bash
@@ -613,7 +613,7 @@ Click **Why?** next to something that was blocked, in the list or in the menu. D
 
 Below that, it says who made the app, whose host it is, what that is for, what has blocked it, and what is missing without it. If the company itself says what the host is for, there is a link to its page. If Doorman only guesses from the name, it says so.
 
-You can leave it blocked, or allow it for this app, for an hour or always. Doorman never changes that by itself. It looks everything up on your Mac and asks nobody.
+**Done** leaves everything as it is. You can also allow it for this app, for an hour or always. Then the page says until when, and **Block again…** ends that earlier. Doorman never changes it by itself. It looks everything up on your Mac and asks nobody.
 
 A host of the app's maker isn't harmless for that alone, because companies collect data on their own hosts too.
 
@@ -658,9 +658,11 @@ Each column of the list then has a field of its own. With several, all have to m
 
 **Unusual** is an experiment: apps that connected to an address without a name for the first time, once Doorman has known them for a week.
 
-Doorman only warns, and changes nothing by itself. Click **Dismiss** if you know about it, and it doesn't come back. In Terminal, `doorman warnings` shows the same.
+In the simple mode, **Review 2 warnings** above the apps leads to the same list.
 
-Under [Settings](#settings), you can switch the warnings off. You can also get a notification for the first two kinds, because these are almost certain. That is off at first.
+Doorman only warns, and changes nothing by itself. Click **Dismiss** if you know about it, and it doesn't come back. That changes nothing about what the app may do, and **Restore warning** on its page takes it back. In Terminal, `doorman warnings` shows the same.
+
+Under [Settings](#settings), you can switch the warnings off. You can also get a notification for the first two kinds, because these are almost certain. That is off at first. A click on it opens that warning, in both modes. If it is settled already, the page says what became of it.
 
 Click an app for its report:
 

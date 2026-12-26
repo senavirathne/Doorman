@@ -724,7 +724,7 @@ check "an own list can be deleted" sudo doorman delete-blocklist "From an AI"
 printf '%s paypa1.example\n' "$answering" | sudo tee -a /etc/hosts >/dev/null
 doorman set warnings notify
 check "an app reaches a site that imitates another one" fetch http://paypa1.example/
-check "a notification warns about it" tells 20 "curl → paypa1.example" "?privacy"
+check "a notification warns about it" tells 20 "curl → paypa1.example" "?warning=imitation+%2Fusr%2Fbin%2Fcurl+paypa1.example"
 check "so does the command" shows "^  This looks like paypal.com, but it is another address" doorman warnings
 check "the window has a page for this" within 10 page Privacy press
 sleep 1

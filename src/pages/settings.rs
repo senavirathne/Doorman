@@ -138,7 +138,7 @@ impl<D: Desktop> Pages<D> {
                 div.kinds role="radiogroup" aria-label="Warnings" {
                     @for (choice, title) in [
                         (Warnings::Off, "No warnings"),
-                        (Warnings::List, "Under Privacy"),
+                        (Warnings::List, "In the window"),
                         (Warnings::Notify, "Also as notifications"),
                     ] {
                         a role="radio" aria-checked=(choice == warnings) href={ "?settings&warnings=" (choice) } { (title) }

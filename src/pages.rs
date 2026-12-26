@@ -27,6 +27,7 @@ mod state;
 mod streaming;
 mod table;
 mod terminal;
+mod warnings;
 mod why;
 
 use std::cell::RefCell;
@@ -46,6 +47,7 @@ use self::past::Past;
 use self::settings::asks_to_keep_all;
 use self::simple::Simple;
 use self::state::Loading;
+use self::warnings::Known;
 use crate::options::wrong_address;
 use crate::report::Lines;
 use crate::{
@@ -137,10 +139,11 @@ pub struct Pages<D> {
     rule_uses: RefCell<Option<Past<Rules, RuleUses>>>,
     /// Whom the apps have contacted in the last 30 days.
     tallies: RefCell<Option<Past<(), Tallies>>>,
+    warnings: RefCell<Known>,
 }
 
 /// The simple mode has these pages too. Everything else is a single one there.
-const IN_BOTH_MODES: [&str; 5] = ["about", "report", "schedule", "settings", "why"];
+const IN_BOTH_MODES: [&str; 6] = ["about", "report", "schedule", "settings", "warning", "why"];
 
 enum Page {
     /// Without a name, the profile in use.
@@ -152,6 +155,8 @@ enum Page {
     Connections,
     /// Whom the apps have contacted.
     Privacy,
+    /// One that is worth a look, or all of them.
+    Warning,
     /// Why Doorman has blocked something.
     Why,
     /// With a note about what was done.
@@ -171,8 +176,8 @@ enum Page {
 impl<D: Desktop> Pages<D> {
     pub fn new(profiles: Profiles, desktop: D) -> Self {
         let (draft, loading, tallies) = (RefCell::default(), RefCell::default(), RefCell::default());
-        let (lines, rule_uses) = (RefCell::default(), RefCell::default());
-        Self { profiles, desktop, draft, loading, lines, rule_uses, tallies }
+        let (lines, rule_uses, warnings) = (RefCell::default(), RefCell::default(), RefCell::default());
+        Self { profiles, desktop, draft, loading, lines, rule_uses, tallies, warnings }
     }
 
     /// Makes the change that the address asks for, and returns the page to show next. `SCRIPT_NAME` and `MODE` are the
@@ -206,6 +211,7 @@ impl<D: Desktop> Pages<D> {
         let (page, problem) = match changed.and_then(|()| self.change(&query)) {
             Ok(page) => (page, None),
             Err(problem) if query.has("privacy") => (Page::Privacy, Some(problem)),
+            Err(problem) if query.has("warning") => (Page::Warning, Some(problem)),
             Err(problem) if query.has("why") => (Page::Why, Some(problem)),
             Err(problem) if query.has("streaming") => (Page::Streaming, Some(problem)),
             Err(problem) if query.has("schedule") => (Page::Schedule, Some(problem)),
@@ -232,6 +238,7 @@ impl<D: Desktop> Pages<D> {
                 self.connections_page(&Selection::of(&query, self.settings().speed_unit), query.text("do"))
             }
             Page::Privacy => self.privacy_page(&query, problem),
+            Page::Warning => self.warning_page(&query, mode, problem),
             Page::Why => self.why_page(&query, mode, problem),
             Page::Blocklists(note) => self.blocklists_page(&query, note, problem),
             Page::List => self.list_page(&query, problem),
@@ -271,7 +278,7 @@ impl<D: Desktop> Pages<D> {
             }
             Page::Blocklists(_) => "?blocklists".to_string(),
             // The whole log takes a while, and nothing on the page changes by itself.
-            Page::List | Page::Privacy | Page::Why | Page::About | Page::Report => return None,
+            Page::List | Page::Privacy | Page::Warning | Page::Why | Page::About | Page::Report => return None,
             Page::Streaming => "?streaming".to_string(),
             Page::Schedule if query.has("once") => "?schedule&once".to_string(),
             Page::Schedule => "?schedule".to_string(),
@@ -287,6 +294,9 @@ impl<D: Desktop> Pages<D> {
         self.quit_or_start(query)?;
         if let Some(key) = query.text("dismiss") {
             Dismissed::new(self.desktop.folder()).add(key).map_err(|error| error.to_string())?;
+        }
+        if let Some(key) = query.text("restore") {
+            Dismissed::new(self.desktop.folder()).remove(key).map_err(|error| error.to_string())?;
         }
         if query.has("new") {
             return Ok(Page::New);
@@ -308,6 +318,9 @@ impl<D: Desktop> Pages<D> {
         }
         if query.has("privacy") {
             return self.change_contact(query).map(|()| Page::Privacy);
+        }
+        if query.has("warning") {
+            return self.change_warning(query).map(|()| Page::Warning);
         }
         if query.has("why") {
             return self.change_why(query).map(|()| Page::Why);

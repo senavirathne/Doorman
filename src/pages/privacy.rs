@@ -8,15 +8,15 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::overview::icon;
+use super::warnings::worth_a_look;
 use super::why::{self, DAYS};
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note};
 use crate::{
-    Action, App, AppPath, Contact, Day, Destination, Dismissed, Mode, Ownership, Relation, Rule, Signatures, Source,
-    Warning, WarningKind, Warnings, is_browser, size,
+    Action, App, AppPath, Contact, Day, Destination, Mode, Ownership, Relation, Signatures, Source, Warning,
+    is_browser, size,
 };
 
 /// So many of them fit on a page that someone still reads.
-const WARNINGS: usize = 12;
 const CONTACTS: usize = 40;
 /// Whatever an app has contacted for the first time in these days is new.
 const DAYS_OF_NEW: i64 = 7;
@@ -52,10 +52,7 @@ impl<D: Desktop> Pages<D> {
         let mut contacts = self.contacts(&tallies.unwrap_or_default(), &rules);
         contacts.retain(|contact| app.as_ref().is_none_or(|app| contact.app == *app));
         let today = self.desktop.now().day;
-        let warnings = match self.settings().warnings {
-            Warnings::Off => Vec::new(),
-            _ => Dismissed::new(self.desktop.folder()).leave_out(Warning::all(&contacts, today)),
-        };
+        let warnings = self.open_warnings(Warning::all(&contacts, today));
         Ok(html! {
             (navigation(&self.profiles.list()?, &Page::Privacy))
             main {
@@ -71,55 +68,16 @@ impl<D: Desktop> Pages<D> {
                 } @else if contacts.is_empty() {
                     p { "Doorman’s log says nothing about this in the last " (DAYS) " days." }
                 } @else if app.is_some() {
-                    (worth_a_look(&warnings))
+                    (worth_a_look(&warnings, "privacy"))
                     (report(&contacts, today))
                 } @else {
                     p { "Whom your apps have contacted in the last " (DAYS) " days. Doorman finds this out on your Mac, and asks nobody." }
-                    (worth_a_look(&warnings))
+                    (worth_a_look(&warnings, "privacy"))
                     (overview(&contacts))
                 }
                 (mode_switch(Mode::Advanced, false))
             }
         })
-    }
-}
-
-/// Each with what someone can do about it. What is only an experiment comes last.
-fn worth_a_look(warnings: &[Warning]) -> Html {
-    let (unusual, others): (Vec<&Warning>, Vec<&Warning>) =
-        warnings.iter().partition(|warning| warning.kind == WarningKind::Unusual);
-    html! {
-        @if !others.is_empty() {
-            h2.section { "Worth a look" }
-            ul.contacts { @for warning in others.iter().take(WARNINGS) { (line(warning)) } }
-            @if others.len() > WARNINGS { p { "And " (others.len() - WARNINGS) " more, once you have dealt with these" } }
-        }
-        @if !unusual.is_empty() {
-            h2.section { "Unusual" }
-            p { "This is an experiment. Most of it is harmless." }
-            ul.contacts { @for warning in unusual.iter().take(WARNINGS) { (line(warning)) } }
-        }
-    }
-}
-
-fn line(warning: &Warning) -> Html {
-    let title = warning.title();
-    html! {
-        li {
-            img src=(icon("app", warning.app.as_str())) alt="" width="28" height="28";
-            span.app { strong { (title) } small { (warning.text) } }
-            @match (warning.rule(), &warning.to) {
-                (Some(Rule { app, destination, .. }), _) => {
-                    @let query = [("block-app", app.to_string()), ("to", destination.to_string())];
-                    a.button aria-label={ "Block " (title) } href={ "?privacy&" (Serializer::new(String::new()).extend_pairs(query).finish()) } { "Block" }
-                }
-                (None, Some(to)) if warning.kind != WarningKind::Unusual => {
-                    a.button aria-label={ "Why was " (to) " blocked for " (warning.app.name()) "?" } href={ (why::link(&warning.app, to)) "&from=privacy" } { "Why?" }
-                }
-                _ => {}
-            }
-            a.quiet aria-label={ "Dismiss: " (title) } href={ "?privacy" (why::dismissal(warning)) } { "Dismiss" }
-        }
     }
 }
 

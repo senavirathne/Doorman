@@ -9,13 +9,14 @@ use super::blocklists::grouped;
 use super::overview::{Entry, Overview, PlaceEntry, SiteEntry, calls_icon, icon, is_high, marked, usage};
 use super::speed::QUALITIES;
 use super::terminal::undo;
+use super::warnings::count;
 use super::{
     Desktop, EVERYTHING, Pages, brief, example, mode_switch, opposite, percent, problem_note, quit_link, state, why,
 };
 use crate::data_use::CALLS;
 use crate::{
     Action, App, BlocklistStatus, Destination, Limit, ListSource, ListsInUse, MenuData, Mode, Period, Profile, Purpose,
-    Speed, size,
+    Speed, Warning, size,
 };
 
 const AMOUNTS: [&str; 9] = ["100 MB", "250 MB", "500 MB", "1 GB", "2 GB", "5 GB", "10 GB", "20 GB", "50 GB"];
@@ -56,7 +57,10 @@ impl<D: Desktop> Pages<D> {
         let list = self.desktop.blocklists().into_iter().find(|list| list.source == source);
         let ads = ads(blocks_ads, list.as_ref());
         let changes = self.ai_changes("changes", "Changed by an AI", |change| undo("?", change))?;
-        self.overview(|overview| Simple { overview, is_menu: false, clicked, problem }.window(&ads, &changes))
+        let warnings = self.known_warnings()?;
+        self.overview(|overview| {
+            Simple { overview, is_menu: false, clicked, problem }.window(&ads, &changes, &warnings)
+        })
     }
 }
 
@@ -84,7 +88,7 @@ impl Simple<'_> {
         }
     }
 
-    fn window(&self, ads: &Html, ai_changes: &Html) -> Html {
+    fn window(&self, ads: &Html, ai_changes: &Html, warnings: &[Warning]) -> Html {
         html! {
             main.simple {
                 @if self.overview.is_stopped() {
@@ -101,7 +105,7 @@ impl Simple<'_> {
                 }
                 (self.notes())
                 (ai_changes)
-                @if self.overview.off.is_none() { (self.parts(ads)) }
+                @if self.overview.off.is_none() { (self.parts(ads, warnings)) }
                 p.more {
                     a.quiet href="?settings" { "Settings" }
                     a.quiet href="?about" { "About Doorman" }
@@ -112,10 +116,20 @@ impl Simple<'_> {
     }
 
     /// What applies while a profile is in use.
-    fn parts(&self, ads: &Html) -> Html {
+    fn parts(&self, ads: &Html, warnings: &[Warning]) -> Html {
         html! {
             div.parts {
-                section { h2 { "Apps" } (self.apps()) }
+                section {
+                    div.heading {
+                        h2 { "Apps" }
+                        @match warnings {
+                            [] => {}
+                            [warning] => { a.quiet href=(warning.address()) { "Review 1 warning" } }
+                            _ => { a.quiet href="?warning" { "Review " (count(warnings.len(), "")) } }
+                        }
+                    }
+                    (self.apps())
+                }
                 section {
                     h2 { "Save data" }
                     ul.card {
