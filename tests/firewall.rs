@@ -1607,6 +1607,47 @@ async fn uses_the_profile_of_a_network() {
     fs::remove_dir_all(setup.rules.with_extension("profiles")).unwrap();
 }
 
+/// A network belongs to one profile. Someone could wonder later why the other one isn't used there any more.
+#[tokio::test]
+async fn says_from_which_profile_a_network_moves() {
+    let setup = Setup::new("allow * *\n", None, &[]).await;
+    let profiles = Profiles::new(&setup.rules);
+    for name in ["One", "Two"] {
+        profiles.add(&name.parse().unwrap(), Kind::AllowList).unwrap();
+    }
+    let question = |rest: &str| format!("use the profile {rest}\n\nAsked by claude, Terminal");
+    assert_eq!(setup.change("add-network One Home").await.unwrap_err(), "this Mac isn't on a network");
+    assert!(setup.questions().is_empty(), "so nobody has to say yes to nothing");
+    *setup.mac.routers.lock().unwrap() = vec!["a4:91:b1:00:11:22".parse().unwrap()];
+    for (command, asked, answer) in [
+        ("add-network One Home", "“One” by itself on this network, “Home”", ""),
+        ("add-network One Office", "“One” by itself on this network, “Office”", ""), // only its name is new
+        (
+            "add-network Two Home",
+            "“Two” by itself on this network, “Home”, and no longer the profile “One”",
+            "This network has moved from the profile One to Two.\n",
+        ),
+        (
+            "add-network One Home a4:91:b1:00:11:22",
+            "“One” by itself on the network “Home” with the router a4:91:b1:00:11:22, and no longer the profile “Two”",
+            "This network has moved from the profile Two to One.\n",
+        ),
+        (
+            "add-network Two Hotel 00:11:22:33:44:55",
+            "“Two” by itself on the network “Hotel” with the router 00:11:22:33:44:55",
+            "",
+        ),
+    ] {
+        assert_eq!(setup.change(command).await, Ok(answer.to_string()), "{command}");
+        assert_eq!(setup.questions(), [question(asked)], "{command}");
+    }
+    let networks = |name: &str| {
+        let profile = profiles.list().unwrap().into_iter().find(|profile| profile.name.to_string() == name).unwrap();
+        profile.networks.into_iter().map(|network| network.name).collect::<Vec<_>>()
+    };
+    assert_eq!((networks("One"), networks("Two")), (vec!["Home".to_string()], vec!["Hotel".to_string()]));
+}
+
 #[tokio::test]
 async fn counts_what_an_app_sends_and_receives() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
@@ -3250,6 +3291,19 @@ async fn every_change_needs_an_approval() {
     }
 }
 
+/// It would do nothing, except take away the rule that still counts.
+#[tokio::test]
+async fn nobody_is_asked_about_a_rule_that_is_over() {
+    let rules = "allow /usr/bin/curl a.org until 2027-02-01 10:00\n";
+    let setup = Setup::new(rules, None, &[]).await;
+    fs::write(setup.rules.with_extension("ai-apps"), "/usr/bin/env\n").unwrap(); // an AI may restrict it
+    for command in ["allow /usr/bin/curl a.org until 2020-01-01 10:00", "block /usr/bin/env until 2020-01-01 10:00"] {
+        let problem = setup.change(command).await.unwrap_err();
+        assert_eq!(problem, "That time is over already, so choose a later one.", "{command}");
+    }
+    assert_eq!((setup.questions(), setup.rules().as_str()), (Vec::new(), rules));
+}
+
 /// Such as one that macOS has started, or that has just ended. It must not look like Doorman itself.
 #[tokio::test]
 async fn a_program_that_nobody_knows_is_not_doorman() {
@@ -3270,7 +3324,7 @@ async fn a_no_to_doormans_own_app_keeps_nobody_waiting() {
     *setup.mac.senders.lock().unwrap() = [[1; 8]; 2].into();
     assert_eq!(setup.change("off").await.unwrap_err(), "cancelled, so nothing has changed");
     setup.mac.says_no.store(false, Ordering::Relaxed);
-    assert_eq!(setup.change("block /usr/bin/nc.example").await, Ok(String::new()));
+    assert_eq!(setup.change("block /usr/bin/env").await, Ok(String::new()));
 }
 
 /// So an AI needs one approval for all that it sets up.
@@ -3317,8 +3371,8 @@ async fn a_question_goes_away_with_the_program_that_asks() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     setup.mac.thinks.store(false, Ordering::Relaxed);
     assert_eq!(setup.rules(), "allow * *\n");
-    assert_eq!(setup.change("block /usr/bin/nc.example").await, Ok(String::new()), "nobody has said no");
-    assert_eq!(setup.rules(), "allow * *\nblock /usr/bin/nc.example *\n");
+    assert_eq!(setup.change("block /usr/bin/env").await, Ok(String::new()), "nobody has said no");
+    assert_eq!(setup.rules(), "allow * *\nblock /usr/bin/env *\n");
 }
 
 /// The file could change between the question and the import, and Doorman reads as root.

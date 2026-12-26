@@ -61,7 +61,12 @@ fn a_schedule_is_a_line_in_the_file() {
         ("2026-12-24 18:00 to 2026-12-27 8:00", "2026-12-24 18:00 to 2026-12-27 08:00"),
         ("2026-12-24 18:00-23:00", "2026-12-24 18:00 to 2026-12-24 23:00"),
         ("2026-12-31 18:00-02:00", "2026-12-31 18:00 to 2027-01-01 02:00"),
-        ("2026-12-24 00:00-24:00", "2026-12-24 00:00 to 2026-12-25 00:00"),
+        ("2026-12-24 00:00-24:00", "2026-12-24 00:00 to 2026-12-24 24:00"),
+        ("2026-12-24 18:00 to 2027-01-01 00:00", "2026-12-24 18:00 to 2026-12-31 24:00"),
+        ("2026-12-24 18:00 to 2026-12-31 24:00", "2026-12-24 18:00 to 2026-12-31 24:00"),
+        ("sat 00:00-24:00", "sat 00:00-24:00"),
+        ("sat 00:00-00:00", "sat 00:00-24:00"), // from older versions
+        ("fri 18:00-0:00", "fri 18:00-24:00"),
     ] {
         assert_eq!(text.parse::<Schedule>().unwrap().to_string(), normal);
     }
@@ -80,6 +85,8 @@ fn a_schedule_is_a_line_in_the_file() {
         "2026-12-24 mon 18:00-19:00",
         "2026-12-27 18:00 to 2026-12-24 08:00",
         "2026-12-24 18:00 to 2026-12-24 18:00",
+        "2026-12-24 24:00 to 2026-12-25 18:00",
+        "2026-12-24 18:00 to 2026-12-24 24:01",
     ] {
         assert!(wrong.parse::<Schedule>().is_err(), "{wrong:?}");
     }
@@ -95,6 +102,17 @@ fn a_schedule_is_a_line_in_the_file() {
     assert!(!rules.remove_schedules(|schedule| schedule.to_string().starts_with("mon")));
     assert!(rules.remove_schedules(|_| true));
     assert_eq!((rules.schedules().count(), rules.to_string().as_str()), (0, "# mine\nblock * *\n"));
+}
+
+/// Versions up to 0.7.5 read these files too, but not 24:00 behind a date.
+#[test]
+fn midnight_on_a_date_is_written_as_before() {
+    let file = "use 2026-12-24 18:00 to 2027-01-01 00:00\nuse sat 00:00-24:00\n";
+    assert_eq!(file.parse::<Rules>().unwrap().to_string(), file);
+    let old: Rules = "use sat 00:00-00:00\nuse sat 10:00-10:00\n".parse().unwrap();
+    assert_eq!(old.to_string(), "use sat 00:00-24:00\nuse sat 10:00-10:00\n");
+    let whole_day = old.schedules().next().unwrap();
+    assert!(whole_day.includes(at("2026-12-26 00:00")) && whole_day.includes(at("2026-12-26 23:59")));
 }
 
 /// A folder of its own for each test, removed afterwards.
@@ -372,6 +390,10 @@ fn people_read_the_days_and_not_their_short_names() {
         ("sat sun 00:00-24:00", "Saturday and Sunday, all day"),
         ("mon wed sat-sun 08:00-12:00", "Monday, Wednesday, Saturday and Sunday, 08:00 to 12:00"),
         ("2026-12-21 18:00-23:00", "today 18:00 to 23:00"),
+        ("fri 18:00-24:00", "Friday, 18:00 to 24:00"),
+        ("2026-12-21 18:00-24:00", "today 18:00 to 24:00"),
+        ("2026-12-24 18:00 to 2026-12-28 00:00", "24 December 18:00 to 27 December 24:00"),
+        ("2026-12-21 18:00 to 2027-01-03 00:00", "today 18:00 to 2 January 2027 24:00"),
         ("2026-12-24 18:00 to 2026-12-27 08:00", "24 December 18:00 to 27 December 08:00"),
         ("2027-01-02 18:00-02:00", "2 January 2027 18:00 to 3 January 2027 02:00"),
     ] {

@@ -134,6 +134,115 @@ fn reads_the_filters_of_the_log() {
 }
 
 #[test]
+fn the_log_has_either_what_is_blocked_or_the_rest() {
+    let [only, no] = ["--only-blocked", "--no-blocked"];
+    for words in [["log", only, no], ["log", no, only]] {
+        let expected = "--only-blocked and --no-blocked are opposites, so use only one of them.\n";
+        assert!(mistake(&words).starts_with(expected), "{words:?}: {}", mistake(&words));
+    }
+    assert_eq!(command(&["log", only, only]), command(&["log", only]));
+}
+
+/// Otherwise the log would just look empty.
+#[test]
+fn the_log_has_only_days_that_exist() {
+    for (day, last) in [
+        ("2026-02-30", "2026-02-28"),
+        ("2026-02-29", "2026-02-28"),
+        ("2028-02-30", "2028-02-29"),
+        ("2100-02-29", "2100-02-28"),
+        ("2026-04-31", "2026-04-30"),
+    ] {
+        let expected = format!("There is no day {day}. That month ends on {last}.\n");
+        for words in [&["log", day][..], &["log", "2026-01-01", "to", day], &["log", day, "to", "2126-01-01"]] {
+            assert!(mistake(words).starts_with(&expected), "{words:?}: {}", mistake(words));
+        }
+    }
+    for day in ["2028-02-29", "2000-02-29", "2026-02-28", "2026-01-31", "2026-12-31", "65535-12-31"] {
+        command(&["log", day]);
+    }
+}
+
+/// `10:00-10:00` could be a whole day or nothing.
+#[test]
+fn a_scheduled_time_does_not_end_when_it_begins() {
+    let ambiguous = "It begins and ends at the same time. For a whole day, write 00:00-24:00.";
+    for times in
+        ["sat 10:00-10:00", "mon-fri 9:00-09:00", "2126-12-24 10:00-10:00", "sat 24:00-24:00", "sat 24:00-0:00"]
+    {
+        let words = [&["schedule", "Work"], &times.split(' ').collect::<Vec<_>>()[..]].concat();
+        for words in [words, vec!["schedule", "off", times]] {
+            assert!(mistake(&words).starts_with(ambiguous), "{words:?}: {}", mistake(&words));
+        }
+        let removal = [&["unschedule", "Work"], &times.split(' ').collect::<Vec<_>>()[..]].concat();
+        assert!(matches!(command(&removal), Command::RemoveSchedule(_, Some(_))), "older versions had such times");
+    }
+    let whole_day = command(&["schedule", "Work", "sat", "00:00-24:00"]);
+    assert_eq!(command(&["schedule", "Work", "sat", "0:00-00:00"]), whole_day);
+    let removal = command(&["unschedule", "Work", "sat", "00:00-24:00"]);
+    assert_eq!(command(&["unschedule", "Work", "sat", "00:00-00:00"]), removal);
+    command(&["schedule", "Work", "2126-12-24", "10:00", "to", "2126-12-25", "10:00"]);
+}
+
+/// As people copy it from their browser. Doorman says which part it uses, because it can't tell pages apart.
+#[test]
+fn a_web_address_stands_for_its_host() {
+    for (text, place) in [
+        ("https://www.example.org/page", "www.example.org"),
+        ("HTTPS://Example.ORG", "example.org"),
+        ("www.example.org/page?a=https://b.example/#c", "www.example.org"),
+        ("http://example.org:8080?a=b", "example.org:8080"),
+        ("https://anna:secret@example.org/", "example.org"),
+        ("https://203.0.113.7/24", "203.0.113.7"),
+        ("203.0.113.7/admin", "203.0.113.7"),
+        ("http://[2001:db8::1]/a", "2001:db8::1"),
+        ("http://[2001:db8::1]:8080/a", "[2001:db8::1]:8080"),
+    ] {
+        let note = format!("This is for {place}, the host in the web address.");
+        for (words, same) in [
+            (&["block", "/usr/bin/curl"][..], &[][..]),
+            (&["remove", "/usr/bin/curl"], &[]),
+            (&["remove", "block", "/usr/bin/curl"], &[]),
+            (&["slow", "*"], &["to", "1", "Mbit/s"]),
+            (&["slow", "*"], &["never"]),
+            (&["pause", "*"], &["above", "5", "Mbit/s", "for", "1", "h"]),
+            (&["pause", "*"], &["never"]),
+            (&["explain", "/usr/bin/curl"], &[]),
+            (&["dismiss", "/usr/bin/curl"], &[]),
+        ] {
+            let read = |place: &str| Options::parse([words, &[place], same].concat()).unwrap();
+            assert_eq!(read(text).step, read(place).step, "{words:?} {text}");
+            assert_eq!((read(text).notes, read(place).notes), (vec![note.clone()], Vec::<String>::new()), "{text}");
+        }
+    }
+    let steps = ["do", "block /usr/bin/curl https://a.org/x", "slow '*' b.org https://c.org/x to 1 Mbit/s"];
+    let notes = ["a.org", "c.org"].map(|host| format!("This is for {host}, the host in the web address."));
+    assert_eq!(Options::parse(steps).unwrap().notes, notes);
+    for wrong in ["https://", "https:///a", "10.0.0.0/33", "example.com/24", "a b/c", "https://example..com/"] {
+        assert!(mistake(&["block", "/usr/bin/curl", wrong]).contains("isn’t a destination such as"), "{wrong}");
+    }
+    assert!(mistake(&["slow", "*", "https://nas/a", "to", "1", "Mbit/s"]).contains("isn’t an address such as"));
+}
+
+/// Doorman sees names as the network has them.
+#[test]
+fn a_name_with_other_letters_needs_its_other_form() {
+    for words in [
+        &["block", "/usr/bin/curl", "münchen.de"][..],
+        &["allow", "/usr/bin/curl", "https://www.münchen.de/a"],
+        &["slow", "*", "münchen.de", "to", "1", "Mbit/s"],
+        &["limit", "Default", "münchen.de", "1", "GB", "a", "day"],
+        &["add-streaming-site", "TV", "münchen.de"],
+    ] {
+        let expected = "has other letters than a to z. Write its xn-- form, such as xn--mnchen-3ya.de for münchen.de.";
+        assert!(mistake(words).contains(expected), "{words:?}: {}", mistake(words));
+    }
+    command(&["block", "/usr/bin/curl", "xn--mnchen-3ya.de"]);
+    let app_without_path = mistake(&["limit", "Default", "Café", "1", "GB", "a", "day"]);
+    assert!(app_without_path.contains("the full path of an app"), "{app_without_path}");
+}
+
+#[test]
 fn removes_what_the_same_words_added() {
     let any = Command::Remove("/usr/bin/curl".parse().unwrap(), "*".parse().unwrap());
     assert_eq!(command(&["remove", "/usr/bin/curl"]), any);
@@ -160,6 +269,17 @@ fn a_rule_can_end() {
         until > now && until.hour == 18 && until.day <= now.in_an_hour().day.next(),
         "the next time it is that late"
     );
+}
+
+/// Also shortly after midnight.
+#[test]
+fn a_time_without_a_day_is_the_next_one() {
+    let now = Moment::now();
+    for time in ["00:00", "00:01", "23:59"] {
+        let Command::Add(rule) = command(&["block", "/usr/bin/curl", "until", time]) else { panic!() };
+        let Some(End::At(until)) = rule.until else { panic!() };
+        assert!(until > now && until.day <= now.day.next().next(), "{time}: {until}");
+    }
 }
 
 #[test]
@@ -431,7 +551,7 @@ fn says_what_is_wrong() {
     for (arguments, part) in [
         (&["begin"][..], "There is no command “begin”."),
         (&["allow", "curl"], "“curl” isn’t an app."),
-        (&["allow", "/usr/bin/curl", "http://example.com"], "“http://example.com” isn’t a destination such as"),
+        (&["allow", "/usr/bin/curl", "example,com"], "“example,com” isn’t a destination such as"),
         (&["allow", "/usr/bin/curl", "until", "soon"], "“soon” isn’t a time such as 18:00"),
         (&["add-profile", "Travel", "allow"], "“allow” isn’t a kind of profile: allow-list, block-list or ask."),
         (&["profile", "a/b"], "“a/b” isn’t a name for a profile."),
@@ -443,6 +563,14 @@ fn says_what_is_wrong() {
             "Doorman can block calls, but not slow them down.",
         ),
         (&["limit", "Travel", "/opt/chat", "calls", "1", "GB", "a", "day"], "“calls” isn’t a site such as"),
+        (
+            &["slow", "*", "Nosite", "to", "1", "Mbit/s"],
+            "“Nosite” isn’t an address such as example.com, or a streaming site such as YouTube.",
+        ),
+        (
+            &["slow", "*", "YouTube", "WhatsApp", "to", "1", "Mbit/s"],
+            "“WhatsApp” isn’t an address such as site:web.whatsapp.com, or a streaming site such as YouTube.",
+        ),
         (&["pause", "*", "a.com", "above", "5", "for", "1", "h"], "“5” isn’t a speed such as 1.1 Mbit/s."),
         (&["pause", "*", "a.com", "above", "5", "Mbit/s", "for", "ever"], "“ever” isn’t a time such as 30 min or 2 h."),
         (&["set", "speeds", "fast"], "“fast” isn’t one of these: Mbit/s, MB/s."),
@@ -464,6 +592,12 @@ fn says_what_is_wrong() {
         (&["add-streaming-site", "My TV", "*.com"], "“*.com” isn’t an address such as *.example.com."),
         (&["slow", "streaming", "to", "fast"], "“fast” isn’t a speed such as 1.1 Mbit/s."),
         (&["add-network", "Travel", "Hotel", "192.168.1.1"], "“192.168.1.1” isn’t the hardware address of a router"),
+        (&["add-network", "Travel", ""], "The network needs a name on a single line, such as Home."),
+        (&["add-network", "Travel", " \t"], "The network needs a name on a single line, such as Home."),
+        (
+            &["add-network", "Travel", "Ho\nme", "a4:91:b1:00:11:22"],
+            "The network needs a name on a single line, such as Home.",
+        ),
         (&["log", "--country", "Sri Lanka"], "“Sri Lanka” isn’t a country’s two letters such as LK."),
         (&["schedule", "Travel"], "\n  doorman schedule <name> <times>"),
         (&["log", "--search"], "--search needs a value."),

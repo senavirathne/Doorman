@@ -200,7 +200,7 @@ Open Doorman from its menu or the Applications folder to add a profile or to cha
 - Apps appear in the list when they connect, and you can add others. Open an app's sites to switch single ones.
 - Another profile, or a changed one, applies at once. It also ends open connections that it blocks.
 - A new allow list already has the parts of macOS that check certificates and sign in to networks such as a hotel's.
-- A profile can be used **by itself**: at the times in the [schedule](#schedule), and on chosen networks, such as a hotel's. Then Doorman goes back to what was in use before. It recognizes a network by its router.
+- A profile can be used **by itself**: at the times in the [schedule](#schedule), and on chosen networks, such as a hotel's. Then Doorman goes back to what was in use before. It recognizes a network by its router. A network belongs to one profile, so if another one gets it, Doorman says which one had it before.
 - **All rules** shows how often each rule was used in the last 30 days, so that you can remove those you no longer need.
 - An allow list is for calls and games too. If you use a VPN, put its app on the list. Parts of macOS make some calls for other apps, such as FaceTime's. If one of them is blocked, the menu shows it under **Parts of macOS**.
 - When an allow list keeps an app from connecting, a notification says so, once a day for each app. Click it to put the app on the list. The first time, macOS asks whether Doorman may show notifications.
@@ -224,7 +224,7 @@ doorman add-network Travel "Hotel Zur Post"
 
 **Schedule** in the window lists when Doorman uses a profile by itself. **Off** can have times too, so one profile is enough. Each can have as many as you like:
 
-- **Every week,** such as Work from Monday to Friday, 9:00 to 17:00. A time can go past midnight.
+- **Every week,** such as Work from Monday to Friday, 9:00 to 17:00. A time can go past midnight. For a whole day, choose 00:00 for both in the window, or write `00:00-24:00` in Terminal.
 - **On a date,** such as Travel from 24 December 18:00 to 27 December 8:00. It goes from the list when it is over.
 
 A notification says when a time begins and ends, because other apps may connect then. The menu shows until when it lasts.
@@ -735,11 +735,13 @@ block * 203.0.113.7
 
 `site:facebook.com` stands for all of Facebook, whose hosts have other domains too, such as `fbcdn.net`. For a site that Doorman doesn't know, it stands for the domain.
 
-The rule with the most specific destination wins, then the one with the most specific app. Between equals, `block` wins. A site counts as less specific than a host or a domain. A `*` stands for any characters, such as in `/Applications/Adobe*`, `ads*.example.com` or `203.0.113.*`. You can edit the file, or use the command. Both apply at once. The file needs an app's real path. Safari and Homebrew's programs have links in the usual places, and only the command follows those.
+The rule with the most specific destination wins, then the one with the most specific app. Between equals, `block` wins. A site counts as less specific than a host or a domain. A `*` stands for any characters, such as in `/Applications/Adobe*`, `ads*.example.com` or `203.0.113.*`. You can edit the file, or use the command. Both apply at once. The file needs an app's real path. Safari and Homebrew's programs have links in the usual places, and only the command follows those. If there is no app at the path yet, the command says so, and the rule waits for it.
 
 ```bash
 doorman block "/Applications/Google Chrome.app" site:facebook.com
 ```
+
+You can also paste a web address. Doorman can't tell pages apart, so the rule is for the whole host, and the command says which one that is. A name with other letters than a to z, such as `münchen.de`, needs its other form: `xn--mnchen-3ya.de`.
 
 A rule for an app stays with its developer. If the program at that place has another [signature](#signatures), Doorman asks before the rule applies, because another program may have taken the app's place. It can't tell for programs that never had a verified publisher, such as most of Homebrew's.
 

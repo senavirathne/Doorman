@@ -2,15 +2,15 @@
 //! say something else than what happens then.
 
 use std::io;
-use std::path::Path;
 
 use form_urlencoded::Serializer;
 
 use crate::ai::SHELLS;
 use crate::firewall::random_code;
 use crate::{
-    Action, App, AppPath, Choice, Command, Destination, End, Host, Kind, LogLimit, LogSize, Moment, NotChanged,
-    OwnList, Part, Pause, ProfileName, ProxyPlace, ProxyRule, Reset, Rule, Signer, SpeedLimit, Step, short_names, size,
+    Action, App, AppPath, Changes, Choice, Command, Destination, End, Host, Kind, LogLimit, LogSize, Moment,
+    NotChanged, Part, Pause, ProfileName, Profiles, ProxyPlace, ProxyRule, Reset, Rule, Signer, SpeedLimit, Step,
+    short_names, size,
 };
 
 /// So much of the text macOS shows. It drops the rest without a word.
@@ -27,28 +27,23 @@ pub struct Question {
 }
 
 impl Question {
-    /// The list is that of a file that someone wants to import. The size of the log is unknown while the firewall is off.
-    /// The programs that ask have a name in the question, unless that is Doorman's own app.
-    pub fn new(
-        step: &Step,
-        list: &dyn Fn(&Path) -> io::Result<OwnList>,
-        log: Option<&LogSize>,
-        by: &str,
-        now: Moment,
-    ) -> Result<Self, String> {
+    /// The size of the log is unknown while the firewall is off. The programs that ask have a name in the question, unless
+    /// that is Doorman's own app.
+    pub fn new(step: &Step, changes: &Changes, log: Option<&LogSize>, by: &str) -> Result<Self, String> {
+        step.check(changes.now)?;
         let steps = match &step.command {
             Command::Do(steps) => steps,
             _ => std::slice::from_ref(step),
         };
-        let mut changes = Vec::<Change>::new();
+        let mut asked = Vec::<Change>::new();
         for step in steps {
-            let new = Change::of(step, list, log, now).map_err(|error| error.to_string())?;
-            match changes.last_mut().filter(|last| !new.places.is_empty() && last.is_alike(&new)) {
+            let new = Change::of(step, changes, log).map_err(|error| error.to_string())?;
+            match asked.last_mut().filter(|last| !new.places.is_empty() && last.is_alike(&new)) {
                 Some(last) => last.places.extend(new.places),
-                None => changes.push(new),
+                None => asked.push(new),
             }
         }
-        if changes.len() > CHANGES {
+        if asked.len() > CHANGES {
             let advice = "Make fewer changes at once, or put sudo in front of the command.";
             return Err(format!("That is too much for one question. {advice}"));
         }
@@ -56,15 +51,15 @@ impl Question {
             "" => String::new(),
             by => format!("\n\nAsked by {}", printable(&programs(by))),
         };
-        let (all, count) = match &changes[..] {
+        let (all, count) = match &asked[..] {
             [change] => (printable(&change.text()), "change".to_string()),
-            changes => {
+            asked => {
                 let line = |(index, change): (usize, &Change)| format!("{}. {}", index + 1, printable(&change.text()));
-                let lines: Vec<String> = changes.iter().enumerate().map(line).collect();
-                (lines.join("\n"), format!("{} changes", changes.len()))
+                let lines: Vec<String> = asked.iter().enumerate().map(line).collect();
+                (lines.join("\n"), format!("{} changes", asked.len()))
             }
         };
-        let text = if changes.len() == 1 { format!("{all}{by}") } else { format!("make these {count}:\n{all}{by}") };
+        let text = if asked.len() == 1 { format!("{all}{by}") } else { format!("make these {count}:\n{all}{by}") };
         if text.encode_utf16().count() <= LENGTH {
             return Ok(Self { text, list: None });
         }
@@ -234,26 +229,22 @@ impl Change {
         Self::at(&action.to_string(), app, &[destination], &end)
     }
 
-    fn of(
-        step: &Step,
-        list: &dyn Fn(&Path) -> io::Result<OwnList>,
-        log: Option<&LogSize>,
-        now: Moment,
-    ) -> io::Result<Self> {
+    fn of(step: &Step, changes: &Changes, log: Option<&LogSize>) -> io::Result<Self> {
         let in_profile = step
             .profile
             .as_ref()
             .map(|name| format!(", in the profile {name}", name = quoted(name)))
             .unwrap_or_default();
         let mut change = match &step.command {
-            Command::KeepLog(choice) => Self::plain(LogLimit::from(*choice).change_text(log, now)),
-            command => Self::of_command(command, list, now)?,
+            Command::KeepLog(choice) => Self::plain(LogLimit::from(*choice).change_text(log, changes.now)),
+            command => Self::of_command(command, changes)?,
         };
         change.after += &in_profile;
         Ok(change)
     }
 
-    fn of_command(command: &Command, list: &dyn Fn(&Path) -> io::Result<OwnList>, now: Moment) -> io::Result<Self> {
+    fn of_command(command: &Command, changes: &Changes) -> io::Result<Self> {
+        let now = changes.now;
         let limited = |profile: &ProfileName, Part { app, site }: &Part| {
             let profile = format!("the profile {}", quoted(profile));
             match (app, site) {
@@ -388,7 +379,11 @@ impl Change {
                     }
                     None => format!("this network, {network}", network = quoted(network)),
                 };
-                Self::plain(format!("use the profile {name} by itself on {network}", name = quoted(name)))
+                let router = router.map_or_else(changes.router, Ok)?;
+                let before = Profiles::new(changes.rules).of_network(router)?.filter(|before| before != name);
+                let end = before.map(|before| format!(", and no longer the profile {}", quoted(&before)));
+                let end = end.unwrap_or_default();
+                Self::plain(format!("use the profile {name} by itself on {network}{end}", name = quoted(name)))
             }
             Command::RemoveNetwork(name, network) => Self::plain(format!(
                 "no longer use the profile {name} by itself on the network {network}",
@@ -427,7 +422,7 @@ impl Change {
                 Self::plain(format!("no longer block what is on the list {source}", source = quoted(source)))
             }
             Command::ImportBlocklist(name, file) => {
-                let list = list(file)?;
+                let list = (changes.list)(file)?;
                 let first: Vec<String> = list.lines().take(3).map(|line| line.text.clone()).collect();
                 let count = list.lines().count();
                 let entries = if count == 1 { "entry".to_string() } else { format!("{count} entries") };

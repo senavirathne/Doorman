@@ -35,7 +35,11 @@ const DAYS_OF_REPORT: u32 = 7;
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let result = Options::parse(&arguments).map_err(io::Error::other).and_then(|options| run(options, arguments));
+    let result = Options::parse(&arguments).map_err(io::Error::other).and_then(|options| {
+        let notes: String = options.notes.iter().map(|note| format!("{note}\n")).collect();
+        run(options, arguments)?;
+        show(&notes)
+    });
     match result {
         Err(error) if error.kind() != ErrorKind::BrokenPipe => {
             eprintln!("doorman: {error}");
@@ -48,7 +52,7 @@ fn main() -> ExitCode {
 /// Performs a command. The firewall makes the changes to its own rules, once someone has approved them. Root may do
 /// everything itself.
 fn run(options: Options, arguments: Vec<String>) -> io::Result<()> {
-    let Options { rules, mut step } = options;
+    let Options { rules, mut step, .. } = options;
     let arguments = ask_for_secret(&mut step.command, arguments)?;
     if is_root() || rules != Path::new(RULES) || !step.command.is_change() {
         return perform(step, &rules);
@@ -62,8 +66,8 @@ fn run(options: Options, arguments: Vec<String>) -> io::Result<()> {
         }
         // There is no firewall that could ask, or this user isn't an administrator, so macOS asks for the password of one.
         Err(NotChanged::Unheard(_)) => {
-            let question =
-                Question::new(&step.real(), &read_file, None, "", Moment::now()).map_err(io::Error::other)?;
+            let changes = Changes { rules: &rules, now: Moment::now(), router: &current_router, list: &read_file };
+            let question = Question::new(&step.real(), &changes, None, "").map_err(io::Error::other)?;
             let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
             let answer = ask_administrator(&question.for_password().map_err(io::Error::other)?, &words);
             show(&answer.map_err(|problem| match problem.kind() {
@@ -238,7 +242,9 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
         }
         Command::About => show(&About::load(rules).to_string()),
         Command::Report { what, app, to } => {
-            let report = ProblemReport::new(&what, &facts(&profiles, rules, app));
+            let facts = facts(&profiles, rules, app);
+            facts.check().map_err(io::Error::other)?;
+            let report = ProblemReport::new(&what, &facts);
             if let Some(way) = to {
                 leave_out_sudo("the browser and the mail app are yours")?;
                 return show(&sending::open(&report, way)?);

@@ -1221,6 +1221,30 @@ fn the_menu_says_until_when_a_scheduled_profile_is_in_use() {
     assert_eq!(link(&menu, "until 17:00").as_deref(), Some("open?schedule"), "{menu}");
 }
 
+/// Otherwise a time from 18:00 on would seem to end before it begins.
+#[test]
+fn midnight_ends_a_day_in_the_window_and_the_menu() {
+    let mac = FakeDesktop::new("midnight", "allow * *\n", &["allow /usr/bin/curl example.com:443"]);
+    mac.open("doorman://window/?add=Work&kind=allow-list");
+    let add = "doorman://window/?schedule&profile=Work";
+    let page = mac.open(&format!("{add}&tue=on&from=09:00&to=00:00"));
+    mac.open("doorman://window/?profile=Work&use");
+    assert!(texts(&page).contains(&"Tuesday, 09:00 to 24:00".into()), "{page}");
+    assert!(texts(&mac.open("doorman://window/?schedule")).contains(&"Work is in use until 24:00.".into()));
+    assert_eq!(link(&mac.open("doorman://window/?menu"), "until 24:00").as_deref(), Some("open?schedule"));
+    let page = mac.open(&format!("{add}&once&from=2026-12-22T09:00&to=2026-12-25T00:00"));
+    assert!(texts(&page).contains(&"today 09:00 to 24 December 24:00".into()), "{page}");
+    assert_eq!(link(&mac.open("doorman://window/?menu"), "until 24 December 24:00").as_deref(), Some("open?schedule"));
+    let page = mac.click(&page, "Remove Work, today 09:00 to 24 December 24:00");
+    mac.click(&page, "Remove Work, Tuesday, 09:00 to 24:00");
+    assert!(!mac.rules("Work").contains("use "), "{}", mac.rules("Work"));
+
+    let page = mac.open(&format!("{add}&sat=on&from=10:00&to=10:00"));
+    assert!(page.contains("It begins and ends at the same time. For a whole day, choose 00:00 for both."), "{page}");
+    let page = mac.open(&format!("{add}&sat=on&from=00:00&to=00:00"));
+    assert!(texts(&page).contains(&"Saturday, all day".into()), "{page}");
+}
+
 #[test]
 fn a_profile_can_have_a_data_limit() {
     let mac = FakeDesktop::new("limit", "allow * *\n", &["limit 400000000 500 MB a day"]);
@@ -1450,6 +1474,8 @@ fn any_other_site_can_have_a_speed() {
     assert!(!mac.current_rules().contains("facebook"));
     for (fields, problem) in [
         ("&to=two+words&speed=2", "“two words” isn’t a site such as example.com."),
+        ("&to=m%C3%BCnchen.de&speed=2", "“münchen.de” has other letters than a to z. Write its xn-- form"),
+        ("&to=-example-.com&speed=2", "There can’t be a host site:-example-.com. Write a name such as example.com"),
         ("&to=&speed=2", "Say which site."),
         ("&to=example.com&speed=fast", "“fast” isn’t a speed such as 2.5."),
     ] {
@@ -1912,8 +1938,14 @@ fn a_profile_can_have_its_networks() {
         work.contains("value=\"Hotel Zur Post\"") && texts(&work).contains(&"This network uses Travel.".into()),
         "{work}"
     );
-    mac.click(&page, "Remove Hotel Zur Post");
+    let nameless = mac.open("doorman://window/?profile=Work&network=+&router=a4:91:b1:00:11:22");
+    assert!(nameless.contains("The network needs a name on a single line, such as Home."), "{nameless}");
+    mac.open("doorman://window/?profile=Work&network=Hotel+Zur+Post&router=a4:91:b1:00:11:22");
+    let question = mac.questions.borrow().last().unwrap().clone();
+    assert!(question.ends_with(", and no longer the profile “Travel”"), "{question}");
     assert!(!mac.rules("Travel").contains("use"));
+    mac.click(&mac.open("doorman://window/?profile=Work"), "Remove Hotel Zur Post");
+    assert!(!mac.rules("Work").contains("use"));
 }
 
 /// What the firewall says about its lists.

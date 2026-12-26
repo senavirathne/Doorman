@@ -257,6 +257,24 @@ impl Host {
         }
     }
 
+    /// An error if it can't exist, so that nobody relies on a rule for it. Files can have such a host from older versions.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        let can_exist = match self {
+            Self::Any | Self::Calls | Self::Address(_) | Self::Range(_) => true,
+            Self::Site(site) => site.home.can_exist(),
+            Self::Domain(name) | Self::Name(name) => name.can_exist(),
+            // The star can stand for letters.
+            Self::Pattern(pattern) => {
+                pattern.as_str().replace('*', "a").parse().is_ok_and(|name: Hostname| name.can_exist())
+            }
+        };
+        if can_exist {
+            return Ok(());
+        }
+        let advice = "Write a name such as example.com, or an address such as 203.0.113.7.";
+        Err(format!("There can’t be a host {self}. {advice}"))
+    }
+
     /// Whether another one belongs to it, which is the name of a connection's host, or else its address.
     pub(crate) fn covers(&self, other: &Self) -> bool {
         match (self, other) {
@@ -290,6 +308,14 @@ impl Destination {
     /// For what is about a speed. Most calls don't pass through Doorman, so it can only stop them.
     pub(crate) fn but_calls(self) -> Result<Self, Invalid> {
         if self == Self::CALLS { Err(Invalid) } else { Ok(self) }
+    }
+
+    /// An error if it can't exist, as with `Host::check`.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.port == Some(0) {
+            return Err(format!("There is no port 0. Write one from 1 to 65535, such as {}:443.", self.host));
+        }
+        self.host.check()
     }
 
     /// Where a connection goes: its host if known, or else its address, and its port.

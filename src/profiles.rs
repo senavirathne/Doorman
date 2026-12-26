@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use crate::reset::delete;
-use crate::{End, Invalid, Limit, Network, ProfileName, Rule, Rules, RulesFile, Schedule, Switch};
+use crate::{End, Invalid, Limit, Network, ProfileName, Router, Rule, Rules, RulesFile, Schedule, Switch};
 
 /// What the rules are before anyone adds a profile.
 const DEFAULT: &str = "Default";
@@ -245,9 +245,16 @@ impl Profiles {
         Ok(())
     }
 
-    /// Has Doorman use this profile on a network, and no other one.
-    pub fn add_network(&self, name: &ProfileName, network: Network) -> io::Result<()> {
+    /// The one that Doorman uses on the network with this router.
+    pub(crate) fn of_network(&self, router: Router) -> io::Result<Option<ProfileName>> {
+        let has_it = |profile: &Profile| profile.networks.iter().any(|network| network.router == router);
+        Ok(self.list()?.into_iter().find(has_it).map(|profile| profile.name))
+    }
+
+    /// Has Doorman use this profile on a network, and no other one. Returns the one that has had it until now.
+    pub fn add_network(&self, name: &ProfileName, network: Network) -> io::Result<Option<ProfileName>> {
         self.find(name)?;
+        let before = self.of_network(network.router)?;
         for profile in self.list()? {
             let is_this = |other: &Network| other.router == network.router;
             if profile.name == *name || profile.networks.iter().any(is_this) {
@@ -259,7 +266,7 @@ impl Profiles {
                 })?;
             }
         }
-        Ok(())
+        Ok(before)
     }
 
     /// Says whether the profile had this network.

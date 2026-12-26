@@ -6,6 +6,7 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::{DAYS, Desktop, Page, Pages, Query, in_use, mode_switch, navigation, problem_note, words};
+use crate::automatic::are_ambiguous;
 use crate::{Choice, Mode, Moment, Profile, Schedule, Timetable};
 
 impl<D: Desktop> Pages<D> {
@@ -34,6 +35,9 @@ impl<D: Desktop> Pages<D> {
         let days: Vec<&str> = DAYS.iter().map(|(day, _)| *day).filter(|day| query.has(day)).collect();
         if days.is_empty() {
             return Err("Choose at least one day.".to_string());
+        }
+        if are_ambiguous(&format!("{from}-{to}")) {
+            return Err("It begins and ends at the same time. For a whole day, choose 00:00 for both.".to_string());
         }
         command("schedule", format!("{} {from}-{to}", days.join(" ")))
     }
@@ -65,7 +69,7 @@ fn state(in_use: &Choice, timetable: &Timetable, now: Moment) -> Option<String> 
         let change = change?;
         return Some(format!("Next: {}, {}.", timetable.at(change)?, change.with_date(now)));
     };
-    let until = change.map(|change| format!(" until {}", change.brief(now))).unwrap_or_default();
+    let until = change.map(|change| format!(" until {}", change.brief_end(now))).unwrap_or_default();
     Some(match in_use {
         in_use if in_use != planned => {
             format!("It is time for {planned}, but someone has chosen {in_use}. That stays{until}.")

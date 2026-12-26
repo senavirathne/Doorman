@@ -86,7 +86,7 @@ impl Request {
     }
 
     pub(crate) fn step(&self) -> Result<Step, String> {
-        let Options { rules, step } = Options::parse(&self.words).map_err(|error| error.to_string())?;
+        let Options { rules, step, .. } = Options::parse(&self.words).map_err(|error| error.to_string())?;
         if rules != Path::new(RULES) {
             return Err("Only root may change other rules than those in force.".to_string());
         }

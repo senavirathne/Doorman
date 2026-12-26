@@ -223,11 +223,17 @@ pub(crate) fn hosts_of(site: &str) -> Option<&'static [&'static str]> {
     KNOWN.iter().find(|(name, _)| name.eq_ignore_ascii_case(site)).map(|(_, hosts)| *hosts)
 }
 
+/// Without the start of a web address, such as `https://`. A later one belongs to the page.
+pub(crate) fn without_scheme(address: &str) -> &str {
+    let is_scheme = |start: &str| start.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    address.split_once("://").filter(|(start, _)| is_scheme(start)).map_or(address, |(_, rest)| rest)
+}
+
 /// Reads what someone has typed or copied, such as `https://video.example.com/watch?v=1`. The names below a host belong
 /// to it, and `www.example.com` is another name for `example.com`.
 pub fn typed_address(text: &str) -> Result<Host, Invalid> {
     let text = text.trim();
-    let rest = text.split_once("://").map_or(text, |(_, rest)| rest);
+    let rest = without_scheme(text);
     let is_range = matches!(rest.parse(), Ok(Host::Range(_)));
     let host = if is_range { rest } else { rest.split(['/', '?', '#']).next().unwrap_or_default() };
     match blocklists::place(host).ok_or(Invalid)? {

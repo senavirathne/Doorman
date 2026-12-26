@@ -633,11 +633,12 @@ impl<M: Mac> Firewall<M> {
         if let Some(by) = by
             && self.restrict(step.clone(), by).is_ok()
         {
-            let text = "Done without asking. “doorman undo” takes it back.\n";
-            return Ok((text.to_string(), Afterwards::GoOn));
+            let text = step.notes() + "Done without asking. “doorman undo” takes it back.\n";
+            return Ok((text, Afterwards::GoOn));
         }
-        let (list, log) = (|file: &Path| request.list(file), self.log.lock().unwrap().size());
-        let question = Question::new(&step, &list, Some(&log), by.unwrap_or_default(), self.mac.now());
+        let log = self.log.lock().unwrap().size();
+        let question =
+            self.with_changes(request, |changes| Question::new(&step, changes, Some(&log), by.unwrap_or_default()));
         let question = question.map_err(NotChanged::Problem)?;
         let wait = self.one_approval_at_a_time.try_lock();
         let _turn =
@@ -658,7 +659,8 @@ impl<M: Mac> Firewall<M> {
             }
             _ => {}
         }
-        let text = self.make(step, request).map_err(|error| NotChanged::Problem(error.to_string()));
+        let text = self.with_changes(request, |changes| changes.make(step));
+        let text = text.map_err(|error| NotChanged::Problem(error.to_string()));
         self.follow_switch();
         self.rule_changes.send_replace(());
         Ok((text?, Afterwards::GoOn))
@@ -680,14 +682,13 @@ impl<M: Mac> Firewall<M> {
         answer
     }
 
-    fn make(&self, step: Step, request: &Request) -> io::Result<String> {
+    fn with_changes<T>(&self, request: &Request, act: impl FnOnce(&Changes) -> T) -> T {
         let router = || {
             let routers = self.mac.routers();
             routers.first().copied().ok_or_else(|| io::Error::other("this Mac isn't on a network"))
         };
-        let changes =
-            Changes { rules: self.file.path(), now: self.mac.now(), router: &router, list: &|file| request.list(file) };
-        changes.make(step)
+        let list = |file: &Path| request.list(file);
+        act(&Changes { rules: self.file.path(), now: self.mac.now(), router: &router, list: &list })
     }
 
     /// Takes note of whether a profile is in use.

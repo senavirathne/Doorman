@@ -134,6 +134,7 @@ fn an_address_can_be_written_in_many_ways() {
         ("https://v16.tiktokcdn.com/abc/video.mp4?x=1", "*.v16.tiktokcdn.com"),
         ("videos.example.com", "*.videos.example.com"),
         ("https://www.example.com/video?x=1", "*.example.com"),
+        ("www.example.com/share?of=https://other.example/", "*.example.com"),
         ("www.gov.uk", "*.www.gov.uk"), // everything below gov.uk would be other sites
         ("*.www.example.com", "*.www.example.com"),
         (" *.Example.com ", "*.example.com"),

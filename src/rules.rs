@@ -314,7 +314,7 @@ impl fmt::Display for Rules {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         self.0.iter().try_for_each(|line| match line {
             Line::Rule(rule) => writeln!(formatter, "{rule}"),
-            Line::Times(schedule) => writeln!(formatter, "use {schedule}"),
+            Line::Times(schedule) => writeln!(formatter, "use {}", schedule.line()),
             Line::Network(network) => writeln!(formatter, "use network {network}"),
             Line::Limit(part, limit) if part.is_everything() => writeln!(formatter, "limit {limit}"),
             Line::Limit(part, limit) => writeln!(formatter, "limit {part} {limit}"),
@@ -329,7 +329,16 @@ impl fmt::Display for Rules {
 
 impl fmt::Display for InvalidLine {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "line {}: {}, found {:?}", self.number, crate::Invalid, self.text)
+        let expected = match self.text.split_whitespace().take(2).collect::<Vec<_>>()[..] {
+            ["use", "network"] => "a line such as \"use network a4:91:b1:00:11:22 Home\"",
+            ["use", ..] => "a line such as \"use mon-fri 09:00-17:00\"",
+            ["limit", ..] => "a line such as \"limit 1 GB a day\"",
+            ["slow", ..] => "a line such as \"slow * example.com to 1.1 Mbit/s\"",
+            ["proxy", ..] => "a line such as \"proxy work * example.com\"",
+            ["pause", ..] => "a line such as \"pause * example.com above 5 Mbit/s over 30 s for 1 h\"",
+            _ => "\"allow|block <app> <destination>\"",
+        };
+        write!(formatter, "line {}: expected {expected}, found {:?}", self.number, self.text)
     }
 }
 

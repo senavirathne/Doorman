@@ -72,9 +72,11 @@ PROFILES
   doorman schedule                          show when Doorman uses a profile or is off by itself
   doorman schedule <name> <times>           use it by itself at times such as mon-fri 09:00-17:00 or
                                             2026-12-24 18:00 to 2026-12-27 08:00, or never. It can have many.
-                                            With off as the name, Doorman is off at these times.
+                                            A whole day is 00:00-24:00. With off as the name, Doorman is off
+                                            at these times.
   doorman unschedule <name> <times>         no longer use it at these times
-  doorman add-network <name> <network>      use it on the network that this Mac is on now, which you name
+  doorman add-network <name> <network>      use it on the network that this Mac is on now, which you name.
+                                            A network belongs to one profile.
   doorman remove-network <name> <network>   no longer use it there
 
 STREAMING SITES
@@ -156,12 +158,14 @@ OTHERS
   doorman help all                          show this
 
 WHAT THE WORDS MEAN
-  <app>          The full path of a program, an app or a folder, or "*" for every app.
+  <app>          The full path of a program, an app or a folder, or "*" for every app. A rule can wait for an
+                 app that isn't there yet. Doorman says so then.
   <destination>  example.com, or "*.example.com" for every name below it too, an address such as 203.0.113.7,
-                 or a range such as "203.0.113.*". A port can follow, such as example.com:443. Without a
-                 destination, the rule is for all of them. site:facebook.com is all of Facebook, whose
-                 hosts have other domains too. In "slow", it can be a site whose videos Doorman knows:
-                 YouTube, Facebook, Instagram, TikTok, X, Netflix or Twitch.
+                 or a range such as "203.0.113.*". A port can follow, such as example.com:443. A web address
+                 stands for its host. Without a destination, the rule is for all of them.
+                 site:facebook.com is all of Facebook, whose hosts have other domains too. In "slow", it can
+                 be a site whose videos Doorman knows: YouTube, Facebook, Instagram, TikTok, X, Netflix or
+                 Twitch.
                  "calls" stands for the calls of one app. Its messages go on, and it can still ring. Games
                  and all else that uses UDP belong to them, except the search for hosts and devices.
   "*"            Stands for any characters, such as in "/Applications/Adobe*" or "ads*.example.com". Put it in

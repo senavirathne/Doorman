@@ -102,6 +102,23 @@ impl Moment {
         }
     }
 
+    /// The day and the time at which something ends. Midnight belongs to the day before then, as 24:00.
+    pub(crate) fn as_end(self) -> (Day, String) {
+        match (self.hour, self.minute) {
+            (0, 0) => (self.day.previous(), "24:00".to_string()),
+            (hour, minute) => (self.day, format!("{hour:02}:{minute:02}")),
+        }
+    }
+
+    /// `brief` for the end of a scheduled time, such as `24:00` for the coming midnight.
+    pub(crate) fn brief_end(self, now: Self) -> String {
+        match self.as_end() {
+            (day, time) if day == now.day => time,
+            (day, time) if day != self.day => format!("{} {time}", day.brief(now.day)),
+            _ => self.brief(now),
+        }
+    }
+
     /// Such as `today 18:00`, or `2 January 2027 18:00` in another year.
     pub(crate) fn with_date(self, now: Self) -> String {
         format!("{} {:02}:{:02}", self.day.brief(now.day), self.hour, self.minute)
@@ -205,6 +222,14 @@ impl Day {
         let day = (day_of_year - (153 * month + 2) / 5 + 1) as u8;
         let (year, month) = if month < 10 { (year, month + 3) } else { (year + 1, month - 9) };
         Some(Self { year: year.try_into().ok()?, month: month as u8, day })
+    }
+
+    /// An error for a day that isn't on any calendar, such as 2026-02-30. Files from before can have one.
+    pub(crate) fn check(self) -> Result<(), String> {
+        if self.in_days(0) == Some(self) {
+            return Ok(());
+        }
+        Err(format!("There is no day {self}. That month ends on {}.", self.end_of_month()))
     }
 
     /// The last day of its month.

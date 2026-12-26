@@ -120,6 +120,8 @@ fn everything_else_needs_the_password() {
         "add-ai-app /usr/bin/curl",
         "--profile Travel block /Applications/WhatsApp.app",
         "do 'block /Applications/WhatsApp.app example.com' 'block /usr/bin/curl'",
+        "block /Applications/WhatsApp.app example.com until 2020-01-01 10:00", // that is over
+        "do 'block /Applications/WhatsApp.app example.com' 'block /Applications/WhatsApp.app until 2027-02-30 10:00'",
     ] {
         assert!(folder.run(words, 5).is_err(), "{words}");
         assert_eq!(folder.rules(), RULES, "{words}");

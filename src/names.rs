@@ -8,14 +8,15 @@ use std::net::Ipv4Addr;
 use std::str::FromStr;
 
 use crate::Purpose;
+use crate::site::domain_of;
 
-/// The text isn't a rule, or isn't the part of a rule it was read as.
+/// The text isn't what it was read as. Whoever has read it knows best what to say about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Invalid;
 
 impl fmt::Display for Invalid {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str("expected \"allow|block <app> <destination>\"")
+        formatter.write_str("Doorman can’t read this")
     }
 }
 
@@ -36,6 +37,11 @@ impl AppPath {
     pub(crate) fn real(self) -> Self {
         let target = fs::canonicalize(&self.0).ok().and_then(|target| target.to_str()?.parse().ok());
         target.unwrap_or(self)
+    }
+
+    /// Whether nothing is there. If Doorman may not look, it doesn't say so.
+    pub(crate) fn is_missing(&self) -> bool {
+        matches!(fs::exists(&self.0), Ok(false))
     }
 
     /// The outermost app bundle around a program, or the program itself. An app's helpers count as the app, and so do its
@@ -193,6 +199,14 @@ pub struct Hostname(String);
 impl Hostname {
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Whether there can be such a host. Nobody can register a domain with a hyphen at the edge, or an ending of digits,
+    /// as in a mistyped IP address. Below a domain, names such as `foo-.example.com` exist.
+    pub(crate) fn can_exist(&self) -> bool {
+        let is_number = |label: &str| label.bytes().all(|byte| byte.is_ascii_digit());
+        let has_loose_hyphen = |label: &str| label.starts_with('-') || label.ends_with('-');
+        !self.0.rsplit('.').next().is_some_and(is_number) && !domain_of(self).split('.').any(has_loose_hyphen)
     }
 
     /// Whether this is `domain` or a name below it.

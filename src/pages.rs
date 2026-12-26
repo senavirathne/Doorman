@@ -44,6 +44,7 @@ use self::connections::Selection;
 use self::past::Past;
 use self::settings::asks_to_keep_all;
 use self::simple::Simple;
+use crate::options::wrong_address;
 use crate::report::Lines;
 use crate::{
     Action, Activity, App, AppPath, BlocklistStatus, Choice, Connection, Countries, DayUse, Days, Destination,
@@ -507,7 +508,7 @@ impl<D: Desktop> Pages<D> {
         let (timetable, now) = (self.timetable(&profiles)?, self.desktop.now());
         let until = timetable.next_change(now).map(|change| match timetable.at(change) {
             Some(Choice::Profile(name)) => format!("{}, when it is time for {name}", change.brief(now)),
-            _ => change.brief(now),
+            _ => change.brief_end(now),
         });
         Ok(html! {
             (navigation(&profiles, &Page::Off))
@@ -744,7 +745,7 @@ fn percent(part: u64, whole: u64) -> u64 {
 fn address_of(text: &str) -> Result<Destination, String> {
     let host = match text.trim() {
         "" | "*" => Host::Any,
-        site => typed_site(site).map_err(|_| format!("“{site}” isn’t a site such as example.com."))?,
+        site => typed_site(site).map_err(|_| wrong_address(site, "a site such as example.com"))?,
     };
     Ok(Destination { host, port: None })
 }

@@ -6,6 +6,7 @@ use form_urlencoded::Serializer;
 use maud::{Html, html};
 
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note, speed};
+use crate::options::wrong_address;
 use crate::{
     Activity, HeavyAddress, Host, MenuData, Mode, PlaceUse, SiteName, StreamingAddress, StreamingSites,
     heavy_addresses, size, typed_address,
@@ -43,7 +44,7 @@ impl<D: Desktop> Pages<D> {
             return self.request(&[&"reset-streaming-sites"]);
         }
         let address = |key| {
-            let mistake = |text| format!("“{text}” isn’t an address such as *.example.com.");
+            let mistake = |text| wrong_address(text, "an address such as *.example.com");
             query.text(key).map(|text| typed_address(text).map_err(|_| mistake(text))).transpose()
         };
         let Some(site) = query.text("site") else { return Ok(()) };

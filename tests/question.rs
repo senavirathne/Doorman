@@ -1,6 +1,8 @@
 //! What macOS shows to whoever has to approve a change. It continues “Doorman is trying to”.
 
-use doorman::{Ask, LogSize, Moment, NotChanged, Options, OwnList, Question};
+use std::path::Path;
+
+use doorman::{Ask, Changes, LogSize, Moment, NotChanged, Options, OwnList, Question};
 
 fn now() -> Moment {
     "2026-12-24 14:00:00".parse().unwrap()
@@ -12,8 +14,11 @@ fn log() -> LogSize {
 }
 
 fn asked_by(words: &[&str], by: &str) -> Result<Question, String> {
-    let list = "ads.example.com\ntrack.example.com # a tracker\n*.metrics.example\nb.example\n";
-    Question::new(&Options::parse(words).unwrap().step, &|_| Ok(OwnList::from(list)), Some(&log()), by, now())
+    let list =
+        |_: &Path| Ok(OwnList::from("ads.example.com\ntrack.example.com # a tracker\n*.metrics.example\nb.example\n"));
+    let router = || Ok("a4:91:b1:00:11:22".parse().unwrap());
+    let changes = Changes { rules: Path::new("/nowhere/doorman.rules"), now: now(), router: &router, list: &list };
+    Question::new(&Options::parse(words).unwrap().step, &changes, Some(&log()), by)
 }
 
 /// As someone types it in Terminal.
@@ -98,6 +103,7 @@ fn it_says_each_change_in_plain_words() {
         ("schedule Work never", "no longer use the profile “Work” at set times"),
         ("schedule off daily 22:00-06:00", "turn itself off, so that every app can connect, Every day, 22:00 to 06:00"),
         ("unschedule off daily 22:00-06:00", "no longer turn itself off, Every day, 22:00 to 06:00"),
+        ("schedule Work sat 18:00-24:00", "use the profile “Work” by itself, Saturday, 18:00 to 24:00"),
         ("schedule off never", "no longer turn itself off at set times"),
         ("add-network Work Office", "use the profile “Work” by itself on this network, “Office”"),
         ("remove-network Work Office", "no longer use the profile “Work” by itself on the network “Office”"),
@@ -126,6 +132,110 @@ fn it_says_each_change_in_plain_words() {
         ),
     ] {
         assert_eq!(text(command), expected, "{command}");
+    }
+}
+
+/// Such a change would do nothing, or only take a rule away that still counts. Removing what older versions let through
+/// works.
+#[test]
+fn nobody_is_asked_about_a_time_that_never_comes() {
+    let ask = |command: &str| {
+        let words = shell_words::split(command).unwrap();
+        asked_by(&words.iter().map(String::as_str).collect::<Vec<_>>(), "").map(drop)
+    };
+    let is_over = "That time is over already, so choose a later one.";
+    let no_day = |day: &str, last: &str| format!("There is no day {day}. That month ends on {last}.");
+    for (command, problem) in [
+        ("allow /usr/bin/curl a.org until 2020-01-01 10:00", is_over.to_string()),
+        ("block /usr/bin/curl a.org until 2026-12-24 14:00", is_over.to_string()),
+        ("limit Travel 1 GB until 2020-01-01 10:00", is_over.to_string()),
+        ("limit Travel a.org 500 MB a day until 2026-12-24 13:59", is_over.to_string()),
+        ("schedule Travel 2026-12-23 18:00 to 2026-12-24 14:00", is_over.to_string()),
+        ("schedule off 2026-12-23 18:00-19:00", is_over.to_string()),
+        ("allow /usr/bin/curl until 2027-02-30 10:00", no_day("2027-02-30", "2027-02-28")),
+        ("limit Travel 1 GB until 2028-02-30 10:00", no_day("2028-02-30", "2028-02-29")),
+        ("schedule Travel 2027-02-30 18:00 to 2027-02-31 08:00", no_day("2027-02-30", "2027-02-28")),
+        ("schedule Travel 2027-01-30 18:00 to 2027-02-31 08:00", no_day("2027-02-31", "2027-02-28")),
+        ("schedule Travel 2027-04-31 22:00-06:00", no_day("2027-04-31", "2027-04-30")),
+        ("do 'block /usr/bin/curl' 'allow /usr/bin/curl until 2020-01-01 10:00'", format!("step 2: {is_over}")),
+    ] {
+        assert_eq!(ask(command), Err(problem), "{command}");
+    }
+    for command in [
+        "allow /usr/bin/curl a.org until 2026-12-24 14:01",
+        "allow /usr/bin/curl a.org until 2028-02-29 10:00",
+        "limit Travel 1 GB until 2026-12-24 14:01",
+        "limit Travel 1 GB until 14:00", // tomorrow
+        "schedule Travel 2026-12-23 18:00 to 2026-12-24 14:01",
+        "remove allow /usr/bin/curl a.org until 2020-01-01 10:00",
+        "remove allow /usr/bin/curl a.org until 2027-02-30 10:00",
+        "unschedule Travel 2026-02-30 18:00 to 2026-02-31 08:00",
+    ] {
+        assert_eq!(ask(command), Ok(()), "{command}");
+    }
+}
+
+/// Such a rule would look right and never apply.
+#[test]
+fn nobody_is_asked_about_a_place_that_cannot_exist() {
+    let ask = |command: &str| {
+        let words = shell_words::split(command).unwrap();
+        asked_by(&words.iter().map(String::as_str).collect::<Vec<_>>(), "").map(drop)
+    };
+    let no_host = |host: &str| {
+        format!("There can’t be a host {host}. Write a name such as example.com, or an address such as 203.0.113.7.")
+    };
+    let no_port = |host: &str| format!("There is no port 0. Write one from 1 to 65535, such as {host}:443.");
+    for (command, problem) in [
+        ("block /usr/bin/curl 300.1.1.1", no_host("300.1.1.1")),
+        ("allow /usr/bin/curl 1.2.3", no_host("1.2.3")),
+        ("block /usr/bin/curl '*.300.1.1'", no_host("*.300.1.1")),
+        ("block /usr/bin/curl -example-.com", no_host("-example-.com")),
+        ("block /usr/bin/curl www.example-.co.uk", no_host("www.example-.co.uk")),
+        ("block /usr/bin/curl 'ads*.-x-.com'", no_host("ads*.-x-.com")),
+        ("block /usr/bin/curl site:-x-.com", no_host("site:-x-.com")),
+        ("slow '*' a.com 300.1.1.1 to 1 Mbit/s", no_host("300.1.1.1")),
+        ("pause /usr/bin/curl 300.1.1.1 above 5 Mbit/s for 1 h", no_host("300.1.1.1")),
+        ("limit Travel -example-.com 1 GB a day", no_host("site:-example-.com")),
+        ("add-streaming-site TV -example-.com", no_host("*.-example-.com")),
+        ("proxy use work /usr/bin/curl 300.1.1.1", no_host("300.1.1.1")), // it would go without the proxy
+        ("proxy use work '*' a.com -example-.com", no_host("site:-example-.com")),
+        ("block /usr/bin/curl example.com:0", no_port("example.com")),
+        ("block /usr/bin/curl 203.0.113.7:0", no_port("203.0.113.7")),
+        ("slow '*' '*:0' to 1 Mbit/s", no_port("*")),
+    ] {
+        assert_eq!(ask(command), Err(problem), "{command}");
+    }
+    // Some sites have names such as foo-.example.com for their users.
+    for place in [
+        "nas",
+        "nas:5000",
+        "nas.local",
+        "foo-.example.com",
+        "_x._tcp.example.com",
+        "xn--mnchen-3ya.de",
+        "1und1.de",
+        "123.example.com",
+        "example.com:65535",
+        "203.0.113.7",
+        "203.0.113.0/24",
+        "203.0.113.*",
+        "[2001:db8::1]:443",
+        "ads.*",
+        "*-x-*.com",
+        "calls",
+    ] {
+        assert_eq!(ask(&format!("block /usr/bin/curl '{place}'")), Ok(()), "{place}");
+    }
+    for command in [
+        "remove /usr/bin/curl 300.1.1.1",
+        "remove block /usr/bin/curl example.com:0",
+        "slow '*' 300.1.1.1 never",
+        "pause '*' -example-.com never",
+        "limit Travel -example-.com none",
+        "remove-streaming-site TV -example-.com",
+    ] {
+        assert_eq!(ask(command), Ok(()), "{command}");
     }
 }
 

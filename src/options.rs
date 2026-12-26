@@ -5,11 +5,13 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use crate::streaming::hosts_of;
+use crate::automatic::are_ambiguous;
+use crate::networks::network_name;
+use crate::streaming::{hosts_of, without_scheme};
 use crate::{
     Action, App, AppPath, Choice, Days, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource,
     Moment, NewLimit, Part, Pause, ProfileName, Prompt, Proxy, ProxyName, ProxyPlace, ProxyRule, Reset, Router, Rule,
-    Schedule, Setting, SiteName, Speed, SpeedLimit, Undo, Way, settings, typed_address, typed_site,
+    Schedule, Setting, Site, SiteName, Speed, SpeedLimit, Undo, Way, settings, typed_address, typed_site,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -24,6 +26,8 @@ pub const SHORT_HELP: &str = include_str!("help-short.txt");
 pub struct Options {
     pub rules: PathBuf,
     pub step: Step,
+    /// How Doorman has understood what isn't clear, to say so once it has worked.
+    pub notes: Vec<String>,
 }
 
 /// A command, and whose rules it is about.
@@ -231,14 +235,15 @@ impl Options {
     {
         let mut words: Vec<String> = arguments.into_iter().map(|argument| argument.as_ref().to_string()).collect();
         let rules = take(&mut words, "--rules")?.map_or(RULES.into(), PathBuf::from);
-        Ok(Self { rules, step: Step::parse(words)? })
+        let mut notes = Vec::new();
+        Ok(Self { rules, step: Step::parse(words, &mut notes)?, notes })
     }
 }
 
 impl Step {
-    fn parse(mut words: Vec<String>) -> Result<Self> {
+    fn parse(mut words: Vec<String>, notes: &mut Vec<String>) -> Result<Self> {
         let profile = take(&mut words, "--profile")?.map(|name| read(&name, PROFILE)).transpose()?;
-        let command = Command::parse(&words)?;
+        let command = Command::parse(&words, notes)?;
         let is_about_rules = matches!(
             command,
             Command::Rules
@@ -260,11 +265,11 @@ impl Step {
     }
 
     /// One of several, as someone would type it in Terminal.
-    pub(crate) fn parse_text(text: &str) -> Result<Self> {
+    fn parse_text(text: &str, notes: &mut Vec<String>) -> Result<Self> {
         let wrong = |mistake: &str| WrongArguments(format!("{text}: {mistake}"));
         let mut words = shell_words::split(text).map_err(|_| wrong("A quote has no end."))?;
         let start = words.iter().take_while(|word| ["sudo", "doorman"].contains(&word.as_str())).count();
-        match Self::parse(words.split_off(start)) {
+        match Self::parse(words.split_off(start), notes) {
             Ok(Self { command, .. }) if command.is_for_itself() => Err(wrong("This only works on its own.")),
             Ok(step) => Ok(step),
             Err(WrongArguments(mistake)) => Err(wrong(&mistake)),
@@ -273,7 +278,7 @@ impl Step {
 }
 
 impl Command {
-    fn parse(words: &[String]) -> Result<Self> {
+    fn parse(words: &[String], notes: &mut Vec<String>) -> Result<Self> {
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         Ok(match words[..] {
             [] | ["help" | "--help" | "-h"] => Self::Help,
@@ -300,11 +305,11 @@ impl Command {
             ["rules"] => Self::Rules,
             ["rules", "--uses"] => Self::RuleUses,
             ["remove", ref rule @ ..] if matches!(rule, ["allow" | "block", ..]) => {
-                Self::RemoveRule(parse_rule(rule)?.ok_or_else(|| usage(&words))?)
+                Self::RemoveRule(parse_rule(rule, notes)?.ok_or_else(|| usage(&words))?)
             }
             ["remove", app] => Self::Remove(read(app, APP)?, EVERYTHING),
-            ["remove", app, destination] => Self::Remove(read(app, APP)?, read(destination, DESTINATION)?),
-            ["allow" | "block", ..] => Self::Add(parse_rule(&words)?.ok_or_else(|| usage(&words))?),
+            ["remove", app, destination] => Self::Remove(read(app, APP)?, read_destination(destination, notes)?),
+            ["allow" | "block", ..] => Self::Add(parse_rule(&words, notes)?.ok_or_else(|| usage(&words))?),
             ["slow", "streaming", "never"] => Self::SlowStreaming(None),
             ["slow", "streaming", "to", ref speed @ ..] => Self::SlowStreaming(Some(read(&speed.join(" "), SPEED)?)),
             ["slow", app, "never"] => Self::FullSpeed(read(app, APP)?, vec![Destination::EVERYTHING]),
@@ -312,12 +317,12 @@ impl Command {
                 let (app, speed) = (read(app, APP)?, read(&speed.join(" "), SPEED)?);
                 Self::Slow(vec![SpeedLimit { app, destination: Destination::EVERYTHING, speed }])
             }
-            ["slow", app, ref places @ .., "never"] => Self::FullSpeed(read(app, APP)?, read_places(places)?),
+            ["slow", app, ref places @ .., "never"] => Self::FullSpeed(read(app, APP)?, read_places(places, notes)?),
             ["slow", app, ref rest @ ..] => {
                 let (places, speed) = split_at(rest, "to").ok_or_else(|| usage(&words))?;
                 let (app, speed) = (read::<App>(app, APP)?, read(&speed.join(" "), SPEED)?);
                 let limit = |destination| SpeedLimit { app: app.clone(), destination, speed };
-                Self::Slow(read_places(places)?.into_iter().map(limit).collect())
+                Self::Slow(read_places_to_slow(places, notes)?.into_iter().map(limit).collect())
             }
             ["proxies"] => Self::Proxies,
             ["proxy", "add", name, address] => {
@@ -337,7 +342,7 @@ impl Command {
             }
             ["proxy", "forget", app, ref places @ ..] => Self::ForgetProxy(read(app, APP)?, read_proxy_places(places)?),
             ["pause", app, ref places @ .., "never"] if !places.is_empty() => {
-                Self::Unpause(read(app, APP)?, read_places(places)?)
+                Self::Unpause(read(app, APP)?, read_places(places, notes)?)
             }
             ["pause", app, ref rest @ ..] => {
                 let (places, rest) = split_at(rest, "above").ok_or_else(|| usage(&words))?;
@@ -347,7 +352,7 @@ impl Command {
                 let (app, speed) = (read::<App>(app, APP)?, read(&speed.join(" "), SPEED)?);
                 let time = read(&time.join(" "), PAUSE_TIME)?;
                 let pause = |destination| Pause { app: app.clone(), destination, speed, over, time };
-                Self::Pause(read_places(places)?.into_iter().map(pause).collect())
+                Self::Pause(read_places(places, notes)?.into_iter().map(pause).collect())
             }
             ["profiles"] => Self::Profiles,
             ["profile", name] => Self::UseProfile(read(name, PROFILE)?),
@@ -370,14 +375,14 @@ impl Command {
             ["schedule"] => Self::Schedules,
             ["schedule", name, "never"] => Self::RemoveSchedule(read(name, PROFILE)?, None),
             ["schedule", name, ref times @ ..] if !times.is_empty() => {
-                Self::AddSchedule(read(name, PROFILE)?, read(&times.join(" "), SCHEDULE)?)
+                Self::AddSchedule(read(name, PROFILE)?, read_times(&times.join(" "))?)
             }
             ["unschedule", name, ref times @ ..] if !times.is_empty() => {
                 Self::RemoveSchedule(read(name, PROFILE)?, Some(read(&times.join(" "), SCHEDULE)?))
             }
-            ["add-network", name, network] => Self::AddNetwork(read(name, PROFILE)?, network.to_string(), None),
+            ["add-network", name, network] => Self::AddNetwork(read(name, PROFILE)?, read_network(network)?, None),
             ["add-network", name, network, router] => {
-                Self::AddNetwork(read(name, PROFILE)?, network.to_string(), Some(read(router, ROUTER)?))
+                Self::AddNetwork(read(name, PROFILE)?, read_network(network)?, Some(read(router, ROUTER)?))
             }
             ["remove-network", name, network] => Self::RemoveNetwork(read(name, PROFILE)?, network.to_string()),
             ["streaming-sites"] => Self::StreamingSites,
@@ -402,8 +407,8 @@ impl Command {
             ["privacy", app] => Self::Privacy(Some(read(app, APP_PATH)?)),
             ["warnings"] => Self::Warnings,
             ["dismiss", app] => Self::Dismiss(read(app, APP_PATH)?, None),
-            ["dismiss", app, to] => Self::Dismiss(read(app, APP_PATH)?, Some(read(to, DESTINATION)?)),
-            ["explain", app, to] => Self::Explain(read(app, APP_PATH)?, read(to, DESTINATION)?),
+            ["dismiss", app, to] => Self::Dismiss(read(app, APP_PATH)?, Some(read_destination(to, notes)?)),
+            ["explain", app, to] => Self::Explain(read(app, APP_PATH)?, read_destination(to, notes)?),
             ["prompts"] => Self::Prompts,
             ["prompt", name] => Self::Prompt { prompt: read_prompt(name)?, with_data: false },
             ["prompt", name, "--with-data"] => Self::Prompt { prompt: read_prompt(name)?, with_data: true },
@@ -427,7 +432,7 @@ impl Command {
             ["settings"] => Self::Settings,
             ["set", name, value] => Self::Set(Setting::parse(name, value).map_err(WrongArguments)?),
             ["do", ref steps @ ..] if !steps.is_empty() => {
-                Self::Do(steps.iter().map(|step| Step::parse_text(step)).collect::<Result<_>>()?)
+                Self::Do(steps.iter().map(|step| Step::parse_text(step, notes)).collect::<Result<_>>()?)
             }
             _ => return Err(usage(&words)),
         })
@@ -503,7 +508,7 @@ fn read_prompt(name: &str) -> Result<Prompt> {
 fn read_part(words: &[&str]) -> Result<Part> {
     let read_site = |text: &str| match text {
         "*" => Ok(Host::Any),
-        _ => typed_site(text).map_err(|_| WrongArguments(format!("“{text}” isn’t {APP_OR_SITE}."))),
+        _ => typed_site(text).map_err(|_| WrongArguments(wrong_address(text, APP_OR_SITE))),
     };
     match words {
         [] => Ok(Part::EVERYTHING),
@@ -536,8 +541,13 @@ impl LogRequest {
                 }
                 "--country" => filter.country = Some(read(value()?, COUNTRY)?),
                 "--no-browsers" => filter.without_browsers = true,
-                "--no-blocked" => filter.only = Some(Action::Allow),
-                "--only-blocked" => filter.only = Some(Action::Block),
+                "--no-blocked" | "--only-blocked" => {
+                    let only = if word == "--only-blocked" { Action::Block } else { Action::Allow };
+                    if filter.only.replace(only).is_some_and(|other| other != only) {
+                        let problem = "--only-blocked and --no-blocked are opposites, so use only one of them.";
+                        return Err(WrongArguments(problem.to_string()));
+                    }
+                }
                 "--new" => filter.without_exported = true,
                 "--by-domain" => filter.by_domain = true,
                 "--faster-than" => {
@@ -552,7 +562,7 @@ impl LogRequest {
                 "--by-country" => form = LogForm::ByCountry,
                 _ => {
                     let last = words.next_if(|word| **word == "to").map(|_| words.next().copied().unwrap_or_default());
-                    days = read(&last.map_or(word.to_string(), |last| format!("{word} to {last}")), DAYS_OR_FILTER)?;
+                    days = read_days(&last.map_or(word.to_string(), |last| format!("{word} to {last}")))?;
                 }
             }
         }
@@ -578,14 +588,70 @@ fn read<T: FromStr>(text: &str, expected: &str) -> Result<T> {
     text.parse().map_err(|_| WrongArguments(format!("“{text}” isn’t {expected}.")))
 }
 
+fn read_days(text: &str) -> Result<Days> {
+    let days = read(text, DAYS_OR_FILTER)?;
+    if let Days::Between(first, last) = days {
+        first.check().and_then(|()| last.check()).map_err(WrongArguments)?;
+    }
+    Ok(days)
+}
+
+fn read_network(name: &str) -> Result<String> {
+    let problem = "The network needs a name on a single line, such as Home.";
+    network_name(name).map(str::to_string).ok_or_else(|| WrongArguments(problem.to_string()))
+}
+
+fn read_times(text: &str) -> Result<Schedule> {
+    let times = read(text, SCHEDULE)?;
+    if text.split(' ').next_back().is_some_and(are_ambiguous) {
+        let problem = "It begins and ends at the same time. For a whole day, write 00:00-24:00.";
+        return Err(WrongArguments(problem.to_string()));
+    }
+    Ok(times)
+}
+
 fn read_address(text: &str) -> Result<Host> {
-    typed_address(text).map_err(|_| WrongArguments(format!("“{text}” isn’t an address such as *.example.com.")))
+    typed_address(text).map_err(|_| WrongArguments(wrong_address(text, "an address such as *.example.com")))
+}
+
+/// People also copy a web address from their browser. It stands for its host.
+fn read_destination(text: &str, notes: &mut Vec<String>) -> Result<Destination> {
+    if let Ok(destination) = text.parse() {
+        return Ok(destination);
+    }
+    let destination = host_in(text).and_then(|host| host.parse::<Destination>().ok());
+    let destination = destination.ok_or_else(|| WrongArguments(wrong_address(text, DESTINATION)))?;
+    notes.push(format!("This is for {destination}, the host in the web address."));
+    Ok(destination)
+}
+
+/// The host in a web address, with its port if there is one. Browsers often show the address without its start. None for
+/// what looks like a range, such as `10.0.0.0/33`.
+fn host_in(address: &str) -> Option<&str> {
+    let rest = without_scheme(address);
+    let is_length = |path: &str| path.bytes().all(|byte| byte.is_ascii_digit());
+    if rest == address && address.split_once('/').is_none_or(|(_, path)| is_length(path)) {
+        return None;
+    }
+    let host = rest.split(['/', '?', '#']).next()?;
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host); // the name of a user can be before it
+    Some(host.strip_prefix('[').and_then(|host| host.strip_suffix(']')).unwrap_or(host))
+}
+
+/// Says what someone should have written instead of this address.
+pub(crate) fn wrong_address(text: &str, expected: &str) -> String {
+    let host = host_in(text).unwrap_or(text);
+    if host.contains('.') && host.contains(|letter: char| letter.is_alphabetic() && !letter.is_ascii()) {
+        let example = "such as xn--mnchen-3ya.de for münchen.de";
+        return format!("“{text}” has other letters than a to z. Write its xn-- form, {example}.");
+    }
+    format!("“{text}” isn’t {expected}.")
 }
 
 /// Destinations, or sites whose hosts Doorman knows.
-fn read_places(places: &[&str]) -> Result<Vec<Destination>> {
+fn read_places(places: &[&str], notes: &mut Vec<String>) -> Result<Vec<Destination>> {
     let hosts = places.iter().flat_map(|place| hosts_of(place).map_or(vec![*place], <[_]>::to_vec));
-    let places: Vec<Destination> = hosts.map(|host| read(host, DESTINATION)).collect::<Result<_>>()?;
+    let places: Vec<Destination> = hosts.map(|host| read_destination(host, notes)).collect::<Result<_>>()?;
     if places.contains(&Destination::CALLS) {
         return Err(WrongArguments("Doorman can block calls, but not slow them down.".to_string()));
     }
@@ -608,8 +674,22 @@ fn read_proxy_places(places: &[&str]) -> Result<Vec<ProxyPlace>> {
     places.iter().map(read).collect()
 }
 
+/// The same for a speed limit, where a name without a dot is always that of a site.
+fn read_places_to_slow(places: &[&str], notes: &mut Vec<String>) -> Result<Vec<Destination>> {
+    let is_name = |place: &str| {
+        let destination = host_in(place).unwrap_or(place).parse();
+        matches!(destination, Ok(Destination { host: Host::Name(name), .. }) if !name.as_str().contains('.'))
+    };
+    if let Some(place) = places.iter().find(|place| hosts_of(place).is_none() && is_name(place)) {
+        let example = Site::named(place).map_or("example.com".to_string(), |site| format!("site:{}", site.address()));
+        let expected = format!("an address such as {example}, or a streaming site such as YouTube");
+        return Err(WrongArguments(format!("“{place}” isn’t {expected}.")));
+    }
+    read_places(places, notes)
+}
+
 /// None if there are too few or too many words.
-fn parse_rule(words: &[&str]) -> Result<Option<Rule>> {
+fn parse_rule(words: &[&str], notes: &mut Vec<String>) -> Result<Option<Rule>> {
     let at = words.iter().position(|word| *word == "until").unwrap_or(words.len());
     let until = match words[at..] {
         [] => None,
@@ -620,7 +700,7 @@ fn parse_rule(words: &[&str]) -> Result<Option<Rule>> {
     };
     let (action, app, destination) = match words[..at] {
         [action, app] => (action, app, EVERYTHING),
-        [action, app, destination] => (action, app, read(destination, DESTINATION)?),
+        [action, app, destination] => (action, app, read_destination(destination, notes)?),
         _ => return Ok(None),
     };
     let app = read(app, APP)?;

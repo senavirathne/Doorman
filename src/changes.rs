@@ -1,10 +1,11 @@
 //! Carries out what someone wants to change. The command does so as root, and the firewall once someone has approved it.
 
+use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
 use crate::{
-    AiApps, AiChanges, App, Command, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Part,
+    AiApps, AiChanges, App, Command, End, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Part,
     Pause, Profiles, Proxies, ProxyName, ProxyPlace, ProxyRule, Router, Rule, RulesFile, Schedule, SpeedLimit, Step,
     StreamingSites,
 };
@@ -23,7 +24,13 @@ pub struct Changes<'a> {
 impl Changes<'_> {
     /// Returns what there is to say about it, which is nothing for most changes. Links to programs stay as they are, so
     /// `Step::real` comes first.
-    pub fn make(&self, Step { profile, command }: Step) -> io::Result<String> {
+    pub fn make(&self, step: Step) -> io::Result<String> {
+        step.check(self.now).map_err(io::Error::other)?;
+        let notes = step.notes();
+        self.carry_out(step).map(|text| notes + &text)
+    }
+
+    fn carry_out(&self, Step { profile, command }: Step) -> io::Result<String> {
         let rules = self.rules;
         let profiles = Profiles::new(rules);
         let file = profile.map_or_else(|| Ok(RulesFile::new(rules)), |name| profiles.rules(&name))?;
@@ -109,7 +116,6 @@ impl Changes<'_> {
             Command::RemoveProfile(name) => profiles.remove(&name),
             Command::ChangeKind(name, kind) => profiles.rules(&name)?.change(|rules| rules.set_kind(kind)),
             Command::AddSchedule(choice, schedule) => {
-                expect(!schedule.has_ended(self.now), || "that time is over already".to_string())?;
                 profiles.times_of(&choice)?.change(|times| times.add_schedule(schedule))
             }
             Command::RemoveSchedule(choice, which) => {
@@ -128,7 +134,9 @@ impl Changes<'_> {
             Command::AddNetwork(name, network, router) => {
                 let router = router.map_or_else(self.router, Ok)?;
                 let network = format!("{router} {network}").parse().map_err(io::Error::other)?;
-                profiles.add_network(&name, network)
+                let before = profiles.add_network(&name, network)?.filter(|before| *before != name);
+                let moved = |before| format!("This network has moved from the profile {before} to {name}.\n");
+                return Ok(before.map(moved).unwrap_or_default());
             }
             Command::RemoveNetwork(name, network) => {
                 expect(profiles.remove_network(&name, &network)?, || format!("{name} has no network {network}"))
@@ -175,8 +183,8 @@ impl Changes<'_> {
             Command::KeepLog(change) => LogLimit::change(rules, change),
             Command::Reset(what) => what.for_mac(rules),
             Command::Do(steps) => {
-                let make = |(index, step)| self.make(step).map_err(|error| in_step(index + 1, &error));
-                return steps.into_iter().enumerate().map(make).collect();
+                let carry_out = |(index, step)| self.carry_out(step).map_err(|error| in_step(index + 1, &error));
+                return steps.into_iter().enumerate().map(carry_out).collect();
             }
             _ => Err(io::Error::other("this changes nothing")),
         }?;
@@ -185,6 +193,54 @@ impl Changes<'_> {
 }
 
 impl Step {
+    /// An error if nobody can want this, such as a rule that is over already, or one for a place that can't exist. It comes
+    /// before anybody has to approve it. Files can have such lines from older versions, and removing them works.
+    pub(crate) fn check(&self, now: Moment) -> Result<(), String> {
+        match &self.command {
+            Command::Add(Rule { destination, until, .. }) => {
+                destination.check()?;
+                if let Some(End::At(end)) = until { check_end(*end, now) } else { Ok(()) }
+            }
+            Command::Slow(limits) => limits.iter().try_for_each(|limit| limit.destination.check()),
+            Command::Pause(pauses) => pauses.iter().try_for_each(|pause| pause.destination.check()),
+            Command::AddStreamingSite(_, Some(host)) => host.check(),
+            Command::UseProxy(rules) => rules.iter().try_for_each(|rule| match &rule.place {
+                ProxyPlace::To(destination) => destination.check(),
+                ProxyPlace::In(_) => Ok(()),
+            }),
+            Command::Limit(_, part, Some(limit)) => {
+                part.site.check()?;
+                limit.starting(now).until.map_or(Ok(()), |end| check_end(end, now))
+            }
+            Command::AddSchedule(_, Schedule::Once { from, to }) => from.day.check().and_then(|()| check_end(*to, now)),
+            Command::Do(steps) => steps.iter().enumerate().try_for_each(|(index, step)| {
+                step.check(now).map_err(|problem| format!("step {}: {problem}", index + 1))
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    /// What someone should know, although the change works. Each note is a line.
+    pub(crate) fn notes(&self) -> String {
+        let mut notes = BTreeSet::new();
+        self.add_notes(&mut notes);
+        notes.into_iter().collect()
+    }
+
+    fn add_notes(&self, notes: &mut BTreeSet<String>) {
+        let app = match &self.command {
+            Command::Add(rule) => Some(&rule.app),
+            Command::Slow(limits) => limits.first().map(|limit| &limit.app),
+            Command::Do(steps) => return steps.iter().for_each(|step| step.add_notes(notes)),
+            _ => None,
+        };
+        if let Some(App::At(app)) = app
+            && app.is_missing()
+        {
+            notes.insert(format!("There is no app at {app} yet, so check the path.\n"));
+        }
+    }
+
     /// Names programs instead of links to them. Whoever approves it sees the program then, and nobody can put another one
     /// behind the link afterwards.
     pub fn real(self) -> Self {
@@ -220,6 +276,11 @@ impl Step {
         };
         Self { command, ..self }
     }
+}
+
+fn check_end(end: Moment, now: Moment) -> Result<(), String> {
+    end.day.check()?;
+    if end > now { Ok(()) } else { Err("That time is over already, so choose a later one.".to_string()) }
 }
 
 /// Reads the text of a blocklist. An error if there is nothing in it to block.

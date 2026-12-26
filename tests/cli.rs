@@ -82,6 +82,135 @@ fn adds_shows_and_removes_rules() {
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "block /usr/bin/curl example.com\n");
 }
 
+/// Otherwise the rule that still counts would be lost.
+#[test]
+fn a_rule_that_is_over_already_changes_nothing() {
+    let folder = Folder::new("over");
+    let rule = "allow /usr/bin/curl a.org until 2126-12-24 10:00\n";
+    fs::write(folder.rules(), rule).unwrap();
+    for command in [
+        "allow /usr/bin/curl a.org until 2020-01-01 10:00",
+        "allow /usr/bin/curl a.org until 2126-02-30 10:00",
+        "limit Default 1 GB until 2020-01-01 10:00",
+        "do 'block /usr/bin/curl' 'block /usr/bin/curl until 2020-01-01 10:00'",
+    ] {
+        let words = shell_words::split(command).unwrap();
+        let output = folder.doorman(&words.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(!output.status.success(), "{command}");
+        assert_eq!(fs::read_to_string(folder.rules()).unwrap(), rule, "{command}");
+    }
+}
+
+/// Older versions let them through.
+#[test]
+fn lines_with_a_time_that_never_comes_still_load() {
+    let folder = Folder::new("old-times");
+    let lines = "\
+allow /usr/bin/curl a.org until 2020-01-01 10:00
+allow /usr/bin/curl b.org until 2026-02-30 10:00
+use 2026-02-30 18:00 to 2126-02-31 08:00
+limit 1 GB from 2020-01-01 09:00 until 2020-02-30 10:00
+";
+    fs::write(folder.rules(), lines).unwrap();
+    assert_eq!(String::from_utf8(folder.doorman(&["rules"]).stdout).unwrap(), lines);
+    for command in [
+        "remove allow /usr/bin/curl a.org until 2020-01-01 10:00",
+        "remove allow /usr/bin/curl b.org until 2026-02-30 10:00",
+        "unschedule Default 2026-02-30 18:00 to 2126-02-31 08:00",
+        "limit Default none",
+    ] {
+        let output = folder.doorman(&command.split(' ').collect::<Vec<_>>());
+        assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "");
+}
+
+/// They never apply, but the others in the same file do.
+#[test]
+fn lines_with_a_place_that_cannot_exist_still_load() {
+    let folder = Folder::new("old-places");
+    let lines = "\
+block /usr/bin/curl 300.1.1.1
+block /usr/bin/curl example.com:0
+block /usr/bin/curl -example-.com
+slow * nosite to 1 Mbit/s
+pause * 300.1.1.1 above 5 Mbit/s over 5 s for 1 h
+";
+    fs::write(folder.rules(), lines).unwrap();
+    assert_eq!(String::from_utf8(folder.doorman(&["rules"]).stdout).unwrap(), lines);
+    for command in [
+        "remove /usr/bin/curl 300.1.1.1",
+        "remove /usr/bin/curl example.com:0",
+        "remove block /usr/bin/curl -example-.com",
+        "slow * Nosite never",
+        "pause * 300.1.1.1 never",
+    ] {
+        let output = folder.doorman(&command.split(' ').collect::<Vec<_>>());
+        assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
+    }
+    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "");
+}
+
+#[test]
+fn midnight_is_the_end_of_a_day() {
+    let folder = Folder::new("midnight");
+    let doorman = |command: &str| {
+        let output = folder.doorman(&command.split(' ').collect::<Vec<_>>());
+        assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    fs::write(folder.rules(), "allow * *\nuse sat 00:00-00:00\nuse sun 10:00-10:00\n").unwrap(); // as older versions did
+    assert!(doorman("schedule").contains(" Default: sat 00:00-24:00\n"));
+    doorman("unschedule Default sun 10:00-10:00");
+    doorman("schedule Default sat 00:00-24:00");
+    assert_eq!(doorman("rules"), "allow * *\nuse sat 00:00-24:00\n", "it is there already");
+    doorman("unschedule Default sat 00:00-00:00");
+    doorman("schedule Default 2126-12-24 18:00-24:00");
+    let shown = "  Default: 2126-12-24 18:00 to 2126-12-24 24:00\nNext: 2126-12-24 18:00, Default\n";
+    assert_eq!(doorman("schedule"), shown);
+    assert_eq!(doorman("profiles"), "* Default (block-list, 2126-12-24 18:00 to 2126-12-24 24:00)\n");
+    doorman("unschedule Default 2126-12-24 18:00 to 2126-12-24 24:00");
+    assert_eq!(doorman("rules"), "allow * *\n");
+}
+
+#[test]
+fn says_which_part_of_a_web_address_it_uses() {
+    let folder = Folder::new("web-address");
+    let output = folder.doorman(&["block", "/usr", "https://www.example.org/page"]);
+    let expected = "This is for www.example.org, the host in the web address.\n";
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "block /usr www.example.org\n");
+    let output = folder.doorman(&["block", "/usr", "https://a.org/x", "until", "2020-01-01", "10:00"]);
+    assert!(output.stdout.is_empty() && !output.status.success(), "only if it works");
+}
+
+/// Someone may want to install it later, or has mistyped its path.
+#[test]
+fn says_that_no_app_is_there_yet() {
+    let folder = Folder::new("missing-app");
+    let said = |command: &str| {
+        let words = shell_words::split(command).unwrap();
+        let output = folder.doorman(&words.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let note = "There is no app at /Applications/Nope.app yet, so check the path.\n";
+    for command in [
+        "block /Applications/Nope.app",
+        "allow /Applications/Nope.app example.com",
+        "slow /Applications/Nope.app a.com b.com to 1 Mbit/s",
+        "do 'block /Applications/Nope.app a.com' 'block /Applications/Nope.app b.com' 'block /usr'",
+    ] {
+        assert_eq!(said(command), note, "{command}");
+    }
+    for command in ["block '*' a.com", "block '/Applications/Nope*' a.com", "slow '*' a.com to 1 Mbit/s", "block /usr"]
+    {
+        assert_eq!(said(command), "", "{command}");
+    }
+    assert_eq!(said("remove /Applications/Nope.app"), "", "that is over");
+    assert!(said("rules").contains("allow /Applications/Nope.app example.com\n"), "it works all the same");
+}
+
 #[test]
 fn says_which_version_it_is() {
     let folder = Folder::new("version");
@@ -278,7 +407,7 @@ fn adds_uses_and_removes_profiles() {
     doorman(&["unschedule", "Travel", "sat-sun", "08:00-20:00"]);
     assert!(!folder.doorman(&["unschedule", "Travel", "sat-sun", "08:00-20:00"]).status.success(), "it is gone");
     let past = folder.doorman(&["schedule", "Travel", "2026-01-01", "08:00-09:00"]);
-    assert!(String::from_utf8_lossy(&past.stderr).contains("that time is over already"));
+    assert!(String::from_utf8_lossy(&past.stderr).contains("That time is over already"));
     doorman(&["schedule", "Travel", "never"]);
     assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n  Travel (allow-list)\n");
     doorman(&["slow", "*", "*.googlevideo.com", "to", "1.1", "Mbit/s"]);
@@ -312,6 +441,10 @@ fn adds_uses_and_removes_profiles() {
     }
     doorman(&["add-network", "Travel", "Hotel Zur Post", "a4:91:b1:00:11:22"]);
     assert_eq!(doorman(&["profiles"]), "* Default (block-list)\n  Travel (allow-list, on Hotel Zur Post)\n");
+    let moved = doorman(&["add-network", "Default", "Hotel", "a4:91:b1:00:11:22"]);
+    assert_eq!(moved, "This network has moved from the profile Travel to Default.\n");
+    assert_eq!(doorman(&["profiles"]), "* Default (block-list, on Hotel)\n  Travel (allow-list)\n");
+    doorman(&["add-network", "Travel", "Hotel Zur Post", "a4:91:b1:00:11:22"]);
     doorman(&["remove-network", "Travel", "Hotel Zur Post"]);
     assert!(!folder.doorman(&["remove-network", "Travel", "Hotel Zur Post"]).status.success());
     assert!(!folder.doorman(&["schedule", "Nowhere", "daily", "08:00-20:00"]).status.success());
@@ -394,22 +527,27 @@ fn sets_up_another_profile_in_one_go() {
         (output.status.success(), String::from_utf8([output.stdout, output.stderr].concat()).unwrap())
     };
     doorman(&["allow", "*"]);
+    let app = folder.0.join("Web Browser.app");
+    fs::create_dir(&app).unwrap();
     let steps = [
         "add-profile Travel ask",
         "kind Travel allow-list",
-        "allow \"/Applications/Google Chrome.app\" --profile Travel",
+        &format!("allow {app:?} --profile Travel"),
         "--profile Travel slow * YouTube to 1.1 Mbit/s",
         "limit Travel 500 MB a day",
     ];
     assert_eq!(doorman(&[&["do"][..], &steps].concat()), (true, String::new()));
     let (_, travel) = doorman(&["--profile", "Travel", "rules"]);
-    let expected = "\
+    let expected = format!(
+        "\
 block * *
-allow /Applications/Google Chrome.app *
+allow {} *
 slow * *.googlevideo.com to 1.1 Mbit/s
-limit 500 MB a day";
+limit 500 MB a day",
+        app.display()
+    );
     let (rules, start) = travel.rsplit_once(" from ").unwrap();
-    assert!(rules.ends_with(expected) && start.trim().parse::<Moment>().is_ok(), "{travel}");
+    assert!(rules.ends_with(&expected) && start.trim().parse::<Moment>().is_ok(), "{travel}");
     assert_eq!(doorman(&["rules"]), (true, "allow * *\n".to_string()), "the profile in use stays as it is");
     doorman(&["slow", "*", "youtube", "never", "--profile", "Travel"]);
     assert!(!doorman(&["rules", "--profile", "Travel"]).1.contains("slow"));

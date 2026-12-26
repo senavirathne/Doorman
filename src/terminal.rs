@@ -8,7 +8,7 @@ use crate::data_use::CALLS;
 use crate::report::cell;
 use crate::{
     Action, Activity, AiChange, BlocklistStatus, Choice, CountrySummary, Coverage, DataUse, DayUse, Destination,
-    Difference, Host, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Proxy,
+    Difference, End, Host, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Proxy,
     ProxyName, Purpose, RecentConnection, Router, Rule, Schedule, SpeedUnit, StreamingAddress, Timetable, short_names,
     size,
 };
@@ -100,9 +100,12 @@ pub fn schedule_text(timetable: &Timetable, now: Moment) -> String {
         return "There are no times yet. This adds some, for a profile or for off: doorman schedule <name> mon-fri 09:00-17:00\n"
             .to_string();
     }
-    let next = timetable.next_change(now).map(|next| {
-        let after = timetable.at(next).map_or("what was in use before".to_string(), ToString::to_string);
-        format!("Next: {} {:02}:{:02}, {after}\n", next.day, next.hour, next.minute)
+    let next = timetable.next_change(now).map(|next| match timetable.at(next) {
+        Some(choice) => format!("Next: {}, {choice}\n", End::At(next)),
+        None => {
+            let (day, time) = next.as_end();
+            format!("Next: {day} {time}, what was in use before\n")
+        }
     });
     lines + &next.unwrap_or_default()
 }

@@ -137,12 +137,13 @@ impl FromStr for Network {
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
         let (router, name) = text.trim().split_once(' ').ok_or(Invalid)?;
-        let name = name.trim();
-        if name.is_empty() || name.contains(char::is_control) {
-            return Err(Invalid);
-        }
-        Ok(Self { router: router.parse()?, name: name.to_string() })
+        Ok(Self { router: router.parse()?, name: network_name(name).ok_or(Invalid)?.to_string() })
     }
+}
+
+/// None if it can't be the name of a network, which ends a line in a file.
+pub(crate) fn network_name(text: &str) -> Option<&str> {
+    Some(text.trim()).filter(|name| !name.is_empty() && !name.contains(char::is_control))
 }
 
 impl fmt::Display for Network {

@@ -119,7 +119,9 @@ impl Switch {
 
     pub fn text(&self, now: Moment) -> String {
         let why = match self.reason {
-            Reason::Time { until: Some(until) } => format!("Until {}, as someone has scheduled it.", until.brief(now)),
+            Reason::Time { until: Some(until) } => {
+                format!("Until {}, as someone has scheduled it.", until.brief_end(now))
+            }
             Reason::Time { until: None } => "Someone has scheduled it.".to_string(),
             Reason::TimeIsOver => "The scheduled time is over.".to_string(),
             Reason::Network => "That is for this network.".to_string(),
