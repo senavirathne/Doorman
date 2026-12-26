@@ -78,7 +78,7 @@ impl Overview<'_> {
     pub(super) fn until(&self) -> Option<String> {
         let planned = self.timetable.at(self.now)?;
         let until = self.timetable.next_change(self.now).filter(|_| *planned == in_use(self.profiles))?;
-        Some(format!("until {}", until.brief(self.now)))
+        Some(format!("until {}", until.brief_end(self.now)))
     }
 
     /// Then nobody knows how much data apps use, and nothing can change.

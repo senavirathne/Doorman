@@ -86,6 +86,7 @@ fn it_says_each_change_in_plain_words() {
         ("schedule Work never", "no longer use the profile “Work” at set times"),
         ("schedule off daily 22:00-06:00", "turn itself off, so that every app can connect, Every day, 22:00 to 06:00"),
         ("unschedule off daily 22:00-06:00", "no longer turn itself off, Every day, 22:00 to 06:00"),
+        ("schedule Work sat 18:00-24:00", "use the profile “Work” by itself, Saturday, 18:00 to 24:00"),
         ("schedule off never", "no longer turn itself off at set times"),
         ("add-network Work Office", "use the profile “Work” by itself on this network, “Office”"),
         ("remove-network Work Office", "no longer use the profile “Work” by itself on the network “Office”"),

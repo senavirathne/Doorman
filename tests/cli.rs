@@ -114,6 +114,28 @@ pause * 300.1.1.1 above 5 Mbit/s over 5 s for 1 h
 }
 
 #[test]
+fn midnight_is_the_end_of_a_day() {
+    let folder = Folder::new("midnight");
+    let doorman = |command: &str| {
+        let output = folder.doorman(&command.split(' ').collect::<Vec<_>>());
+        assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    fs::write(folder.rules(), "allow * *\nuse sat 00:00-00:00\nuse sun 10:00-10:00\n").unwrap(); // as older versions did
+    assert!(doorman("schedule").contains(" Default: sat 00:00-24:00\n"));
+    doorman("unschedule Default sun 10:00-10:00");
+    doorman("schedule Default sat 00:00-24:00");
+    assert_eq!(doorman("rules"), "allow * *\nuse sat 00:00-24:00\n", "it is there already");
+    doorman("unschedule Default sat 00:00-00:00");
+    doorman("schedule Default 2126-12-24 18:00-24:00");
+    let shown = "  Default: 2126-12-24 18:00 to 2126-12-24 24:00\nNext: 2126-12-24 18:00, Default\n";
+    assert_eq!(doorman("schedule"), shown);
+    assert_eq!(doorman("profiles"), "* Default (block-list, 2126-12-24 18:00 to 2126-12-24 24:00)\n");
+    doorman("unschedule Default 2126-12-24 18:00 to 2126-12-24 24:00");
+    assert_eq!(doorman("rules"), "allow * *\n");
+}
+
+#[test]
 fn says_which_part_of_a_web_address_it_uses() {
     let folder = Folder::new("web-address");
     let output = folder.doorman(&["block", "/usr", "https://www.example.org/page"]);

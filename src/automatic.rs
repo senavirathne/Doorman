@@ -5,7 +5,7 @@ use std::io;
 use std::str::FromStr;
 
 use crate::question::list_of;
-use crate::{Choice, Day, Invalid, Moment, Profile, Profiles, Router};
+use crate::{Choice, Day, End, Invalid, Moment, Profile, Profiles, Router};
 
 const DAY_NAMES: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const MINUTES_OF_A_DAY: u16 = 24 * 60;
@@ -64,19 +64,45 @@ impl Schedule {
 
     /// For people, who know what day it is, such as `Monday to Friday, 09:00 to 17:00`.
     pub fn label(&self, now: Moment) -> String {
-        let time = |minutes: u16| format!("{:02}:{:02}", minutes / 60, minutes % 60);
         match self {
             Self::EachWeek { days, from, to } => {
-                let hours =
-                    if from == to { "all day".to_string() } else { format!("{} to {}", time(*from), time(*to)) };
+                let hours = if from == to {
+                    "all day".to_string()
+                } else {
+                    format!("{} to {}", clock(*from), clock(end_of_hours(*to)))
+                };
                 format!("{}, {hours}", days_label(days))
             }
-            Self::Once { from, to } if from.day == to.day => {
-                format!("{} to {:02}:{:02}", from.with_date(now), to.hour, to.minute)
+            Self::Once { from, to } => {
+                let (day, time) = to.as_end();
+                let day = if day == from.day { String::new() } else { format!("{} ", day.brief(now.day)) };
+                format!("{} to {day}{time}", from.with_date(now))
             }
-            Self::Once { from, to } => format!("{} to {}", from.with_date(now), to.with_date(now)),
         }
     }
+
+    /// As in a file. Versions up to 0.7.5 can't read 24:00 behind a date.
+    pub(crate) fn line(&self) -> String {
+        match self {
+            Self::EachWeek { .. } => self.to_string(),
+            Self::Once { from, to } => format!("{} to {}", End::At(*from), End::At(*to)),
+        }
+    }
+}
+
+/// Whether hours such as `10:00-10:00` begin and end at the same time. `00:00-24:00` is a whole day.
+pub(crate) fn are_ambiguous(hours: &str) -> bool {
+    let times = hours.split_once('-').map(|(from, to)| (minutes(from), minutes(to)));
+    matches!(times, Some((Ok(from), Ok(to))) if from != 0 && from % MINUTES_OF_A_DAY == to % MINUTES_OF_A_DAY)
+}
+
+fn clock(minutes: u16) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// Midnight at the end is 24:00.
+fn end_of_hours(to: u16) -> u16 {
+    if to == 0 { MINUTES_OF_A_DAY } else { to }
 }
 
 fn at(day: Day, minutes: u16) -> Moment {
@@ -252,12 +278,16 @@ impl FromStr for Schedule {
 
     fn from_str(text: &str) -> Result<Self, Invalid> {
         if let Some((from, to)) = text.split_once(" to ") {
-            let (from, to) = (from.trim().parse()?, to.trim().parse()?);
+            let to = match to.trim().strip_suffix(" 24:00") {
+                Some(day) => at(day.parse::<Day>()?.next(), 0),
+                None => to.trim().parse()?,
+            };
+            let from = from.trim().parse()?;
             return if from < to { Ok(Self::Once { from, to }) } else { Err(Invalid) };
         }
         let (names, hours) = text.trim().rsplit_once(' ').ok_or(Invalid)?;
         let (from, to) = hours.split_once('-').ok_or(Invalid)?;
-        let (from, to) = (minutes(from)?, minutes(to)?);
+        let (from, to) = (minutes(from)? % MINUTES_OF_A_DAY, minutes(to)? % MINUTES_OF_A_DAY);
         if let Ok(day) = names.parse::<Day>() {
             let last = if from < to { day } else { day.next() };
             return Ok(Self::Once { from: at(day, from), to: at(last, to) });
@@ -279,11 +309,12 @@ impl FromStr for Schedule {
     }
 }
 
+/// Since midnight, up to 24:00.
 fn minutes(time: &str) -> Result<u16, Invalid> {
     let (hour, minute) = time.split_once(':').ok_or(Invalid)?;
     let (hour, minute) = (hour.parse::<u16>().map_err(|_| Invalid)?, minute.parse::<u16>().map_err(|_| Invalid)?);
     let is_time = hour < 24 && minute < 60 || (hour, minute) == (24, 0);
-    if is_time { Ok((hour * 60 + minute) % MINUTES_OF_A_DAY) } else { Err(Invalid) }
+    if is_time { Ok(hour * 60 + minute) } else { Err(Invalid) }
 }
 
 impl fmt::Display for Schedule {
@@ -293,11 +324,11 @@ impl fmt::Display for Schedule {
                 for (name, _) in DAY_NAMES.iter().zip(days).filter(|(_, is_on)| **is_on) {
                     write!(formatter, "{name} ")?;
                 }
-                write!(formatter, "{:02}:{:02}-{:02}:{:02}", from / 60, from % 60, to / 60, to % 60)
+                write!(formatter, "{}-{}", clock(*from), clock(end_of_hours(*to)))
             }
             Self::Once { from, to } => {
-                let time = |moment: &Moment| format!("{} {:02}:{:02}", moment.day, moment.hour, moment.minute);
-                write!(formatter, "{} to {}", time(from), time(to))
+                let (day, time) = to.as_end();
+                write!(formatter, "{} to {day} {time}", End::At(*from))
             }
         }
     }

@@ -152,6 +152,27 @@ fn the_log_has_only_days_that_exist() {
     }
 }
 
+/// `10:00-10:00` could be a whole day or nothing.
+#[test]
+fn a_scheduled_time_does_not_end_when_it_begins() {
+    let ambiguous = "It begins and ends at the same time. For a whole day, write 00:00-24:00.";
+    for times in
+        ["sat 10:00-10:00", "mon-fri 9:00-09:00", "2126-12-24 10:00-10:00", "sat 24:00-24:00", "sat 24:00-0:00"]
+    {
+        let words = [&["schedule", "Work"], &times.split(' ').collect::<Vec<_>>()[..]].concat();
+        for words in [words, vec!["schedule", "off", times]] {
+            assert!(mistake(&words).starts_with(ambiguous), "{words:?}: {}", mistake(&words));
+        }
+        let removal = [&["unschedule", "Work"], &times.split(' ').collect::<Vec<_>>()[..]].concat();
+        assert!(matches!(command(&removal), Command::RemoveSchedule(_, Some(_))), "older versions had such times");
+    }
+    let whole_day = command(&["schedule", "Work", "sat", "00:00-24:00"]);
+    assert_eq!(command(&["schedule", "Work", "sat", "0:00-00:00"]), whole_day);
+    let removal = command(&["unschedule", "Work", "sat", "00:00-24:00"]);
+    assert_eq!(command(&["unschedule", "Work", "sat", "00:00-00:00"]), removal);
+    command(&["schedule", "Work", "2126-12-24", "10:00", "to", "2126-12-25", "10:00"]);
+}
+
 /// As people copy it from their browser. Doorman says which part it uses, because it can't tell pages apart.
 #[test]
 fn a_web_address_stands_for_its_host() {

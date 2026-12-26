@@ -214,7 +214,7 @@ doorman add-network Travel "Hotel Zur Post"
 
 **Schedule** in the window lists when Doorman uses a profile by itself. **Off** can have times too, so one profile is enough. Each can have as many as you like:
 
-- **Every week,** such as Work from Monday to Friday, 9:00 to 17:00. A time can go past midnight.
+- **Every week,** such as Work from Monday to Friday, 9:00 to 17:00. A time can go past midnight. For a whole day, choose 00:00 for both in the window, or write `00:00-24:00` in Terminal.
 - **On a date,** such as Travel from 24 December 18:00 to 27 December 8:00. It goes from the list when it is over.
 
 A notification says when a time begins and ends, because other apps may connect then. The menu shows until when it lasts.

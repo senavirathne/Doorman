@@ -289,7 +289,7 @@ impl fmt::Display for Rules {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         self.0.iter().try_for_each(|line| match line {
             Line::Rule(rule) => writeln!(formatter, "{rule}"),
-            Line::Times(schedule) => writeln!(formatter, "use {schedule}"),
+            Line::Times(schedule) => writeln!(formatter, "use {}", schedule.line()),
             Line::Network(network) => writeln!(formatter, "use network {network}"),
             Line::Limit(part, limit) if part.is_everything() => writeln!(formatter, "limit {limit}"),
             Line::Limit(part, limit) => writeln!(formatter, "limit {part} {limit}"),

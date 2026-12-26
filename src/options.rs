@@ -5,6 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use crate::automatic::are_ambiguous;
 use crate::streaming::{hosts_of, without_scheme};
 use crate::{
     Action, App, AppPath, Choice, Days, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource,
@@ -334,7 +335,7 @@ impl Command {
             ["schedule"] => Self::Schedules,
             ["schedule", name, "never"] => Self::RemoveSchedule(read(name, PROFILE)?, None),
             ["schedule", name, ref times @ ..] if !times.is_empty() => {
-                Self::AddSchedule(read(name, PROFILE)?, read(&times.join(" "), SCHEDULE)?)
+                Self::AddSchedule(read(name, PROFILE)?, read_times(&times.join(" "))?)
             }
             ["unschedule", name, ref times @ ..] if !times.is_empty() => {
                 Self::RemoveSchedule(read(name, PROFILE)?, Some(read(&times.join(" "), SCHEDULE)?))
@@ -541,6 +542,15 @@ fn read_days(text: &str) -> Result<Days> {
         first.check().and_then(|()| last.check()).map_err(WrongArguments)?;
     }
     Ok(days)
+}
+
+fn read_times(text: &str) -> Result<Schedule> {
+    let times = read(text, SCHEDULE)?;
+    if text.split(' ').next_back().is_some_and(are_ambiguous) {
+        let problem = "It begins and ends at the same time. For a whole day, write 00:00-24:00.";
+        return Err(WrongArguments(problem.to_string()));
+    }
+    Ok(times)
 }
 
 fn read_address(text: &str) -> Result<Host> {

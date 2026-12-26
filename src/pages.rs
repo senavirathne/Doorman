@@ -479,7 +479,7 @@ impl<D: Desktop> Pages<D> {
         let (timetable, now) = (self.timetable(&profiles)?, self.desktop.now());
         let until = timetable.next_change(now).map(|change| match timetable.at(change) {
             Some(Choice::Profile(name)) => format!("{}, when it is time for {name}", change.brief(now)),
-            _ => change.brief(now),
+            _ => change.brief_end(now),
         });
         Ok(html! {
             (navigation(&profiles, &Page::Off))

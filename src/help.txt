@@ -50,7 +50,8 @@ PROFILES
   doorman schedule                          show when Doorman uses a profile or is off by itself
   doorman schedule <name> <times>           use it by itself at times such as mon-fri 09:00-17:00 or
                                             2026-12-24 18:00 to 2026-12-27 08:00, or never. It can have many.
-                                            With off as the name, Doorman is off at these times.
+                                            A whole day is 00:00-24:00. With off as the name, Doorman is off
+                                            at these times.
   doorman unschedule <name> <times>         no longer use it at these times
   doorman add-network <name> <network>      use it on the network that this Mac is on now, which you name
   doorman remove-network <name> <network>   no longer use it there

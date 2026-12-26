@@ -102,6 +102,23 @@ impl Moment {
         }
     }
 
+    /// The day and the time at which something ends. Midnight belongs to the day before then, as 24:00.
+    pub(crate) fn as_end(self) -> (Day, String) {
+        match (self.hour, self.minute) {
+            (0, 0) => (self.day.previous(), "24:00".to_string()),
+            (hour, minute) => (self.day, format!("{hour:02}:{minute:02}")),
+        }
+    }
+
+    /// `brief` for the end of a scheduled time, such as `24:00` for the coming midnight.
+    pub(crate) fn brief_end(self, now: Self) -> String {
+        match self.as_end() {
+            (day, time) if day == now.day => time,
+            (day, time) if day != self.day => format!("{} {time}", day.brief(now.day)),
+            _ => self.brief(now),
+        }
+    }
+
     /// Such as `today 18:00`, or `2 January 2027 18:00` in another year.
     pub(crate) fn with_date(self, now: Self) -> String {
         format!("{} {:02}:{:02}", self.day.brief(now.day), self.hour, self.minute)
