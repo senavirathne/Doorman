@@ -151,7 +151,7 @@ pub struct Pages<D> {
     /// The last change that someone wanted, and what the present call is about.
     asked: RefCell<Option<Asked>>,
     control: RefCell<Control>,
-    /// What someone has answered in the present call.
+    /// What someone has answered since the present call began.
     answered: Cell<Option<bool>>,
 }
 
@@ -255,6 +255,9 @@ impl<D: Desktop> Pages<D> {
         let now = Instant::now();
         remember(result.as_ref().ok().map(|yes| if *yes { Answer::Approved(now) } else { Answer::Cancelled(now) }));
         self.answered.set(result.as_ref().ok().copied());
+        if result == Ok(true) {
+            self.warnings.replace(Known::Soon); // it can have settled one
+        }
         result
     }
 
@@ -262,6 +265,7 @@ impl<D: Desktop> Pages<D> {
         let query = Query::of(address);
         if !self.is_asking() {
             self.control.replace(Control::of(&query));
+            self.answered.take();
         }
         let changed = query.text("mode").map_or(Ok(()), |mode| self.change_setting("mode", mode));
         let (mode, is_menu) = (self.settings().mode, query.has("menu"));
@@ -300,6 +304,9 @@ impl<D: Desktop> Pages<D> {
             Err(problem) => (Page::Profile(query.get("profile")), Some(problem)),
         };
         let is_approved = self.answered.take();
+        if is_approved.is_some() {
+            self.asked.take(); // this page says it, and no other one
+        }
         let mode = self.settings().mode; // someone can have loaded another one
         let again = self.again(&page, &query);
         let content = match page {

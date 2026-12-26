@@ -916,8 +916,13 @@ fn the_simple_window_counts_the_open_warnings() {
     let page = window();
     let address = link(&page, "Review 1 warning").unwrap();
     assert!(open(&pages, &address).contains("s-cdn.anthropic.com"), "it leads to that one: {address}");
-    open(&pages, "doorman://window/?settings&warnings=off");
+    // Doorman allows it now, so there is nothing to look at any more.
+    open(&pages, "doorman://window/?why&app=%2FApplications%2FClaude.app&to=s-cdn.anthropic.com&allow=always");
     assert!(!window().contains("Review 1 warning"));
+    fs::write(mac.folder.join("dismissed"), "").unwrap();
+    assert!(window().contains("Review 2 warnings"));
+    open(&pages, "doorman://window/?settings&warnings=off");
+    assert!(!window().contains("Review 2 warnings"));
 }
 
 /// Most people use that mode. The menu opens the window for it.

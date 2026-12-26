@@ -314,8 +314,9 @@ impl Simple<'_> {
         let until = blocked.iter().find_map(|connection| is_blocking(connection)?.until);
         let on_list = blocked.iter().find(|connection| listed.contains_key(connection)).filter(|_| until.is_none());
         // Without a try, the log has nothing that Doorman could explain.
-        let tried = entry.hosts.iter().filter(|place| place.was_blocked).filter_map(|place| example(app, &place.to));
-        let tried = tried.filter(|connection| blocked.contains(connection)).next();
+        let mut tried =
+            entry.hosts.iter().filter(|place| place.was_blocked).filter_map(|place| example(app, &place.to));
+        let tried = tried.find(|connection| blocked.contains(connection));
         let why = on_list.cloned().or(tried).map(|connection| {
             let to = Destination { port: None, ..Destination::of(&connection) };
             let link = why::link(&connection.app, &to, (!self.is_menu).then_some("?"));

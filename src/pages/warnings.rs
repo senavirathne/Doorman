@@ -20,7 +20,7 @@ pub(super) enum Known {
     /// A long log takes a while, and nobody should wait for the window.
     #[default]
     NotYet,
-    /// The page that follows has a look.
+    /// The next page has a look.
     Soon,
     Since(Moment, Vec<Warning>),
 }

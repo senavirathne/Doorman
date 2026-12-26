@@ -198,6 +198,20 @@ fn the_answer_to_a_click_stands_next_to_it() {
     assert_eq!(answer(&mac.open("doorman://window/")), Default::default(), "nobody has clicked");
 }
 
+/// Each page only speaks of what someone has clicked there.
+#[test]
+fn an_answer_doesnt_come_up_on_another_page() {
+    let mac = mac("answer-once", "allow * *\n");
+    let pages = mac.pages();
+    let cancelled = "Cancelled. Nothing has changed.";
+    mac.cancels.set(true);
+    open(&pages, "doorman://window/?app=%2FApplications%2FDropbox.app&set=block");
+    assert!(!open(&pages, "doorman://window/?settings").contains(cancelled));
+    let schedule = open(&pages, "doorman://window/?schedule&profile=Off&mon=on&from=09:00&to=17:00");
+    assert!(schedule.contains(cancelled), "{schedule}");
+    assert!(!open(&pages, "doorman://window/?").contains(cancelled));
+}
+
 /// It has other rows, with single hosts.
 #[test]
 fn the_advanced_menu_answers_too() {
