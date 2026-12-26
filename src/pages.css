@@ -182,7 +182,7 @@ form.dates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
 .group[open] > summary > :first-child::before { transform: rotate(45deg); }
 
 /* Without room for all columns, a line has the app, the place, the decision and the time. The rest opens below them. */
-.more, .for-narrow { display: none; }
+details.more, .for-narrow { display: none; }
 .allowed { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 919px) {
     .for-narrow { display: block; }
@@ -199,8 +199,8 @@ form.dates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
     .connections tbody tr td:nth-child(2) { margin: 3px 0 0 26px; }
     .connections tbody tr td:nth-child(8) { position: absolute; top: 8px; right: 10px; text-align: right; }
     .allowed { position: static; width: auto; height: auto; margin-left: 6px; clip-path: none; color: var(--good); font-size: 11px; }
-    .more { display: block; margin: 3px 0 0; }
-    .more summary { width: max-content; min-height: 20px; }
+    details.more { display: block; margin: 3px 0 0; }
+    details.more > summary { width: max-content; min-height: 20px; }
     .connections td[data-title] { display: none; }
     .connections tbody tr:has(.more[open]) td[data-title]:not(:empty) { display: block; position: relative; margin-top: 3px; padding-left: 104px; }
     [data-title]::before { content: attr(data-title); position: absolute; left: 26px; color: var(--soft); }
@@ -384,7 +384,7 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .decision select { width: 70px; min-height: 24px; padding: 2px 22px 2px 9px; font-size: 12px; }
 .entry > .decision { position: absolute; z-index: 1; top: 11px; right: 8px; }
 .menu .entry:has(> .decision) > details > summary { padding-right: 88px; }
-.review { min-height: 24px; padding: 2px 9px; font-size: 12px; }
+.button.review { min-height: 24px; padding: 2px 9px; font-size: 12px; }
 .entry > details { border-radius: 10px; }
 .menu .entry > details[open] { margin-bottom: 6px; background: var(--side); }
 .menu .entry > details > summary { padding: 6px 50px 6px 8px; border-radius: 10px; }
@@ -395,7 +395,7 @@ figcaption i { display: inline-block; width: 10px; height: 10px; margin-right: 5
 .menu .entry > details > div { padding: 0 8px 8px 44px; }
 /* A name comes first. What else there is to say stands behind it, or below it without room for both. */
 .named { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; }
-.name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.named > .name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .aside { display: flex; flex-wrap: wrap; gap: 0 8px; font-variant-numeric: tabular-nums; }
 .named small { margin: 0; }
 .menu .site > div { padding: 0 0 4px 16px; }
