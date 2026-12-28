@@ -37,7 +37,7 @@ function Get-Median($numbers) {
 }
 
 Write-Host "`n== $speed Mbit/s, $delay ms each way, MTU $mtu, $rounds rounds: medians (lowest to highest)"
-$lines = foreach ($name in 'download', 'upload', 'idle', 'idle_95', 'under_load', 'under_load_95', 'new_connections', 'new_connections_95', 'idle_lost', 'under_load_lost') {
+$lines = foreach ($name in 'download', 'upload', 'idle', 'idle_95', 'under_load', 'under_load_95', 'connecting', 'connecting_95', 'new_connections', 'new_connections_95', 'idle_lost', 'under_load_lost') {
     $values = foreach ($way in 'without', 'with') {
         $numbers = $results.$way.$name
         $median = Get-Median $numbers
@@ -63,13 +63,17 @@ if ($phases) {
 }
 $losses | Sort-Object -Unique | ForEach-Object { Write-Host "Doorman's own losses: $($_ -replace "stopped\t")" }
 
-# Without traffic
+# Without traffic. What wakes the processor up is what costs a battery.
+$world.Kill()
+$world.WaitForExit()
+Start-Sleep 1
 $doorman = Start-Trial doorman (@('run') + $scope + '--mtu', $mtu, '--seconds', 200)
-Start-Sleep 2
+Start-Sleep 3
 $doorman.Refresh()
 $before = $doorman.TotalProcessorTime
-Start-Sleep 30
+$samples = Get-Counter '\Thread(doorman-trial/*)\Context Switches/sec' -SampleInterval 10 -MaxSamples 3
 $doorman.Refresh()
-Write-Host "Idle: $('{0:0.000}' -f (($doorman.TotalProcessorTime - $before).TotalSeconds / 30 / $env:NUMBER_OF_PROCESSORS * 100)) % of the whole processor"
+$share = ($doorman.TotalProcessorTime - $before).TotalSeconds / 30 / $env:NUMBER_OF_PROCESSORS * 100
+$wakes = ($samples | ForEach-Object { ($_.CounterSamples | Measure-Object CookedValue -Sum).Sum } | Measure-Object -Average).Average
+Write-Host ('Idle: {0:0.000} % of the whole processor, {1:0.0} wake-ups each second' -f $share, $wakes)
 Stop-Doorman $doorman
-$world.Kill()

@@ -22,17 +22,19 @@ pub struct Measurement {
     pub upload: f64,
     pub idle: Delays,
     pub under_load: Delays,
-    /// Until a new connection has its first answer.
+    /// Until a new connection is open.
+    pub connecting: Delays,
+    /// Until it has its first answer.
     pub new_connections: Delays,
 }
 
 /// Takes about four times as long.
 pub fn measure(server: IpAddr, time: Duration) -> io::Result<Measurement> {
     let idle = echo(server, time)?;
-    let new_connections = connect(server, 50)?;
+    let [connecting, new_connections] = connect(server, 100)?;
     let download = download(server, time, || Ok(()))?.0;
     let under_load = self::download(server, time, || echo(server, time - RUN_UP))?.1;
-    Ok(Measurement { download, upload: upload(server, time)?, idle, under_load, new_connections })
+    Ok(Measurement { download, upload: upload(server, time)?, idle, under_load, connecting, new_connections })
 }
 
 /// Lets something else happen as soon as the line is full. Returns the speed, too.
@@ -125,20 +127,21 @@ fn echo(server: IpAddr, time: Duration) -> io::Result<Delays> {
     })
 }
 
-fn connect(server: IpAddr, count: usize) -> io::Result<Delays> {
-    let mut delays = Vec::new();
+fn connect(server: IpAddr, count: usize) -> io::Result<[Delays; 2]> {
+    let (mut opened, mut answered) = (Vec::new(), Vec::new());
     for _ in 0..count {
         let start = Instant::now();
-        let mut stream = TcpStream::connect_timeout(&SocketAddr::new(server, WEB), LONGEST)?;
+        let mut stream = TcpStream::connect(SocketAddr::new(server, WEB))?;
+        opened.push(start.elapsed());
         stream.set_read_timeout(Some(LONGEST))?;
         stream.write_all(b"GET / HTTP/1.1\r\nHost: connect.example\r\n\r\n")?;
         let mut answer = [0; 1];
         if stream.read(&mut answer).is_ok_and(|length| length == 1) {
-            delays.push(start.elapsed());
+            answered.push(start.elapsed());
         }
         thread::sleep(Duration::from_millis(5));
     }
-    Ok(Delays::new(delays, count))
+    Ok([opened, answered].map(|delays| Delays::new(delays, count)))
 }
 
 fn mbits(bytes: u64, time: Duration) -> f64 {
@@ -173,9 +176,12 @@ impl Delays {
 impl fmt::Display for Measurement {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         write!(formatter, r#"{{"download":{:.1},"upload":{:.1}"#, self.download, self.upload)?;
-        for (name, delays) in
-            [("idle", &self.idle), ("under_load", &self.under_load), ("new_connections", &self.new_connections)]
-        {
+        for (name, delays) in [
+            ("idle", &self.idle),
+            ("under_load", &self.under_load),
+            ("connecting", &self.connecting),
+            ("new_connections", &self.new_connections),
+        ] {
             let (median, slow, lost) = (delays.percentile(50), delays.percentile(95), delays.lost());
             write!(formatter, r#","{name}":{median:.3},"{name}_95":{slow:.3},"{name}_lost":{lost:.2}"#)?;
         }
