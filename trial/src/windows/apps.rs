@@ -20,8 +20,13 @@ use windows_sys::Win32::System::Threading::{
 use super::check;
 use crate::packet::{Ends, Protocol};
 
-/// The process that has this end of a connection. None if it has closed the connection already.
-pub fn owner(protocol: Protocol, ends: Ends) -> io::Result<Option<u32>> {
+/// The program that has this end of a connection. None if Windows doesn't say, or if it is gone.
+pub fn app_with(protocol: Protocol, ends: Ends) -> Option<String> {
+    owner(protocol, ends).unwrap_or_default().and_then(path_of)
+}
+
+/// None if nobody has the connection any more.
+fn owner(protocol: Protocol, ends: Ends) -> io::Result<Option<u32>> {
     match protocol {
         Protocol::Tcp => owner_of_connection(ends),
         Protocol::Udp => owner_of_port(ends.source),
@@ -29,7 +34,7 @@ pub fn owner(protocol: Protocol, ends: Ends) -> io::Result<Option<u32>> {
 }
 
 /// None if the process is gone, or if Windows doesn't say more about it, as for its own core.
-pub fn path_of(process: u32) -> Option<String> {
+fn path_of(process: u32) -> Option<String> {
     // SAFETY: the buffer is as long as it says, and the handle is closed once.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);

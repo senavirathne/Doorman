@@ -6,6 +6,7 @@ pub mod filter;
 mod network;
 mod relay;
 pub mod run;
+pub mod service;
 mod ways;
 mod wintun;
 pub mod world;

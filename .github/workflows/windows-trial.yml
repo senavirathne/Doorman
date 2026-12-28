@@ -4,7 +4,7 @@ name: Windows trial
 on:
   push:
     branches: [windows]
-    paths: ["trial/**", ".github/workflows/windows-trial.yml"]
+    paths: ["trial/**", "!trial/vm/**", ".github/workflows/windows-trial.yml"]
 
 permissions:
   contents: read
@@ -49,11 +49,12 @@ jobs:
         part:
           - test
           - filter
+          - crash
           - internet
-          - measure 100 10 6
+          - measure 100 10 4
           - measure 1000 2 6
-          - measure 1000 2 3 1500
-          - measure 10000 0 3
+          - measure 100 60 3
+          - measure 1000 2 2 9000
         include:
           - { kind: x64, runner: windows-2025, wintun: amd64 }
           - { kind: ARM64, runner: windows-11-arm, wintun: arm64 }

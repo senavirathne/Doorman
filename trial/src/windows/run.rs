@@ -1,12 +1,11 @@
 //! Doorman on Windows, as far as the trial needs it.
 
-use std::collections::HashMap;
 use std::env;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::ptr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,8 +20,9 @@ use super::calls::Calls;
 use super::filter::{Condition, Direction, Filters, Verdict, Watch};
 use super::relay::Relay;
 use super::ways::Ways;
-use super::wintun::Adapter;
+use super::wintun::{self, Adapter};
 use super::{network, wide};
+use crate::log;
 use crate::redirect::Redirect;
 use crate::routes::{Prefix, Route};
 use crate::rules::Rules;
@@ -51,6 +51,10 @@ pub struct Settings {
 }
 
 pub fn run(settings: &Settings) -> io::Result<()> {
+    run_with(settings, || ())
+}
+
+pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> {
     let start = Instant::now();
     let stop = Stop::new()?;
     let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER)?);
@@ -67,6 +71,7 @@ pub fn run(settings: &Settings) -> io::Result<()> {
 
     let runtime = Runtime::new()?;
     let (listeners, redirects) = listen(&runtime, ADDRESSES)?;
+    let (newcomers, welcomed) = mpsc::channel();
     let relay = Arc::new(Relay {
         adapter: adapter.clone(),
         ways: ways.clone(),
@@ -74,7 +79,9 @@ pub fn run(settings: &Settings) -> io::Result<()> {
         redirects,
         rules: settings.rules.clone(),
         throttles: Mutex::default(),
-        reported: Mutex::new(HashMap::new()),
+        reported: Mutex::default(),
+        apps: Mutex::default(),
+        newcomers,
     });
     let watching = relay.clone();
     let watch = Watch::new(move |decided| {
@@ -87,11 +94,14 @@ pub fn run(settings: &Settings) -> io::Result<()> {
         runtime.spawn(relay.clone().accept(listener));
     }
 
+    let welcoming = relay.clone();
+    thread::spawn(move || welcoming.welcome(welcomed)); // it ends with this program
     thread::scope(|scope| {
         let packets = scope.spawn(|| relay.pass_packets());
         ways.update()?;
         let following = scope.spawn(|| ways.follow(stop.handle()));
-        println!("ready\t{} ms\tWintun {version}", start.elapsed().as_millis());
+        log!("ready\t{} ms\tWintun {version}", start.elapsed().as_millis());
+        on_ready();
         stop.wait(settings.time)?;
         stop.set();
         adapter.stop();
@@ -103,8 +113,13 @@ pub fn run(settings: &Settings) -> io::Result<()> {
     if settings.is_strict {
         Filters::remove_lasting()?; // someone has stopped Doorman, so the restrictions end too
     }
-    println!("stopped");
+    log!("stopped");
     Ok(())
+}
+
+/// For when Doorman is uninstalled.
+pub fn remove_driver() -> io::Result<()> {
+    wintun::remove_driver(&library()?)
 }
 
 /// Lets a running Doorman end in the usual way.

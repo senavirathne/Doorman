@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use socket2::SockRef;
@@ -20,6 +21,7 @@ use super::ways::Ways;
 use super::wintun::Adapter;
 use crate::doorman::requested_host::requested_host;
 use crate::doorman::throttle::{Pace, Throttles};
+use crate::log;
 use crate::packet::{Ends, Packet, Protocol};
 use crate::redirect::Redirect;
 use crate::rules::Rules;
@@ -39,6 +41,10 @@ pub(crate) struct Relay {
     pub throttles: Mutex<Throttles>,
     /// The program of each new connection, as Windows' filter has reported it, and when.
     pub reported: Mutex<HashMap<Ends, (String, Instant)>>,
+    /// The program of each open connection, and how long it took to find out. None if Windows doesn't say.
+    pub apps: Mutex<HashMap<Ends, (Option<String>, Duration)>>,
+    /// First packets on their way to `welcome`.
+    pub newcomers: Sender<Vec<u8>>,
 }
 
 impl Relay {
@@ -50,17 +56,49 @@ impl Relay {
             if ends.destination.ip().is_multicast() {
                 continue; // Windows sends these through all adapters
             }
-            if packet.protocol() == Protocol::Udp {
-                self.calls.send(&packet);
-                continue;
-            }
-            let redirect = self.redirect(ends.source.is_ipv4());
-            if let Some(ends) = redirect.new_ends(ends, packet.is_first(), Instant::now()) {
-                packet.readdress(ends);
-                self.adapter.send(packet.bytes().len(), |room| room.copy_from_slice(packet.bytes()));
+            let is_new = match packet.protocol() {
+                Protocol::Tcp => packet.is_first(),
+                Protocol::Udp => !self.calls.send(&packet),
+            };
+            if is_new {
+                let _ = self.newcomers.send(packet.bytes().to_vec()); // it only fails when Doorman ends
+            } else if packet.protocol() == Protocol::Tcp {
+                self.redirect_packet(&mut packet);
             }
         }
         Ok(())
+    }
+
+    /// Finds out which app begins a connection, and only then lets it begin. The app waits for the answer in the meantime,
+    /// so even one that quits right after is still there.
+    pub fn welcome(&self, newcomers: Receiver<Vec<u8>>) {
+        for mut bytes in newcomers {
+            let mut packet = Packet::read(&mut bytes).expect("this has been a packet before");
+            let ends = packet.ends();
+            match packet.protocol() {
+                Protocol::Tcp => {
+                    self.apps.lock().unwrap().entry(ends).or_insert_with(|| {
+                        let start = Instant::now();
+                        (apps::app_with(Protocol::Tcp, ends), start.elapsed())
+                    });
+                    self.redirect_packet(&mut packet);
+                }
+                Protocol::Udp => {
+                    if !self.calls.send(&packet) {
+                        self.calls.begin(ends);
+                        self.calls.send(&packet);
+                    }
+                }
+            }
+        }
+    }
+
+    fn redirect_packet(&self, packet: &mut Packet) {
+        let ends = packet.ends();
+        if let Some(ends) = self.redirect(ends.source.is_ipv4()).new_ends(ends, packet.is_first(), Instant::now()) {
+            packet.readdress(ends);
+            self.adapter.send(packet.bytes().len(), |room| room.copy_from_slice(packet.bytes()));
+        }
     }
 
     fn redirect(&self, is_ipv4: bool) -> &Redirect {
@@ -79,24 +117,29 @@ impl Relay {
                         }
                     });
                 }
-                Err(error) => println!("problem\tcan’t accept a connection: {error}"),
+                Err(error) => log!("problem\tcan’t accept a connection: {error}"),
             }
         }
     }
 
     async fn pass(&self, mut app: TcpStream, ends: Ends, after: impl FnOnce()) {
         let start = Instant::now();
-        // Now, because it may close the connection soon.
-        let owner = apps::owner(Protocol::Tcp, ends).unwrap_or_default();
-        let path = owner.and_then(apps::path_of);
+        let (path, search) = self.apps.lock().unwrap().remove(&ends).unwrap_or_default();
         let mut first = Vec::new();
         let site = if SITES.contains(&ends.destination.port()) { site(&mut app, &mut first).await } else { None };
+        let named = start.elapsed();
         let (sent, received) = (AtomicU64::new(0), AtomicU64::new(0));
+        let connected = OnceLock::new();
         let result = if self.rules.blocks(site.as_ref()) {
             Err("blocked".to_string())
         } else {
             let limits = self.rules.limits_for(path.as_deref(), site.as_ref());
-            let result = self.pass_on(&mut app, ends.destination, &first, &limits, [&sent, &received]).await;
+            let connecting = async {
+                let server = self.connect(ends.destination).await?;
+                let _ = connected.set(start.elapsed());
+                Ok(server)
+            };
+            let result = self.pass_on(&mut app, connecting, &first, &limits, [&sent, &received]).await;
             result.map_err(|error| format!("ended: {error}"))
         };
         if result.is_err() {
@@ -108,8 +151,8 @@ impl Relay {
         let time = start.elapsed();
         let reported = self.report(&ends).await;
         let counts = [sent, received].map(|count| count.load(Ordering::Relaxed));
-        println!(
-            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms\t{}",
+        log!(
+            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms\t{}\tapp {:.1} ms, site {:.1} ms, connected {:.1} ms",
             path.as_deref().unwrap_or("?"),
             reported.as_ref().map_or("?", |(app, _)| app),
             site.as_ref().map_or("?".to_string(), Hostname::to_string),
@@ -120,6 +163,9 @@ impl Relay {
             reported.as_ref().map_or("no report".into(), |(_, at)| {
                 format!("reported after {} ms", at.saturating_duration_since(start).as_millis())
             }),
+            search.as_secs_f64() * 1e3,
+            named.as_secs_f64() * 1e3,
+            connected.get().copied().unwrap_or_default().as_secs_f64() * 1e3,
         );
     }
 
@@ -139,12 +185,12 @@ impl Relay {
     async fn pass_on(
         &self,
         app: &mut TcpStream,
-        server: SocketAddr,
+        server: impl Future<Output = io::Result<TcpStream>>,
         first: &[u8],
         limits: &[&SpeedLimit],
         counts: [&AtomicU64; 2],
     ) -> io::Result<()> {
-        let mut server = self.connect(server).await?;
+        let mut server = server.await?;
         app.set_nodelay(true)?; // the app has its own way to collect small amounts
         server.set_nodelay(true)?;
         server.write_all(first).await?;

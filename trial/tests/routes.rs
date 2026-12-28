@@ -74,7 +74,17 @@ fn doorman_offers_no_way_that_nobody_has() {
     assert!(to_cover(&[]).is_empty());
 }
 
-/// They never leave the PC or its cable, and a route to one address can be the way to the server of a VPN.
+/// Such as to a DNS server, or to the server of a VPN. There are no halves of it, but Doorman's metric is lower.
+#[test]
+fn a_route_to_one_address_is_covered_by_itself() {
+    let routes = [route("0.0.0.0/0", ETHERNET, 25), route("203.0.113.9/32", ETHERNET, 25)];
+    assert_eq!(to_cover(&routes), prefixes(&["0.0.0.0/1", "128.0.0.0/1", "203.0.113.9/32"]));
+    let doorman = Route { interface: DOORMAN, metric: 0, ..routes[1] };
+    assert_eq!(way(&[routes[0], routes[1], doorman], "203.0.113.9"), Some(DOORMAN));
+    assert_eq!(to_cover(&[route("2001:db8:1::7/128", ETHERNET, 25)]), prefixes(&["2001:db8:1::7/128"]));
+}
+
+/// They never leave the PC or its cable.
 #[test]
 fn some_routes_stay_as_they_are() {
     for text in [
@@ -83,12 +93,10 @@ fn some_routes_stay_as_they_are() {
         "224.0.0.0/4",
         "255.255.255.255/32",
         "169.254.0.0/16",
-        "192.168.1.255/32",
-        "203.0.113.9/32",
         "::1/128",
         "ff00::/8",
         "fe80::/64",
-        "2001:db8:1::7/128",
+        "fe80::1/128",
     ] {
         assert!(to_cover(&[route(text, ETHERNET, 25)]).is_empty(), "{text}");
     }
@@ -97,8 +105,10 @@ fn some_routes_stay_as_they_are() {
 /// Printers and other devices at home stay reachable as before.
 #[test]
 fn the_own_network_stays_as_it_is() {
-    let own_network = Route { is_own_network: true, ..route("192.168.1.0/24", ETHERNET, 281) };
-    assert!(to_cover(&[own_network]).is_empty());
+    for text in ["192.168.1.0/24", "192.168.1.5/32", "192.168.1.255/32"] {
+        let own_network = Route { is_own_network: true, ..route(text, ETHERNET, 281) };
+        assert!(to_cover(&[own_network]).is_empty());
+    }
     assert_eq!(to_cover(&[route("192.168.0.0/16", VPN, 5)]), prefixes(&["192.168.0.0/17", "192.168.128.0/17"]));
 }
 

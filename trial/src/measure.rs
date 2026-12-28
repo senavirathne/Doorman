@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use socket2::SockRef;
+
 use crate::server::{ECHO, WEB};
 
 const CONNECTIONS: usize = 4;
@@ -65,6 +67,7 @@ fn download<T>(server: IpAddr, time: Duration, meanwhile: impl FnOnce() -> io::R
 fn upload(server: IpAddr, time: Duration) -> io::Result<f64> {
     let connection = || -> io::Result<f64> {
         let mut stream = TcpStream::connect((server, WEB))?;
+        SockRef::from(&stream).set_send_buffer_size(4 << 20)?; // else this would be what limits the speed
         stream.write_all(b"POST /upload HTTP/1.1\r\nHost: upload.example\r\n\r\n")?;
         let (block, start) = (vec![b'x'; 256 << 10], Instant::now());
         while start.elapsed() < time {

@@ -1,4 +1,8 @@
 use std::error::Error;
+use std::io::Write;
+use std::net::{IpAddr, TcpStream};
+use std::process::Command;
+use std::thread;
 use std::time::Duration;
 
 use doorman_trial::{measure, server};
@@ -6,18 +10,22 @@ use doorman_trial::{measure, server};
 const HELP: &str = "\
 trial serve <address>              the servers of the test network, for a real line
 trial measure <address> <seconds>  how fast the network to those servers is
+trial quick <address> <count>      so many programs that send something and quit at once
 
 Only on Windows, and only for administrators:
 trial world <Mbit/s> <delay in ms> <seconds>
     a network with these servers, for 198.18.0.0/15 and 2001:db8::/32
 trial run [--only <prefix>] [--block-app <path>] [--block-site <name>] [--limit <name or path>=<Mbit/s>]
-          [--around <path>] [--strict] [--refuse-quic] [--mtu <bytes>] [--seconds <number>]
+          [--around <path>] [--strict] [--refuse-quic] [--mtu <bytes>] [--log <file>] [--seconds <number>]
     Doorman with Wintun
+trial service [the same options]
+    the same as a service, which only Windows can start
 trial stop
 trial filter [--block-app <path>] [--block-to <prefix>] [--watch] --seconds <number>
     Windows' own filter alone
 trial forget
-    removes the restrictions that stayed after a strict Doorman has crashed";
+    removes the restrictions that stayed after a strict Doorman has crashed
+trial remove-driver";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let words: Vec<String> = std::env::args().skip(1).collect();
@@ -26,6 +34,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         ["measure", address, time] => {
             println!("{}", measure::measure(address.parse()?, seconds(time)?)?);
             Ok(())
+        }
+        ["quick", address, count] => {
+            let mut programs = Vec::new();
+            for _ in 0..count.parse()? {
+                programs.push(Command::new(std::env::current_exe()?).args(["send-and-quit", address]).spawn()?);
+                thread::sleep(Duration::from_millis(5));
+            }
+            for mut program in programs {
+                program.wait()?;
+            }
+            Ok(())
+        }
+        ["send-and-quit", address] => {
+            let mut stream = TcpStream::connect((address.parse::<IpAddr>()?, server::WEB))?;
+            Ok(stream.write_all(b"GET / HTTP/1.1\r\nHost: quick.test\r\n\r\n")?)
         }
         #[cfg(windows)]
         [command, ..] => on_windows::run(command, &words[1..]),
@@ -42,9 +65,10 @@ mod on_windows {
     use std::error::Error;
     use std::thread;
 
+    use doorman_trial::log;
     use doorman_trial::routes::Prefix;
     use doorman_trial::windows::filter::{Condition, Direction, Filters, Verdict, Watch};
-    use doorman_trial::windows::{run, world};
+    use doorman_trial::windows::{run, service, world};
 
     use super::{HELP, seconds};
 
@@ -53,9 +77,11 @@ mod on_windows {
     pub fn run(command: &str, words: &[String]) -> Result<(), Box<dyn Error>> {
         match command {
             "run" => Ok(run::run(&settings(words)?)?),
+            "service" => Ok(service::run(settings(words)?)?),
             "stop" => Ok(run::stop()?),
             "filter" => filter(words),
             "forget" => Ok(Filters::remove_lasting()?),
+            "remove-driver" => Ok(run::remove_driver()?),
             "world" => {
                 let [speed, delay, time] = words else { return Err(HELP.into()) };
                 Ok(world::run(&world::Settings {
@@ -69,7 +95,7 @@ mod on_windows {
     }
 
     fn settings(words: &[String]) -> Result<run::Settings, Box<dyn Error>> {
-        let mut settings = run::Settings { mtu: 65_535, ..Default::default() };
+        let mut settings = run::Settings { mtu: 1500, ..Default::default() };
         let mut words = words.iter();
         while let Some(option) = words.next() {
             let mut value = || words.next().ok_or(HELP);
@@ -81,6 +107,7 @@ mod on_windows {
                 "--around" => settings.around.push(value()?.clone()),
                 "--mtu" => settings.mtu = value()?.parse()?,
                 "--seconds" => settings.time = Some(seconds(value()?)?),
+                "--log" => log::to_file(value()?.as_ref())?,
                 "--strict" => settings.is_strict = true,
                 "--refuse-quic" => settings.refuses_quic = true,
                 _ => return Err(HELP.into()),

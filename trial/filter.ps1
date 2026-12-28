@@ -31,14 +31,21 @@ $other = Get-Site open.test
 Write-Host "        another site at the same address: $(if ($other -match 'This is') { 'still there' } else { 'out of reach too' })"
 $filter.Kill()
 
-Write-Host '== A speed limit, with the policies that Windows has for that'
-New-NetQosPolicy -Name DoormanTrial -AppPathNameMatchCondition 'Tested app.exe' -ThrottleRateActionBitsPerSecond 4000000 -PolicyStore ActiveStore | Out-Null
-Start-Sleep 2
+Write-Host '== A speed limit, with the policies that Windows has for that, over the real network card'
 $file = "$out/upload.bin"
 [IO.File]::WriteAllBytes($file, [byte[]]::new(3MB))
-$up = & $app --silent --output NUL --write-out '%{speed_upload}' --max-time 20 --upload-file $file http://198.18.0.10/upload
-$down = & $app --silent --output NUL --write-out '%{speed_download}' --max-time 20 http://198.18.0.10/download/20000000
-Write-Host ('        limit 4 Mbit/s: upload {0:0.0} Mbit/s, download {1:0.0} Mbit/s' -f ([double]$up * 8 / 1e6), ([double]$down * 8 / 1e6))
+function Show-Speeds([string]$when) {
+    $up = & $app --silent --output NUL --write-out '%{speed_upload}' --max-time 30 --request POST --data-binary "@$file" https://speed.cloudflare.com/__up
+    $down = & $app --silent --output NUL --write-out '%{speed_download}' --max-time 30 'https://speed.cloudflare.com/__down?bytes=20000000'
+    Write-Host ("        ${when}: upload {0:0.0} Mbit/s, download {1:0.0} Mbit/s" -f ([double]$up * 8 / 1e6), ([double]$down * 8 / 1e6))
+}
+Show-Speeds 'without a limit'
+$qos = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\QoS'
+New-Item $qos -Force | Out-Null
+Set-ItemProperty $qos 'Do not use NLA' '1' # else the policies are only for the networks of companies
+New-NetQosPolicy -Name DoormanTrial -AppPathNameMatchCondition 'Tested app.exe' -ThrottleRateActionBitsPerSecond 4000000 -PolicyStore ActiveStore | Out-Null
+Start-Sleep 3
+Show-Speeds 'with a limit of 4 Mbit/s'
 Remove-NetQosPolicy -Name DoormanTrial -PolicyStore ActiveStore -Confirm:$false
 
 Write-Host '== Names, from the questions that apps ask Windows'

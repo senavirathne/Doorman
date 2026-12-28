@@ -31,6 +31,7 @@ struct Library {
     close_adapter: unsafe extern "system" fn(Handle),
     get_adapter_luid: unsafe extern "system" fn(Handle, *mut u64),
     get_running_driver_version: unsafe extern "system" fn() -> u32,
+    delete_driver: unsafe extern "system" fn() -> i32,
     start_session: unsafe extern "system" fn(Handle, u32) -> Handle,
     end_session: unsafe extern "system" fn(Handle),
     get_read_wait_event: unsafe extern "system" fn(Handle) -> HANDLE,
@@ -59,6 +60,7 @@ impl Library {
                     module,
                     c"WintunGetRunningDriverVersion",
                 )?),
+                delete_driver: mem::transmute::<Function, _>(function(module, c"WintunDeleteDriver")?),
                 start_session: mem::transmute::<Function, _>(function(module, c"WintunStartSession")?),
                 end_session: mem::transmute::<Function, _>(function(module, c"WintunEndSession")?),
                 get_read_wait_event: mem::transmute::<Function, _>(function(module, c"WintunGetReadWaitEvent")?),
@@ -83,6 +85,13 @@ type Function = unsafe extern "system" fn() -> isize;
 fn function(module: HMODULE, name: &CStr) -> io::Result<Function> {
     // SAFETY: the module is loaded, and the name ends with a 0.
     unsafe { GetProcAddress(module, name.as_ptr().cast()) }.ok_or_else(io::Error::last_os_error)
+}
+
+/// Removes the driver from Windows. It fails while an adapter is in use.
+pub fn remove_driver(library: &Path) -> io::Result<()> {
+    let library = Library::load(library)?;
+    // SAFETY: it takes nothing.
+    if unsafe { (library.delete_driver)() } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
 pub struct Adapter {

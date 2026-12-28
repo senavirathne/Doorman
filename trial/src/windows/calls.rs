@@ -16,6 +16,7 @@ use super::ways::Ways;
 use super::wintun::Adapter;
 use super::{apps, network, relay};
 use crate::doorman::quic::refuse_quic;
+use crate::log;
 use crate::packet::{self, Ends, Packet, Protocol};
 
 const QUIC: u16 = 443;
@@ -61,26 +62,27 @@ impl Calls {
         Ok(Self { adapter, ways, runtime, refuser, open: Arc::default() })
     }
 
-    pub fn send(&self, packet: &Packet) {
+    /// Returns false if this call hasn't begun yet.
+    pub fn send(&self, packet: &Packet) -> bool {
         let ends = packet.ends();
-        let is_refused = ends.destination.port() == QUIC && self.refuser.is_some();
-        let key = Key { app: ends.source, refused: is_refused.then_some(ends.destination) };
-        let known = self.open.lock().unwrap().get(&key).cloned();
-        let call = match known {
-            Some(call) => call,
-            None => match self.begin(key, ends) {
-                Ok(call) => call,
-                Err(error) => return println!("problem\tcan’t pass on UDP to {}: {error}", ends.destination),
-            },
-        };
-        let to = if is_refused { self.refuser.expect("it refuses this") } else { ends.destination };
+        let key = self.key(ends);
+        let Some(call) = self.open.lock().unwrap().get(&key).cloned() else { return false };
+        let to = if key.refused.is_some() { self.refuser.expect("it refuses this") } else { ends.destination };
         // If there is no room for it, it is lost, as on any network.
         if SockRef::from(&call.socket).send_to(packet.payload(), &to.into()).is_ok() {
             call.sent.fetch_add(packet.payload().len() as u64, Ordering::Relaxed);
         }
+        true
     }
 
-    fn begin(&self, key: Key, ends: Ends) -> io::Result<Arc<Call>> {
+    pub fn begin(&self, ends: Ends) {
+        if let Err(error) = self.try_to_begin(ends) {
+            log!("problem\tcan’t pass on UDP to {}: {error}", ends.destination);
+        }
+    }
+
+    fn try_to_begin(&self, ends: Ends) -> io::Result<()> {
+        let key = self.key(ends);
         let is_ipv4 = ends.source.is_ipv4() || key.refused.is_some();
         let _inside = self.runtime.enter();
         let socket = std::net::UdpSocket::bind((relay::any(is_ipv4), 0))?;
@@ -89,20 +91,18 @@ impl Calls {
             network::use_interface(&socket, is_ipv4, way)?;
         }
         socket.set_nonblocking(true)?;
-        let app = apps::owner(Protocol::Udp, ends)?.and_then(apps::path_of);
         let call = Arc::new(Call {
             socket: UdpSocket::from_std(socket)?,
-            app,
+            app: apps::app_with(Protocol::Udp, ends),
             sent: AtomicU64::new(0),
             received: AtomicU64::new(0),
         });
         self.open.lock().unwrap().insert(key, call.clone());
-        let (adapter, open, receiving) = (self.adapter.clone(), self.open.clone(), call.clone());
+        let (adapter, open) = (self.adapter.clone(), self.open.clone());
         self.runtime.spawn(async move {
-            let call = receiving;
             call.receive(&adapter, key).await;
             open.lock().unwrap().remove(&key);
-            println!(
+            log!(
                 "udp\t{}\t{}\t{}\t{}\t{}",
                 call.app.as_deref().unwrap_or("?"),
                 ends.destination,
@@ -111,7 +111,12 @@ impl Calls {
                 call.received.load(Ordering::Relaxed),
             );
         });
-        Ok(call)
+        Ok(())
+    }
+
+    fn key(&self, ends: Ends) -> Key {
+        let is_refused = ends.destination.port() == QUIC && self.refuser.is_some();
+        Key { app: ends.source, refused: is_refused.then_some(ends.destination) }
     }
 }
 

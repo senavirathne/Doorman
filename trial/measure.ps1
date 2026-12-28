@@ -1,11 +1,12 @@
 # measure.ps1 <Mbit/s> <delay in ms, each way> <rounds>: compares the test network with and without Doorman, in turns.
-param([Parameter(Mandatory)][int]$speed, [Parameter(Mandatory)][double]$delay, [int]$rounds = 4, [int]$mtu = 65535)
+param([Parameter(Mandatory)][int]$speed, [Parameter(Mandatory)][double]$delay, [int]$rounds = 4, [int]$mtu = 1500)
 . $PSScriptRoot/common.ps1
 
 $measure = "$out/Measure.exe"
 Copy-Item $trial $measure -Force
 $world = Start-Trial world 'world', $speed, $delay, 1500
 $results = @{ without = @(); with = @() }
+$phases = @()
 
 function Measure-Without { $results.without += & $measure measure 198.18.0.10 5 | ConvertFrom-Json }
 
@@ -19,6 +20,8 @@ function Measure-With {
     $result | Add-Member processor ($share * 100)
     $result | Add-Member memory ($doorman.PeakWorkingSet64 / 1MB)
     $results.with += $result
+    Start-Sleep 1
+    $script:phases += Get-Log | Select-String 'connect\.example.*\tapp ([\d.]+) ms, site ([\d.]+) ms, connected ([\d.]+) ms' | ForEach-Object { , ($_.Matches[0].Groups[1..3].Value | ForEach-Object { [double]$_ }) }
     Stop-Doorman $doorman
 }
 
@@ -49,6 +52,10 @@ $lines = foreach ($name in 'download', 'upload', 'idle', 'idle_95', 'under_load'
 $lines | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 Write-Host "Doorman's share of the whole processor while measuring: $('{0:0.0}' -f (Get-Median $results.with.processor)) %, memory at most $('{0:0}' -f ($results.with.memory | Measure-Object -Maximum).Maximum) MB"
 Write-Host "(per processor core: $('{0:0}' -f ((Get-Median $results.with.processor) * $env:NUMBER_OF_PROCESSORS)) %)"
+if ($phases) {
+    $texts = 0..2 | ForEach-Object { $part = $_; '{0:0.0}' -f (Get-Median ($phases | ForEach-Object { $_[$part] })) }
+    Write-Host "A new connection, medians: app found in $($texts[0]) ms; from its acceptance, site known after $($texts[1]) ms, connected to the server after $($texts[2]) ms"
+}
 
 # Without traffic
 $doorman = Start-Trial doorman (@('run') + $scope + '--mtu', $mtu, '--seconds', 200)

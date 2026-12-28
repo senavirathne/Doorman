@@ -54,7 +54,7 @@ impl Ways {
             }
         }
         // Such as when a VPN ends, or a network has no IPv6 any more.
-        for route in own.iter().filter(|route| to_cover(&[**route]).len() == 2 && !wanted.contains(&route.prefix)) {
+        for route in own.iter().filter(|route| !route.is_own_network && !wanted.contains(&route.prefix)) {
             network::remove_route(self.luid, route.prefix)?;
         }
         Ok(())

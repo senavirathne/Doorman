@@ -28,13 +28,13 @@ pub fn way_to(routes: &[Route], address: IpAddr) -> Option<u32> {
     leading.min_by_key(|route| (Reverse(route.prefix.length), route.metric)).map(|route| route.interface)
 }
 
-/// The routes that an adapter needs to get all that would go to the others: the two halves of each.
+/// The routes that an adapter with the lowest metric needs to get all that would go to the others: the two halves of each.
 pub fn to_cover(routes: &[Route]) -> Vec<Prefix> {
     let mut covered = Vec::new();
     let away = routes.iter().filter(|route| !route.is_own_network).map(|route| route.prefix);
     let mut routes: Vec<Prefix> = away.filter(Prefix::leads_away).collect();
     routes.sort_by_key(|prefix| prefix.address.is_ipv6());
-    for half in routes.iter().flat_map(Prefix::halves) {
+    for half in routes.iter().flat_map(Prefix::more_exact) {
         if !covered.contains(&half) {
             covered.push(half);
         }
@@ -62,23 +62,27 @@ impl Prefix {
         self.address.is_ipv4() == address.is_ipv4() && differences & self.mask() == 0
     }
 
-    fn halves(&self) -> [Self; 2] {
+    /// Its halves. A single address has none, and stays as it is.
+    fn more_exact(&self) -> Vec<Self> {
+        if self.length == self.bits() {
+            return vec![*self];
+        }
         let length = self.length + 1;
         let upper = number(self.address) | 1 << (128 - u32::from(length));
         let address = match self.address {
             IpAddr::V4(_) => IpAddr::V4(((upper >> 96) as u32).into()),
             IpAddr::V6(_) => IpAddr::V6(upper.into()),
         };
-        [Self { address: self.address, length }, Self { address, length }]
+        vec![Self { address: self.address, length }, Self { address, length }]
     }
 
-    /// Not for single addresses, nor for those that stay on this PC or on one cable.
+    /// Not for addresses that stay on this PC or on one cable.
     fn leads_away(&self) -> bool {
         let is_on_the_spot = match self.address {
-            IpAddr::V4(address) => address.is_loopback() || address.is_link_local(),
+            IpAddr::V4(address) => address.is_loopback() || address.is_link_local() || address.is_broadcast(),
             IpAddr::V6(address) => address.is_loopback() || address.is_unicast_link_local(),
         };
-        self.length < self.bits() && !self.address.is_multicast() && !is_on_the_spot
+        !self.address.is_multicast() && !is_on_the_spot
     }
 
     fn bits(&self) -> u8 {
