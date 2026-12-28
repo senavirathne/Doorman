@@ -17,8 +17,10 @@ function Measure-With {
     $start = Get-Date
     $result = & $measure measure 198.18.0.10 5 | ConvertFrom-Json
     $doorman.Refresh()
-    $share = ($doorman.TotalProcessorTime - $before).TotalSeconds / ((Get-Date) - $start).TotalSeconds / $env:NUMBER_OF_PROCESSORS
-    $result | Add-Member processor ($share * 100)
+    $used = ($doorman.TotalProcessorTime - $before).TotalSeconds
+    $result | Add-Member processor ($used / ((Get-Date) - $start).TotalSeconds / $env:NUMBER_OF_PROCESSORS * 100)
+    # Two downloads and an upload fill the line for five seconds each.
+    $result | Add-Member for_a_gigabyte ($used / ((2 * $result.download + $result.upload) * 5 / 8000))
     $result | Add-Member memory ($doorman.PeakWorkingSet64 / 1MB)
     $results.with += $result
     Start-Sleep 1
@@ -54,6 +56,7 @@ $lines = foreach ($name in 'download', 'upload', 'idle', 'idle_95', 'under_load'
 $lines | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 Write-Host "Doorman's share of the whole processor while measuring: $('{0:0.0}' -f (Get-Median $results.with.processor)) %, memory at most $('{0:0}' -f ($results.with.memory | Measure-Object -Maximum).Maximum) MB"
 Write-Host "(per processor core: $('{0:0}' -f ((Get-Median $results.with.processor) * $env:NUMBER_OF_PROCESSORS)) %)"
+Write-Host "For a gigabyte, it needs $('{0:0.0}' -f (Get-Median $results.with.for_a_gigabyte)) s of one core"
 if ($phases) {
     Write-Host 'A new connection, step by step, each from the one before: median (95 % within)'
     foreach ($step in 0..4) {
