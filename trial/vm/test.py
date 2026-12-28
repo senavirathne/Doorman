@@ -107,6 +107,20 @@ Get-NetConnectionProfile | Format-Table InterfaceAlias, IPv4Connectivity, IPv6Co
 
 
 def test_networks():
+    title("The own network, and connections from outside")
+    check("a device in the own network answers", says("curl.exe --silent --max-time 4 http://10.1.0.1/", "This is 10.1.0.1."))
+    run(r"""
+    New-NetFirewallRule -DisplayName 'Test server' -Direction Inbound -Program $trial -Action Allow | Out-Null
+    $address = (Get-NetIPAddress -InterfaceAlias Ethernet -AddressFamily IPv4).IPAddress
+    Copy-Item $trial C:\trial\server.exe
+    New-NetFirewallRule -DisplayName 'Test server' -Direction Inbound -Program C:\trial\server.exe -Action Allow | Out-Null
+    Start-Process C:\trial\server.exe "serve $address" -WindowStyle Hidden
+    Start-Sleep 2
+    """)
+    address = run("(Get-NetIPAddress -InterfaceAlias Ethernet -AddressFamily IPv4).IPAddress", quiet=True)
+    page = subprocess.run(["curl", "-s", "-m", "5", "-H", "Host: this-pc.test", f"http://{address}/"], capture_output=True, text=True).stdout
+    check("someone else reaches a server on this PC", page == "This is this-pc.test.")
+
     title("Networks that change")
     for what, cable, is_connected in [("the cable is pulled, Wi-Fi goes on", 1, False), ("the cable is back", 1, True),
                                       ("Wi-Fi is gone, the cable goes on", 2, False), ("Wi-Fi is back", 2, True)]:
@@ -195,7 +209,7 @@ def test_vpn():
     run(r"""
     foreach ($file in 'full.conf', 'halves.conf', 'company.conf', 'open.ovpn', 'strict.ovpn') { curl.exe --silent --fail --output "C:\trial\$file" "http://192.168.100.1:8000/file/$file" }
     Start-Process msiexec '/i C:\trial\wireguard.msi /qn DO_NOT_LAUNCH=1' -Wait
-    Start-Process msiexec '/i C:\trial\openvpn.msi /qn ADDLOCAL=OpenVPN,Drivers,Drivers.OvpnDco,Drivers.TAPWindows6' -Wait
+    Start-Process msiexec '/i C:\trial\openvpn.msi /qn' -Wait
     Test-Path 'C:\Program Files\WireGuard\wireguard.exe', 'C:\Program Files\OpenVPN\bin\openvpn.exe'
     """, 400)
     doorman = "Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test AROUND'; Start-Sleep 2"

@@ -43,7 +43,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=trial.test" -addex
     -keyout "$work/site.key" -out "$work/files/site.crt" 2>/dev/null
 sudo tee /etc/nginx/sites-enabled/default >/dev/null <<N
 server {
-    listen 203.0.113.10:80; listen [2001:db8::10]:80;
+    listen 203.0.113.10:80; listen [2001:db8::10]:80; listen 10.1.0.1:80;
     listen 203.0.113.10:443 ssl; listen [2001:db8::10]:443 ssl;
     ssl_certificate $work/files/site.crt; ssl_certificate_key $work/site.key;
     default_type text/plain;
