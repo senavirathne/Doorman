@@ -54,7 +54,7 @@ jobs:
           - internet
           - measure 100 10 4
           - measure 1000 2 6
-          - measure 100 60 10
+          - measure 100 60 4
         include:
           - { kind: x64, runner: windows-2025, wintun: amd64 }
           - { kind: ARM64, runner: windows-11-arm, wintun: arm64 }
