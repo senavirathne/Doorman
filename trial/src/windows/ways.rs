@@ -8,7 +8,7 @@ use std::sync::{Mutex, RwLock};
 use std::thread;
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     CancelMibChangeNotify2, MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, NotifyIpInterfaceChange,
     NotifyRouteChange2,
@@ -23,6 +23,9 @@ use crate::routes::{Prefix, Route, to_cover, way_to};
 
 /// One change often comes with others.
 const PAUSE: Duration = Duration::from_millis(50);
+/// Windows doesn't tell when an adapter gets other DNS servers. After a change, they come within seconds. So Doorman looks
+/// again so often, once each second.
+const MORE_LOOKS: u32 = 5;
 
 pub struct Ways {
     luid: u64,
@@ -88,20 +91,22 @@ impl Ways {
     /// Updates the routes after each change, until the event `stop`. The guard has to know the ways of the others, too.
     pub fn follow(&self, stop: HANDLE, guard: &mut Guard) -> io::Result<()> {
         let changes = Changes::new()?;
+        let mut looks = MORE_LOOKS;
         loop {
-            let result = self.update().and_then(|()| guard.update(&self.others.read().unwrap()));
-            // In the middle of a change, a route can be gone again before Doorman has used it.
-            let time = result.map_or_else(
-                |error| {
-                    log!("problem\tcan’t follow the networks: {error}");
-                    1000
-                },
-                |()| INFINITE,
-            );
+            if let Err(error) = self.update().and_then(|()| guard.update(&self.others.read().unwrap())) {
+                // In the middle of a change, a route can be gone again before Doorman has used it.
+                log!("problem\tcan’t follow the networks: {error}");
+                looks = looks.max(1);
+            }
+            let time = if looks > 0 { 1000 } else { INFINITE };
             // SAFETY: both events are open.
             match unsafe { WaitForMultipleObjects(2, [stop, changes.event].as_ptr(), 0, time) } {
                 WAIT_OBJECT_0 => return Ok(()),
-                _ => thread::sleep(PAUSE),
+                WAIT_TIMEOUT => looks -= 1,
+                _ => {
+                    thread::sleep(PAUSE);
+                    looks = MORE_LOOKS;
+                }
             }
         }
     }
