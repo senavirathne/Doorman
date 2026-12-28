@@ -535,19 +535,30 @@ def test_commercial():
         time.sleep(wait)
 
     run("Uninstall")
+    run("whoami.exe; Get-Process *mullvad* | Format-Table Id, Name, StartTime; Stop-Process -Name mullvad, 'Un_A', 'mullvad-setup' -Force -ErrorAction SilentlyContinue")
     run(MULLVAD + r"""
     if (-not (Test-Path $mullvad)) {
         curl.exe --silent --fail --output C:\trial\mullvad.exe http://192.168.100.1:8000/mullvad.exe
-        $installer = Start-Process C:\trial\mullvad.exe /S -PassThru  # it starts the app, which stays
-        $installer.WaitForExit()
-        "installed: $($installer.ExitCode)"
-        Start-Sleep 10
+        "$((Get-Item C:\trial\mullvad.exe).Length) bytes, $((Get-AuthenticodeSignature C:\trial\mullvad.exe).Status)"
+        $installer = Start-Process C:\trial\mullvad.exe /S -PassThru
+        "the installer has ended: $($installer.WaitForExit(240000)), $($installer.ExitCode)"
     }
+    """, 330)
+    run(r"""
+    Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'mullvad|setup|msiexec|drvinst|devcon|pnputil' -or $_.ExecutablePath -match 'Temp' } | Format-Table ProcessId, ParentProcessId, Name, CommandLine -Wrap
+    Get-ChildItem 'C:\Program Files\Mullvad VPN', 'C:\Program Files\Mullvad VPN\resources' -ErrorAction SilentlyContinue | Format-Table Length, Name
+    Get-ChildItem 'C:\ProgramData\Mullvad VPN', "$env:LOCALAPPDATA\Mullvad VPN" -Recurse -ErrorAction SilentlyContinue | Format-Table Length, FullName
+    Get-Content 'C:\ProgramData\Mullvad VPN\install.log', "$env:LOCALAPPDATA\Mullvad VPN\install.log" -Tail 40 -ErrorAction SilentlyContinue
+    """, 60)
+    machine.picture("installer")
+    run(MULLVAD + r"""
     Get-Service *mullvad* | Format-Table Name, Status, StartType
     & $mullvad version
+    """, 60)
+    run(MULLVAD + r"""
     & $mullvad relay set custom wireguard --help
     & $mullvad lockdown-mode get
-    """, 400)
+    """, 60)
     look("Without Doorman: only installed")
     vpn("lockdown-mode set on")
     look("Without Doorman: the kill switch without a VPN")
