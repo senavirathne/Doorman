@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 $trial = 'C:\trial\doorman-trial.exe'
 $log = 'C:\trial\doorman.txt'
-function Site([string]$name, [string[]]$options) { & curl.exe --silent --show-error --max-time 4 --cacert C:\trial\site.crt --ssl-no-revoke @options "https://$name/" 2>&1 | Out-String | ForEach-Object Trim }
+function Site([string]$name, [string[]]$options, [string]$app = 'curl.exe') { & $app --silent --show-error --max-time 4 --cacert C:\trial\site.crt --ssl-no-revoke @options "https://$name/" 2>&1 | Out-String | ForEach-Object Trim }
 function Milliseconds([double]$most, [scriptblock]$test) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     while (-not (& $test)) { if ($watch.Elapsed.TotalSeconds -gt $most) { return 'never' }; Start-Sleep -Milliseconds 50 }
@@ -82,7 +82,14 @@ def until_sites_answer(seconds, name="open.test"):
     return run(f"Milliseconds {seconds} {{ (Site {name} @('--ipv4', '--max-time', '2')) -match 'This is' }}", quiet=True)
 
 
-DOORMAN = "Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test'"
+BLOCKED_APP = r"C:\trial\blocked.exe"  # a copy of curl.exe
+
+
+def doorman(options=""):
+    """Installs it, or installs it again with other options."""
+    return f"Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test --block-app {BLOCKED_APP} {options}'; Start-Sleep 2"
+
+
 CODE_INTEGRITY = r"""
 "Events of Windows' code integrity about the driver:"
 Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational' } -ErrorAction SilentlyContinue | Where-Object Message -match 'wintun' | Select-Object Id, Message -First 5 | Format-List
@@ -95,6 +102,7 @@ def set_up():
     run(r"""
     'wintun.dll', 'site.crt', 'facts.ps1', 'powershell.zip', 'wireguard.msi', 'openvpn.msi' | ForEach-Object { curl.exe --silent --fail --output "C:\trial\$_" "http://192.168.100.1:8000/$_" }
     Expand-Archive C:\trial\powershell.zip C:\trial\powershell
+    Copy-Item C:\Windows\System32\curl.exe C:\trial\blocked.exe
     certutil.exe -addstore -f Root C:\trial\site.crt | Out-Null
     """, 600)
     run(GET_TRIAL)
@@ -102,10 +110,10 @@ def set_up():
     check("sites answer before Doorman runs", works())
 
     title("Doorman, for everything on this PC")
-    run(DOORMAN)
-    time.sleep(2)
+    run(doorman())
     check("sites answer over IPv4 and IPv6", works())
     check("a blocked site doesn't", blocked())
+    check("a blocked app gets nowhere", not answers("open.test", BLOCKED_APP))
     output = run("ping.exe -n 3 -4 open.test; ping.exe -n 3 -6 open.test; tracert.exe -d -h 4 -w 1000 203.0.113.10")
     check("ping works over IPv4 and IPv6", output.count("Received = 3") == 2)
     run(r"Start-Sleep 6; Get-Content $log | Select-Object -Last 8")
@@ -125,12 +133,12 @@ def clean_up():
     run(r"""
     rasdial.exe Company /disconnect | Out-Null
     Stop-Process -Name openvpn, server -Force -ErrorAction SilentlyContinue
+    Copy-Item C:\Windows\System32\curl.exe C:\trial\blocked.exe
     foreach ($tunnel in 'full', 'halves', 'company') { & 'C:\Program Files\WireGuard\wireguard.exe' /uninstalltunnelservice $tunnel | Out-Null }
     Uninstall
     """)
     run(GET_TRIAL)
-    run(DOORMAN)
-    time.sleep(5)
+    run(doorman() + "; Start-Sleep 3")
     check("Doorman works in the Windows of the test before", works() and blocked())
 
 
@@ -182,8 +190,7 @@ def test_networks():
     move(2)
     change((True, True))
     alone = [change(cables) for _, cables in CHANGES]
-    run(DOORMAN)
-    time.sleep(2)
+    run(doorman())
     for (what, cables), before in zip(CHANGES, alone):
         after = change(cables)
         if any(cables):
@@ -286,8 +293,7 @@ def test_power():
         check("Windows goes to sleep", False)
 
     title("Strict mode")
-    run("Install '--strict --refuse-quic --block-site blocked.test --block-site www.blocked.test'")
-    time.sleep(2)
+    run(doorman("--strict"))
     check("sites answer", works())
     check("the blocked site doesn't", blocked())
     run("sc.exe failure DoormanTrial reset= 0 actions= '\"\"' | Out-Null; Set-Service DoormanTrial -StartupType Disabled; (ServiceProcess).Kill(); Start-Sleep 1", quiet=True)
@@ -330,8 +336,7 @@ def test_integrity():
     check("Windows enforces it", says(enforced, "True", 300))
     check_driver()
     run("Uninstall; & $trial remove-driver")
-    run(DOORMAN)
-    time.sleep(3)
+    run(doorman())
     print("        after a new installation:")
     check_driver()
 
@@ -354,8 +359,7 @@ def test_integrity():
         print("        In this virtual machine, Windows doesn't start with it, even without Doorman.")
         return
     run(r"& C:\trial\facts.ps1")
-    run(DOORMAN)
-    time.sleep(3)
+    run(doorman())
     check_driver()
 
 
@@ -413,10 +417,29 @@ def check_through_vpn(when):
     time_needed = until_sites_answer(25, "only-vpn.test")
     check_vpn(f"{when}: sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
     check("the blocked site doesn't", not answers("blocked.test"))
+    check_no_leaks()
+
+
+def check_no_leaks():
     lines = leaks(6, lambda: run("1..4 | ForEach-Object { Site open.test | Out-Null }", quiet=True))
     check(f"nothing leaks past the VPN ({len(lines)} packets)", not lines)
     for line in lines[:4]:
         print(f"        {line}")
+
+
+def check_aside(options):
+    """The kill switch was there before Doorman, and lets nothing go to it."""
+    time_needed = until_sites_answer(25, "only-vpn.test")
+    check_vpn(f"Doorman gets installed while the VPN is on: it steps aside, sites answer through the VPN after {time_needed} ms",
+              time_needed.isdigit())
+    check("it says why", says("Start-Sleep 2; Get-Content $log", "shuts Doorman out"))
+    check("the blocked app gets nowhere", not answers("open.test", BLOCKED_APP))
+    check_no_leaks()
+    run(doorman(f"{options} --strict"))
+    check("in strict mode, nothing gets out", not answers("open.test") and not answers("only-vpn.test"))
+    run("Uninstall")
+    check("without Doorman, the app that it has blocked works", answers("open.test", BLOCKED_APP))
+    run(doorman(options))
 
 
 def test_vpn():
@@ -439,7 +462,6 @@ def test_vpn():
     lines = leaks(8, lambda: run("1..4 | ForEach-Object { Site open.test | Out-Null }", quiet=True))
     check(f"without a VPN, the test sees what goes over the cable ({len(lines)} packets)", len(lines) > 8)
     check("the site for VPNs doesn't answer without one", not answers("only-vpn.test"))
-    doorman = "Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test OPTIONS'; Start-Sleep 2"
     # Unlike others, it makes no route to its server. Its driver sends in the name of this program.
     knows_wireguard = r'--vpn "C:\Program Files\WireGuard\wireguard.exe"'
     vpns = [
@@ -454,13 +476,11 @@ def test_vpn():
         run(up)
         time_needed = until_sites_answer(25, "only-vpn.test")
         check_vpn(f"without Doorman, sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
-        run(doorman.replace("OPTIONS", options))
-        what = "Doorman gets installed while the VPN is on"
+        run(doorman(options))
         if name == "WireGuard with its kill switch":
-            answers("only-vpn.test")  # it notices when somebody tries
-            check(f"{what}: it says that the VPN has to connect again", says("Start-Sleep 2; Get-Content $log", "shuts Doorman out"))
+            check_aside(options)
         else:
-            check_through_vpn(what)
+            check_through_vpn("Doorman gets installed while the VPN is on")
         run(down)
         time_needed = until_sites_answer(30)
         check_vpn(f"the VPN ends: sites answer after {time_needed} ms", time_needed.isdigit())
@@ -475,7 +495,7 @@ def test_vpn():
     up, down = wireguard("company")
     run(up)
     print(f"        without Doorman, a server of the company answers after {until_sites_answer(20, 'office.test')} ms")
-    run(doorman.replace("OPTIONS", f"{knows_wireguard} --block-site secret.office.test"))
+    run(doorman(f"{knows_wireguard} --block-site secret.office.test"))
     time_needed = until_sites_answer(20, "office.test")
     check_vpn(f"a server of the company answers after {time_needed} ms", time_needed.isdigit())
     check("another site answers", answers("open.test"))
@@ -531,7 +551,7 @@ def test_commercial():
     look("Without Doorman: connected")
     vpn("disconnect", "lockdown-mode set off")
 
-    run(DOORMAN)
+    run(doorman())
     look("Doorman gets installed while the VPN's service runs, not connected")
     vpn("connect", wait=10)
     look("Doorman runs, and the VPN connects")
@@ -553,9 +573,9 @@ def test_commercial():
     run("Get-CimInstance Win32_Service -Filter \"Name = 'DoormanTrial' or Name like '%mullvad%'\" | ForEach-Object { '{0} started {1}' -f $_.Name, (Get-Process -Id $_.ProcessId).StartTime.ToString('HH:mm:ss.fff') }")
 
 
-def answers(name):
-    """Whether a site answers, over whichever way there is."""
-    return f"This is {name}." in run(f"Site {name}", quiet=True)
+def answers(name, app="curl.exe"):
+    """Whether a site answers this app, over whichever way there is."""
+    return f"This is {name}." in run(f"Site {name} -app {app}", quiet=True)
 
 
 if machine.is_running():
