@@ -6,11 +6,11 @@ mkdir -p "$work/files"
 
 sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-x86 qemu-utils ovmf swtpm xorriso dnsmasq-base \
-    nginx-light wireguard-tools openvpn gcc-mingw-w64-x86-64 imagemagick >/dev/null
+    nginx-light wireguard-tools openvpn tcpdump gcc-mingw-w64-x86-64 imagemagick >/dev/null
 sudo chmod 666 /dev/kvm
 # Ubuntu only lets the program for the security chip (TPM) use a few folders.
 sudo apparmor_parser --remove /etc/apparmor.d/usr.bin.swtpm 2>/dev/null || true
-echo "$(nproc) processors, $(free -g | awk '/Mem/ {print $2}') GB, room: $(df -h --output=avail "$work" | tail -1)"
+echo "$(nproc) processors, nested virtualization: $(cat /sys/module/kvm_*/parameters/nested), $(free -g | awk '/Mem/ {print $2}') GB, room: $(df -h --output=avail "$work" | tail -1)"
 
 # Three cables to the virtual machine: one for the tasks, and two networks as at home. Behind them, a small internet.
 for number in 0 1 2; do
@@ -38,8 +38,9 @@ sudo dnsmasq --no-resolv --no-hosts --bind-interfaces --interface=tap1 --interfa
     --address=/test/203.0.113.10 --address=/test/2001:db8::10 \
     --address=/www.msftconnecttest.com/203.0.113.10 --address=/dns.msftncsi.com/131.107.255.255
 
-# A web server for these names, with a certificate of its own.
-openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=trial.test" -addext "subjectAltName=DNS:*.test" \
+# A web server for these names, with a certificate of its own. curl refuses one for *.test, a whole top-level domain.
+names=DNS:open.test,DNS:blocked.test,DNS:www.blocked.test,DNS:only-vpn.test,DNS:office.test,DNS:secret.office.test
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=open.test" -addext "subjectAltName=$names" \
     -keyout "$work/site.key" -out "$work/files/site.crt" 2>/dev/null
 sudo tee /etc/nginx/sites-enabled/default >/dev/null <<N
 server {

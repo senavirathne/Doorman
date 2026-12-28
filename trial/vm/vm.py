@@ -2,61 +2,47 @@
 
 import base64
 import json
-import os
-import queue
 import shutil
 import socket
 import subprocess
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FIRMWARE = Path("/usr/share/OVMF")
 
 
+class Files(SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
 class Machine:
     def __init__(self, work):
         self.work = Path(work)
-        self.tasks, self.results = queue.Queue(), {}
-        self.has_result = threading.Condition()
+        self.results = {}
+        self.news = threading.Condition()
         self.count = 0
-        self.latest = 0.0  # when the machine has asked for a task
+        self.latest_start = 0.0  # when Windows has said that it is ready for tasks
         self.process = None
-        machine = self
+        files = ThreadingHTTPServer(("192.168.100.1", 8000), partial(Files, directory=self.work / "files"))
+        threading.Thread(target=files.serve_forever, daemon=True).start()
 
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):
-                if self.path.startswith("/file/"):
-                    file = machine.work / "files" / Path(self.path).name
-                    self.answer(file.read_bytes() if file.exists() else b"", 200 if file.exists() else 404)
-                    return
-                machine.latest = time.time()
-                try:
-                    self.answer(json.dumps(machine.tasks.get(timeout=20)).encode())
-                except queue.Empty:
-                    self.answer(b"{}")
-
-            def do_POST(self):
-                result = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                with machine.has_result:
-                    machine.results[result["id"]] = result
-                    machine.has_result.notify_all()
-                self.answer(b"{}")
-
-            def answer(self, body, code=200):
-                self.send_response(code)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, *_):
-                pass
-
-        self.server = ThreadingHTTPServer(("192.168.100.1", 8000), Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+    def listen(self):
+        """Reads what the agent in Windows says over the serial port. The firmware also writes there, without the mark."""
+        for line in self.serial.makefile("r", encoding="ascii", errors="replace"):
+            if not line.startswith("@@"):
+                continue
+            with self.news:
+                if line.strip() == "@@ready":
+                    self.latest_start = time.time()
+                else:
+                    result = json.loads(base64.b64decode(line[2:]))
+                    self.results[result["id"]] = result
+                self.news.notify_all()
 
     def install(self):
         """Takes about twenty minutes. Afterwards, the machine waits for tasks."""
@@ -68,6 +54,7 @@ class Machine:
             self.qmp("send-key", keys=[{"type": "qcode", "data": "spc"}])
             time.sleep(0.5)
         self.wait_until_ready(25 * 60)
+        self.qmp("eject", id="installer-drive", force=True)
 
     def start(self, with_installer=False):
         tpm = self.work / "tpm"
@@ -89,24 +76,27 @@ class Machine:
             "-device", "nvme,drive=disk,serial=disk,bootindex=1",
             "-device", "qemu-xhci", "-device", "usb-tablet", "-vga", "std", "-display", "none",
             "-qmp", f"unix:{self.work}/qmp,server=on,wait=off",
+            "-serial", f"unix:{self.work}/serial,server=on,wait=off",
         ]
         for number in range(3):
             command += ["-netdev", f"tap,id=net{number},ifname=tap{number},script=no,downscript=no",
                         "-device", f"e1000e,netdev=net{number},id=card{number},mac=52:54:00:00:00:0{number}"]
         if with_installer:
             command += ["-drive", f"file={self.work}/windows.iso,if=none,id=installer,media=cdrom,readonly=on",
-                        "-device", "ide-cd,drive=installer,bootindex=0",
+                        "-device", "ide-cd,id=installer-drive,drive=installer,bootindex=0",
                         "-drive", f"file={self.work}/answers.iso,media=cdrom,readonly=on"]
-        self.latest = 0.0
         self.process = subprocess.Popen(command)
         time.sleep(2)
+        self.serial = socket.socket(socket.AF_UNIX)
+        self.serial.connect(str(self.work / "serial"))
+        threading.Thread(target=self.listen, daemon=True).start()
 
     def wait_until_ready(self, seconds):
         start, shown = time.time(), 0
         while time.time() < start + seconds:
             if self.process.poll() is not None:
                 raise RuntimeError("the virtual machine has ended")
-            if self.latest > start:
+            if self.latest_start > start:
                 print(f"        ready after {time.time() - start:.0f} s", flush=True)
                 return
             if time.time() - start > shown * 150:
@@ -116,13 +106,25 @@ class Machine:
         self.picture("not-ready")
         raise TimeoutError("Windows doesn't get ready")
 
+    def wait_until_awake(self, seconds):
+        """After sleep, Windows goes on where it was, so the agent doesn't say that it is ready."""
+        end = time.time() + seconds
+        time.sleep(30)
+        while time.time() < end:
+            try:
+                return self.run("'awake'", 15, quiet=True)
+            except TimeoutError:
+                continue
+        raise TimeoutError("Windows doesn't wake up")
+
     def run(self, script, seconds=300, quiet=False):
         """Runs a script of PowerShell, prints what it says, and returns that."""
         self.count += 1
         number = self.count
-        self.tasks.put({"id": number, "script": script})
-        with self.has_result:
-            if not self.has_result.wait_for(lambda: number in self.results, timeout=seconds):
+        task = json.dumps({"id": number, "script": script}).encode()
+        with self.news:
+            self.serial.sendall(b"@@" + base64.b64encode(task) + b"\n")
+            if not self.news.wait_for(lambda: number in self.results, timeout=seconds):
                 self.picture("no-result")
                 raise TimeoutError("no result")
         output = self.results[number]["output"].strip()

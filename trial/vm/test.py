@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test.py <folder> <part>: tries the trial on a desktop Windows 11 with Secure Boot. The parts are networks, power and vpn."""
+"""test.py <folder> <networks|power|vpn|integrity>: tries the trial on a desktop Windows 11 with Secure Boot."""
 
 import re
 import subprocess
@@ -81,7 +81,7 @@ def blocked(name="blocked.test"):
 title("Windows")
 machine.install()
 run(r"""
-$server = 'http://192.168.100.1:8000/file'
+$server = 'http://192.168.100.1:8000'
 'doorman-trial.exe', 'wintun.dll', 'site.crt', 'facts.ps1', 'powershell.zip', 'wireguard.msi', 'openvpn.msi' | ForEach-Object { curl.exe --silent --fail --output "C:\trial\$_" "$server/$_" }
 Expand-Archive C:\trial\powershell.zip C:\trial\powershell
 certutil.exe -addstore -f Root C:\trial\site.crt | Out-Null
@@ -98,9 +98,11 @@ check("a blocked site doesn't", blocked())
 output = run("ping.exe -n 3 -4 open.test; ping.exe -n 3 -6 open.test; tracert.exe -d -h 4 -w 1000 203.0.113.10")
 check("ping works over IPv4 and IPv6", output.count("Received = 3") == 2)
 run(r"Start-Sleep 6; Get-Content $log | Select-Object -Last 8")
-run(r"""
+CODE_INTEGRITY = r"""
 "Events of Windows' code integrity about the driver:"
 Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational' } -ErrorAction SilentlyContinue | Where-Object Message -match 'wintun' | Select-Object Id, Message -First 5 | Format-List
+"""
+run(CODE_INTEGRITY + r"""
 Get-CimInstance Win32_SystemDriver -Filter "Name = 'wintun'" | Format-List Name, State, PathName
 Get-NetConnectionProfile | Format-Table InterfaceAlias, IPv4Connectivity, IPv6Connectivity
 """)
@@ -163,16 +165,19 @@ def test_power():
 
     title("Sleep")
     run("powercfg.exe /availablesleepstates")
-    run("powercfg.exe /hibernate on; schtasks.exe /create /f /tn Sleep /sc once /st 23:59 /ru SYSTEM /tr 'shutdown.exe /h' | Out-Null; schtasks.exe /run /tn Sleep | Out-Null", quiet=True)
+    before = run("(ServiceProcess).Id", quiet=True)
+    # The task only starts the sleep a moment later, so that this one can still answer.
+    run("powercfg.exe /hibernate on; schtasks.exe /create /f /tn Sleep /sc once /st 23:59 /ru SYSTEM "
+        "/tr 'cmd.exe /c ping.exe -n 6 127.0.0.1 & shutdown.exe /h' | Out-Null; schtasks.exe /run /tn Sleep | Out-Null", quiet=True)
     try:
-        machine.process.wait(180)  # it has written its memory to the disk
+        machine.process.wait(240)  # it has written its memory to the disk
         print("        asleep")
         machine.start()
-        machine.wait_until_ready(400)
-        time.sleep(3)
+        machine.wait_until_awake(400)
         output = run("Milliseconds 30 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
         check(f"after waking up, sites answer after {output} ms", output.isdigit() and int(output) < 15000)
-        check("the same Doorman still runs", not says("Get-Content $log | Select-String '^ready' | Measure-Object | ForEach-Object Count", "3"))
+        check("over IPv4 and IPv6", works())
+        check("the same Doorman still runs", run("(ServiceProcess).Id", quiet=True) == before)
         check("the blocked site stays blocked", blocked())
     except subprocess.TimeoutExpired:
         machine.picture("no-sleep")
@@ -194,6 +199,34 @@ def test_power():
     check("without Doorman, everything is as before", works() and works("blocked.test"))
 
 
+def test_integrity():
+    title("What Windows has of the driver policy that enforces")
+    run(r"""
+    Get-ChildItem C:\Windows -Recurse -File -Force -Filter '*8F9CB695*' -ErrorAction SilentlyContinue | Format-Table Length, FullName
+    Get-ChildItem C:\Windows\System32\CodeIntegrity -Recurse -File -Force | Format-Table Length, FullName
+    mountvol.exe S: /S
+    Get-ChildItem S:\EFI\Microsoft\Boot -Recurse -File -Force -Include *.cip, *.p7b | Format-Table Length, FullName
+    reg.exe query HKLM\SYSTEM\CurrentControlSet\Control\CI /s
+    """, 600)
+
+    title("Memory Integrity")
+    run(r"""
+    $guard = 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard'
+    $integrity = "$guard\Scenarios\HypervisorEnforcedCodeIntegrity"
+    New-Item $integrity -Force | Out-Null
+    Set-ItemProperty $guard EnableVirtualizationBasedSecurity 1
+    Set-ItemProperty $guard RequirePlatformSecurityFeatures 1
+    Set-ItemProperty $integrity Enabled 1
+    shutdown.exe /r /t 3
+    """)
+    machine.wait_until_ready(1500)
+    run(r"& C:\trial\facts.ps1")
+    check("Wintun's driver runs", says("(Get-CimInstance Win32_SystemDriver -Filter \"Name = 'wintun'\").State", "Running"))
+    check("sites answer", works())
+    check("the blocked site doesn't", blocked())
+    run(CODE_INTEGRITY)
+
+
 def leaks(seconds, during):
     """What leaves the cable towards the sites, other than through the VPN, while something happens."""
     dump = subprocess.Popen(["sudo", "timeout", str(seconds), "tcpdump", "-i", "tap1", "-n", "-l",
@@ -207,11 +240,14 @@ def leaks(seconds, during):
 def test_vpn():
     subprocess.run([f"{Path(__file__).parent}/vpn.sh", work], check=True)
     run(r"""
-    foreach ($file in 'full.conf', 'halves.conf', 'company.conf', 'open.ovpn', 'strict.ovpn') { curl.exe --silent --fail --output "C:\trial\$file" "http://192.168.100.1:8000/file/$file" }
+    foreach ($file in 'full.conf', 'halves.conf', 'company.conf', 'open.ovpn', 'strict.ovpn') { curl.exe --silent --fail --output "C:\trial\$file" "http://192.168.100.1:8000/$file" }
     Start-Process msiexec '/i C:\trial\wireguard.msi /qn DO_NOT_LAUNCH=1' -Wait
     Start-Process msiexec '/i C:\trial\openvpn.msi /qn' -Wait
     Test-Path 'C:\Program Files\WireGuard\wireguard.exe', 'C:\Program Files\OpenVPN\bin\openvpn.exe'
     """, 400)
+    lines = leaks(8, lambda: run("1..4 | ForEach-Object { Site open.test | Out-Null }", quiet=True))
+    check(f"without a VPN, the test sees what goes over the cable ({len(lines)} packets)", len(lines) > 8)
+    check("the site for VPNs doesn't answer without one", not answers("only-vpn.test"))
     doorman = "Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test AROUND'; Start-Sleep 2"
     vpns = [
         ("WireGuard with its kill switch", "wireguard full", "--around System"),
@@ -265,7 +301,7 @@ def answers(name):
     return f"This is {name}." in run(f"Site {name}", quiet=True)
 
 
-{"networks": test_networks, "power": test_power, "vpn": test_vpn}[part]()
+{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity}[part]()
 print(f"\n{len(failed)} failed")
 for what in failed:
     print(f"        {what}")

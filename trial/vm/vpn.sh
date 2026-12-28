@@ -71,10 +71,10 @@ server {
     ssl_certificate $files/site.crt; ssl_certificate_key $work/site.key;
     allow 10.9.0.0/24; allow 10.8.0.0/24; allow fd09::/64; deny all;
     default_type text/plain;
-    location / { return 200 "This is \$host."; }
+    # "return" alone would answer before "allow" is asked.
+    location / { try_files /none @name; }
+    location @name { return 200 "This is \$host."; }
 }
 N
-# "return" would answer before "allow" is asked.
-sudo sed -i 's|location / { return 200 "This is \\\?\$host."; }|location / { try_files /none @name; } location @name { return 200 "This is $host."; }|' /etc/nginx/conf.d/vpn.conf
 sudo nginx -t -q && (sudo systemctl reload nginx || sudo nginx -s reload)
 sudo wg show; sudo tail -3 "$work/openvpn.log"
