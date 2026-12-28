@@ -82,8 +82,8 @@ title("Windows")
 machine.install()
 run(r"""
 $server = 'http://192.168.100.1:8000/file'
-'doorman-trial.exe', 'wintun.dll', 'site.crt', 'facts.ps1', 'powershell.msi', 'wireguard.msi', 'openvpn.msi' | ForEach-Object { curl.exe --silent --fail --output "C:\trial\$_" "$server/$_" }
-Start-Process msiexec '/i C:\trial\powershell.msi /qn' -Wait
+'doorman-trial.exe', 'wintun.dll', 'site.crt', 'facts.ps1', 'powershell.zip', 'wireguard.msi', 'openvpn.msi' | ForEach-Object { curl.exe --silent --fail --output "C:\trial\$_" "$server/$_" }
+Expand-Archive C:\trial\powershell.zip C:\trial\powershell
 certutil.exe -addstore -f Root C:\trial\site.crt | Out-Null
 Get-ChildItem C:\trial | Select-Object Name, Length | Format-Table -AutoSize
 """, 600)
@@ -95,6 +95,8 @@ run("Install '--refuse-quic --block-site blocked.test --block-site www.blocked.t
 time.sleep(2)
 check("sites answer over IPv4 and IPv6", works())
 check("a blocked site doesn't", blocked())
+output = run("ping.exe -n 3 -4 open.test; ping.exe -n 3 -6 open.test; tracert.exe -d -h 4 -w 1000 203.0.113.10")
+check("ping works over IPv4 and IPv6", output.count("Received = 3") == 2)
 run(r"Start-Sleep 6; Get-Content $log | Select-Object -Last 8")
 run(r"""
 "Events of Windows' code integrity about the driver:"

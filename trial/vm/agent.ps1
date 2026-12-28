@@ -6,7 +6,7 @@ while ($true) {
         $task = Invoke-RestMethod "$server/next" -TimeoutSec 40
         if (-not $task.id) { continue }
         Set-Content C:\trial\task.ps1 $task.script -Encoding UTF8
-        $shell = "$env:ProgramFiles\PowerShell\7\pwsh.exe"
+        $shell = 'C:\trial\powershell\pwsh.exe'
         if (-not (Test-Path $shell)) { $shell = 'powershell.exe' }
         $output = & $shell -NoProfile -ExecutionPolicy Bypass -File C:\trial\task.ps1 2>&1 | Out-String -Width 220
         $result = @{ id = $task.id; code = $LASTEXITCODE; output = $output } | ConvertTo-Json

@@ -67,8 +67,8 @@ ls -la "$work/windows.iso"
 # What the virtual machine gets from here.
 xorriso -as mkisofs -quiet -J -r -o "$work/answers.iso" "$here/autounattend.xml" "$here/set-up.ps1" "$here/agent.ps1"
 get() { echo "$2"; curl -sSL --fail --retry 3 -o "$work/files/$1" "$2"; }
-version=$(curl -sSLI -o /dev/null -w '%{url_effective}' https://github.com/PowerShell/PowerShell/releases/latest | sed 's/.*v//')
-get powershell.msi "https://github.com/PowerShell/PowerShell/releases/download/v$version/PowerShell-$version-win-x64.msi"
+version=7.7.0
+get powershell.zip "https://github.com/PowerShell/PowerShell/releases/download/v$version/PowerShell-$version-win-x64.zip"
 wireguard=https://download.wireguard.com/windows-client
 get wireguard.msi "$wireguard/$(curl -sS $wireguard/latest.sig | grep -Eo 'wireguard-amd64-[0-9.]+\.msi' | sort -V | tail -1)"
 get openvpn.msi "$(curl -sSL -A "Mozilla/5.0 (X11; Linux x86_64)" https://openvpn.net/community-downloads/ |
