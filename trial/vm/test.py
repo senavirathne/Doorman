@@ -151,6 +151,15 @@ def change(cables):
     return until_sites_answer(30 if any(cables) else 5)
 
 
+def move(place):
+    """Takes this PC to another place, with Wi-Fi alone. Returns how long it takes until a site answers there."""
+    machine.cable(1, False)
+    machine.cable(2, False)
+    subprocess.run([f"{HERE}/place.sh", "2", str(place)], check=True)
+    machine.cable(2, True)
+    return until_sites_answer(60)
+
+
 def test_networks():
     title("The own network, and connections from outside")
     check("a device in the own network answers over IPv4 and IPv6", neighbor(1))
@@ -168,6 +177,10 @@ def test_networks():
 
     title("Networks that change")
     run("Uninstall")
+    move(4)
+    moved_alone = move(5)
+    move(2)
+    change((True, True))
     alone = [change(cables) for _, cables in CHANGES]
     run(DOORMAN)
     time.sleep(2)
@@ -185,12 +198,8 @@ def test_networks():
     look_closer("Wi-Fi is gone, the cable goes on", (True, False))
 
     title("Another place, with a network that is new")
-    machine.cable(1, False)
-    machine.cable(2, False)
-    subprocess.run([f"{HERE}/place.sh", "2", "3"], check=True)
-    machine.cable(2, True)
-    time_needed = until_sites_answer(60)
-    check(f"sites answer after {time_needed} ms", time_needed.isdigit())
+    time_needed = move(3)
+    check(f"sites answer after {time_needed} ms, without Doorman after {moved_alone} ms", time_needed.isdigit())
     time.sleep(3)
     check("over IPv4 and IPv6", works())
     check("the blocked site stays blocked", blocked())

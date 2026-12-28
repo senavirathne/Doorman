@@ -5,6 +5,8 @@ set -euo pipefail
 cable=tap$1; number=$2; pid=/run/router-$1.pid
 if [ -s "$pid" ]; then sudo kill "$(cat "$pid")"; sleep 0.5; fi
 sudo ip address flush dev "$cable" scope global
+sudo sysctl -q "net.ipv6.conf.$cable.accept_dad=0" # else the router's own address isn't ready when dnsmasq starts
+sudo ip link set "$cable" down; sudo ip link set "$cable" up
 sudo ip address add "10.$number.0.1/24" dev "$cable"; sudo ip address add "fd0$number::1/64" dev "$cable" nodad
 sudo dnsmasq --pid-file="$pid" --dhcp-leasefile="/run/router-$1.leases" --dhcp-authoritative --no-resolv --no-hosts \
     --bind-interfaces --interface="$cable" --except-interface=lo --enable-ra \
