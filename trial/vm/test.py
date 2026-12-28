@@ -195,7 +195,11 @@ def test_power():
     machine.qmp("system_reset")
     machine.wait_until_ready(600)
     time.sleep(5)
-    check("Doorman runs again, before anyone logs in", says("(Get-Service DoormanTrial).Status", "Running"))
+    check("Doorman runs again", says("(Get-Service DoormanTrial).Status", "Running"))
+    run("""
+    $desktop = Get-Process explorer -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($desktop) { "It started $([int]($desktop.StartTime - (ServiceProcess).StartTime).TotalSeconds) s before the desktop" } else { 'Nobody has logged in yet' }
+    """)
     check("sites answer", works())
     check("the blocked site stays blocked", blocked())
     run(r"Get-Content $log | Select-String 'ready|problem' | Select-Object -Last 4")
@@ -226,14 +230,25 @@ def test_power():
     check("sites answer", works())
     check("the blocked site doesn't", blocked())
     run("sc.exe failure DoormanTrial reset= 0 actions= '\"\"' | Out-Null; Set-Service DoormanTrial -StartupType Disabled; (ServiceProcess).Kill(); Start-Sleep 1", quiet=True)
-    check("after a crash without a new start, nothing gets out", not works() and blocked())
+    check("after a crash without a new start, nothing gets out", is_closed())
+    run("shutdown.exe /r /t 3")
+    machine.wait_until_ready(600)
+    check("not even after a restart of Windows", is_closed())
     machine.qmp("system_reset")
     machine.wait_until_ready(600)
-    check("not even after a restart of Windows", not works() and blocked())
+    check("not even after a power failure", is_closed())
     run("Set-Service DoormanTrial -StartupType Automatic; Start-Service DoormanTrial; Start-Sleep 2")
     check("Doorman brings the network back", works() and blocked())
     run("Uninstall")
     check("without Doorman, everything is as before", works() and works("blocked.test"))
+
+
+def is_closed():
+    """Whether nothing gets out while Doorman doesn't run."""
+    state = run("(Get-Service DoormanTrial).Status", quiet=True)
+    if state != "Stopped":
+        print(f"        Doorman: {state}")
+    return state == "Stopped" and not works() and blocked()
 
 
 def test_integrity():
