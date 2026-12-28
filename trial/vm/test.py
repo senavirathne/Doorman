@@ -508,6 +508,12 @@ def test_vpn():
 
 MULLVAD = r"""
 $mullvad = 'C:\Program Files\Mullvad VPN\resources\mullvad.exe'
+function Vpn([string]$words) {
+    $files = @{ RedirectStandardInput = 'C:\trial\key.txt'; RedirectStandardOutput = 'C:\trial\vpn.txt'; RedirectStandardError = 'C:\trial\vpn-errors.txt' }
+    $command = Start-Process $mullvad $words -NoNewWindow -PassThru @files
+    if (-not $command.WaitForExit(15000)) { $command.Kill(); "${words}: no answer" }
+    Get-Content C:\trial\vpn.txt, C:\trial\vpn-errors.txt
+}
 function Groups {
     Remove-Item C:\trial\wfp.xml -ErrorAction SilentlyContinue
     netsh.exe wfp show state file=C:\trial\wfp.xml | Out-Null
@@ -517,14 +523,6 @@ function Groups {
 """
 
 
-def show(name):
-    """Makes a picture of the screen a check of this commit, because the log of a try has no pictures."""
-    machine.picture(name)
-    subprocess.run(["bash", "-c", f"""cd {work} && convert screen.png -resize 640x -colors 16 small.png && base64 -w0 small.png | head -c 65000 >small.txt &&
-        gh api repos/$GITHUB_REPOSITORY/check-runs -f name='picture, {name}' -f head_sha=$(git -C {HERE} rev-parse HEAD) -f status=completed -f conclusion=neutral \\
-            -f 'output[title]'=picture -f 'output[summary]'=picture -F 'output[text]'=@small.txt --jq .id"""])
-
-
 def test_commercial():
     """An experiment: the app of a commercial VPN, with my own server, because an account costs money."""
     subprocess.run([f"{HERE}/vpn.sh", work], check=True)
@@ -532,45 +530,31 @@ def test_commercial():
 
     def look(what):
         title(what)
-        run(MULLVAD + "& $mullvad status -v; Groups")
+        run(MULLVAD + "Vpn 'status -v'; Groups")
         sites = {name: answers(name) for name in ("open.test", "only-vpn.test", "blocked.test")}
         print(f"        {sites}")
-        run("Get-Content $log -ErrorAction SilentlyContinue | Select-String 'problem|VPN' | Select-Object -Last 3")
+        run("Get-Content $log -ErrorAction SilentlyContinue | Select-String 'problem|VPN|aside|back' | Select-Object -Last 4")
 
     def vpn(*words, wait=6):
         for word in words:
-            run(MULLVAD + f"& $mullvad {word}")
+            run(MULLVAD + f"Vpn '{word}'")
         time.sleep(wait)
 
     run("Uninstall")
-    run("whoami.exe; Get-Process *mullvad* | Format-Table Id, Name, StartTime; Stop-Process -Name mullvad, 'Un_A', 'mullvad-setup' -Force -ErrorAction SilentlyContinue")
-    run(MULLVAD + r"""
-    if (-not (Test-Path $mullvad)) {
-        curl.exe --silent --fail --output C:\trial\mullvad.exe http://192.168.100.1:8000/mullvad.exe
-        "$((Get-Item C:\trial\mullvad.exe).Length) bytes, $((Get-AuthenticodeSignature C:\trial\mullvad.exe).Status)"
-        $installer = Start-Process C:\trial\mullvad.exe /S -PassThru
-        "the installer has ended: $($installer.WaitForExit(240000)), $($installer.ExitCode)"
-    }
-    """, 330)
-    run(r"""
-    Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'mullvad|setup|msiexec|drvinst|devcon|pnputil' -or $_.ExecutablePath -match 'Temp' } | Format-Table ProcessId, ParentProcessId, Name, CommandLine -Wrap
-    Get-ChildItem 'C:\Program Files\Mullvad VPN', 'C:\Program Files\Mullvad VPN\resources' -ErrorAction SilentlyContinue | Format-Table Length, Name
-    Get-ChildItem 'C:\ProgramData\Mullvad VPN', "$env:LOCALAPPDATA\Mullvad VPN" -Recurse -ErrorAction SilentlyContinue | Format-Table Length, FullName
-    Get-Content 'C:\ProgramData\Mullvad VPN\install.log', "$env:LOCALAPPDATA\Mullvad VPN\install.log" -Tail 40 -ErrorAction SilentlyContinue
-    """, 60)
-    show("installer")
-    run(MULLVAD + r"""
+    run(MULLVAD + f"""
+    Set-Content C:\\trial\\key.txt '{key}'
+    if (-not (Test-Path $mullvad)) {{
+        curl.exe --silent --fail --output C:\\trial\\mullvad.exe http://192.168.100.1:8000/mullvad.exe
+        $installer = Start-Process C:\\trial\\mullvad.exe /S -PassThru
+        "the installer has ended: $($installer.WaitForExit(240000))"
+    }}
     Get-Service *mullvad* | Format-Table Name, Status, StartType
-    & $mullvad version
-    """, 60)
-    run(MULLVAD + r"""
-    & $mullvad relay set custom wireguard --help
-    & $mullvad lockdown-mode get
-    """, 60)
+    """, 330)
+    vpn("relay set custom wireguard --help", "lockdown-mode set off", "disconnect")
     look("Without Doorman: only installed")
     vpn("lockdown-mode set on")
     look("Without Doorman: the kill switch without a VPN")
-    run(MULLVAD + f"'{key}' | & $mullvad relay set custom wireguard 203.0.113.11 51820 {server} 10.9.0.2 --v4-gateway 10.9.0.1")
+    vpn(f"relay set custom wireguard 203.0.113.11 51820 {server} 10.9.0.2 --v4-gateway 10.9.0.1")
     vpn("relay get", "connect", wait=10)
     look("Without Doorman: connected")
     vpn("disconnect", "lockdown-mode set off")
