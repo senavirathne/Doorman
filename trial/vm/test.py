@@ -61,9 +61,6 @@ def title(text):
     print(f"\n== {text}", flush=True)
 
 
-BOTH = "Site open.test @('--ipv4'); Site open.test @('--ipv6')"
-
-
 def works(name="open.test"):
     output = run(f"Site {name} @('--ipv4'); Site {name} @('--ipv6')", quiet=True)
     is_right = output.count(f"This is {name}.") == 2
@@ -75,6 +72,10 @@ def works(name="open.test"):
 def blocked(name="blocked.test"):
     output = run(f"Site {name} @('--ipv4'); Site {name} @('--ipv6')", quiet=True)
     return "This is" not in output
+
+
+def until_sites_answer(seconds):
+    return run(f"Milliseconds {seconds} {{ (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }}", quiet=True)
 
 
 title("Windows")
@@ -90,7 +91,8 @@ run(r"& C:\trial\facts.ps1")
 check("sites answer before Doorman runs", works())
 
 title("Doorman, for everything on this PC")
-run("Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test'")
+DOORMAN = "Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test'"
+run(DOORMAN)
 time.sleep(2)
 check("sites answer over IPv4 and IPv6", works())
 check("a blocked site doesn't", blocked())
@@ -105,6 +107,24 @@ run(CODE_INTEGRITY + r"""
 Get-CimInstance Win32_SystemDriver -Filter "Name = 'wintun'" | Format-List Name, State, PathName
 Get-NetConnectionProfile | Format-Table InterfaceAlias, IPv4Connectivity, IPv6Connectivity
 """)
+
+
+# What happens, and whether the cable and Wi-Fi are connected then.
+CHANGES = [
+    ("the cable is pulled, Wi-Fi goes on", (False, True)),
+    ("the cable is back", (True, True)),
+    ("Wi-Fi is gone, the cable goes on", (True, False)),
+    ("both are gone", (False, False)),
+    ("the cable is back alone", (True, False)),
+    ("Wi-Fi is back too", (True, True)),
+]
+
+
+def change(cables):
+    """How many milliseconds it takes until a site answers, or "never"."""
+    for number, is_connected in enumerate(cables, 1):
+        machine.cable(number, is_connected)
+    return until_sites_answer(30 if any(cables) else 5)
 
 
 def test_networks():
@@ -123,31 +143,26 @@ def test_networks():
     check("someone else reaches a server on this PC", page == "This is this-pc.test.")
 
     title("Networks that change")
-    for what, cable, is_connected in [("the cable is pulled, Wi-Fi goes on", 1, False), ("the cable is back", 1, True),
-                                      ("Wi-Fi is gone, the cable goes on", 2, False), ("Wi-Fi is back", 2, True)]:
-        machine.cable(cable, is_connected)
-        output = run("Milliseconds 30 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
-        check(f"{what}: sites answer after {output} ms", output.isdigit() and int(output) < 15000)
-        check("over IPv4 and IPv6", works())
-        check("the blocked site stays blocked", blocked())
-    machine.cable(1, False)
-    machine.cable(2, False)
-    time.sleep(3)
-    check("without any network, nothing answers", not says("Site open.test", "This is"))
-    machine.cable(1, True)
-    output = run("Milliseconds 40 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
-    check(f"a network is back: sites answer after {output} ms", output.isdigit())
-    machine.cable(2, True)
-    time.sleep(5)
-    check("over IPv4 and IPv6", works())
+    run("Uninstall")
+    alone = [change(cables) for _, cables in CHANGES]
+    run(DOORMAN)
+    time.sleep(2)
+    for (what, cables), before in zip(CHANGES, alone):
+        after = change(cables)
+        if any(cables):
+            check(f"{what}: sites answer after {after} ms, without Doorman after {before} ms", after.isdigit() and int(after) < 15000)
+            check("over IPv4 and IPv6", works())
+            check("the blocked site stays blocked", blocked())
+        else:
+            check(f"{what}: nothing answers", after == "never")
 
     title("Another place, with a network that is new")
     machine.cable(1, False)
     machine.cable(2, False)
     subprocess.run([f"{HERE}/place.sh", "2", "3"], check=True)
     machine.cable(2, True)
-    output = run("Milliseconds 60 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
-    check(f"sites answer after {output} ms", output.isdigit())
+    time_needed = until_sites_answer(60)
+    check(f"sites answer after {time_needed} ms", time_needed.isdigit())
     time.sleep(3)
     check("over IPv4 and IPv6", works())
     check("the blocked site stays blocked", blocked())
@@ -196,7 +211,7 @@ def test_power():
         print("        asleep")
         machine.start()
         machine.wait_until_awake(400)
-        output = run("Milliseconds 30 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
+        output = until_sites_answer(30)
         check(f"after waking up, sites answer after {output} ms", output.isdigit() and int(output) < 15000)
         check("over IPv4 and IPv6", works())
         check("the same Doorman still runs", run("(ServiceProcess).Id", quiet=True) == before)
@@ -300,7 +315,7 @@ def test_vpn():
         for line in lines[:4]:
             print(f"        {line}")
         run(down)
-        output = run("Milliseconds 30 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
+        output = until_sites_answer(30)
         check(f"the VPN ends: sites answer after {output} ms", output.isdigit())
         check("the blocked site doesn't", not answers("blocked.test"))
         run(up)
