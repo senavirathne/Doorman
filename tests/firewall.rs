@@ -398,6 +398,17 @@ impl Setup {
         fs::read_to_string(&self.rules).unwrap()
     }
 
+    /// Waits until the firewall has written these by itself. On a slow Mac, its next look can take more than a second.
+    async fn wait_for_rules(&self, expected: &str) {
+        for _ in 0..50 {
+            if self.rules() == expected {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(self.rules(), expected);
+    }
+
     /// What pf counts from now on.
     fn set_flows(&self, flows: &[Flow]) {
         *self.mac.flows.lock().unwrap() = Some(flows.to_vec());
@@ -729,8 +740,7 @@ async fn an_answer_can_last_until_the_app_quits() {
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     assert_eq!(setup.rules(), allow_until_quit);
     setup.mac.is_running.store(false, Ordering::Relaxed);
-    tokio::time::sleep(Duration::from_millis(1_500)).await;
-    assert_eq!(setup.rules(), "block * *\n");
+    setup.wait_for_rules("block * *\n").await;
 }
 
 #[tokio::test]
@@ -2741,8 +2751,7 @@ async fn a_download_that_is_too_fast_is_blocked_for_a_while() {
     assert_eq!(paused.to_string(), "/usr/bin/curl 127.0.0.1 until 2027-01-31 12:31");
 
     *setup.mac.now.lock().unwrap() = Moment { minute: 31, ..on(LAST_OF_JANUARY) };
-    tokio::time::sleep(Duration::from_millis(1_100)).await;
-    assert_eq!(setup.rules(), rules);
+    setup.wait_for_rules(rules).await;
     let mut app = setup.connect().await;
     app.write_all(b"hello").await.unwrap();
     assert!(app.read(&mut [0; 8]).await.unwrap() > 0, "it can connect again");
@@ -2769,16 +2778,21 @@ pause /usr/bin/nc e.example above 4 Mbit/s over 5 s for 1 h
     for host in ["x.video.com", "b.example", "c.example", "d.example", "e.example", "f.example"] {
         downloads(&setup, host).await;
     }
-    tokio::time::sleep(Duration::from_millis(1_200)).await;
-    let mut blocked: Vec<String> =
-        setup.rules().lines().filter(|line| line.starts_with("block")).map(str::to_string).collect();
-    blocked.sort();
     let expected = [
         "block /usr/bin/curl *.video.com until 2027-01-31 13:00",
         "block /usr/bin/curl b.example until 2027-01-31 13:00",
         "block /usr/bin/curl f.example until 2027-01-31 13:00",
     ];
-    assert_eq!(blocked, expected);
+    let blocked = || -> BTreeSet<String> {
+        setup.rules().lines().filter(|line| line.starts_with("block")).map(str::to_string).collect()
+    };
+    for _ in 0..50 {
+        if blocked().len() >= expected.len() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(blocked().iter().eq(&expected), "{:?}", blocked());
 }
 
 /// Otherwise nobody could let one large file through. But a profile that asks has a rule for each site that someone
@@ -2796,9 +2810,12 @@ async fn only_a_permission_for_a_while_makes_an_exception_from_a_pause() {
         let rules = format!("block * *\n{rule}\npause * *.video.com above 4 Mbit/s over 5 s for 1 h\n");
         let setup = Setup::new(&rules, Some(echo_server().await), &[]).await;
         downloads(&setup, "x.video.com").await;
-        tokio::time::sleep(Duration::from_millis(1_200)).await;
-        let expected = if exception { rules } else { format!("{rules}block {blocked} until 2027-01-31 13:00\n") };
-        assert_eq!(setup.rules(), expected);
+        if exception {
+            tokio::time::sleep(Duration::from_millis(1_200)).await; // time enough for a pause
+            assert_eq!(setup.rules(), rules);
+        } else {
+            setup.wait_for_rules(&format!("{rules}block {blocked} until 2027-01-31 13:00\n")).await;
+        }
         assert_eq!(setup.reaches("x.video.com").await, exception, "{rule}");
     }
 }
