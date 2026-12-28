@@ -1,6 +1,7 @@
 //! Which app has a connection.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::io;
 use std::mem;
@@ -28,6 +29,8 @@ use crate::packet::{Ends, Protocol};
 pub struct Look {
     /// TCP and UDP, each for IPv4 and IPv6. Doorman only reads what it needs.
     tables: [[OnceCell<Vec<Socket>>; 2]; 2],
+    /// The programs of processes that it has already asked for.
+    paths: RefCell<HashMap<u32, Option<String>>>,
 }
 
 struct Socket {
@@ -48,7 +51,7 @@ impl Look {
         };
         // For UDP, one for IPv6 can also send over IPv4.
         let socket = find(is_ipv6).or_else(|| if protocol == Protocol::Udp { find(true) } else { None })?;
-        path_of(socket.process)
+        self.paths.borrow_mut().entry(socket.process).or_insert_with(|| path_of(socket.process)).clone()
     }
 
     fn sockets(&self, protocol: Protocol, is_ipv6: bool) -> &[Socket] {

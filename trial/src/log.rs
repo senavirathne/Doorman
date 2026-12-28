@@ -1,10 +1,12 @@
 //! Where the trial writes what happens: to its output, or to a file if it runs as a service, which has no output.
 //!
 //! A thread of its own does that. Windows can need most of a second for a single line, and no connection may wait for that.
+//! All lines that wait are written at once.
 
 use std::fmt::Arguments;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
+use std::iter;
 use std::path::Path;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{LazyLock, OnceLock};
@@ -21,12 +23,18 @@ enum Task {
 static WRITER: LazyLock<Sender<Task>> = LazyLock::new(|| {
     let (writer, tasks) = channel();
     thread::spawn(move || {
-        for task in tasks {
-            // There is nobody left to tell if one of these fails.
-            let _ = match task {
-                Task::Write(line) => write_now(&line),
-                Task::Finish(finished) => finished.send(()).map_err(io::Error::other),
-            };
+        while let Ok(first) = tasks.recv() {
+            let (mut lines, mut waiting) = (String::new(), Vec::new());
+            for task in iter::once(first).chain(tasks.try_iter()) {
+                match task {
+                    Task::Write(line) => lines.push_str(&line),
+                    Task::Finish(finished) => waiting.push(finished),
+                }
+            }
+            let _ = write_now(&lines); // there is nobody left to tell if this fails
+            for finished in waiting {
+                let _ = finished.send(());
+            }
         }
     });
     writer
@@ -38,16 +46,16 @@ pub fn to_file(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn write_now(line: &str) -> io::Result<()> {
+fn write_now(lines: &str) -> io::Result<()> {
     match FILE.get() {
-        Some(mut file) => writeln!(file, "{line}"),
-        None => writeln!(io::stdout(), "{line}"),
+        Some(mut file) => file.write_all(lines.as_bytes()),
+        None => io::stdout().write_all(lines.as_bytes()),
     }
 }
 
 /// Writes one line, soon.
 pub fn write(line: Arguments) {
-    let _ = WRITER.send(Task::Write(line.to_string())); // the thread is always there
+    let _ = WRITER.send(Task::Write(format!("{line}\n"))); // the thread is always there
 }
 
 /// Waits until all lines are written. The program has to do this before it ends.
