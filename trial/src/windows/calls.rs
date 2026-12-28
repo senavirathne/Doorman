@@ -17,11 +17,10 @@ use super::wintun::Adapter;
 use super::{apps, network, relay};
 use crate::doorman::quic::refuse_quic;
 use crate::log;
+use crate::name_servers::QUESTIONS;
 use crate::packet::{self, Ends, Protocol};
 
 const QUIC: u16 = 443;
-/// For the addresses of sites (DNS).
-const QUESTIONS: u16 = 53;
 /// After that, nobody waits for the answer to a question any more.
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 /// After such a silence, a call is over.
@@ -102,7 +101,7 @@ impl Calls {
             self.open.lock().unwrap().iter().map(|(key, call)| (*key, call.clone())).collect();
         for (key, call) in open.into_iter().filter(|(_, call)| !call.is_refused) {
             let server = call.first_server;
-            if let Some(way) = self.ways.to(server.ip()) {
+            if let Some(way) = self.ways.to(server) {
                 let _ = network::use_interface(&call.socket, server.is_ipv4(), way); // if not, this call is lost
             }
             let is_open = call.received.load(Ordering::Relaxed) == 0 && call.begin.elapsed() < LONGEST_WAIT;
@@ -149,7 +148,7 @@ impl Calls {
         let _inside = self.runtime.enter();
         let socket = std::net::UdpSocket::bind((relay::any(server.is_ipv4()), 0))?;
         if !is_refused {
-            let way = self.ways.to(server.ip()).ok_or(io::ErrorKind::NetworkUnreachable)?;
+            let way = self.ways.to(server).ok_or(io::ErrorKind::NetworkUnreachable)?;
             network::use_interface(&socket, server.is_ipv4(), way)?;
         }
         socket.set_nonblocking(true)?;

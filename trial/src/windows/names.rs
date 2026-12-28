@@ -1,9 +1,10 @@
 //! The servers that Windows asks for the addresses of sites. Each adapter has its own, and Windows asks them through that
 //! adapter. So Doorman's gets the same as the one that leads to the internet, or those questions would go around Doorman.
 
+use std::collections::HashMap;
 use std::io;
 use std::mem;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr, SocketAddrV6};
 use std::ptr;
 
 use socket2::SockAddr;
@@ -13,14 +14,15 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
     DNS_SETTING_NAMESERVER, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_FRIENDLY_NAME, GAA_FLAG_SKIP_MULTICAST,
     GAA_FLAG_SKIP_UNICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH, SetInterfaceDnsSettings,
 };
-use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
+use windows_sys::Win32::NetworkManagement::Ndis::{IfOperStatusUp, NET_LUID_LH};
 use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 use windows_sys::core::GUID;
 
 use super::{check, wide};
+use crate::name_servers::QUESTIONS;
 
-/// Those of the adapter with this index.
-pub fn servers(index: u32) -> io::Result<Vec<IpAddr>> {
+/// Those of each adapter, by its number.
+pub fn servers() -> io::Result<HashMap<u32, Vec<SocketAddr>>> {
     let flags = GAA_FLAG_SKIP_UNICAST | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_FRIENDLY_NAME;
     let mut size: u32 = 32 << 10;
     loop {
@@ -31,39 +33,52 @@ pub fn servers(index: u32) -> io::Result<Vec<IpAddr>> {
         };
         match result {
             ERROR_BUFFER_OVERFLOW => continue, // now, the size is right
-            ERROR_NO_DATA => return Ok(Vec::new()),
+            ERROR_NO_DATA => return Ok(HashMap::new()),
             result => check(result)?,
         }
         // SAFETY: Windows has filled the buffer with a list that points into it.
-        return Ok(unsafe { read(buffer.as_ptr().cast(), index) });
+        return Ok(unsafe { read(buffer.as_ptr().cast()) });
     }
 }
 
-unsafe fn read(mut adapter: *const IP_ADAPTER_ADDRESSES_LH, index: u32) -> Vec<IpAddr> {
-    let mut servers = Vec::new();
+unsafe fn read(mut adapter: *const IP_ADAPTER_ADDRESSES_LH) -> HashMap<u32, Vec<SocketAddr>> {
+    let mut all = HashMap::new();
     // SAFETY: the caller says that this is Windows' list. Each part leads to the next, and the last one to nothing.
     unsafe {
         while let Some(this) = adapter.as_ref() {
-            if this.Anonymous1.Anonymous.IfIndex == index || this.Ipv6IfIndex == index {
-                let mut server = this.FirstDnsServerAddress;
-                while let Some(this) = server.as_ref() {
-                    let ((), address) = SockAddr::try_init(|storage, length| {
-                        let size = this.Address.iSockaddrLength;
-                        ptr::copy_nonoverlapping(this.Address.lpSockaddr.cast::<u8>(), storage.cast(), size as usize);
-                        *length = size;
-                        Ok(())
-                    })
-                    .expect("this can't fail");
-                    // Windows invents these addresses for adapters without a server.
-                    let is_invented = |address: &IpAddr| address.to_string().starts_with("fec0:");
-                    servers.extend(address.as_socket().map(|address| address.ip()).filter(|it| !is_invented(it)));
-                    server = this.Next;
-                }
-            }
             adapter = this.Next;
+            if this.OperStatus != IfOperStatusUp {
+                continue;
+            }
+            let index = this.Anonymous1.Anonymous.IfIndex.max(this.Ipv6IfIndex); // 0 without this kind of address
+            let servers: &mut Vec<SocketAddr> = all.entry(index).or_default();
+            let mut server = this.FirstDnsServerAddress;
+            while let Some(this) = server.as_ref() {
+                let ((), address) = SockAddr::try_init(|storage, length| {
+                    let size = this.Address.iSockaddrLength;
+                    ptr::copy_nonoverlapping(this.Address.lpSockaddr.cast::<u8>(), storage.cast(), size as usize);
+                    *length = size;
+                    Ok(())
+                })
+                .expect("this can't fail");
+                servers.extend(address.as_socket().and_then(|address| server_at(address.ip(), index)));
+                server = this.Next;
+            }
         }
     }
-    servers
+    all
+}
+
+/// None for the addresses that Windows invents for adapters without a server.
+fn server_at(address: IpAddr, index: u32) -> Option<SocketAddr> {
+    match address {
+        IpAddr::V6(address) if address.segments()[0] == 0xfec0 => None,
+        // This one only counts on the cable of its adapter.
+        IpAddr::V6(address) if address.is_unicast_link_local() => {
+            Some(SocketAddrV6::new(address, QUESTIONS, 0, index).into())
+        }
+        address => Some(SocketAddr::new(address, QUESTIONS)),
+    }
 }
 
 pub fn set_servers(luid: u64, servers: &[IpAddr]) -> io::Result<()> {

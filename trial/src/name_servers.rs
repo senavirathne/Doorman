@@ -2,38 +2,53 @@
 
 use std::net::{IpAddr, SocketAddr};
 
-const QUESTIONS: u16 = 53;
+pub const QUESTIONS: u16 = 53;
 
 #[derive(Debug, Default)]
 pub struct NameServers {
-    /// Those of the network that is used now.
-    now: Vec<IpAddr>,
-    /// Those of the networks before.
-    before: Vec<IpAddr>,
+    /// Those of the adapter that is the way to the internet.
+    now: Vec<SocketAddr>,
+    /// Those of all adapters. Windows asks them, too.
+    present: Vec<IpAddr>,
+    /// Those of adapters and networks that are gone.
+    gone: Vec<IpAddr>,
 }
 
 impl NameServers {
-    pub fn now(&self) -> &[IpAddr] {
+    pub fn now(&self) -> &[SocketAddr] {
         &self.now
     }
 
-    /// Returns whether these are other servers. None at all only means that Windows doesn't know them yet.
-    pub fn change(&mut self, now: Vec<IpAddr>) -> bool {
-        if now.is_empty() || now == self.now {
-            return false;
-        }
-        let before = std::mem::replace(&mut self.now, now);
-        self.before.extend(before);
-        self.before.sort();
-        self.before.dedup();
-        true
+    pub fn present(&self) -> &[IpAddr] {
+        &self.present
     }
 
-    /// Whom to ask instead of this server, if it was one of a network before.
+    /// If there are none now, Windows only doesn't know them yet.
+    pub fn change(&mut self, now: Vec<SocketAddr>, all: &[SocketAddr]) {
+        if now.is_empty() {
+            return;
+        }
+        self.gone.append(&mut self.present);
+        self.now = now;
+        for address in all.iter().map(SocketAddr::ip) {
+            if !self.present.contains(&address) {
+                self.present.push(address);
+            }
+        }
+        self.gone.sort();
+        self.gone.dedup();
+        self.gone.retain(|address| !self.present.contains(address));
+    }
+
+    /// Whom to ask instead of this server. None if it is the right one.
     pub fn instead_of(&self, server: SocketAddr) -> Option<SocketAddr> {
-        let address = server.ip();
-        let is_old = !self.now.contains(&address) && self.before.contains(&address);
-        let new = self.now.first().filter(|_| is_old && server.port() == QUESTIONS)?;
-        Some(SocketAddr::new(*new, QUESTIONS))
+        if server.port() != QUESTIONS {
+            return None;
+        }
+        // An address that only counts on one cable has the number of its adapter here.
+        if let Some(known) = self.now.iter().find(|known| known.ip() == server.ip()) {
+            return (*known != server).then_some(*known);
+        }
+        self.now.first().filter(|_| self.gone.contains(&server.ip())).copied()
     }
 }

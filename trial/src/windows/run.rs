@@ -26,7 +26,7 @@ use super::wintun::{self, Adapter};
 use super::{network, wide};
 use crate::log;
 use crate::redirect::Redirect;
-use crate::routes::{Prefix, Route};
+use crate::routes::Prefix;
 use crate::rules::Rules;
 
 const ADAPTER: u128 = 0x2c9e1b74_31d5_4c0e_8f0a_5b1f6d9a7e01;
@@ -63,7 +63,7 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     set_up(&adapter, ADDRESSES, settings.mtu)?;
     let ways = Arc::new(Ways::new(adapter.luid(), settings.only.clone(), settings.around.clone())?);
     let mut guard = Guard::new(settings, adapter.luid());
-    guard.update(&ways.others())?;
+    guard.update(&ways.others(), ways.name_servers())?;
 
     let runtime = Runtime::new()?;
     let (listeners, redirects) = listen(&runtime, ADDRESSES)?;
@@ -99,8 +99,8 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
         if settings.only.is_empty() {
             ways.announce_names()?;
         }
-        let on_change = |routes: &[Route]| {
-            guard.update(routes)?;
+        let on_change = || {
+            guard.update(&ways.others(), ways.name_servers())?;
             relay.calls.move_over();
             Ok(())
         };

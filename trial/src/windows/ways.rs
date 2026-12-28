@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::ptr;
 use std::sync::{Mutex, RwLock};
 use std::thread;
@@ -28,6 +28,11 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// again so often, with this many milliseconds in between.
 const MORE_LOOKS: u32 = 20;
 const TIME_BETWEEN: u32 = 250;
+/// Nobody has these addresses. The way to them is the one to the internet.
+const SOMEWHERE: [SocketAddr; 2] = [
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 443),
+    SocketAddr::new(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)), 443),
+];
 
 pub struct Ways {
     luid: u64,
@@ -57,6 +62,7 @@ impl Ways {
             announced: Mutex::default(),
         };
         *ways.others.write().unwrap() = ways.read()?.1;
+        ways.update_names()?;
         Ok(ways)
     }
 
@@ -66,11 +72,19 @@ impl Ways {
     }
 
     /// The adapter that a connection would take without Doorman. None if there is no way.
-    pub fn to(&self, address: IpAddr) -> Option<u32> {
-        way_to(&self.others.read().unwrap(), address)
+    pub fn to(&self, server: SocketAddr) -> Option<u32> {
+        match server {
+            SocketAddr::V6(server) if server.scope_id() != 0 => Some(server.scope_id()),
+            _ => way_to(&self.others.read().unwrap(), server.ip()),
+        }
     }
 
-    /// Whom to ask instead of this DNS server, if it belongs to a network that isn't used any more.
+    /// The DNS servers of all adapters.
+    pub fn name_servers(&self) -> Vec<IpAddr> {
+        self.names.read().unwrap().present().to_vec()
+    }
+
+    /// Whom to ask instead of this DNS server, such as when its network isn't used any more.
     pub fn instead_of(&self, server: SocketAddr) -> Option<SocketAddr> {
         self.names.read().unwrap().instead_of(server)
     }
@@ -133,22 +147,22 @@ impl Ways {
     }
 
     fn update_names(&self) -> io::Result<()> {
-        let somewhere = ["192.0.2.1", "2001:db8::1"].map(|address| address.parse().expect("this is an address"));
-        let mut servers = Vec::new();
-        for index in somewhere.into_iter().filter_map(|address| self.to(address)) {
-            for server in names::servers(index)? {
-                if !servers.contains(&server) {
-                    servers.push(server);
-                }
+        let mut all = names::servers()?;
+        all.remove(&self.index);
+        let mut now = Vec::new();
+        for server in SOMEWHERE.iter().filter_map(|it| all.get(&self.to(*it)?)).flatten() {
+            if !now.contains(server) {
+                now.push(*server);
             }
         }
-        self.names.write().unwrap().change(servers);
+        let all: Vec<SocketAddr> = all.into_values().flatten().collect();
+        self.names.write().unwrap().change(now, &all);
         Ok(())
     }
 
     /// Tells Windows which DNS servers Doorman's adapter has. This can take a while.
     pub fn announce_names(&self) -> io::Result<()> {
-        let servers = self.names.read().unwrap().now().to_vec();
+        let servers: Vec<IpAddr> = self.names.read().unwrap().now().iter().map(SocketAddr::ip).collect();
         let mut announced = self.announced.lock().unwrap();
         if *announced != servers {
             names::set_servers(self.luid, &servers)?;
@@ -158,19 +172,19 @@ impl Ways {
     }
 
     /// Adapts after each change, until the event `stop`.
-    pub fn follow(&self, stop: HANDLE, mut on_change: impl FnMut(&[Route]) -> io::Result<()>) -> io::Result<()> {
+    pub fn follow(&self, stop: HANDLE, mut on_change: impl FnMut() -> io::Result<()>) -> io::Result<()> {
         let changes = Changes::new()?;
         let (mut looks, mut state) = (MORE_LOOKS, None);
         loop {
             let start = Instant::now();
-            let result = self.update().and_then(|()| on_change(&self.others()));
+            let result = self.update().and_then(|()| on_change());
             let adapted = start.elapsed();
             if let Err(error) = result.and_then(|()| self.announce_names()) {
                 // In the middle of a change, a route can be gone again before Doorman has used it.
                 log!("problem\tcan’t follow the networks: {error}");
                 looks = looks.max(1);
             }
-            let now = (self.to(IpAddr::from([192, 0, 2, 1])), self.names.read().unwrap().now().to_vec());
+            let now = (self.to(SOMEWHERE[0]), self.names.read().unwrap().now().to_vec());
             if state.as_ref() != Some(&now) {
                 let (adapted, all) = (adapted.as_millis(), start.elapsed().as_millis());
                 log!(

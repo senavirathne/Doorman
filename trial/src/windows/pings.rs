@@ -103,7 +103,7 @@ fn send(ping: &Ping, ways: &Ways) -> io::Result<Option<(u32, IpAddr)>> {
 
 /// The one that this PC has on the way there.
 fn own_address(destination: IpAddr, ways: &Ways) -> io::Result<IpAddr> {
-    let way = ways.to(destination).ok_or(io::ErrorKind::NetworkUnreachable)?;
+    let way = ways.to(SocketAddr::new(destination, 0)).ok_or(io::ErrorKind::NetworkUnreachable)?;
     let socket = UdpSocket::bind((relay::any(destination.is_ipv4()), 0))?;
     network::use_interface(&socket, destination.is_ipv4(), way)?;
     socket.connect((destination, 1))?; // this sends nothing
