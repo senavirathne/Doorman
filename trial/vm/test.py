@@ -180,6 +180,10 @@ def test_networks():
         else:
             check(f"{what}: nothing answers", after == "never")
 
+    look_closer("the cable is pulled, Wi-Fi goes on", (False, True))
+    look_closer("the cable is back", (True, True))
+    look_closer("Wi-Fi is gone, the cable goes on", (True, False))
+
     title("Another place, with a network that is new")
     machine.cable(1, False)
     machine.cable(2, False)
@@ -192,6 +196,30 @@ def test_networks():
     check("the blocked site stays blocked", blocked())
     check("a device there answers over IPv4 and IPv6", neighbor(3))
     run("Get-NetIPAddress -InterfaceAlias Wi-Fi | Format-Table IPAddress, PrefixLength; Get-Content $log | Select-String 'problem' | Select-Object -Last 5")
+
+
+def look_closer(what, cables):
+    """Shows who asks whom after a change."""
+    title(f"A closer look: {what}")
+    log = "Microsoft-Windows-DNS-Client/Operational"
+    run(f"wevtutil.exe set-log {log} /enabled:true /quiet:true; wevtutil.exe clear-log {log}")
+    dump = subprocess.Popen(["sudo", "timeout", "7", "tcpdump", "-i", "any", "-n", "-tt", "(port 53 or port 443) and not net 192.168.100.0/24"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    time.sleep(1)
+    start = time.time()
+    print(f"        sites answer after {change(cables)} ms")
+    for line in dump.communicate()[0].splitlines()[:28]:
+        moment, _, rest = line.partition(" ")
+        if moment.replace(".", "").isdigit():
+            print(f"        {float(moment) - start:6.3f} s  {rest[:150]}")
+    run(f"""
+    'What Windows says:'
+    Get-WinEvent -FilterHashtable @{{ LogName = '{log}' }} | Where-Object Message -match 'open.test' | Sort-Object TimeCreated | Select-Object -First 26 | ForEach-Object {{
+        $text = "$($_.TimeCreated.ToString('ss.fff')) $($_.Id) $($_.Message -replace '\\s+', ' ')"
+        $text.Substring(0, [math]::Min(190, $text.Length))
+    }}
+    Get-Content $log | Select-String '^network' | Select-Object -Last 4
+    """)
 
 
 def neighbor(place):
