@@ -56,6 +56,8 @@ if ($phases) {
     $texts = 0..2 | ForEach-Object { $part = $_; '{0:0.0}' -f (Get-Median ($phases | ForEach-Object { $_[$part] })) }
     Write-Host "A new connection, medians: app found in $($texts[0]) ms; from its acceptance, site known after $($texts[1]) ms, connected to the server after $($texts[2]) ms"
 }
+Write-Host 'Ways to open a connection, without Doorman:'
+& $trial connecting 198.18.0.10:80 | ForEach-Object { Write-Host "        $_" }
 
 # Without traffic
 $doorman = Start-Trial doorman (@('run') + $scope + '--mtu', $mtu, '--seconds', 200)

@@ -44,8 +44,10 @@ const SUBLAYER_NOT_FOUND: u32 = 0x8032_0007;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
-    /// For good: no other program's filter can block it.
+    /// Another program can still block it, such as a VPN that lets nothing go around it.
     Permit,
+    /// For good. This is only for what goes to Doorman itself, on this PC.
+    PermitForGood,
     Block,
 }
 
@@ -170,7 +172,8 @@ impl Filters {
             filter.filterCondition = conditions.as_mut_ptr();
             filter.flags = lifetime;
             filter.action.r#type = match verdict {
-                Verdict::Permit => {
+                Verdict::Permit => FWP_ACTION_PERMIT,
+                Verdict::PermitForGood => {
                     filter.flags |= FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT;
                     FWP_ACTION_PERMIT
                 }

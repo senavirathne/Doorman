@@ -43,13 +43,14 @@ Set-ItemProperty $policy DnsOverHttpsMode secure
 Set-ItemProperty $policy DnsOverHttpsTemplates 'https://cloudflare-dns.com/dns-query'
 Set-ItemProperty $policy EncryptedClientHelloEnabled 1 -Type DWord
 $page = Get-Page https://crypto.cloudflare.com/cdn-cgi/trace
-Write-Host "        Edge says: $(($page -split "`n" | Select-String '^(sni|http|tls)=') -join ', ')"
+Write-Host "        Edge says: $(($page -split "`r?`n" | Select-String '^(sni|http|tls)=') -join ', ')"
 Start-Sleep 6
 Write-Host "        Doorman says: $((Get-Log | Select-String 'msedge.exe\t.*(cloudflare|ech)' | ForEach-Object { ($_ -split "`t")[3] } | Sort-Object -Unique) -join ', ')"
 Remove-Item $policy -Recurse
 
 Write-Host '== What Windows thinks of the network'
 Get-NetConnectionProfile | Format-Table InterfaceAlias, NetworkCategory, IPv4Connectivity, IPv6Connectivity -AutoSize | Out-String | Write-Host
+Check 'ping' { (ping.exe -n 2 1.1.1.1 | Out-String) -match 'Received = [12]' } # GitHub's network may not let it through
 Write-Host "        ping: $((ping.exe -n 2 1.1.1.1 | Select-String 'Received|TTL') -join '; ')"
 
 Check 'Doorman still runs' { -not $doorman.HasExited }
@@ -63,5 +64,5 @@ Write-Host "$($lines.Count) connections. App known from the table: $(@($lines | 
 Write-Host "$($sites.Count) of them to web sites, name known: $(@($sites | Where-Object { $_[3] -ne '?' }).Count)"
 $delays = @($lines | ForEach-Object { if ($_[9] -match 'after (\d+) ms') { [int]$Matches[1] } } | Sort-Object)
 if ($delays) { Write-Host "The events came after $($delays[0]) to $($delays[-1]) ms, half of them after $($delays[[int]($delays.Count / 2)]) ms or more" }
-Get-Log | Write-Host
+Get-Log | Where-Object { $_ -notmatch 'WindowsAzure' } | ForEach-Object { $_ -replace '\t\\device[^\t]*' -replace 'C:\\Program Files[^\t]*\\' } | Write-Host
 exit $script:failed

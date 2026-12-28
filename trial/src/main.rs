@@ -25,7 +25,9 @@ trial filter [--block-app <path>] [--block-to <prefix>] [--watch] --seconds <num
     Windows' own filter alone
 trial forget
     removes the restrictions that stayed after a strict Doorman has crashed
-trial remove-driver";
+trial remove-driver
+trial connecting <address and port>
+    how long the ways to open a connection take";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let words: Vec<String> = std::env::args().skip(1).collect();
@@ -68,7 +70,7 @@ mod on_windows {
     use doorman_trial::log;
     use doorman_trial::routes::Prefix;
     use doorman_trial::windows::filter::{Condition, Direction, Filters, Verdict, Watch};
-    use doorman_trial::windows::{run, service, world};
+    use doorman_trial::windows::{connecting, run, service, world};
 
     use super::{HELP, seconds};
 
@@ -82,6 +84,10 @@ mod on_windows {
             "filter" => filter(words),
             "forget" => Ok(Filters::remove_lasting()?),
             "remove-driver" => Ok(run::remove_driver()?),
+            "connecting" => {
+                let [server] = words else { return Err(HELP.into()) };
+                Ok(connecting::compare(server.parse()?, 60)?)
+            }
             "world" => {
                 let [speed, delay, time] = words else { return Err(HELP.into()) };
                 Ok(world::run(&world::Settings {

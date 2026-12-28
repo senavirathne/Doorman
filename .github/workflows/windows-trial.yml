@@ -50,6 +50,7 @@ jobs:
           - test
           - filter
           - crash
+          - policy
           - internet
           - measure 100 10 4
           - measure 1000 2 6

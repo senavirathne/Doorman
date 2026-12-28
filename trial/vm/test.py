@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""test.py <folder>: tries the trial on a desktop Windows 11 with Secure Boot: restarts, sleep, networks and VPNs."""
+"""test.py <folder> <part>: tries the trial on a desktop Windows 11 with Secure Boot. The parts are networks, power and vpn."""
 
 import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from vm import Machine
 
-machine = Machine(sys.argv[1])
+work, part = sys.argv[1:]
+machine = Machine(work)
 failed = []
 
 # What every task can use. `Site` asks a web server for its page, which says its own name.
@@ -101,76 +103,153 @@ Get-CimInstance Win32_SystemDriver -Filter "Name = 'wintun'" | Format-List Name,
 Get-NetConnectionProfile | Format-Table InterfaceAlias, IPv4Connectivity, IPv6Connectivity
 """)
 
-title("Networks that change")
-for what, cable, is_connected in [("the cable is pulled, Wi-Fi goes on", 1, False), ("the cable is back", 1, True),
-                                  ("Wi-Fi is gone, the cable goes on", 2, False), ("Wi-Fi is back", 2, True)]:
-    machine.cable(cable, is_connected)
-    output = run("Milliseconds 30 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
-    check(f"{what}: sites answer after {output} ms", output.isdigit() and int(output) < 15000)
-    check("over IPv4 and IPv6", works())
-    check("the blocked site stays blocked", blocked())
-machine.cable(1, False)
-machine.cable(2, False)
-time.sleep(3)
-check("without any network, nothing answers", not says("Site open.test", "This is"))
-machine.cable(1, True)
-output = run("Milliseconds 40 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
-check(f"a network is back: sites answer after {output} ms", output.isdigit())
-machine.cable(2, True)
-time.sleep(5)
-check("over IPv4 and IPv6", works())
 
-title("Crashes, normal mode")
-output = run(r"""
-(ServiceProcess).Kill()
-"network $(Milliseconds 10 { (Site blocked.test @('--ipv4', '--max-time', '1')) -match 'This is' })"
-"Doorman $(Milliseconds 20 { (Site blocked.test @('--ipv4', '--max-time', '1')) -notmatch 'This is' })"
-""")
-network = re.search(r"network (\d+)", output)
-check("the network is back within five seconds", bool(network) and int(network[1]) < 5000)
-check("Doorman is back too", blocked() and works())
-
-title("The power fails")
-machine.qmp("system_reset")
-machine.wait_until_ready(600)
-time.sleep(5)
-check("Doorman runs again, before anyone logs in", says("(Get-Service DoormanTrial).Status", "Running"))
-check("sites answer", works())
-check("the blocked site stays blocked", blocked())
-run(r"Get-Content $log | Select-String 'ready|problem' | Select-Object -Last 4")
-
-title("Sleep")
-run("powercfg.exe /availablesleepstates")
-run("powercfg.exe /hibernate on; schtasks.exe /create /f /tn Sleep /sc once /st 23:59 /ru SYSTEM /tr 'shutdown.exe /h' | Out-Null; schtasks.exe /run /tn Sleep | Out-Null", quiet=True)
-try:
-    machine.process.wait(180)  # it has written its memory to the disk
-    print("        asleep")
-    machine.start()
-    machine.wait_until_ready(400)
+def test_networks():
+    title("Networks that change")
+    for what, cable, is_connected in [("the cable is pulled, Wi-Fi goes on", 1, False), ("the cable is back", 1, True),
+                                      ("Wi-Fi is gone, the cable goes on", 2, False), ("Wi-Fi is back", 2, True)]:
+        machine.cable(cable, is_connected)
+        output = run("Milliseconds 30 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
+        check(f"{what}: sites answer after {output} ms", output.isdigit() and int(output) < 15000)
+        check("over IPv4 and IPv6", works())
+        check("the blocked site stays blocked", blocked())
+    machine.cable(1, False)
+    machine.cable(2, False)
     time.sleep(3)
-    output = run("Milliseconds 30 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
-    check(f"after waking up, sites answer after {output} ms", output.isdigit() and int(output) < 15000)
-    check("the same Doorman still runs", not says("Get-Content $log | Select-String '^ready' | Measure-Object | ForEach-Object Count", "3"))
+    check("without any network, nothing answers", not says("Site open.test", "This is"))
+    machine.cable(1, True)
+    output = run("Milliseconds 40 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
+    check(f"a network is back: sites answer after {output} ms", output.isdigit())
+    machine.cable(2, True)
+    time.sleep(5)
+    check("over IPv4 and IPv6", works())
+
+
+def test_power():
+    title("Crashes, normal mode")
+    output = run(r"""
+    (ServiceProcess).Kill()
+    "network $(Milliseconds 10 { (Site blocked.test @('--ipv4', '--max-time', '1')) -match 'This is' })"
+    "Doorman $(Milliseconds 20 { (Site blocked.test @('--ipv4', '--max-time', '1')) -notmatch 'This is' })"
+    """)
+    network = re.search(r"network (\d+)", output)
+    check("the network is back within five seconds", bool(network) and int(network[1]) < 5000)
+    check("Doorman is back too", blocked() and works())
+
+    title("The power fails")
+    machine.qmp("system_reset")
+    machine.wait_until_ready(600)
+    time.sleep(5)
+    check("Doorman runs again, before anyone logs in", says("(Get-Service DoormanTrial).Status", "Running"))
+    check("sites answer", works())
     check("the blocked site stays blocked", blocked())
-except subprocess.TimeoutExpired:
-    machine.picture("no-sleep")
-    check("Windows goes to sleep", False)
+    run(r"Get-Content $log | Select-String 'ready|problem' | Select-Object -Last 4")
 
-title("Strict mode")
-run("Install '--strict --refuse-quic --block-site blocked.test --block-site www.blocked.test'")
-time.sleep(2)
-check("sites answer", works())
-check("the blocked site doesn't", blocked())
-run("sc.exe failure DoormanTrial reset= 0 actions= '\"\"' | Out-Null; Set-Service DoormanTrial -StartupType Disabled; (ServiceProcess).Kill(); Start-Sleep 1", quiet=True)
-check("after a crash without a new start, nothing gets out", not works() and blocked())
-machine.qmp("system_reset")
-machine.wait_until_ready(600)
-check("not even after a restart of Windows", not works() and blocked())
-run("Set-Service DoormanTrial -StartupType Automatic; Start-Service DoormanTrial; Start-Sleep 2")
-check("Doorman brings the network back", works() and blocked())
-run("Uninstall")
-check("without Doorman, everything is as before", works() and works("blocked.test"))
+    title("Sleep")
+    run("powercfg.exe /availablesleepstates")
+    run("powercfg.exe /hibernate on; schtasks.exe /create /f /tn Sleep /sc once /st 23:59 /ru SYSTEM /tr 'shutdown.exe /h' | Out-Null; schtasks.exe /run /tn Sleep | Out-Null", quiet=True)
+    try:
+        machine.process.wait(180)  # it has written its memory to the disk
+        print("        asleep")
+        machine.start()
+        machine.wait_until_ready(400)
+        time.sleep(3)
+        output = run("Milliseconds 30 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
+        check(f"after waking up, sites answer after {output} ms", output.isdigit() and int(output) < 15000)
+        check("the same Doorman still runs", not says("Get-Content $log | Select-String '^ready' | Measure-Object | ForEach-Object Count", "3"))
+        check("the blocked site stays blocked", blocked())
+    except subprocess.TimeoutExpired:
+        machine.picture("no-sleep")
+        check("Windows goes to sleep", False)
 
+    title("Strict mode")
+    run("Install '--strict --refuse-quic --block-site blocked.test --block-site www.blocked.test'")
+    time.sleep(2)
+    check("sites answer", works())
+    check("the blocked site doesn't", blocked())
+    run("sc.exe failure DoormanTrial reset= 0 actions= '\"\"' | Out-Null; Set-Service DoormanTrial -StartupType Disabled; (ServiceProcess).Kill(); Start-Sleep 1", quiet=True)
+    check("after a crash without a new start, nothing gets out", not works() and blocked())
+    machine.qmp("system_reset")
+    machine.wait_until_ready(600)
+    check("not even after a restart of Windows", not works() and blocked())
+    run("Set-Service DoormanTrial -StartupType Automatic; Start-Service DoormanTrial; Start-Sleep 2")
+    check("Doorman brings the network back", works() and blocked())
+    run("Uninstall")
+    check("without Doorman, everything is as before", works() and works("blocked.test"))
+
+
+def leaks(seconds, during):
+    """What leaves the cable towards the sites, other than through the VPN, while something happens."""
+    dump = subprocess.Popen(["sudo", "timeout", str(seconds), "tcpdump", "-i", "tap1", "-n", "-l",
+                             "(host 203.0.113.10 or host 2001:db8::10 or host 198.51.100.10) and not arp"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    time.sleep(1)
+    during()
+    return dump.communicate()[0].splitlines()
+
+
+def test_vpn():
+    subprocess.run([f"{Path(__file__).parent}/vpn.sh", work], check=True)
+    run(r"""
+    foreach ($file in 'full.conf', 'halves.conf', 'company.conf', 'open.ovpn', 'strict.ovpn') { curl.exe --silent --fail --output "C:\trial\$file" "http://192.168.100.1:8000/file/$file" }
+    Start-Process msiexec '/i C:\trial\wireguard.msi /qn DO_NOT_LAUNCH=1' -Wait
+    Start-Process msiexec '/i C:\trial\openvpn.msi /qn ADDLOCAL=OpenVPN,Drivers,Drivers.OvpnDco,Drivers.TAPWindows6' -Wait
+    Test-Path 'C:\Program Files\WireGuard\wireguard.exe', 'C:\Program Files\OpenVPN\bin\openvpn.exe'
+    """, 400)
+    doorman = "Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test AROUND'; Start-Sleep 2"
+    vpns = [
+        ("WireGuard with its kill switch", "wireguard full", "--around System"),
+        ("WireGuard without a kill switch", "wireguard halves", "--around System"),
+        ("OpenVPN", "openvpn open", ""),
+        ("OpenVPN that blocks other DNS servers", "openvpn strict", ""),
+    ]
+    for name, vpn, around in vpns:
+        program, settings = vpn.split()
+        if program == "wireguard":
+            up = f"& 'C:\\Program Files\\WireGuard\\wireguard.exe' /installtunnelservice C:\\trial\\{settings}.conf | Out-Null; Start-Sleep 6"
+            down = f"& 'C:\\Program Files\\WireGuard\\wireguard.exe' /uninstalltunnelservice {settings} | Out-Null; Start-Sleep 4"
+        else:
+            up = (f"Start-Process 'C:\\Program Files\\OpenVPN\\bin\\openvpn.exe' '--config C:\\trial\\{settings}.ovpn --log C:\\trial\\openvpn.txt' -WindowStyle Hidden; "
+                  "$null = Milliseconds 25 { Select-String -Quiet 'Initialization Sequence Completed' C:\\trial\\openvpn.txt }; Start-Sleep 2")
+            down = "Stop-Process -Name openvpn -Force; Start-Sleep 4; Remove-Item C:\\trial\\openvpn.txt"
+        title(name)
+        run(up)
+        is_up = answers("only-vpn.test")
+        check("without Doorman, the VPN works", is_up)
+        if not is_up:
+            run("Get-Content C:\\trial\\openvpn.txt -Tail 15 -ErrorAction SilentlyContinue; Get-NetAdapter | Format-Table Name, Status")
+        run(doorman.replace("AROUND", around))
+        check("Doorman starts while the VPN is on: sites answer through the VPN", answers("only-vpn.test"))
+        check("the blocked site doesn't answer", not answers("blocked.test"))
+        lines = leaks(8, lambda: run("1..4 | ForEach-Object { Site open.test | Out-Null }", quiet=True))
+        check(f"nothing leaks past the VPN ({len(lines)} packets)", not lines)
+        for line in lines[:4]:
+            print(f"        {line}")
+        run(down)
+        output = run("Milliseconds 30 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
+        check(f"the VPN ends: sites answer after {output} ms", output.isdigit())
+        check("the blocked site doesn't", not answers("blocked.test"))
+        run(up)
+        check("the VPN starts while Doorman is on: sites answer through the VPN", answers("only-vpn.test"))
+        check("the blocked site doesn't", not answers("blocked.test"))
+        run("Get-Content $log | Select-String 'problem' | Select-Object -Last 3; Get-NetRoute -DestinationPrefix 0.0.0.0/0, 0.0.0.0/1, 0.0.0.0/2 -ErrorAction SilentlyContinue | Format-Table InterfaceAlias, DestinationPrefix, RouteMetric, InterfaceMetric")
+        run(down + "; Uninstall")
+
+    title("WireGuard, only for the network of a company")
+    run("& 'C:\\Program Files\\WireGuard\\wireguard.exe' /installtunnelservice C:\\trial\\company.conf | Out-Null; Start-Sleep 6")
+    run(doorman.replace("AROUND", "--around System --block-site secret.office.test"))
+    check("a server of the company answers", answers("office.test"))
+    check("another site answers", answers("open.test"))
+    check("a blocked one of the company doesn't", not answers("secret.office.test"))
+    run("Uninstall")
+
+
+def answers(name):
+    """Whether a site answers, over whichever way there is."""
+    return f"This is {name}." in run(f"Site {name}", quiet=True)
+
+
+{"networks": test_networks, "power": test_power, "vpn": test_vpn}[part]()
 print(f"\n{len(failed)} failed")
 for what in failed:
     print(f"        {what}")

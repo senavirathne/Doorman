@@ -2,13 +2,14 @@
 
 use std::io;
 use std::mem;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::os::windows::io::{AsRawSocket, AsSocket};
 use std::ptr;
 use std::slice;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use socket2::{Domain, Socket, Type};
 use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry, DeleteIpForwardEntry2,
@@ -149,6 +150,14 @@ pub fn use_interface(socket: &impl AsSocket, is_ipv4: bool, index: u32) -> io::R
     // SAFETY: the value lives longer than the call.
     let result = unsafe { setsockopt(socket, level, option, (&raw const value).cast(), mem::size_of::<u32>() as i32) };
     if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// Connects through this adapter, and waits for that.
+pub fn connect(server: SocketAddr, index: u32) -> io::Result<TcpStream> {
+    let socket = Socket::new(Domain::for_address(server), Type::STREAM, None)?;
+    use_interface(&socket, server.is_ipv4(), index)?;
+    socket.connect(&server.into())?;
+    Ok(socket.into())
 }
 
 fn to_windows(address: IpAddr) -> SOCKADDR_INET {

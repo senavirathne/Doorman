@@ -16,6 +16,11 @@ concurrency:
 
 jobs:
   test:
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [networks, power, vpn]
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
@@ -39,4 +44,4 @@ jobs:
           cp target/x86_64-pc-windows-gnu/release/doorman-trial.exe facts.ps1 "$WORK/files/"
 
       - name: Test
-        run: python3 -u trial/vm/test.py "$WORK"
+        run: python3 -u trial/vm/test.py "$WORK" ${{ matrix.part }}

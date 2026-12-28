@@ -17,12 +17,14 @@ use tokio::time::timeout_at;
 use super::apps;
 use super::calls::Calls;
 use super::network;
+use super::pings::Pings;
 use super::ways::Ways;
 use super::wintun::Adapter;
 use crate::doorman::requested_host::requested_host;
 use crate::doorman::throttle::{Pace, Throttles};
 use crate::log;
 use crate::packet::{Ends, Packet, Protocol};
+use crate::ping::Ping;
 use crate::redirect::Redirect;
 use crate::rules::Rules;
 use crate::{Hostname, SpeedLimit};
@@ -35,6 +37,7 @@ pub(crate) struct Relay {
     pub adapter: Arc<Adapter>,
     pub ways: Arc<Ways>,
     pub calls: Calls,
+    pub pings: Pings,
     /// For IPv4 and IPv6.
     pub redirects: Vec<Redirect>,
     pub rules: Rules,
@@ -51,7 +54,12 @@ impl Relay {
     /// Handles the packets of the adapter until it stops.
     pub fn pass_packets(&self) -> io::Result<()> {
         while let Some(mut bytes) = self.adapter.receive()? {
-            let Some(mut packet) = Packet::read(&mut bytes) else { continue };
+            let Some(mut packet) = Packet::read(&mut bytes) else {
+                if let Some(ping) = Ping::read(&bytes) {
+                    self.pings.pass_on(ping);
+                }
+                continue;
+            };
             let ends = packet.ends();
             if ends.destination.ip().is_multicast() {
                 continue; // Windows sends these through all adapters

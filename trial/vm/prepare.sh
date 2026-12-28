@@ -66,10 +66,13 @@ ls -la "$work/windows.iso"
 
 # What the virtual machine gets from here.
 xorriso -as mkisofs -quiet -J -r -o "$work/answers.iso" "$here/autounattend.xml" "$here/set-up.ps1" "$here/agent.ps1"
-curl -sSL --retry 3 -o "$work/files/powershell.msi" \
-    "$(curl -sSL https://api.github.com/repos/PowerShell/PowerShell/releases/latest | grep -Eo 'https://[^"]+win-x64\.msi' | head -1)"
-curl -sSL --retry 3 -o "$work/files/wireguard.msi" https://download.wireguard.com/windows-client/wireguard-amd64-latest.msi || true
-curl -sSL --retry 3 -o "$work/files/openvpn.msi" https://swupdate.openvpn.org/community/releases/OpenVPN-2.6.15-I001-amd64.msi || true
+get() { echo "$2"; curl -sSL --fail --retry 3 -o "$work/files/$1" "$2"; }
+version=$(curl -sSLI -o /dev/null -w '%{url_effective}' https://github.com/PowerShell/PowerShell/releases/latest | sed 's/.*v//')
+get powershell.msi "https://github.com/PowerShell/PowerShell/releases/download/v$version/PowerShell-$version-win-x64.msi"
+wireguard=https://download.wireguard.com/windows-client
+get wireguard.msi "$wireguard/$(curl -sS $wireguard/latest.sig | grep -Eo 'wireguard-amd64-[0-9.]+\.msi' | sort -V | tail -1)"
+get openvpn.msi "$(curl -sSL -A "Mozilla/5.0 (X11; Linux x86_64)" https://openvpn.net/community-downloads/ |
+    grep -Eo 'https://[^"]+/OpenVPN-[0-9.]+-I[0-9]+-amd64\.msi' | sort -V | tail -1)"
 curl -sSL --retry 3 -o "$work/wintun.zip" https://www.wintun.net/builds/wintun-0.14.1.zip
 unzip -qoj "$work/wintun.zip" wintun/bin/amd64/wintun.dll -d "$work/files"
 echo "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce  $work/files/wintun.dll" | sha256sum -c

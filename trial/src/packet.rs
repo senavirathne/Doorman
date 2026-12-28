@@ -202,17 +202,17 @@ fn never_zero(checksum: &mut [u8]) {
 
 /// What the checksums of IP are made of (RFC 1071).
 #[derive(Clone, Copy)]
-struct Sum(u32);
+pub(crate) struct Sum(pub(crate) u32);
 
 impl Sum {
-    fn of(bytes: &[u8]) -> Self {
+    pub(crate) fn of(bytes: &[u8]) -> Self {
         let mut pairs = bytes.chunks_exact(2);
         // At most 65,535 bytes, so this has room for all.
         let sum: u32 = pairs.by_ref().map(|pair| u32::from(u16::from_be_bytes([pair[0], pair[1]]))).sum();
         Self(sum + pairs.remainder().first().map_or(0, |&last| u32::from(last) << 8))
     }
 
-    fn and(self, other: Self) -> Self {
+    pub(crate) fn and(self, other: Self) -> Self {
         Self(u32::from(self.folded()) + u32::from(other.folded()))
     }
 
@@ -221,7 +221,7 @@ impl Sum {
         ((sum >> 16) + (sum & 0xffff)) as u16
     }
 
-    fn checksum(self) -> [u8; 2] {
+    pub(crate) fn checksum(self) -> [u8; 2] {
         (!self.folded()).to_be_bytes()
     }
 }

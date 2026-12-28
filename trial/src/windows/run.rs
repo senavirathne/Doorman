@@ -18,6 +18,7 @@ use windows_sys::Win32::System::Threading::{
 
 use super::calls::Calls;
 use super::filter::{Condition, Direction, Filters, Verdict, Watch};
+use super::pings::Pings;
 use super::relay::Relay;
 use super::ways::Ways;
 use super::wintun::{self, Adapter};
@@ -63,7 +64,7 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     let ways = Arc::new(Ways::new(adapter.luid(), settings.only.clone())?);
 
     let mut filters = Filters::while_running(FILTERS)?;
-    filters.add(Verdict::Permit, 15, Direction::In, &[Condition::Through(adapter.luid()), own_program()?])?;
+    filters.add(Verdict::PermitForGood, 15, Direction::In, &[Condition::Through(adapter.luid()), own_program()?])?;
     guard(&mut filters, settings, Some(adapter.luid()))?;
     if settings.is_strict {
         guard(&mut Filters::lasting()?, settings, None)?;
@@ -76,6 +77,7 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
         adapter: adapter.clone(),
         ways: ways.clone(),
         calls: Calls::new(adapter.clone(), ways.clone(), runtime.handle().clone(), settings.refuses_quic)?,
+        pings: Pings { adapter: adapter.clone(), ways: ways.clone(), runtime: runtime.handle().clone() },
         redirects,
         rules: settings.rules.clone(),
         throttles: Mutex::default(),
@@ -145,7 +147,7 @@ fn guard(filters: &mut Filters, settings: &Settings, adapter: Option<u64>) -> io
         add(Verdict::Block, 13, &[Condition::App(app.clone())])?;
     }
     if let Some(adapter) = adapter {
-        add(Verdict::Permit, 12, &[Condition::Through(adapter)])?;
+        add(Verdict::PermitForGood, 12, &[Condition::Through(adapter)])?;
     }
     for app in &settings.around {
         add(Verdict::Permit, 11, &[Condition::App(app.clone())])?;
@@ -155,6 +157,9 @@ fn guard(filters: &mut Filters, settings: &Settings, adapter: Option<u64>) -> io
     }
     if settings.only.is_empty() {
         const UDP: u8 = 17;
+        for icmp in [1, 58] {
+            add(Verdict::Permit, 10, &[Condition::Protocol(icmp)])?; // pings, which Windows sends for Doorman
+        }
         for port in [67, 547] {
             add(Verdict::Permit, 10, &[Condition::Protocol(UDP), Condition::ToPort(port)])?; // the own address (DHCP)
         }

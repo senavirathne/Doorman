@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::io;
 use std::net::IpAddr;
 use std::ptr;
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 use std::thread;
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 
-use super::{check, network};
+use super::{check, names, network};
 use crate::routes::{Prefix, Route, to_cover, way_to};
 
 /// One change often comes with others.
@@ -28,11 +28,19 @@ pub struct Ways {
     /// Only what goes there passes Doorman, for a test next to other traffic. Everything does if this is empty.
     only: Vec<Prefix>,
     others: RwLock<Vec<Route>>,
+    /// The servers that Windows asks for the addresses of sites.
+    servers: Mutex<Vec<IpAddr>>,
 }
 
 impl Ways {
     pub fn new(luid: u64, only: Vec<Prefix>) -> io::Result<Self> {
-        Ok(Self { luid, index: network::index(luid)?, only, others: RwLock::default() })
+        Ok(Self { luid, index: network::index(luid)?, only, others: RwLock::default(), servers: Mutex::default() })
+    }
+
+    /// Only for asking which way a connection would take.
+    pub fn new_without_adapter() -> io::Result<Self> {
+        let others = RwLock::new(network::routes()?);
+        Ok(Self { luid: 0, index: 0, only: Vec::new(), others, servers: Mutex::default() })
     }
 
     /// The adapter that a connection would take without Doorman. None if there is no way.
@@ -41,6 +49,27 @@ impl Ways {
     }
 
     pub fn update(&self) -> io::Result<()> {
+        self.update_routes()?;
+        if self.only.is_empty() { self.update_servers() } else { Ok(()) }
+    }
+
+    fn update_servers(&self) -> io::Result<()> {
+        let somewhere = ["192.0.2.1", "2001:db8::1"].map(|address| address.parse().expect("this is an address"));
+        let mut servers = Vec::new();
+        for index in somewhere.into_iter().filter_map(|address| self.to(address)) {
+            servers.extend(names::servers(index)?);
+        }
+        servers.sort();
+        servers.dedup();
+        let mut before = self.servers.lock().unwrap();
+        if *before != servers {
+            names::set_servers(self.luid, &servers)?;
+            *before = servers;
+        }
+        Ok(())
+    }
+
+    fn update_routes(&self) -> io::Result<()> {
         let (own, others): (Vec<Route>, Vec<Route>) =
             network::routes()?.into_iter().partition(|route| route.interface == self.index);
         let wanted = if self.only.is_empty() { to_cover(&others) } else { self.only.clone() };

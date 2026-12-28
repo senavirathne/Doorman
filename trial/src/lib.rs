@@ -5,6 +5,7 @@ pub mod line;
 pub mod log;
 pub mod measure;
 pub mod packet;
+pub mod ping;
 pub mod redirect;
 pub mod routes;
 pub mod rules;

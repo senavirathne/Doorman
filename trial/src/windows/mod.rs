@@ -2,8 +2,11 @@
 
 mod apps;
 mod calls;
+pub mod connecting;
 pub mod filter;
+mod names;
 mod network;
+mod pings;
 mod relay;
 pub mod run;
 pub mod service;
