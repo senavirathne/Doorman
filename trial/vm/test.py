@@ -77,8 +77,9 @@ def blocked(name="blocked.test"):
     return "This is" not in output
 
 
-def until_sites_answer(seconds):
-    return run(f"Milliseconds {seconds} {{ (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }}", quiet=True)
+def until_sites_answer(seconds, name="open.test"):
+    """How many milliseconds that takes, or "never"."""
+    return run(f"Milliseconds {seconds} {{ (Site {name} @('--ipv4', '--max-time', '2')) -match 'This is' }}", quiet=True)
 
 
 DOORMAN = "Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test'"
@@ -316,13 +317,18 @@ def test_integrity():
     title("The driver policy that enforces")
     run(r"""
     # Windows has it on its disk, and switches it on after a hundred hours in which it has found no old driver.
-    citool.exe --update-policy 'C:\Windows\System32\CodeIntegrity\CIPolicies\Reserved\{8F9CB695-5D48-48D6-A329-7202B44607E3}.cip' --json
+    $folder = 'C:\Windows\System32\CodeIntegrity\CIPolicies'
+    $name = '{8F9CB695-5D48-48D6-A329-7202B44607E3}.cip'
+    Copy-Item "$folder\Reserved\$name" C:\trial
+    citool.exe --update-policy "C:\trial\$name" --json
+    if (-not (Test-Path "$folder\Active\$name")) { 'So the file goes to the others by hand.'; Copy-Item "C:\trial\$name" "$folder\Active" }
+    Get-ChildItem "$folder\Active" | Format-Table Length, Name
     shutdown.exe /r /t 3
     """)
     machine.wait_until_ready(900)
     run(r"& C:\trial\facts.ps1")
     enforced = "(citool.exe --list-policies --json | ConvertFrom-Json).Policies | Where-Object PolicyID -eq '8F9CB695-5D48-48D6-A329-7202B44607E3' | ForEach-Object IsEnforced"
-    check("Windows enforces it", says(enforced, "True"))
+    check("Windows enforces it", says(enforced, "True", 300))
     check_driver()
     run("Uninstall; & $trial remove-driver")
     run(DOORMAN)
@@ -374,17 +380,17 @@ def leaks(seconds, during):
 def wireguard(settings):
     """How to start and end it."""
     program = r"& 'C:\Program Files\WireGuard\wireguard.exe'"
-    return (f"{program} /installtunnelservice C:\\trial\\{settings}.conf | Out-Null; Start-Sleep 6",
+    return (f"{program} /installtunnelservice C:\\trial\\{settings}.conf | Out-Null",
             f"{program} /uninstalltunnelservice {settings} | Out-Null; Start-Sleep 4")
 
 
 def openvpn(settings):
     return (f"Start-Process 'C:\\Program Files\\OpenVPN\\bin\\openvpn.exe' '--config C:\\trial\\{settings}.ovpn --log C:\\trial\\openvpn.txt' -WindowStyle Hidden; "
-            "$null = Milliseconds 25 { Select-String -Quiet 'Initialization Sequence Completed' C:\\trial\\openvpn.txt -ErrorAction SilentlyContinue }; Start-Sleep 4",
+            "$null = Milliseconds 25 { Select-String -Quiet 'Initialization Sequence Completed' C:\\trial\\openvpn.txt -ErrorAction SilentlyContinue }",
             "Stop-Process -Name openvpn -Force; Start-Sleep 4; Remove-Item C:\\trial\\openvpn.txt")
 
 
-IKEV2 = ("rasdial.exe Company; Start-Sleep 3", "rasdial.exe Company /disconnect | Out-Null; Start-Sleep 3")
+IKEV2 = ("rasdial.exe Company", "rasdial.exe Company /disconnect | Out-Null; Start-Sleep 3")
 
 
 def check_vpn(what, is_right):
@@ -404,7 +410,8 @@ def check_vpn(what, is_right):
 
 
 def check_through_vpn(when):
-    check_vpn(f"{when}: sites answer through the VPN", answers("only-vpn.test"))
+    time_needed = until_sites_answer(25, "only-vpn.test")
+    check_vpn(f"{when}: sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
     check("the blocked site doesn't", not answers("blocked.test"))
     lines = leaks(6, lambda: run("1..4 | ForEach-Object { Site open.test | Out-Null }", quiet=True))
     check(f"nothing leaks past the VPN ({len(lines)} packets)", not lines)
@@ -445,11 +452,12 @@ def test_vpn():
     for name, (up, down), around in vpns:
         title(name)
         run(up)
-        check_vpn("without Doorman, the VPN works", answers("only-vpn.test"))
+        time_needed = until_sites_answer(25, "only-vpn.test")
+        check_vpn(f"without Doorman, sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
         run(doorman.replace("AROUND", around))
         what = "Doorman gets installed while the VPN is on"
         if name == "WireGuard with its kill switch":
-            answers("only-vpn.test")
+            answers("only-vpn.test")  # it notices when somebody tries
             check(f"{what}: it says that the VPN has to connect again", says("Start-Sleep 2; Get-Content $log", "shuts Doorman out"))
         else:
             check_through_vpn(what)
@@ -459,7 +467,7 @@ def test_vpn():
         check("the blocked site doesn't", not answers("blocked.test"))
         run(up)
         check_through_vpn("the VPN starts while Doorman is on")
-        run("Restart-Service DoormanTrial; Start-Sleep 2")
+        run("Restart-Service DoormanTrial")
         check_through_vpn("Doorman starts again while the VPN is on")
         run(down + "; Uninstall")
 
@@ -467,7 +475,8 @@ def test_vpn():
     up, down = wireguard("company")
     run(up)
     run(doorman.replace("AROUND", f"{around_wireguard} --block-site secret.office.test"))
-    check("a server of the company answers", answers("office.test"))
+    time_needed = until_sites_answer(20, "office.test")
+    check_vpn(f"a server of the company answers after {time_needed} ms", time_needed.isdigit())
     check("another site answers", answers("open.test"))
     check("a blocked one of the company doesn't", not answers("secret.office.test"))
     run(down + "; Uninstall")
