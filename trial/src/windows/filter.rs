@@ -81,8 +81,12 @@ impl Filters {
     /// Windows removes these filters when the program ends, whatever the reason. Each program has its own number. They come
     /// before all others, so that nobody blocks what Doorman passes on.
     pub fn while_running(number: u128) -> io::Result<Self> {
+        Self::with_weight(number, u16::MAX)
+    }
+
+    pub fn with_weight(number: u128, weight: u16) -> io::Result<Self> {
         let engine = Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?;
-        Self { engine, group: GUID::from_u128(number), is_lasting: false, count: 0 }.with_group(u16::MAX, 0)
+        Self { engine, group: GUID::from_u128(number), is_lasting: false, count: 0 }.with_group(weight, 0)
     }
 
     /// These filters stay when the program ends, and when Windows starts again. They take the place of those before in one

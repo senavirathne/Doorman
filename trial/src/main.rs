@@ -82,6 +82,7 @@ mod on_windows {
             "stop" => Ok(run::stop()?),
             "filter" => filter(words),
             "forget" => Ok(Filters::remove_lasting()?),
+            "order" => Ok(doorman_trial::windows::order::compare()?),
             "remove-driver" => Ok(run::remove_driver()?),
             "world" => {
                 let [speed, delay, time] = words else { return Err(HELP.into()) };

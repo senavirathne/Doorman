@@ -6,6 +6,7 @@ pub mod filter;
 mod guard;
 mod names;
 mod network;
+pub mod order;
 mod pings;
 mod relay;
 pub mod run;
