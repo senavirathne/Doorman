@@ -1,0 +1,42 @@
+# Tries the Windows trial on a desktop Windows 11 for Intel/AMD, in a virtual machine on Linux. It can restart, sleep and
+# change its network, which GitHub's own Windows machines can't.
+name: Windows 11
+
+on:
+  push:
+    branches: [windows]
+    paths: ["trial/vm/**", ".github/workflows/windows-11.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      WORK: /mnt/windows
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Prepare
+        run: |
+          df -h / /mnt
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup &
+          sudo mkdir -p "$WORK" && sudo chown "$USER" "$WORK"
+          trial/vm/prepare.sh "$WORK"
+          wait; df -h / /mnt
+
+      - name: Build
+        working-directory: trial
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --release --target x86_64-pc-windows-gnu
+          cp target/x86_64-pc-windows-gnu/release/doorman-trial.exe facts.ps1 "$WORK/files/"
+
+      - name: Test
+        run: python3 -u trial/vm/test.py "$WORK"
