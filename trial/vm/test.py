@@ -439,22 +439,22 @@ def test_vpn():
     lines = leaks(8, lambda: run("1..4 | ForEach-Object { Site open.test | Out-Null }", quiet=True))
     check(f"without a VPN, the test sees what goes over the cable ({len(lines)} packets)", len(lines) > 8)
     check("the site for VPNs doesn't answer without one", not answers("only-vpn.test"))
-    doorman = "Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test AROUND'; Start-Sleep 2"
-    # Its driver sends in the name of this program, past all routes.
-    around_wireguard = r'--around "C:\Program Files\WireGuard\wireguard.exe"'
+    doorman = "Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test OPTIONS'; Start-Sleep 2"
+    # Unlike others, it makes no route to its server. Its driver sends in the name of this program.
+    knows_wireguard = r'--vpn "C:\Program Files\WireGuard\wireguard.exe"'
     vpns = [
-        ("WireGuard with its kill switch", wireguard("full"), around_wireguard),
-        ("WireGuard without a kill switch", wireguard("halves"), around_wireguard),
+        ("WireGuard with its kill switch", wireguard("full"), knows_wireguard),
+        ("WireGuard without a kill switch", wireguard("halves"), knows_wireguard),
         ("OpenVPN", openvpn("open"), ""),
         ("OpenVPN that blocks other DNS servers", openvpn("strict"), ""),
         ("IKEv2, which Windows has built in", IKEV2, ""),
     ]
-    for name, (up, down), around in vpns:
+    for name, (up, down), options in vpns:
         title(name)
         run(up)
         time_needed = until_sites_answer(25, "only-vpn.test")
         check_vpn(f"without Doorman, sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
-        run(doorman.replace("AROUND", around))
+        run(doorman.replace("OPTIONS", options))
         what = "Doorman gets installed while the VPN is on"
         if name == "WireGuard with its kill switch":
             answers("only-vpn.test")  # it notices when somebody tries
@@ -474,7 +474,7 @@ def test_vpn():
     title("WireGuard, only for the network of a company")
     up, down = wireguard("company")
     run(up)
-    run(doorman.replace("AROUND", f"{around_wireguard} --block-site secret.office.test"))
+    run(doorman.replace("OPTIONS", f"{knows_wireguard} --block-site secret.office.test"))
     time_needed = until_sites_answer(20, "office.test")
     check_vpn(f"a server of the company answers after {time_needed} ms", time_needed.isdigit())
     check("another site answers", answers("open.test"))
