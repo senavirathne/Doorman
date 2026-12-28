@@ -1,0 +1,46 @@
+# Shows on real Windows machines whether and how Doorman can work there.
+name: Windows trial
+
+on:
+  push:
+    branches: [windows]
+    paths: ["trial/**", ".github/workflows/windows-trial.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Intel or AMD, runner: windows-2025, wintun: amd64 }
+          - { name: ARM, runner: windows-11-arm, wintun: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: trial
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build
+        run: |
+          cargo build --release
+          cargo test --release
+
+      - name: Get Wintun from its maker
+        run: ./get-wintun.ps1 ${{ matrix.wintun }}
+
+      - name: Facts
+        run: ./facts.ps1
+
+      - name: Test
+        run: ./test.ps1

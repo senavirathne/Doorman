@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: ["**"]
+    branches: ["**", "!windows"]  # that one has a workflow of its own, without Macs
     paths-ignore: ["**.md", "docs/**", "report-address.txt"]
   workflow_dispatch:
     inputs:

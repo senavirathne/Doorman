@@ -1,0 +1,192 @@
+//! Passes on the connections of the apps, and decides about them.
+
+use std::collections::HashMap;
+use std::io;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use socket2::SockRef;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::{ReadHalf, WriteHalf};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::time::timeout_at;
+
+use super::apps;
+use super::calls::Calls;
+use super::network;
+use super::ways::Ways;
+use super::wintun::Adapter;
+use crate::doorman::requested_host::requested_host;
+use crate::doorman::throttle::{Pace, Throttles};
+use crate::packet::{Ends, Packet, Protocol};
+use crate::redirect::Redirect;
+use crate::rules::Rules;
+use crate::{Hostname, SpeedLimit};
+
+/// On these ports, apps speak first, and say which site they want.
+const SITES: [u16; 4] = [80, 443, 8080, 8443];
+const LONGEST_SILENCE: Duration = Duration::from_millis(500);
+
+pub(crate) struct Relay {
+    pub adapter: Arc<Adapter>,
+    pub ways: Arc<Ways>,
+    pub calls: Calls,
+    /// For IPv4 and IPv6.
+    pub redirects: Vec<Redirect>,
+    pub rules: Rules,
+    pub throttles: Mutex<Throttles>,
+    /// The program of each new connection, as Windows' filter has reported it.
+    pub reported: Mutex<HashMap<Ends, String>>,
+}
+
+impl Relay {
+    /// Handles the packets of the adapter until it stops.
+    pub fn pass_packets(&self) -> io::Result<()> {
+        while let Some(mut bytes) = self.adapter.receive()? {
+            let Some(mut packet) = Packet::read(&mut bytes) else { continue };
+            let ends = packet.ends();
+            if ends.destination.ip().is_multicast() {
+                continue; // Windows sends these through all adapters
+            }
+            if packet.protocol() == Protocol::Udp {
+                self.calls.send(&packet);
+                continue;
+            }
+            let redirect = self.redirect(ends.source.is_ipv4());
+            if let Some(ends) = redirect.new_ends(ends, packet.is_first(), Instant::now()) {
+                packet.readdress(ends);
+                self.adapter.send(packet.bytes().len(), |room| room.copy_from_slice(packet.bytes()));
+            }
+        }
+        Ok(())
+    }
+
+    fn redirect(&self, is_ipv4: bool) -> &Redirect {
+        &self.redirects[usize::from(!is_ipv4)]
+    }
+
+    pub async fn accept(self: Arc<Self>, listener: TcpListener) {
+        loop {
+            match listener.accept().await {
+                Ok((app, other_end)) => {
+                    let relay = self.clone();
+                    tokio::spawn(async move {
+                        let redirect = relay.redirect(other_end.is_ipv4());
+                        if let Some(ends) = redirect.original(other_end) {
+                            relay.pass(app, ends).await;
+                            redirect.end(other_end);
+                        }
+                    });
+                }
+                Err(error) => println!("problem\tcan’t accept a connection: {error}"),
+            }
+        }
+    }
+
+    async fn pass(&self, mut app: TcpStream, ends: Ends) {
+        let start = Instant::now();
+        // Now, because it may close the connection soon.
+        let owner = apps::owner(Protocol::Tcp, ends).unwrap_or_default();
+        let path = owner.and_then(apps::path_of);
+        let mut first = Vec::new();
+        let site = if SITES.contains(&ends.destination.port()) { site(&mut app, &mut first).await } else { None };
+        let (sent, received) = (AtomicU64::new(0), AtomicU64::new(0));
+        let result = if self.rules.blocks(site.as_ref()) {
+            Err("blocked".to_string())
+        } else {
+            let limits = self.rules.limits_for(path.as_deref(), site.as_ref());
+            let result = self.pass_on(&mut app, ends.destination, &first, &limits, [&sent, &received]).await;
+            result.map_err(|error| format!("ended: {error}"))
+        };
+        if result.is_err() {
+            let _ = SockRef::from(&app).set_linger(Some(Duration::ZERO)); // the app notices it at once
+        }
+        drop(app);
+        let result = result.map_or_else(|reason| reason, |()| "allowed".to_string());
+        let reported = self.reported.lock().unwrap().remove(&ends);
+        let counts = [sent, received].map(|count| count.load(Ordering::Relaxed));
+        println!(
+            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms",
+            path.as_deref().unwrap_or("?"),
+            reported.as_deref().unwrap_or("?"),
+            site.as_ref().map_or("?".to_string(), Hostname::to_string),
+            ends.destination,
+            counts[0],
+            counts[1],
+            start.elapsed().as_millis(),
+        );
+    }
+
+    async fn pass_on(
+        &self,
+        app: &mut TcpStream,
+        server: SocketAddr,
+        first: &[u8],
+        limits: &[&SpeedLimit],
+        counts: [&AtomicU64; 2],
+    ) -> io::Result<()> {
+        let mut server = self.connect(server).await?;
+        app.set_nodelay(true)?; // the app has its own way to collect small amounts
+        server.set_nodelay(true)?;
+        server.write_all(first).await?;
+        counts[0].fetch_add(first.len() as u64, Ordering::Relaxed);
+
+        let pace = Pace::default();
+        pace.set(limits.iter().map(|limit| self.throttles.lock().unwrap().get(limit)).collect());
+        let ((from_app, to_app), (from_server, to_server)) = (app.split(), server.split());
+        tokio::try_join!(
+            copy(from_app, to_server, &pace, counts[0]), //
+            copy(from_server, to_app, &pace, counts[1]),
+        )?;
+        Ok(())
+    }
+
+    async fn connect(&self, server: SocketAddr) -> io::Result<TcpStream> {
+        let way = self.ways.to(server.ip()).ok_or(io::ErrorKind::NetworkUnreachable)?;
+        let socket = if server.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
+        network::use_interface(&socket, server.is_ipv4(), way)?;
+        socket.connect(server).await
+    }
+}
+
+/// The site that an app asks for in its first bytes.
+async fn site(app: &mut TcpStream, first: &mut Vec<u8>) -> Option<Hostname> {
+    const MOST: usize = 64 << 10;
+    let end = tokio::time::Instant::now() + LONGEST_SILENCE;
+    while first.len() < MOST {
+        match timeout_at(end, app.read_buf(first)).await {
+            Ok(Ok(length)) if length > 0 => {
+                if let Ok(site) = requested_host(first) {
+                    return site;
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+async fn copy(mut from: ReadHalf<'_>, mut to: WriteHalf<'_>, pace: &Pace, count: &AtomicU64) -> io::Result<()> {
+    const MOST: usize = 256 << 10;
+    let mut block = vec![0; 16 << 10];
+    loop {
+        let room = pace.portion().min(block.len());
+        let length = from.read(&mut block[..room]).await?;
+        if length == 0 {
+            return to.shutdown().await;
+        }
+        pace.pass(length).await;
+        to.write_all(&block[..length]).await?;
+        count.fetch_add(length as u64, Ordering::Relaxed);
+        if length == block.len() && length < MOST {
+            block = vec![0; length * 2]; // most connections never need so much
+        }
+    }
+}
+
+/// An address of any adapter of this family.
+pub fn any(is_ipv4: bool) -> IpAddr {
+    if is_ipv4 { [0u8; 4].into() } else { [0u16; 8].into() }
+}

@@ -1,0 +1,173 @@
+//! The addresses of the adapters, and the routes between them.
+
+use std::io;
+use std::mem;
+use std::net::{IpAddr, SocketAddr};
+use std::os::windows::io::{AsRawSocket, AsSocket};
+use std::ptr;
+use std::slice;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry, DeleteIpForwardEntry2,
+    FreeMibTable, GetIpForwardTable2, GetIpInterfaceEntry, GetIpInterfaceTable, InitializeIpForwardEntry,
+    InitializeIpInterfaceEntry, InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2,
+    MIB_IPINTERFACE_ROW, MIB_IPINTERFACE_TABLE, MIB_UNICASTIPADDRESS_ROW, SetIpInterfaceEntry,
+};
+use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
+use windows_sys::Win32::Networking::WinSock::{
+    AF_INET, AF_INET6, AF_UNSPEC, IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, IpDadStatePreferred,
+    RouteProtocolLocal, RouterDiscoveryDisabled, SOCKADDR_INET, setsockopt,
+};
+
+use super::check;
+use crate::routes::{Prefix, Route};
+
+/// Gives an adapter its addresses. Those it had before are gone, because it is new.
+pub fn set_up(luid: u64, addresses: &[Prefix], own: &[IpAddr], mtu: u32) -> io::Result<()> {
+    for (prefix, &address) in addresses.iter().zip(own) {
+        set_up_family(luid, address.is_ipv4(), mtu)?;
+        // SAFETY: Windows fills the row, and only reads it afterwards.
+        unsafe {
+            let mut row: MIB_UNICASTIPADDRESS_ROW = mem::zeroed();
+            InitializeUnicastIpAddressEntry(&mut row);
+            row.InterfaceLuid = NET_LUID_LH { Value: luid };
+            row.Address = to_windows(address);
+            row.OnLinkPrefixLength = prefix.length();
+            row.DadState = IpDadStatePreferred; // nobody else can have it
+            check(CreateUnicastIpAddressEntry(&row))?;
+        }
+    }
+    Ok(())
+}
+
+/// IPv4 and IPv6 have settings of their own. Windows takes a moment until a new adapter has them.
+fn set_up_family(luid: u64, is_ipv4: bool, mtu: u32) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        // SAFETY: Windows reads and fills the row.
+        let result = unsafe {
+            let mut row: MIB_IPINTERFACE_ROW = mem::zeroed();
+            InitializeIpInterfaceEntry(&mut row);
+            row.Family = if is_ipv4 { AF_INET } else { AF_INET6 };
+            row.InterfaceLuid = NET_LUID_LH { Value: luid };
+            match GetIpInterfaceEntry(&mut row) {
+                0 => {
+                    row.SitePrefixLength = 0; // anything else is refused for IPv4
+                    row.UseAutomaticMetric = false;
+                    row.Metric = 0;
+                    row.NlMtu = mtu;
+                    row.DadTransmits = 0;
+                    row.RouterDiscoveryBehavior = RouterDiscoveryDisabled;
+                    SetIpInterfaceEntry(&mut row)
+                }
+                error => error,
+            }
+        };
+        if result != ERROR_NOT_FOUND || start.elapsed() > Duration::from_secs(5) {
+            return check(result);
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// It is there as long as its adapter.
+pub fn add_route(luid: u64, prefix: Prefix) -> io::Result<()> {
+    // SAFETY: Windows only reads the row.
+    let result = unsafe { CreateIpForwardEntry2(&row(luid, prefix)) };
+    if result == ERROR_OBJECT_ALREADY_EXISTS { Ok(()) } else { check(result) }
+}
+
+pub fn remove_route(luid: u64, prefix: Prefix) -> io::Result<()> {
+    // SAFETY: Windows only reads the row.
+    let result = unsafe { DeleteIpForwardEntry2(&row(luid, prefix)) };
+    if result == ERROR_NOT_FOUND { Ok(()) } else { check(result) }
+}
+
+fn row(luid: u64, prefix: Prefix) -> MIB_IPFORWARD_ROW2 {
+    // SAFETY: the empty row is valid, and Windows fills it.
+    unsafe {
+        let mut row: MIB_IPFORWARD_ROW2 = mem::zeroed();
+        InitializeIpForwardEntry(&mut row);
+        row.InterfaceLuid = NET_LUID_LH { Value: luid };
+        row.DestinationPrefix.Prefix = to_windows(prefix.address());
+        row.DestinationPrefix.PrefixLength = prefix.length();
+        row.NextHop.si_family = row.DestinationPrefix.Prefix.si_family; // without an address: right on the adapter
+        row.Metric = 0;
+        row
+    }
+}
+
+pub fn index(luid: u64) -> io::Result<u32> {
+    let mut index = 0;
+    // SAFETY: Windows fills the index.
+    check(unsafe { ConvertInterfaceLuidToIndex(&NET_LUID_LH { Value: luid }, &mut index) })?;
+    Ok(index)
+}
+
+/// The routes of all adapters that are connected.
+pub fn routes() -> io::Result<Vec<Route>> {
+    let mut interfaces: *mut MIB_IPINTERFACE_TABLE = ptr::null_mut();
+    let mut routes: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
+    // SAFETY: Windows hands over tables with so many rows, and they are copied before it takes them back.
+    unsafe {
+        check(GetIpInterfaceTable(AF_UNSPEC, &mut interfaces))?;
+        let rows = slice::from_raw_parts((*interfaces).Table.as_ptr(), (*interfaces).NumEntries as usize);
+        let metrics: Vec<(u32, bool, u32)> = rows
+            .iter()
+            .filter(|row| row.Connected)
+            .map(|row| (row.InterfaceIndex, row.Family == AF_INET, row.Metric))
+            .collect();
+        FreeMibTable(interfaces.cast());
+
+        check(GetIpForwardTable2(AF_UNSPEC, &mut routes))?;
+        let rows = slice::from_raw_parts((*routes).Table.as_ptr(), (*routes).NumEntries as usize);
+        let all = rows.iter().filter_map(|row| {
+            let address = from_windows(&row.DestinationPrefix.Prefix)?;
+            let belongs = |metric: &&(u32, bool, u32)| (metric.0, metric.1) == (row.InterfaceIndex, address.is_ipv4());
+            Some(Route {
+                prefix: Prefix::new(address, row.DestinationPrefix.PrefixLength)?,
+                interface: row.InterfaceIndex,
+                metric: row.Metric + metrics.iter().find(belongs)?.2,
+                is_own_network: row.Protocol == RouteProtocolLocal,
+            })
+        });
+        let all = all.collect();
+        FreeMibTable(routes.cast());
+        Ok(all)
+    }
+}
+
+/// Has the socket use this adapter, whatever the routes of the others say.
+pub fn use_interface(socket: &impl AsSocket, is_ipv4: bool, index: u32) -> io::Result<()> {
+    // Windows wants the number for IPv4 in the order of the network.
+    let (level, option, value) =
+        if is_ipv4 { (IPPROTO_IP, IP_UNICAST_IF, index.to_be()) } else { (IPPROTO_IPV6, IPV6_UNICAST_IF, index) };
+    let socket = socket.as_socket().as_raw_socket() as usize;
+    // SAFETY: the value lives longer than the call.
+    let result = unsafe { setsockopt(socket, level, option, (&raw const value).cast(), mem::size_of::<u32>() as i32) };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+fn to_windows(address: IpAddr) -> SOCKADDR_INET {
+    let address = socket2::SockAddr::from(SocketAddr::new(address, 0));
+    // SAFETY: an address of either family fits, and the rest stays 0.
+    unsafe {
+        let mut result: SOCKADDR_INET = mem::zeroed();
+        ptr::copy_nonoverlapping(address.as_ptr().cast::<u8>(), (&raw mut result).cast(), address.len() as usize);
+        result
+    }
+}
+
+fn from_windows(address: &SOCKADDR_INET) -> Option<IpAddr> {
+    // SAFETY: the family says which of them it is.
+    unsafe {
+        match address.si_family {
+            AF_INET => Some(IpAddr::V4(u32::from_be(address.Ipv4.sin_addr.S_un.S_addr).into())),
+            AF_INET6 => Some(IpAddr::V6(address.Ipv6.sin6_addr.u.Byte.into())),
+            _ => None,
+        }
+    }
+}

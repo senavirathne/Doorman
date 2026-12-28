@@ -1,0 +1,110 @@
+use doorman_trial::routes::{Prefix, Route, to_cover, way_to};
+
+const DOORMAN: u32 = 9;
+const ETHERNET: u32 = 4;
+const WIFI: u32 = 5;
+const VPN: u32 = 7;
+
+fn route(prefix: &str, interface: u32, metric: u32) -> Route {
+    Route { prefix: prefix.parse().unwrap(), interface, metric, is_own_network: false }
+}
+
+fn prefixes(texts: &[&str]) -> Vec<Prefix> {
+    texts.iter().map(|text| text.parse().unwrap()).collect()
+}
+
+fn way(routes: &[Route], address: &str) -> Option<u32> {
+    way_to(routes, address.parse().unwrap())
+}
+
+#[test]
+fn a_prefix_is_read_and_written() {
+    for text in ["0.0.0.0/0", "198.18.0.0/15", "10.0.0.1/32", "::/0", "2001:db8::/32", "fd00::1/128"] {
+        assert_eq!(text.parse::<Prefix>().unwrap().to_string(), text);
+    }
+    for text in ["", "10.0.0.0", "10.0.0.0/33", "::/129", "10.0.0.1/8", "x/8", "10.0.0.0/-1"] {
+        assert!(text.parse::<Prefix>().is_err(), "{text}");
+    }
+}
+
+#[test]
+fn the_most_exact_route_wins_and_then_the_lowest_metric() {
+    let routes = [
+        route("0.0.0.0/0", ETHERNET, 25),
+        route("0.0.0.0/0", WIFI, 50),
+        route("192.168.1.0/24", WIFI, 300),
+        route("::/0", WIFI, 50),
+    ];
+    assert_eq!(way(&routes, "203.0.113.5"), Some(ETHERNET));
+    assert_eq!(way(&routes, "192.168.1.7"), Some(WIFI));
+    assert_eq!(way(&routes, "2001:db8::5"), Some(WIFI));
+    assert_eq!(way(&routes[..3], "2001:db8::5"), None);
+}
+
+/// Doorman's own connections go through a VPN if the other apps' would.
+#[test]
+fn a_vpn_is_a_way_like_any_other() {
+    let ethernet = route("0.0.0.0/0", ETHERNET, 25);
+    let whole = [ethernet, route("0.0.0.0/1", VPN, 5), route("128.0.0.0/1", VPN, 5)];
+    assert_eq!((way(&whole, "8.8.8.8"), way(&whole, "203.0.113.5")), (Some(VPN), Some(VPN)));
+    let company_only = [ethernet, route("10.20.0.0/16", VPN, 5)];
+    assert_eq!((way(&company_only, "8.8.8.8"), way(&company_only, "10.20.3.4")), (Some(ETHERNET), Some(VPN)));
+}
+
+/// More exact routes win, whatever their metric. So half of a route, twice, takes the place of the whole.
+#[test]
+fn doorman_covers_the_routes_of_the_other_adapters() {
+    let routes = [route("0.0.0.0/0", ETHERNET, 25), route("::/0", ETHERNET, 25), route("10.20.0.0/16", VPN, 5)];
+    let expected = ["0.0.0.0/1", "128.0.0.0/1", "10.20.0.0/17", "10.20.128.0/17", "::/1", "8000::/1"];
+    assert_eq!(to_cover(&routes), prefixes(&expected));
+    let covered: Vec<Route> = to_cover(&routes)
+        .into_iter()
+        .map(|prefix| Route { prefix, interface: DOORMAN, metric: 0, is_own_network: false })
+        .chain(routes.iter().copied())
+        .collect();
+    for address in ["8.8.8.8", "203.0.113.5", "10.20.3.4", "10.20.200.4", "2001:db8::5", "fd00::1"] {
+        assert_eq!(way(&covered, address), Some(DOORMAN), "{address}");
+    }
+}
+
+/// Without a route for IPv6, apps have to see that there is no IPv6.
+#[test]
+fn doorman_offers_no_way_that_nobody_has() {
+    assert_eq!(to_cover(&[route("0.0.0.0/0", ETHERNET, 25)]), prefixes(&["0.0.0.0/1", "128.0.0.0/1"]));
+    assert!(to_cover(&[]).is_empty());
+}
+
+/// They never leave the PC or its cable, and a route to one address can be the way to the server of a VPN.
+#[test]
+fn some_routes_stay_as_they_are() {
+    for text in [
+        "127.0.0.0/8",
+        "127.0.0.1/32",
+        "224.0.0.0/4",
+        "255.255.255.255/32",
+        "169.254.0.0/16",
+        "192.168.1.255/32",
+        "203.0.113.9/32",
+        "::1/128",
+        "ff00::/8",
+        "fe80::/64",
+        "2001:db8:1::7/128",
+    ] {
+        assert!(to_cover(&[route(text, ETHERNET, 25)]).is_empty(), "{text}");
+    }
+}
+
+/// Printers and other devices at home stay reachable as before.
+#[test]
+fn the_own_network_stays_as_it_is() {
+    let own_network = Route { is_own_network: true, ..route("192.168.1.0/24", ETHERNET, 281) };
+    assert!(to_cover(&[own_network]).is_empty());
+    assert_eq!(to_cover(&[route("192.168.0.0/16", VPN, 5)]), prefixes(&["192.168.0.0/17", "192.168.128.0/17"]));
+}
+
+/// Two adapters can be in the same network. A route that is there already isn't added again.
+#[test]
+fn each_route_is_covered_once() {
+    let routes = [route("0.0.0.0/0", ETHERNET, 25), route("0.0.0.0/0", WIFI, 50), route("0.0.0.0/1", VPN, 5)];
+    assert_eq!(to_cover(&routes), prefixes(&["0.0.0.0/1", "128.0.0.0/1", "0.0.0.0/2", "64.0.0.0/2"]));
+}

@@ -1,0 +1,23 @@
+//! What Windows has for this.
+
+mod apps;
+mod calls;
+pub mod filter;
+mod network;
+mod relay;
+pub mod run;
+mod ways;
+mod wintun;
+pub mod world;
+
+use std::io;
+
+/// Text the way that Windows takes it.
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// For the functions that return an error's number.
+fn check(number: u32) -> io::Result<()> {
+    if number == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(number as i32)) }
+}
