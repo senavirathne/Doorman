@@ -24,8 +24,9 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWPM_NET_EVENT_TYPE_CLASSIFY_DROP, FWPM_NET_EVENT5, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SESSION0,
     FWPM_SUBLAYER_FLAG_PERSISTENT, FWPM_SUBLAYER0, FwpmEngineClose0, FwpmEngineOpen0, FwpmEngineSetOption0,
     FwpmFilterAdd0, FwpmFilterDeleteByKey0, FwpmFilterGetById0, FwpmFreeMemory0, FwpmGetAppIdFromFileName0,
-    FwpmNetEventSubscribe4, FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0, FwpmSubLayerDeleteByKey0,
-    FwpmSubLayerGetByKey0, FwpmTransactionBegin0, FwpmTransactionCommit0,
+    FwpmNetEventSubscribe4, FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0, FwpmSubLayerCreateEnumHandle0,
+    FwpmSubLayerDeleteByKey0, FwpmSubLayerDestroyEnumHandle0, FwpmSubLayerEnum0, FwpmSubLayerGetByKey0,
+    FwpmTransactionBegin0, FwpmTransactionCommit0,
 };
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
 use windows_sys::core::GUID;
@@ -363,6 +364,28 @@ pub struct Decided {
     pub ends: Ends,
     /// The filter that has blocked it, for `name_of`.
     pub filter: Option<u64>,
+}
+
+/// All groups with a high weight, in the order in which Windows lists them.
+pub fn groups() -> io::Result<Vec<String>> {
+    let engine = Engine::open(0)?;
+    // SAFETY: Windows hands over a list of so many groups, and takes it back once.
+    unsafe {
+        let mut handle: HANDLE = ptr::null_mut();
+        check(FwpmSubLayerCreateEnumHandle0(engine.0, ptr::null(), &mut handle))?;
+        let (mut list, mut count): (*mut *mut FWPM_SUBLAYER0, u32) = (ptr::null_mut(), 0);
+        check(FwpmSubLayerEnum0(engine.0, handle, 1000, &mut list, &mut count))?;
+        let all = slice::from_raw_parts(list, count as usize).iter().map(|group| &**group);
+        let high = all.filter(|group| group.weight >= 0xf000).map(|group| {
+            let length = (0..).take_while(|&at| *group.displayData.name.add(at) != 0).count();
+            let name = String::from_utf16_lossy(slice::from_raw_parts(group.displayData.name, length));
+            format!("{:04x} flags {} key {:08x} {name}", group.weight, group.flags, group.subLayerKey.data1)
+        });
+        let high = high.collect();
+        FwpmFreeMemory0((&raw mut list).cast());
+        FwpmSubLayerDestroyEnumHandle0(engine.0, handle);
+        Ok(high)
+    }
 }
 
 /// The names of a filter's group and of the filter itself, which their program has given them.

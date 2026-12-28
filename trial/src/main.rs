@@ -82,7 +82,17 @@ mod on_windows {
             "stop" => Ok(run::stop()?),
             "filter" => filter(words),
             "forget" => Ok(Filters::forget()?),
-            "order" => Ok(order()?),
+            "groups" => {
+                for group in doorman_trial::windows::filter::groups()? {
+                    println!("{group}");
+                }
+                Ok(())
+            }
+            "place" => {
+                Filters::of_doorman()?;
+                Ok(())
+            }
+            "permit" => permit(&words[0], &words[1], &words[2]),
             "remove-driver" => Ok(run::remove_driver()?),
             "world" => {
                 let [speed, delay, time] = words else { return Err(HELP.into()) };
@@ -119,35 +129,12 @@ mod on_windows {
         Ok(settings)
     }
 
-    /// An experiment: does Doorman's group, which stays, win against one that comes later?
-    fn order() -> Result<(), Box<dyn Error>> {
-        use std::net::{TcpListener, TcpStream};
-        use std::time::Duration;
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        let address = listener.local_addr()?;
-        let conditions = [Condition::ToPort(address.port())];
-        let _watch = Watch::new(move |it| {
-            if it.ends.destination == address && !it.is_allowed {
-                println!("blocked by {:?}", it.filter.map(name_of));
-            }
-        })?;
-        let open = || TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok();
-        let permit = || -> Result<Filters, Box<dyn Error>> {
-            let mut filters = Filters::of_doorman()?;
-            filters.add(Verdict::PermitForGood, 12, Direction::Out, &conditions)?;
-            Ok(filters)
-        };
-        println!("without filters: {}", open());
-        let first = permit()?;
-        let mut other = Filters::while_running(5)?;
-        other.add(Verdict::Block, 0, Direction::Out, &conditions)?;
-        println!("the other group comes later: {}", open());
-        drop(first);
-        println!("without Doorman's filters: {}", open());
-        let _second = permit()?;
-        println!("Doorman's filters are new, but its group was there before: {}", open());
-        thread::sleep(Duration::from_secs(3));
-        Filters::forget().unwrap_or_else(|error| println!("forget: {error}"));
+    /// An experiment: gives way to an address for good, in Doorman's group or in one of its own.
+    fn permit(kind: &str, address: &str, time: &str) -> Result<(), Box<dyn Error>> {
+        let mut filters = if kind == "doorman" { Filters::of_doorman()? } else { Filters::while_running(7)? };
+        filters.add(Verdict::PermitForGood, 12, Direction::Out, &[Condition::To(address.parse()?)])?;
+        println!("ready");
+        thread::sleep(seconds(time)?);
         Ok(())
     }
 
