@@ -142,7 +142,6 @@ def test_networks():
     title("The own network, and connections from outside")
     check("a device in the own network answers over IPv4 and IPv6", neighbor(1))
     run(r"""
-    New-NetFirewallRule -DisplayName 'Test server' -Direction Inbound -Program $trial -Action Allow | Out-Null
     $address = (Get-NetIPAddress -InterfaceAlias Ethernet -AddressFamily IPv4).IPAddress
     Copy-Item $trial C:\trial\server.exe
     New-NetFirewallRule -DisplayName 'Test server' -Direction Inbound -Program C:\trial\server.exe -Action Allow | Out-Null

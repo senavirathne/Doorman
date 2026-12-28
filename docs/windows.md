@@ -52,7 +52,7 @@ A test network with a line of a fixed speed and delay, in turns with and without
 
 **What a battery feels:** an hour of HD video, about 3 GB, needs 12 to 36 seconds of one core. Without traffic, Doorman does next to nothing.
 
-**A long line** (100 Mbit/s, 120 ms there and back) shows the same for speed and latency. When it was completely full, single packets got lost: 25 of 28,800 without Doorman, and 38 with it. This difference can be chance.
+**A long line** (100 Mbit/s, 120 ms there and back) shows the same for speed and latency. When it was completely full, single packets got lost: 29 of 32,000 without Doorman, and 42 with it. This difference can be chance.
 
 These are GitHub's virtual machines with four processor cores. The processor numbers are shares of all four.
 

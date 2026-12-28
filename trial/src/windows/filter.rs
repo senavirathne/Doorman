@@ -94,29 +94,18 @@ impl Filters {
     /// The same for Doorman, in the group that stays. Also returns whether that group comes first.
     pub fn of_doorman() -> io::Result<(Self, bool)> {
         let engine = Engine::open(0)?;
-        let find = || -> io::Result<Vec<(u16, u128)>> {
-            let weights = DOORMAN.iter().map(|&number| Ok((engine.weight_of(number)?, number)));
-            let mut groups: Vec<(u16, u128)> = weights
-                .collect::<io::Result<Vec<_>>>()?
-                .into_iter()
-                .filter_map(|(it, number)| Some((it?, number)))
-                .collect();
-            groups.sort();
-            Ok(groups)
-        };
-        if find()?.last().is_none_or(|(weight, _)| *weight < u16::MAX) {
-            // Perhaps the first place is free by now.
-            for number in DOORMAN {
-                engine.add_group(GUID::from_u128(number), u16::MAX, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
-            }
+        // A group that is there already keeps its place. The other one gets the first place, if that is free by now.
+        for number in DOORMAN {
+            engine.add_group(GUID::from_u128(number), u16::MAX, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
         }
-        let mut groups = find()?;
-        let (weight, number) = groups.pop().ok_or(io::ErrorKind::NotFound)?;
-        for (_, other) in groups {
-            engine.remove_group(other)?; // if it is still in use, then the next time
+        let [mut best, mut other] = DOORMAN;
+        if engine.weight_of(other)? > engine.weight_of(best)? {
+            mem::swap(&mut best, &mut other);
         }
+        let comes_first = engine.weight_of(best)? == u16::MAX;
+        engine.remove_group(other)?; // if it is still in use, then the next time
         let engine = Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?;
-        Ok((Self { engine, group: GUID::from_u128(number), is_lasting: false, count: 0 }, weight == u16::MAX))
+        Ok((Self { engine, group: GUID::from_u128(best), is_lasting: false, count: 0 }, comes_first))
     }
 
     /// These filters stay when the program ends, and when Windows starts again. They take the place of those before in one
@@ -370,15 +359,13 @@ impl Engine {
         }
     }
 
-    /// None if there is no such group.
-    fn weight_of(&self, number: u128) -> io::Result<Option<u16>> {
+    fn weight_of(&self, number: u128) -> io::Result<u16> {
+        let mut group: *mut FWPM_SUBLAYER0 = ptr::null_mut();
         // SAFETY: Windows hands over the group, and takes it back once.
         unsafe {
-            let mut group: *mut FWPM_SUBLAYER0 = ptr::null_mut();
-            let result = FwpmSubLayerGetByKey0(self.0, &GUID::from_u128(number), &mut group);
-            let weight = group.as_ref().map(|group| group.weight);
+            check(FwpmSubLayerGetByKey0(self.0, &GUID::from_u128(number), &mut group))?;
+            let weight = (*group).weight;
             FwpmFreeMemory0((&raw mut group).cast());
-            ignoring(SUBLAYER_NOT_FOUND, result)?;
             Ok(weight)
         }
     }
