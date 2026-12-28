@@ -67,7 +67,7 @@ class Machine:
         for _ in range(30):  # "Press any key to boot from CD or DVD"
             self.qmp("send-key", keys=[{"type": "qcode", "data": "spc"}])
             time.sleep(0.5)
-        self.wait_until_ready(50 * 60)
+        self.wait_until_ready(25 * 60)
 
     def start(self, with_installer=False):
         tpm = self.work / "tpm"
@@ -109,7 +109,7 @@ class Machine:
             if self.latest > start:
                 print(f"        ready after {time.time() - start:.0f} s", flush=True)
                 return
-            if time.time() - start > shown * 240:
+            if time.time() - start > shown * 150:
                 shown += 1
                 self.picture(f"waiting-{int(time.time() - start)}")
             time.sleep(1)
