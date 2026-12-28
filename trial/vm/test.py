@@ -5,9 +5,8 @@ import re
 import subprocess
 import sys
 import time
-from pathlib import Path
 
-from vm import Machine
+from vm import HERE, Machine
 
 work, part = sys.argv[1:]
 machine = Machine(work)
@@ -110,7 +109,7 @@ Get-NetConnectionProfile | Format-Table InterfaceAlias, IPv4Connectivity, IPv6Co
 
 def test_networks():
     title("The own network, and connections from outside")
-    check("a device in the own network answers", says("curl.exe --silent --max-time 4 http://10.1.0.1/", "This is 10.1.0.1."))
+    check("a device in the own network answers over IPv4 and IPv6", neighbor(1))
     run(r"""
     New-NetFirewallRule -DisplayName 'Test server' -Direction Inbound -Program $trial -Action Allow | Out-Null
     $address = (Get-NetIPAddress -InterfaceAlias Ethernet -AddressFamily IPv4).IPAddress
@@ -141,6 +140,29 @@ def test_networks():
     machine.cable(2, True)
     time.sleep(5)
     check("over IPv4 and IPv6", works())
+
+    title("Another place, with a network that is new")
+    machine.cable(1, False)
+    machine.cable(2, False)
+    subprocess.run([f"{HERE}/place.sh", "2", "3"], check=True)
+    machine.cable(2, True)
+    output = run("Milliseconds 60 { (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }", quiet=True)
+    check(f"sites answer after {output} ms", output.isdigit())
+    time.sleep(3)
+    check("over IPv4 and IPv6", works())
+    check("the blocked site stays blocked", blocked())
+    check("a device there answers over IPv4 and IPv6", neighbor(3))
+    run("Get-NetIPAddress -InterfaceAlias Wi-Fi | Format-Table IPAddress, PrefixLength; Get-Content $log | Select-String 'problem' | Select-Object -Last 5")
+
+
+def neighbor(place):
+    """Whether the router there answers. Doorman has nothing to do with that."""
+    addresses = f"10.{place}.0.1", f"[fd0{place}::1]"
+    output = run("; ".join(f"curl.exe --silent --show-error --max-time 4 'http://{address}/' 2>&1" for address in addresses), quiet=True)
+    is_right = all(f"This is {address}." in output for address in addresses)
+    if not is_right:
+        print(f"        {output[-300:]}")
+    return is_right
 
 
 def test_power():
@@ -238,7 +260,7 @@ def leaks(seconds, during):
 
 
 def test_vpn():
-    subprocess.run([f"{Path(__file__).parent}/vpn.sh", work], check=True)
+    subprocess.run([f"{HERE}/vpn.sh", work], check=True)
     run(r"""
     foreach ($file in 'full.conf', 'halves.conf', 'company.conf', 'open.ovpn', 'strict.ovpn') { curl.exe --silent --fail --output "C:\trial\$file" "http://192.168.100.1:8000/$file" }
     Start-Process msiexec '/i C:\trial\wireguard.msi /qn DO_NOT_LAUNCH=1' -Wait
