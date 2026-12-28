@@ -56,7 +56,7 @@ pub fn run(settings: &Settings) -> io::Result<()> {
     println!("ready");
 
     let line = || Line::new(settings.bits_per_second, settings.delay);
-    let mut world = World { adapter: &adapter, redirects: &redirects, up: line(), down: line(), full: 0 };
+    let mut world = World { adapter: &adapter, redirects: &redirects, up: line(), down: line() };
     let (timer, end) = (Timer::new()?, Instant::now() + settings.time);
     while Instant::now() < end {
         if !world.pass()? {
@@ -65,7 +65,12 @@ pub fn run(settings: &Settings) -> io::Result<()> {
             adapter.wait(Some(timer.0))?;
         }
     }
-    println!("lost: {} on the way there, {} back, {} without room", world.up.lost(), world.down.lost(), world.full);
+    println!(
+        "lost: {} on the way there, {} back, {} without room",
+        world.up.lost(),
+        world.down.lost(),
+        adapter.refused()
+    );
     runtime.shutdown_background();
     Ok(())
 }
@@ -87,8 +92,6 @@ struct World<'a> {
     redirects: &'a [Redirect],
     up: Line,
     down: Line,
-    /// Packets that the adapter had no room for.
-    full: u64,
 }
 
 impl World<'_> {
@@ -150,9 +153,7 @@ impl World<'_> {
     }
 
     fn hand_over(&mut self, bytes: &[u8]) {
-        if !self.adapter.send(bytes.len(), |room| room.copy_from_slice(bytes)) {
-            self.full += 1;
-        }
+        self.adapter.send(bytes.len(), |room| room.copy_from_slice(bytes));
     }
 }
 

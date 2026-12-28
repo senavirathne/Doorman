@@ -45,10 +45,19 @@ pub(crate) struct Relay {
     pub throttles: Mutex<Throttles>,
     /// The program of each new connection, as Windows' filter has reported it, and when.
     pub reported: Mutex<HashMap<Ends, (String, Instant)>>,
-    /// The program of each open connection, and how long it took to find out. None if Windows doesn't say.
-    pub apps: Mutex<HashMap<Ends, (Option<String>, Duration)>>,
+    pub begun: Mutex<HashMap<Ends, Beginning>>,
     /// First packets on their way to `welcome`.
     pub newcomers: Sender<Vec<u8>>,
+}
+
+/// What `welcome` knows about a new connection.
+pub(crate) struct Beginning {
+    /// The path of the program. None if Windows doesn't say.
+    app: Option<String>,
+    /// When its first packet came.
+    start: Instant,
+    /// How long it took to find the program.
+    search: Duration,
 }
 
 impl Relay {
@@ -86,9 +95,9 @@ impl Relay {
             let ends = packet.ends();
             match packet.protocol() {
                 Protocol::Tcp => {
-                    self.apps.lock().unwrap().entry(ends).or_insert_with(|| {
+                    self.begun.lock().unwrap().entry(ends).or_insert_with(|| {
                         let start = Instant::now();
-                        (apps::app_with(Protocol::Tcp, ends), start.elapsed())
+                        Beginning { app: apps::app_with(Protocol::Tcp, ends), start, search: start.elapsed() }
                     });
                     self.redirect_packet(&mut packet);
                 }
@@ -132,13 +141,13 @@ impl Relay {
     }
 
     async fn pass(&self, mut app: TcpStream, ends: Ends, after: impl FnOnce()) {
-        let start = Instant::now();
-        let (path, search) = self.apps.lock().unwrap().remove(&ends).unwrap_or_default();
+        let Some(Beginning { app: path, start, search }) = self.begun.lock().unwrap().remove(&ends) else { return };
+        let accepted = start.elapsed();
         let mut first = Vec::new();
         let site = if SITES.contains(&ends.destination.port()) { site(&mut app, &mut first).await } else { None };
         let named = start.elapsed();
         let (sent, received) = (AtomicU64::new(0), AtomicU64::new(0));
-        let connected = OnceLock::new();
+        let (connected, answered) = (OnceLock::new(), OnceLock::new());
         let result = if self.rules.blocks(site.as_ref()) {
             Err("blocked".to_string())
         } else {
@@ -148,7 +157,10 @@ impl Relay {
                 let _ = connected.set(start.elapsed());
                 Ok(server)
             };
-            let result = self.pass_on(&mut app, connecting, &first, &limits, [&sent, &received]).await;
+            let on_answer = || {
+                let _ = answered.set(start.elapsed());
+            };
+            let result = self.pass_on(&mut app, connecting, &first, &limits, [&sent, &received], on_answer).await;
             result.map_err(|error| format!("ended: {error}"))
         };
         if result.is_err() {
@@ -161,7 +173,7 @@ impl Relay {
         let reported = self.report(&ends).await;
         let counts = [sent, received].map(|count| count.load(Ordering::Relaxed));
         log!(
-            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms\t{}\tapp {:.1} ms, site {:.1} ms, connected {:.1} ms",
+            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms\t{}\tapp {:.1}, accepted {:.1}, site {:.1}, connected {:.1}, answered {:.1} ms",
             path.as_deref().unwrap_or("?"),
             reported.as_ref().map_or("?", |(app, _)| app),
             site.as_ref().map_or("?".to_string(), Hostname::to_string),
@@ -173,8 +185,10 @@ impl Relay {
                 format!("reported after {} ms", at.saturating_duration_since(start).as_millis())
             }),
             search.as_secs_f64() * 1e3,
+            accepted.as_secs_f64() * 1e3,
             named.as_secs_f64() * 1e3,
             connected.get().copied().unwrap_or_default().as_secs_f64() * 1e3,
+            answered.get().copied().unwrap_or_default().as_secs_f64() * 1e3,
         );
     }
 
@@ -198,6 +212,7 @@ impl Relay {
         first: &[u8],
         limits: &[&SpeedLimit],
         counts: [&AtomicU64; 2],
+        on_answer: impl FnOnce(),
     ) -> io::Result<()> {
         let mut server = server.await?;
         app.set_nodelay(true)?; // the app has its own way to collect small amounts
@@ -209,8 +224,8 @@ impl Relay {
         pace.set(limits.iter().map(|limit| self.throttles.lock().unwrap().get(limit)).collect());
         let ((from_app, to_app), (from_server, to_server)) = (app.split(), server.split());
         tokio::try_join!(
-            copy(from_app, to_server, &pace, counts[0]), //
-            copy(from_server, to_app, &pace, counts[1]),
+            copy(from_app, to_server, &pace, counts[0], || ()), //
+            copy(from_server, to_app, &pace, counts[1], on_answer),
         )?;
         Ok(())
     }
@@ -242,12 +257,22 @@ async fn site(app: &mut TcpStream, first: &mut Vec<u8>) -> Option<Hostname> {
     None
 }
 
-async fn copy(mut from: ReadHalf<'_>, mut to: WriteHalf<'_>, pace: &Pace, count: &AtomicU64) -> io::Result<()> {
+async fn copy(
+    mut from: ReadHalf<'_>,
+    mut to: WriteHalf<'_>,
+    pace: &Pace,
+    count: &AtomicU64,
+    on_first: impl FnOnce(),
+) -> io::Result<()> {
     const MOST: usize = 256 << 10;
     let mut block = vec![0; 16 << 10];
+    let mut on_first = Some(on_first);
     loop {
         let room = pace.portion().min(block.len());
         let length = from.read(&mut block[..room]).await?;
+        if let Some(on_first) = on_first.take() {
+            on_first();
+        }
         if length == 0 {
             return to.shutdown().await;
         }

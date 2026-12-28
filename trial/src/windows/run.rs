@@ -82,7 +82,7 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
         rules: settings.rules.clone(),
         throttles: Mutex::default(),
         reported: Mutex::default(),
-        apps: Mutex::default(),
+        begun: Mutex::default(),
         newcomers,
     });
     let watching = relay.clone();
@@ -111,11 +111,16 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
         following.join().expect("no part of this panics")
     })?;
     drop(watch);
+    relay.calls.report_open();
     runtime.shutdown_timeout(Duration::from_millis(500));
     if settings.is_strict {
         Filters::remove_lasting()?; // someone has stopped Doorman, so the restrictions end too
     }
-    log!("stopped");
+    log!(
+        "stopped\t{} packets lost for want of room, {} of calls that Windows didn't take",
+        adapter.refused(),
+        relay.calls.refused()
+    );
     Ok(())
 }
 

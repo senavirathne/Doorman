@@ -9,6 +9,7 @@ use std::ops::{Deref, DerefMut};
 use std::path::Path;
 use std::ptr;
 use std::slice;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_NO_MORE_ITEMS, FreeLibrary, HANDLE, HMODULE, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -99,6 +100,7 @@ pub struct Adapter {
     adapter: Handle,
     session: Handle,
     stop: HANDLE,
+    refused: AtomicU64,
 }
 
 // SAFETY: Wintun allows several threads to get and send packets at the same time.
@@ -126,7 +128,7 @@ impl Adapter {
             unsafe { (library.close_adapter)(adapter) };
             return Err(error);
         }
-        Ok(Self { library, adapter, session, stop })
+        Ok(Self { library, adapter, session, stop, refused: AtomicU64::new(0) })
     }
 
     /// The number by which Windows' network functions know the adapter.
@@ -189,6 +191,7 @@ impl Adapter {
         // SAFETY: the session is open.
         let packet = unsafe { (self.library.allocate_send_packet)(self.session, length as u32) };
         if packet.is_null() {
+            self.refused.fetch_add(1, Ordering::Relaxed);
             return false;
         }
         // SAFETY: Wintun has just handed over so much memory, which has held packets or zeros before. After `send_packet`,
@@ -198,6 +201,11 @@ impl Adapter {
             (self.library.send_packet)(self.session, packet);
         }
         true
+    }
+
+    /// How many packets the adapter had no room for. They are lost.
+    pub fn refused(&self) -> u64 {
+        self.refused.load(Ordering::Relaxed)
     }
 
     /// Ends the waiting of all threads.

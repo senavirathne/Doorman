@@ -63,10 +63,12 @@ if (-not $driver) {
 }
 Write-Host "        $driver, signed by $((Get-AuthenticodeSignature $driver).SignerCertificate.Subject)"
 $xml = "$folder/forbidden.xml"
+Copy-Item "$env:SystemRoot/schemas/CodeIntegrity/ExamplePolicies/AllowAll.xml" "$folder/all.xml"
+Set-ItemProperty "$folder/all.xml" IsReadOnly $false
 # These commands only understand each other in the PowerShell that belongs to Windows.
 powershell.exe -NoProfile -Command @"
     `$rules = New-CIPolicyRule -DriverFilePath '$driver' -Level Hash -Deny
-    Merge-CIPolicy -PolicyPaths '$env:SystemRoot\schemas\CodeIntegrity\ExamplePolicies\AllowAll.xml' -Rules `$rules -OutputFilePath '$xml' | Out-Null
+    Merge-CIPolicy -PolicyPaths '$folder\all.xml' -Rules `$rules -OutputFilePath '$xml' | Out-Null
 "@
 Set-RuleOption -FilePath $xml -Option 0 -Delete
 Set-RuleOption -FilePath $xml -Option 3 -Delete

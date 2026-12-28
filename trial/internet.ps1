@@ -36,15 +36,22 @@ foreach ($pair in @(@('curl.exe', 'example.com'), @('pwsh.exe', 'www.wikipedia.o
     Check "$($pair[0]) at $($pair[1])" { Test-InLog $pair[0] $pair[1] }
 }
 
+Write-Host '== QUIC (HTTP/3), which Doorman refuses here'
+$watch = [Diagnostics.Stopwatch]::StartNew()
+Check 'a site that prefers QUIC still loads' { (Get-Page https://cloudflare-quic.com/) -match 'QUIC' }
+Write-Host "        after $([int]$watch.ElapsedMilliseconds) ms"
+
 Write-Host '== Encrypted names (ECH), with encrypted questions for addresses (DoH)'
 $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
 New-Item $policy -Force | Out-Null
 Set-ItemProperty $policy DnsOverHttpsMode secure
 Set-ItemProperty $policy DnsOverHttpsTemplates 'https://cloudflare-dns.com/dns-query'
 Set-ItemProperty $policy EncryptedClientHelloEnabled 1 -Type DWord
+Check 'Edge asks for addresses in secret' { (Get-Page https://www.kernel.org/) -match 'Linux' }
 $page = Get-Page https://crypto.cloudflare.com/cdn-cgi/trace
 Write-Host "        Edge says: $(($page -split "`r?`n" | Select-String '^(sni|http|tls)=') -join ', ')"
 Start-Sleep 6
+Check 'Doorman still knows the site' { Test-InLog msedge.exe www.kernel.org }
 Write-Host "        Doorman says: $((Get-Log | Select-String 'msedge.exe\t.*(cloudflare|ech)' | ForEach-Object { ($_ -split "`t")[3] } | Sort-Object -Unique) -join ', ')"
 Remove-Item $policy -Recurse
 
@@ -54,12 +61,22 @@ Get-NetConnectionProfile | Format-Table InterfaceAlias, NetworkCategory, IPv4Con
 Check 'Doorman still runs' { -not $doorman.HasExited }
 Check 'Doorman ends' { Stop-Doorman $doorman; $doorman.ExitCode -eq 0 }
 Check 'the internet works as before' { (& $curl --silent --max-time 20 https://example.com/) -match 'Example Domain' }
+Copy-Item "$out/doorman.txt" "$out/first.txt"
+
+Write-Host '== QUIC, which passes Doorman here'
+$doorman = Start-Trial doorman 'run', '--seconds', 100
+Check 'a site loads over QUIC alone' { (Get-Page https://cloudflare-quic.com/ '--origin-to-force-quic-on=cloudflare-quic.com:443', '--enable-quic') -match 'QUIC' }
+Stop-Doorman $doorman
+Get-Log | Select-String '^udp.*:443\t' | ForEach-Object { Write-Host "        $_" }
+Copy-Item "$out/first.txt" "$out/doorman.txt"
 
 Write-Host '== All connections'
 $lines = Get-Log | Select-String '^tcp' | ForEach-Object { , ($_.Line -split "`t") }
 $sites = $lines | Where-Object { $_[4] -match ':(443|80)$' }
 Write-Host "$($lines.Count) connections. App known from the table: $(@($lines | Where-Object { $_[1] -ne '?' }).Count), from the filter's events: $(@($lines | Where-Object { $_[2] -ne '?' }).Count)"
 Write-Host "$($sites.Count) of them to web sites, name known: $(@($sites | Where-Object { $_[3] -ne '?' }).Count)"
+$quic = @(Get-Log | Select-String '^udp.*:443\trefused')
+Write-Host "QUIC refused $($quic.Count) times, such as: $($quic | Select-Object -First 1)"
 $delays = @($lines | ForEach-Object { if ($_[9] -match 'after (\d+) ms') { [int]$Matches[1] } } | Sort-Object)
 if ($delays) { Write-Host "The events came after $($delays[0]) to $($delays[-1]) ms, half of them after $($delays[[int]($delays.Count / 2)]) ms or more" }
 Get-Log | Where-Object { $_ -notmatch 'WindowsAzure' } | ForEach-Object { $_ -replace '\t\\device[^\t]*' -replace 'C:\\Program Files[^\t]*\\' } | Write-Host

@@ -7,6 +7,7 @@ Copy-Item $trial $measure -Force
 $world = Start-Trial world 'world', $speed, $delay, 1500
 $results = @{ without = @(); with = @() }
 $phases = @()
+$losses = @()
 
 function Measure-Without { $results.without += & $measure measure 198.18.0.10 5 | ConvertFrom-Json }
 
@@ -21,8 +22,9 @@ function Measure-With {
     $result | Add-Member memory ($doorman.PeakWorkingSet64 / 1MB)
     $results.with += $result
     Start-Sleep 1
-    $script:phases += Get-Log | Select-String 'connect\.example.*\tapp ([\d.]+) ms, site ([\d.]+) ms, connected ([\d.]+) ms' | ForEach-Object { , ($_.Matches[0].Groups[1..3].Value | ForEach-Object { [double]$_ }) }
+    $script:phases += Get-Log | Select-String 'connect\.example.*\tapp ([\d.]+), accepted ([\d.]+), site ([\d.]+), connected ([\d.]+), answered ([\d.]+) ms' | ForEach-Object { , ($_.Matches[0].Groups[1..5].Value | ForEach-Object { [double]$_ }) }
     Stop-Doorman $doorman
+    $script:losses += (Get-Log | Select-String '^stopped').Line
 }
 
 foreach ($round in 1..$rounds) {
@@ -53,11 +55,13 @@ $lines | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
 Write-Host "Doorman's share of the whole processor while measuring: $('{0:0.0}' -f (Get-Median $results.with.processor)) %, memory at most $('{0:0}' -f ($results.with.memory | Measure-Object -Maximum).Maximum) MB"
 Write-Host "(per processor core: $('{0:0}' -f ((Get-Median $results.with.processor) * $env:NUMBER_OF_PROCESSORS)) %)"
 if ($phases) {
-    $texts = 0..2 | ForEach-Object { $part = $_; '{0:0.0}' -f (Get-Median ($phases | ForEach-Object { $_[$part] })) }
-    Write-Host "A new connection, medians: app found in $($texts[0]) ms; from its acceptance, site known after $($texts[1]) ms, connected to the server after $($texts[2]) ms"
+    Write-Host 'A new connection, step by step, each from the one before: median (95 % within)'
+    foreach ($step in 0..4) {
+        $times = @($phases | ForEach-Object { if ($step -le 1) { $_[$step] } else { $_[$step] - $_[$step - 1] } } | Sort-Object)
+        Write-Host ('        {0,-10} {1:0.0} ms ({2:0.0} ms)' -f ('app', 'accepted', 'site', 'connected', 'answered')[$step], (Get-Median $times), $times[[math]::Ceiling($times.Count * 0.95) - 1])
+    }
 }
-Write-Host 'Ways to open a connection, without Doorman:'
-& $trial connecting 198.18.0.10:80 | ForEach-Object { Write-Host "        $_" }
+$losses | Sort-Object -Unique | ForEach-Object { Write-Host "Doorman's own losses: $($_ -replace "stopped\t")" }
 
 # Without traffic
 $doorman = Start-Trial doorman (@('run') + $scope + '--mtu', $mtu, '--seconds', 200)

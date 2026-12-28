@@ -30,6 +30,7 @@ pub struct Calls {
     /// Refuses QUIC, so that apps use TCP instead, where Doorman sees the site. None to pass it on like the rest.
     refuser: Option<SocketAddr>,
     open: Arc<Mutex<HashMap<Key, Arc<Call>>>>,
+    refused: AtomicU64,
 }
 
 /// One socket of an app has one call, whomever it sends to. So others can reach it as they would without Doorman.
@@ -43,6 +44,8 @@ struct Key {
 struct Call {
     socket: UdpSocket,
     app: Option<String>,
+    first_server: SocketAddr,
+    is_refused: bool,
     sent: AtomicU64,
     received: AtomicU64,
 }
@@ -59,7 +62,7 @@ impl Calls {
         } else {
             None
         };
-        Ok(Self { adapter, ways, runtime, refuser, open: Arc::default() })
+        Ok(Self { adapter, ways, runtime, refuser, open: Arc::default(), refused: AtomicU64::new(0) })
     }
 
     /// Returns false if this call hasn't begun yet.
@@ -69,10 +72,22 @@ impl Calls {
         let Some(call) = self.open.lock().unwrap().get(&key).cloned() else { return false };
         let to = if key.refused.is_some() { self.refuser.expect("it refuses this") } else { ends.destination };
         // If there is no room for it, it is lost, as on any network.
-        if SockRef::from(&call.socket).send_to(packet.payload(), &to.into()).is_ok() {
-            call.sent.fetch_add(packet.payload().len() as u64, Ordering::Relaxed);
-        }
+        match SockRef::from(&call.socket).send_to(packet.payload(), &to.into()) {
+            Ok(_) => call.sent.fetch_add(packet.payload().len() as u64, Ordering::Relaxed),
+            Err(_) => self.refused.fetch_add(1, Ordering::Relaxed),
+        };
         true
+    }
+
+    pub fn report_open(&self) {
+        for call in self.open.lock().unwrap().values() {
+            call.report();
+        }
+    }
+
+    /// How many packets Windows didn't take. They are lost.
+    pub fn refused(&self) -> u64 {
+        self.refused.load(Ordering::Relaxed)
     }
 
     pub fn begin(&self, ends: Ends) {
@@ -94,6 +109,8 @@ impl Calls {
         let call = Arc::new(Call {
             socket: UdpSocket::from_std(socket)?,
             app: apps::app_with(Protocol::Udp, ends),
+            first_server: ends.destination,
+            is_refused: key.refused.is_some(),
             sent: AtomicU64::new(0),
             received: AtomicU64::new(0),
         });
@@ -102,14 +119,7 @@ impl Calls {
         self.runtime.spawn(async move {
             call.receive(&adapter, key).await;
             open.lock().unwrap().remove(&key);
-            log!(
-                "udp\t{}\t{}\t{}\t{}\t{}",
-                call.app.as_deref().unwrap_or("?"),
-                ends.destination,
-                if key.refused.is_some() { "refused" } else { "allowed" },
-                call.sent.load(Ordering::Relaxed),
-                call.received.load(Ordering::Relaxed),
-            );
+            call.report();
         });
         Ok(())
     }
@@ -121,6 +131,17 @@ impl Calls {
 }
 
 impl Call {
+    fn report(&self) {
+        log!(
+            "udp\t{}\t{}\t{}\t{}\t{}",
+            self.app.as_deref().unwrap_or("?"),
+            self.first_server,
+            if self.is_refused { "refused" } else { "allowed" },
+            self.sent.load(Ordering::Relaxed),
+            self.received.load(Ordering::Relaxed),
+        );
+    }
+
     /// Hands the answers to the app.
     async fn receive(&self, adapter: &Adapter, key: Key) {
         let mut block = vec![0; 64 << 10];
