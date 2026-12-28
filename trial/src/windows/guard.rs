@@ -35,7 +35,7 @@ impl<'a> Guard<'a> {
         self.fill(&mut filters, &networks, true)?;
         self.filters = Some(filters);
         if self.settings.is_strict {
-            self.fill(&mut Filters::lasting()?, &networks, false)?;
+            Filters::replace_lasting(|filters| self.fill(filters, &networks, false))?;
         }
         self.networks = networks;
         Ok(())

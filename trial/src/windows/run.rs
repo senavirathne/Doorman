@@ -63,7 +63,7 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     set_up(&adapter, ADDRESSES, settings.mtu)?;
     let ways = Arc::new(Ways::new(adapter.luid(), settings.only.clone())?);
     let mut guard = Guard::new(settings, adapter.luid());
-    guard.update(&network::routes()?)?;
+    guard.update(&ways.others()?)?;
 
     let runtime = Runtime::new()?;
     let (listeners, redirects) = listen(&runtime, ADDRESSES)?;

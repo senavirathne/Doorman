@@ -42,6 +42,11 @@ impl Ways {
         Ok(Self { luid, index: network::index(luid)?, only, others: RwLock::default(), servers: Mutex::default() })
     }
 
+    /// The routes of all adapters but Doorman's, as they are now.
+    pub fn others(&self) -> io::Result<Vec<Route>> {
+        Ok(network::routes()?.into_iter().filter(|route| route.interface != self.index).collect())
+    }
+
     /// The adapter that a connection would take without Doorman. None if there is no way.
     pub fn to(&self, address: IpAddr) -> Option<u32> {
         way_to(&self.others.read().unwrap(), address)

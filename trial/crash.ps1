@@ -57,22 +57,30 @@ Check 'the site is still blocked' { -not (Test-Site blocked.test) }
 Uninstall-Service
 Check 'someone who stops Doorman has the whole network again' { Test-Site blocked.test }
 
+# Starts Doorman, and lets it crash after a random time.
+$random = [Random]::new(5)
+function Invoke-Crash([string[]]$words) {
+    $process = Start-Process $trial ($words + $scope) -PassThru -NoNewWindow -RedirectStandardOutput "$out/midway.txt" -RedirectStandardError "$out/midway-errors.txt"
+    Start-Sleep -Milliseconds $random.Next(20, 1800)
+    $process.Kill()
+    $process.WaitForExit()
+}
+
 Write-Host '== Strict mode: Doorman never comes back'
 $doorman = Start-Trial doorman (@('run', '--strict') + $scope)
 $doorman.Kill()
 Start-Sleep 1
 Check 'nothing gets out' { -not (Test-Site) }
+$open = foreach ($round in 1..12) { Invoke-Crash 'run', '--strict'; if (Test-Site) { $round } }
+Check "nothing gets out after twelve more crashes, whenever they come $($open -join ', ')" { -not $open }
 & $trial forget
 Check 'one command brings the network back' { Test-Site }
 
 Write-Host '== An installation that ends midway'
 Check 'the driver can be removed' { $world.Kill(); $world.WaitForExit(); Start-Sleep 1; & $trial remove-driver; $LASTEXITCODE -eq 0 }
-$random = [Random]::new(5)
 foreach ($round in 1..12) {
-    $process = Start-Process $trial (@('run') + $scope) -PassThru -NoNewWindow -RedirectStandardOutput "$out/midway.txt" -RedirectStandardError "$out/midway-errors.txt"
-    Start-Sleep -Milliseconds $random.Next(20, 1800)
-    $process.Kill()
-    if ($round % 4 -eq 0) { $process.WaitForExit(); Start-Sleep -Milliseconds 500; & $trial remove-driver 2>&1 | Out-Null }
+    Invoke-Crash 'run'
+    if ($round % 4 -eq 0) { Start-Sleep -Milliseconds 500; & $trial remove-driver 2>&1 | Out-Null }
 }
 Start-Sleep 2
 Check 'no adapter is left' { -not (Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object InterfaceDescription -match 'Doorman') }

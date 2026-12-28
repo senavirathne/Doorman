@@ -24,7 +24,8 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWPM_NET_EVENT_TYPE_CLASSIFY_DROP, FWPM_NET_EVENT5, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SESSION0,
     FWPM_SUBLAYER_FLAG_PERSISTENT, FWPM_SUBLAYER0, FwpmEngineClose0, FwpmEngineOpen0, FwpmEngineSetOption0,
     FwpmFilterAdd0, FwpmFilterDeleteByKey0, FwpmFreeMemory0, FwpmGetAppIdFromFileName0, FwpmNetEventSubscribe4,
-    FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0, FwpmSubLayerDeleteByKey0,
+    FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0, FwpmSubLayerDeleteByKey0, FwpmTransactionBegin0,
+    FwpmTransactionCommit0,
 };
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
 use windows_sys::core::GUID;
@@ -36,7 +37,7 @@ use crate::routes::Prefix;
 const LASTING: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c02;
 /// The numbers of the lasting filters follow this one.
 const LASTING_FILTERS: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e9000;
-const MOST_LASTING_FILTERS: u128 = 64;
+const MOST_LASTING_FILTERS: u128 = 1000;
 
 const ALREADY_EXISTS: u32 = 0x8032_0009;
 const FILTER_NOT_FOUND: u32 = 0x8032_0003;
@@ -84,22 +85,23 @@ impl Filters {
         Self { engine, group: GUID::from_u128(number), is_lasting: false, count: 0 }.with_group(u16::MAX, 0)
     }
 
-    /// These filters stay when the program ends, and when Windows starts again. They take the place of those before.
-    pub fn lasting() -> io::Result<Self> {
-        Self::remove_lasting()?;
-        let filters = Self { engine: Engine::open(0)?, group: GUID::from_u128(LASTING), is_lasting: true, count: 0 };
-        filters.with_group(u16::MAX - 16, FWPM_SUBLAYER_FLAG_PERSISTENT)
+    /// These filters stay when the program ends, and when Windows starts again. They take the place of those before in one
+    /// step. So there is always one of both, even if the program crashes right now.
+    pub fn replace_lasting(fill: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
+        let engine = Engine::open(0)?;
+        engine.begin()?;
+        engine.remove_lasting()?;
+        let filters = Self { engine, group: GUID::from_u128(LASTING), is_lasting: true, count: 0 };
+        let mut filters = filters.with_group(u16::MAX - 16, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
+        fill(&mut filters)?;
+        filters.engine.commit()
     }
 
     pub fn remove_lasting() -> io::Result<()> {
         let engine = Engine::open(0)?;
-        for number in 0..MOST_LASTING_FILTERS {
-            let key = GUID::from_u128(LASTING_FILTERS + number);
-            // SAFETY: the engine is open.
-            ignoring(FILTER_NOT_FOUND, unsafe { FwpmFilterDeleteByKey0(engine.0, &key) })?;
-        }
-        // SAFETY: the engine is open.
-        ignoring(SUBLAYER_NOT_FOUND, unsafe { FwpmSubLayerDeleteByKey0(engine.0, &GUID::from_u128(LASTING)) })
+        engine.begin()?;
+        engine.remove_lasting()?;
+        engine.commit()
     }
 
     fn with_group(self, weight: u16, flags: u32) -> io::Result<Self> {
@@ -159,7 +161,9 @@ impl Filters {
         unsafe {
             let mut filter: FWPM_FILTER0 = mem::zeroed();
             if self.is_lasting {
-                assert!(self.count < MOST_LASTING_FILTERS, "too many lasting filters");
+                if self.count == MOST_LASTING_FILTERS {
+                    return Err(io::Error::other("too many lasting filters"));
+                }
                 filter.filterKey = GUID::from_u128(LASTING_FILTERS + self.count);
                 self.count += 1;
             }
@@ -224,7 +228,7 @@ impl Value {
             let to = &mut value.Anonymous;
             let (field, matching, kind) = match self {
                 Self::App(id) => {
-                    to.byteBlob = id.0;
+                    to.byteBlob = (&raw const *id.blob).cast_mut();
                     (FWPM_CONDITION_ALE_APP_ID, FWP_MATCH_EQUAL, FWP_BYTE_BLOB_TYPE)
                 }
                 Self::Through(luid) => {
@@ -258,22 +262,32 @@ impl Value {
     }
 }
 
-/// How the filter knows a program: by its file.
-struct AppId(*mut FWP_BYTE_BLOB);
+/// How Windows names a program in its filters.
+struct AppId {
+    blob: Box<FWP_BYTE_BLOB>,
+    /// What the blob points to.
+    _name: Vec<u16>,
+}
 
 impl AppId {
     fn of(path: &str) -> io::Result<Self> {
+        // Windows' own kernel isn't a file, but has this name. WireGuard also sends from there.
+        if path == "System" {
+            return Ok(Self::named(wide(path)));
+        }
         let mut id = ptr::null_mut();
-        // SAFETY: the path ends with a 0, and Windows hands over the id.
-        check(unsafe { FwpmGetAppIdFromFileName0(wide(path).as_ptr(), &mut id) })?;
-        Ok(Self(id))
+        // SAFETY: the path ends with a 0. Windows hands over a name in UTF-16, and takes it back once.
+        unsafe {
+            check(FwpmGetAppIdFromFileName0(wide(path).as_ptr(), &mut id))?;
+            let name = slice::from_raw_parts((*id).data.cast::<u16>(), (*id).size as usize / 2).to_vec();
+            FwpmFreeMemory0((&raw mut id).cast());
+            Ok(Self::named(name))
+        }
     }
-}
 
-impl Drop for AppId {
-    fn drop(&mut self) {
-        // SAFETY: Windows has handed over this memory, and takes it back once.
-        unsafe { FwpmFreeMemory0((&raw mut self.0).cast()) };
+    fn named(mut name: Vec<u16>) -> Self {
+        let blob = FWP_BYTE_BLOB { size: name.len() as u32 * 2, data: name.as_mut_ptr().cast() };
+        Self { blob: Box::new(blob), _name: name }
     }
 }
 
@@ -294,6 +308,27 @@ impl Engine {
             check(FwpmEngineOpen0(ptr::null(), RPC_C_AUTHN_DEFAULT as u32, ptr::null(), &session, &mut engine))?;
         }
         Ok(Self(engine))
+    }
+
+    /// What follows only counts from `commit` on, all of it at once. Without that, Windows takes it back.
+    fn begin(&self) -> io::Result<()> {
+        // SAFETY: the engine is open.
+        check(unsafe { FwpmTransactionBegin0(self.0, 0) })
+    }
+
+    fn commit(&self) -> io::Result<()> {
+        // SAFETY: the engine is open.
+        check(unsafe { FwpmTransactionCommit0(self.0) })
+    }
+
+    fn remove_lasting(&self) -> io::Result<()> {
+        for number in 0..MOST_LASTING_FILTERS {
+            let key = GUID::from_u128(LASTING_FILTERS + number);
+            // SAFETY: the engine is open.
+            ignoring(FILTER_NOT_FOUND, unsafe { FwpmFilterDeleteByKey0(self.0, &key) })?;
+        }
+        // SAFETY: the engine is open.
+        ignoring(SUBLAYER_NOT_FOUND, unsafe { FwpmSubLayerDeleteByKey0(self.0, &GUID::from_u128(LASTING)) })
     }
 }
 
