@@ -67,11 +67,21 @@ O
 openvpn open ""
 openvpn strict "block-outside-dns"
 
-# IKEv2, the VPN that Windows has built in
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq strongswan libcharon-extra-plugins >/dev/null
-openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=vpn.test" -addext "subjectAltName=DNS:vpn.test" \
-    -addext "extendedKeyUsage=serverAuth" -keyout ike.key -out "$files/ike.crt" 2>/dev/null
-sudo cp "$files/ike.crt" /etc/ipsec.d/certs/
+# IKEv2, the VPN that Windows has built in. PC and server know each other by certificates, as in many companies.
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq strongswan >/dev/null
+certificate() {  # certificate <file> <name> <use>
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=$2" -keyout "$1.key" -out "$1.csr" 2>/dev/null
+    openssl x509 -req -days 30 -in "$1.csr" -CA "$files/ike-ca.crt" -CAkey ike-ca.key -CAcreateserial -out "$1.crt" \
+        -extfile <(printf 'subjectAltName=DNS:%s\nextendedKeyUsage=%s\n' "$2" "$3") 2>/dev/null
+}
+if [ ! -s "$files/ike-user.pfx" ]; then
+    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Company" -keyout ike-ca.key -out "$files/ike-ca.crt" 2>/dev/null
+    certificate ike vpn.test serverAuth
+    certificate ike-user this-pc.test clientAuth
+    openssl pkcs12 -export -passout pass:trial -in ike-user.crt -inkey ike-user.key -out "$files/ike-user.pfx"
+fi
+sudo cp "$files/ike-ca.crt" /etc/ipsec.d/cacerts/
+sudo cp ike.crt /etc/ipsec.d/certs/
 sudo cp ike.key /etc/ipsec.d/private/
 sudo tee /etc/ipsec.conf >/dev/null <<I
 conn windows
@@ -84,17 +94,12 @@ conn windows
     leftsendcert=always
     leftsubnet=0.0.0.0/0,::/0
     right=%any
-    rightauth=eap-mschapv2
-    rightsendcert=never
-    eap_identity=%identity
+    rightauth=pubkey
     rightsourceip=10.7.0.2/28,fd07::2/124
     rightdns=10.7.0.1
     auto=add
 I
-sudo tee /etc/ipsec.secrets >/dev/null <<I
-: RSA ike.key
-tester : EAP "Only-For-Tests-1"
-I
+echo ": RSA ike.key" | sudo tee /etc/ipsec.secrets >/dev/null
 sudo ipsec restart
 
 # The names for the users of all three, and the sites that only they reach.
@@ -104,7 +109,8 @@ sudo ip address add 10.7.0.1/32 dev internet
 sudo dnsmasq --pid-file=/run/vpn-names.pid --no-resolv --no-hosts --bind-interfaces --interface=wg0 --interface=tun9 --except-interface=lo \
     --listen-address=10.7.0.1 \
     --address=/office.test/198.51.100.10 --address=/test/203.0.113.10 --address=/test/2001:db8::10
-sudo tee /etc/nginx/conf.d/vpn.conf >/dev/null <<N
+sudo rm -f /etc/nginx/conf.d/vpn.conf
+sudo tee /etc/nginx/sites-enabled/vpn >/dev/null <<N  # after "default", which is for all other names
 server {
     listen 203.0.113.10:443 ssl; listen [2001:db8::10]:443 ssl; listen 198.51.100.10:443 ssl;
     server_name only-vpn.test office.test;

@@ -380,11 +380,11 @@ def wireguard(settings):
 
 def openvpn(settings):
     return (f"Start-Process 'C:\\Program Files\\OpenVPN\\bin\\openvpn.exe' '--config C:\\trial\\{settings}.ovpn --log C:\\trial\\openvpn.txt' -WindowStyle Hidden; "
-            "$null = Milliseconds 25 { Select-String -Quiet 'Initialization Sequence Completed' C:\\trial\\openvpn.txt }; Start-Sleep 2",
+            "$null = Milliseconds 25 { Select-String -Quiet 'Initialization Sequence Completed' C:\\trial\\openvpn.txt -ErrorAction SilentlyContinue }; Start-Sleep 4",
             "Stop-Process -Name openvpn -Force; Start-Sleep 4; Remove-Item C:\\trial\\openvpn.txt")
 
 
-IKEV2 = ("rasdial.exe Company tester Only-For-Tests-1; Start-Sleep 3", "rasdial.exe Company /disconnect | Out-Null; Start-Sleep 3")
+IKEV2 = ("rasdial.exe Company; Start-Sleep 3", "rasdial.exe Company /disconnect | Out-Null; Start-Sleep 3")
 
 
 def check_vpn(what, is_right):
@@ -406,15 +406,17 @@ def check_vpn(what, is_right):
 def test_vpn():
     subprocess.run([f"{HERE}/vpn.sh", work], check=True)
     run(r"""
-    foreach ($file in 'full.conf', 'halves.conf', 'company.conf', 'open.ovpn', 'strict.ovpn', 'ike.crt') { curl.exe --silent --fail --output "C:\trial\$file" "http://192.168.100.1:8000/$file" }
+    foreach ($file in 'full.conf', 'halves.conf', 'company.conf', 'open.ovpn', 'strict.ovpn', 'ike-ca.crt', 'ike-user.pfx') { curl.exe --silent --fail --output "C:\trial\$file" "http://192.168.100.1:8000/$file" }
     Uninstall
     if (-not (Test-Path 'C:\Program Files\WireGuard')) { Start-Process msiexec '/i C:\trial\wireguard.msi /qn DO_NOT_LAUNCH=1' -Wait }
     if (-not (Test-Path 'C:\Program Files\OpenVPN')) { Start-Process msiexec '/i C:\trial\openvpn.msi /qn' -Wait }
     Test-Path 'C:\Program Files\WireGuard\wireguard.exe', 'C:\Program Files\OpenVPN\bin\openvpn.exe'
-    certutil.exe -addstore -f Root C:\trial\ike.crt | Out-Null
+    certutil.exe -addstore -f Root C:\trial\ike-ca.crt | Out-Null
     powershell.exe -NoProfile -Command {
-        if (Get-VpnConnection -AllUserConnection -Name Company -ErrorAction SilentlyContinue) { return }
-        Add-VpnConnection -AllUserConnection -Name Company -ServerAddress vpn.test -TunnelType Ikev2 -AuthenticationMethod Eap -EncryptionLevel Required -Force
+        Import-PfxCertificate C:\trial\ike-user.pfx Cert:\LocalMachine\My -Password (ConvertTo-SecureString trial -AsPlainText -Force) | Out-Null
+        Remove-VpnConnection -AllUserConnection -Name Company -Force -ErrorAction SilentlyContinue
+        Add-VpnConnection -AllUserConnection -Name Company -ServerAddress vpn.test -TunnelType Ikev2 -AuthenticationMethod MachineCertificate -EncryptionLevel Required -Force
+        Set-VpnConnection -AllUserConnection -Name Company -MachineCertificateIssuerFilter C:\trial\ike-ca.crt
         Set-VpnConnectionIPsecConfiguration -AllUserConnection -ConnectionName Company -EncryptionMethod AES256 -IntegrityCheckMethod SHA256 -DHGroup Group14 -CipherTransformConstants AES256 -AuthenticationTransformConstants SHA256128 -PfsGroup None -Force
     }
     """, 400)
