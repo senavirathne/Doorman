@@ -1,6 +1,6 @@
 //! The addresses of the adapters, and the routes between them.
 
-use std::io;
+use std::io::{self, Write};
 use std::mem;
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::os::windows::io::{AsRawSocket, AsSocket};
@@ -152,12 +152,15 @@ pub fn use_interface(socket: &impl AsSocket, is_ipv4: bool, index: u32) -> io::R
     if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
-/// Connects through this adapter, and waits for that.
-pub fn connect(server: SocketAddr, index: u32) -> io::Result<TcpStream> {
+/// Connects through this adapter, sends the first bytes, and waits for that.
+pub fn connect(server: SocketAddr, index: u32, first: &[u8]) -> io::Result<TcpStream> {
     let socket = Socket::new(Domain::for_address(server), Type::STREAM, None)?;
     use_interface(&socket, server.is_ipv4(), index)?;
     socket.connect(&server.into())?;
-    Ok(socket.into())
+    socket.set_tcp_nodelay(true)?; // the app has its own way to collect small amounts
+    let mut connection = TcpStream::from(socket);
+    connection.write_all(first)?;
+    Ok(connection)
 }
 
 fn to_windows(address: IpAddr) -> SOCKADDR_INET {

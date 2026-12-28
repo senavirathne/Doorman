@@ -11,6 +11,7 @@ pub mod routes;
 pub mod rules;
 pub mod server;
 pub mod translation;
+pub mod waiting;
 #[cfg(windows)]
 pub mod windows;
 

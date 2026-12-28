@@ -63,6 +63,9 @@ if ($phases) {
 }
 $losses | Sort-Object -Unique | ForEach-Object { Write-Host "Doorman's own losses: $($_ -replace "stopped\t")" }
 
+Write-Host 'Ways to wait for an answer, without Doorman:'
+& $trial waiting 198.18.0.10 | ForEach-Object { Write-Host "        $_" }
+
 # Without traffic. What wakes the processor up is what costs a battery.
 $world.Kill()
 $world.WaitForExit()
@@ -71,9 +74,11 @@ $doorman = Start-Trial doorman (@('run') + $scope + '--mtu', $mtu, '--seconds', 
 Start-Sleep 3
 $doorman.Refresh()
 $before = $doorman.TotalProcessorTime
-$samples = Get-Counter '\Thread(doorman-trial/*)\Context Switches/sec' -SampleInterval 10 -MaxSamples 3
+$count = { (Get-CimInstance Win32_PerfRawData_PerfProc_Thread -Filter "IDProcess = $($doorman.Id)" | Measure-Object ContextSwitchesPersec -Sum).Sum }
+$switches = & $count
+Start-Sleep 30
+$wakes = ((& $count) - $switches) / 30
 $doorman.Refresh()
 $share = ($doorman.TotalProcessorTime - $before).TotalSeconds / 30 / $env:NUMBER_OF_PROCESSORS * 100
-$wakes = ($samples | ForEach-Object { ($_.CounterSamples | Measure-Object CookedValue -Sum).Sum } | Measure-Object -Average).Average
 Write-Host ('Idle: {0:0.000} % of the whole processor, {1:0.0} wake-ups each second' -f $share, $wakes)
 Stop-Doorman $doorman

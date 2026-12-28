@@ -45,6 +45,7 @@ pub(crate) struct Relay {
     pub throttles: Mutex<Throttles>,
     /// The program of each new connection, as Windows' filter has reported it, and when.
     pub reported: Mutex<HashMap<Ends, (String, Instant)>>,
+    /// New connections that the listener hasn't got yet.
     pub begun: Mutex<HashMap<Ends, Beginning>>,
     /// First packets on their way to `welcome`.
     pub newcomers: Sender<Vec<u8>>,
@@ -153,15 +154,17 @@ impl Relay {
             Err("blocked".to_string())
         } else {
             let limits = self.rules.limits_for(path.as_deref(), site.as_ref());
+            let length = first.len();
             let connecting = async {
-                let server = self.connect(ends.destination).await?;
+                let server = self.connect(ends.destination, first).await?;
+                sent.fetch_add(length as u64, Ordering::Relaxed);
                 let _ = connected.set(start.elapsed());
                 Ok(server)
             };
             let on_answer = || {
                 let _ = answered.set(start.elapsed());
             };
-            let result = self.pass_on(&mut app, connecting, &first, &limits, [&sent, &received], on_answer).await;
+            let result = self.pass_on(&mut app, connecting, &limits, [&sent, &received], on_answer).await;
             result.map_err(|error| format!("ended: {error}"))
         };
         if result.is_err() {
@@ -210,16 +213,12 @@ impl Relay {
         &self,
         app: &mut TcpStream,
         server: impl Future<Output = io::Result<TcpStream>>,
-        first: &[u8],
         limits: &[&SpeedLimit],
         counts: [&AtomicU64; 2],
         on_answer: impl FnOnce(),
     ) -> io::Result<()> {
         let mut server = server.await?;
-        app.set_nodelay(true)?; // the app has its own way to collect small amounts
-        server.set_nodelay(true)?;
-        server.write_all(first).await?;
-        counts[0].fetch_add(first.len() as u64, Ordering::Relaxed);
+        app.set_nodelay(true)?;
 
         let pace = Pace::default();
         pace.set(limits.iter().map(|limit| self.throttles.lock().unwrap().get(limit)).collect());
@@ -231,10 +230,11 @@ impl Relay {
         Ok(())
     }
 
-    async fn connect(&self, server: SocketAddr) -> io::Result<TcpStream> {
+    /// Connects, and sends what the app has already said.
+    async fn connect(&self, server: SocketAddr, first: Vec<u8>) -> io::Result<TcpStream> {
         let way = self.ways.to(server.ip()).ok_or(io::ErrorKind::NetworkUnreachable)?;
         // On a thread of its own, because tokio's way to wait for this can lose a tick of Windows' clock: up to 16 ms.
-        let connecting = spawn_blocking(move || network::connect(server, way));
+        let connecting = spawn_blocking(move || network::connect(server, way, &first));
         let connection = connecting.await.expect("no part of this panics")?;
         connection.set_nonblocking(true)?;
         TcpStream::from_std(connection)
