@@ -10,6 +10,8 @@ use std::path::Path;
 use std::ptr;
 use std::slice;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_NO_MORE_ITEMS, FreeLibrary, HANDLE, HMODULE, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -22,6 +24,7 @@ use super::wide;
 
 /// For packets that wait. It has to be a power of two.
 const CAPACITY: u32 = 8 << 20;
+const LONGEST_WAIT_FOR_ROOM: Duration = Duration::from_millis(10);
 
 type Handle = *mut c_void;
 
@@ -186,14 +189,27 @@ impl Adapter {
         }
     }
 
+    /// On a PC with too much to do, the adapter can be full for a moment. To wait is better than to lose a packet.
+    fn room_for(&self, length: usize) -> Option<*mut u8> {
+        // SAFETY: the session is open.
+        let room = || unsafe { (self.library.allocate_send_packet)(self.session, length as u32) };
+        let mut packet = room();
+        if packet.is_null() {
+            let end = Instant::now() + LONGEST_WAIT_FOR_ROOM;
+            while packet.is_null() && Instant::now() < end {
+                thread::yield_now();
+                packet = room();
+            }
+        }
+        (!packet.is_null()).then_some(packet)
+    }
+
     /// Puts a packet into the adapter, as if it had come from its network. Returns false if there is no room for it.
     pub fn send(&self, length: usize, fill: impl FnOnce(&mut [u8])) -> bool {
-        // SAFETY: the session is open.
-        let packet = unsafe { (self.library.allocate_send_packet)(self.session, length as u32) };
-        if packet.is_null() {
+        let Some(packet) = self.room_for(length) else {
             self.refused.fetch_add(1, Ordering::Relaxed);
             return false;
-        }
+        };
         // SAFETY: Wintun has just handed over so much memory, which has held packets or zeros before. After `send_packet`,
         // nothing here uses it.
         unsafe {
