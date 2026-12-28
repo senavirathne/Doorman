@@ -82,17 +82,6 @@ mod on_windows {
             "stop" => Ok(run::stop()?),
             "filter" => filter(words),
             "forget" => Ok(Filters::forget()?),
-            "groups" => {
-                for group in doorman_trial::windows::filter::groups()? {
-                    println!("{group}");
-                }
-                Ok(())
-            }
-            "place" => {
-                Filters::of_doorman()?;
-                Ok(())
-            }
-            "permit" => permit(&words[0], &words[1], &words[2]),
             "remove-driver" => Ok(run::remove_driver()?),
             "world" => {
                 let [speed, delay, time] = words else { return Err(HELP.into()) };
@@ -127,15 +116,6 @@ mod on_windows {
             }
         }
         Ok(settings)
-    }
-
-    /// An experiment: gives way to an address for good, in Doorman's group or in one of its own.
-    fn permit(kind: &str, address: &str, time: &str) -> Result<(), Box<dyn Error>> {
-        let mut filters = if kind == "doorman" { Filters::of_doorman()? } else { Filters::while_running(7)? };
-        filters.add(Verdict::PermitForGood, 12, Direction::Out, &[Condition::To(address.parse()?)])?;
-        println!("ready");
-        thread::sleep(seconds(time)?);
-        Ok(())
     }
 
     fn filter(words: &[String]) -> Result<(), Box<dyn Error>> {

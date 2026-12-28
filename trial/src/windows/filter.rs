@@ -24,9 +24,8 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWPM_NET_EVENT_TYPE_CLASSIFY_DROP, FWPM_NET_EVENT5, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SESSION0,
     FWPM_SUBLAYER_FLAG_PERSISTENT, FWPM_SUBLAYER0, FwpmEngineClose0, FwpmEngineOpen0, FwpmEngineSetOption0,
     FwpmFilterAdd0, FwpmFilterDeleteByKey0, FwpmFilterGetById0, FwpmFreeMemory0, FwpmGetAppIdFromFileName0,
-    FwpmNetEventSubscribe4, FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0, FwpmSubLayerCreateEnumHandle0,
-    FwpmSubLayerDeleteByKey0, FwpmSubLayerDestroyEnumHandle0, FwpmSubLayerEnum0, FwpmSubLayerGetByKey0,
-    FwpmTransactionBegin0, FwpmTransactionCommit0,
+    FwpmNetEventSubscribe4, FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0, FwpmSubLayerDeleteByKey0,
+    FwpmSubLayerGetByKey0, FwpmTransactionBegin0, FwpmTransactionCommit0,
 };
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
 use windows_sys::core::GUID;
@@ -35,9 +34,10 @@ use super::{check, wide};
 use crate::packet::Ends;
 use crate::routes::Prefix;
 
-/// Doorman's group. It stays, even without any filter: among groups with the same weight, the one that came first wins. So
-/// it has to be there before that of a VPN, whose kill switch would block all that goes to Doorman.
-const DOORMAN: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c01;
+/// Doorman's group stays, even without any filter. Windows gives each weight only once: the group that comes first gets the
+/// highest one, and the next one gets less. So Doorman's has to be there before that of a VPN, whose kill switch would block
+/// all that goes to Doorman. The second number is for a new group, if the first one came too late.
+const DOORMAN: [u128; 2] = [0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c01, 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c03];
 const LASTING: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c02;
 /// The numbers of the lasting filters follow this one.
 const LASTING_FILTERS: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e9000;
@@ -46,6 +46,7 @@ const MOST_LASTING_FILTERS: u128 = 1000;
 const ALREADY_EXISTS: u32 = 0x8032_0009;
 const FILTER_NOT_FOUND: u32 = 0x8032_0003;
 const SUBLAYER_NOT_FOUND: u32 = 0x8032_0007;
+const IN_USE: u32 = 0x8032_000a;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -89,11 +90,32 @@ impl Filters {
         Ok(Self { engine, group, is_lasting: false, count: 0 })
     }
 
-    /// The same for Doorman, in the group that stays.
-    pub fn of_doorman() -> io::Result<Self> {
-        let group = GUID::from_u128(DOORMAN);
-        Engine::open(0)?.add_group(group, u16::MAX, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
-        Ok(Self { engine: Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?, group, is_lasting: false, count: 0 })
+    /// The same for Doorman, in the group that stays. Also returns whether that group comes first.
+    pub fn of_doorman() -> io::Result<(Self, bool)> {
+        let engine = Engine::open(0)?;
+        let find = || -> io::Result<Vec<(u16, u128)>> {
+            let weights = DOORMAN.iter().map(|&number| Ok((engine.weight_of(number)?, number)));
+            let mut groups: Vec<(u16, u128)> = weights
+                .collect::<io::Result<Vec<_>>>()?
+                .into_iter()
+                .filter_map(|(it, number)| Some((it?, number)))
+                .collect();
+            groups.sort();
+            Ok(groups)
+        };
+        if find()?.last().is_none_or(|(weight, _)| *weight < u16::MAX) {
+            // Perhaps the first place is free by now.
+            for number in DOORMAN {
+                engine.add_group(GUID::from_u128(number), u16::MAX, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
+            }
+        }
+        let mut groups = find()?;
+        let (weight, number) = groups.pop().ok_or(io::ErrorKind::NotFound)?;
+        for (_, other) in groups {
+            engine.remove_group(other)?; // if it is still in use, then the next time
+        }
+        let engine = Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?;
+        Ok((Self { engine, group: GUID::from_u128(number), is_lasting: false, count: 0 }, weight == u16::MAX))
     }
 
     /// These filters stay when the program ends, and when Windows starts again. They take the place of those before in one
@@ -119,7 +141,8 @@ impl Filters {
     /// Nothing of Doorman is left. This is for when it doesn't run, such as when it gets uninstalled.
     pub fn forget() -> io::Result<()> {
         Self::remove_lasting()?;
-        Engine::open(0)?.remove_group(DOORMAN)
+        let engine = Engine::open(0)?;
+        DOORMAN.into_iter().try_for_each(|number| engine.remove_group(number))
     }
 
     /// The weight goes from 0 to 15.
@@ -337,9 +360,26 @@ impl Engine {
         }
     }
 
+    /// It stays if it still has filters.
     fn remove_group(&self, number: u128) -> io::Result<()> {
         // SAFETY: the engine is open.
-        ignoring(SUBLAYER_NOT_FOUND, unsafe { FwpmSubLayerDeleteByKey0(self.0, &GUID::from_u128(number)) })
+        match unsafe { FwpmSubLayerDeleteByKey0(self.0, &GUID::from_u128(number)) } {
+            SUBLAYER_NOT_FOUND | IN_USE => Ok(()),
+            result => check(result),
+        }
+    }
+
+    /// None if there is no such group.
+    fn weight_of(&self, number: u128) -> io::Result<Option<u16>> {
+        // SAFETY: Windows hands over the group, and takes it back once.
+        unsafe {
+            let mut group: *mut FWPM_SUBLAYER0 = ptr::null_mut();
+            let result = FwpmSubLayerGetByKey0(self.0, &GUID::from_u128(number), &mut group);
+            let weight = group.as_ref().map(|group| group.weight);
+            FwpmFreeMemory0((&raw mut group).cast());
+            ignoring(SUBLAYER_NOT_FOUND, result)?;
+            Ok(weight)
+        }
     }
 }
 
@@ -364,28 +404,6 @@ pub struct Decided {
     pub ends: Ends,
     /// The filter that has blocked it, for `name_of`.
     pub filter: Option<u64>,
-}
-
-/// All groups with a high weight, in the order in which Windows lists them.
-pub fn groups() -> io::Result<Vec<String>> {
-    let engine = Engine::open(0)?;
-    // SAFETY: Windows hands over a list of so many groups, and takes it back once.
-    unsafe {
-        let mut handle: HANDLE = ptr::null_mut();
-        check(FwpmSubLayerCreateEnumHandle0(engine.0, ptr::null(), &mut handle))?;
-        let (mut list, mut count): (*mut *mut FWPM_SUBLAYER0, u32) = (ptr::null_mut(), 0);
-        check(FwpmSubLayerEnum0(engine.0, handle, 1000, &mut list, &mut count))?;
-        let all = slice::from_raw_parts(list, count as usize).iter().map(|group| &**group);
-        let high = all.filter(|group| group.weight >= 0xf000).map(|group| {
-            let length = (0..).take_while(|&at| *group.displayData.name.add(at) != 0).count();
-            let name = String::from_utf16_lossy(slice::from_raw_parts(group.displayData.name, length));
-            format!("{:04x} flags {} key {:08x} {name}", group.weight, group.flags, group.subLayerKey.data1)
-        });
-        let high = high.collect();
-        FwpmFreeMemory0((&raw mut list).cast());
-        FwpmSubLayerDestroyEnumHandle0(engine.0, handle);
-        Ok(high)
-    }
 }
 
 /// The names of a filter's group and of the filter itself, which their program has given them.

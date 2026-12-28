@@ -13,6 +13,8 @@ pub struct Guard<'a> {
     adapter: u64,
     exceptions: Exceptions,
     filters: Option<Filters>,
+    /// Whether nobody else's filters can block what Doorman permits for good.
+    comes_first: bool,
 }
 
 /// Where apps may go without Doorman. That changes with the network.
@@ -26,21 +28,23 @@ struct Exceptions {
 
 impl<'a> Guard<'a> {
     pub fn new(settings: &'a Settings, adapter: u64) -> Self {
-        Self { settings, adapter, exceptions: Exceptions::default(), filters: None }
+        Self { settings, adapter, exceptions: Exceptions::default(), filters: None, comes_first: false }
     }
 
     pub fn update(&mut self, routes: &[Route], mut name_servers: Vec<IpAddr>) -> io::Result<()> {
         name_servers.sort();
         let exceptions =
             Exceptions { own_networks: own_networks(routes), vpn_servers: on_their_own(routes), name_servers };
-        if self.filters.is_some() && exceptions == self.exceptions {
+        // A VPN can have the first place when Doorman gets installed. It is free again when the VPN disconnects.
+        if self.comes_first && exceptions == self.exceptions {
             return Ok(());
         }
-        let mut filters = Filters::of_doorman()?;
+        let (mut filters, comes_first) = Filters::of_doorman()?;
         let to_doorman = [Condition::Through(self.adapter), own_program()?];
         filters.add(Verdict::PermitForGood, 15, Direction::In, &to_doorman)?;
         self.fill(&mut filters, &exceptions, true)?;
         self.filters = Some(filters); // the old ones only end now
+        self.comes_first = comes_first;
         if self.settings.is_strict {
             // Without Doorman, nobody can use the address of a site, so nobody has to ask for it.
             let exceptions = Exceptions { name_servers: Vec::new(), ..exceptions.clone() };
