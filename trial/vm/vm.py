@@ -25,7 +25,7 @@ class Machine:
         self.work = Path(work)
         self.results = {}
         self.news = threading.Condition()
-        self.count = 0
+        self.count = int(time.time())  # so that a late answer to an earlier test isn't taken for one of this
         self.latest_start = 0.0  # when Windows has said that it is ready for tasks
         self.process = None
         files = ThreadingHTTPServer(("192.168.100.1", 8000), partial(Files, directory=self.work / "files"))
@@ -44,6 +44,18 @@ class Machine:
                     self.results[result["id"]] = result
                 self.news.notify_all()
 
+    def is_running(self):
+        """Whether an earlier test has left it running."""
+        try:
+            return self.qmp("query-status")["running"]
+        except OSError:
+            return False
+
+    def connect(self):
+        self.serial = socket.socket(socket.AF_UNIX)
+        self.serial.connect(str(self.work / "serial"))
+        threading.Thread(target=self.listen, daemon=True).start()
+
     def install(self):
         """Takes about twenty minutes. Afterwards, the machine waits for tasks."""
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", self.work / "disk.qcow2", "64G"], check=True)
@@ -59,8 +71,11 @@ class Machine:
     def start(self, with_installer=False):
         tpm = self.work / "tpm"
         tpm.mkdir(exist_ok=True)
+        # Both go on when this program ends, so that another test can use the same Windows.
+        log = open(self.work / "machine.txt", "a")
+        apart = {"stdout": log, "stderr": log, "start_new_session": True}
         chip = subprocess.Popen(["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={tpm}",
-                                 "--ctrl", f"type=unixio,path={tpm}/socket", "--terminate"])
+                                 "--ctrl", f"type=unixio,path={tpm}/socket", "--terminate"], **apart)
         time.sleep(1)
         if chip.poll() is not None:
             raise RuntimeError("the program for the security chip has ended")
@@ -85,11 +100,9 @@ class Machine:
             command += ["-drive", f"file={self.work}/windows.iso,if=none,id=installer,media=cdrom,readonly=on",
                         "-device", "ide-cd,id=installer-drive,drive=installer,bootindex=0",
                         "-drive", f"file={self.work}/answers.iso,media=cdrom,readonly=on"]
-        self.process = subprocess.Popen(command)
+        self.process = subprocess.Popen(command, **apart)
         time.sleep(2)
-        self.serial = socket.socket(socket.AF_UNIX)
-        self.serial.connect(str(self.work / "serial"))
-        threading.Thread(target=self.listen, daemon=True).start()
+        self.connect()
 
     def wait_until_ready(self, seconds):
         start, shown = time.time(), 0

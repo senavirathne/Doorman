@@ -39,6 +39,9 @@ function ServiceProcess { Get-Process -Id (Get-CimInstance Win32_Service -Filter
 """
 
 
+GET_TRIAL = r"curl.exe --silent --fail --output $trial http://192.168.100.1:8000/doorman-trial.exe; (Get-Item $trial).Length"
+
+
 def run(script, seconds=300, quiet=False):
     return machine.run(COMMON + script, seconds, quiet)
 
@@ -78,35 +81,56 @@ def until_sites_answer(seconds):
     return run(f"Milliseconds {seconds} {{ (Site open.test @('--ipv4', '--max-time', '1')) -match 'This is' }}", quiet=True)
 
 
-title("Windows")
-machine.install()
-run(r"""
-$server = 'http://192.168.100.1:8000'
-'doorman-trial.exe', 'wintun.dll', 'site.crt', 'facts.ps1', 'powershell.zip', 'wireguard.msi', 'openvpn.msi' | ForEach-Object { curl.exe --silent --fail --output "C:\trial\$_" "$server/$_" }
-Expand-Archive C:\trial\powershell.zip C:\trial\powershell
-certutil.exe -addstore -f Root C:\trial\site.crt | Out-Null
-Get-ChildItem C:\trial | Select-Object Name, Length | Format-Table -AutoSize
-""", 600)
-run(r"& C:\trial\facts.ps1")
-check("sites answer before Doorman runs", works())
-
-title("Doorman, for everything on this PC")
 DOORMAN = "Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test'"
-run(DOORMAN)
-time.sleep(2)
-check("sites answer over IPv4 and IPv6", works())
-check("a blocked site doesn't", blocked())
-output = run("ping.exe -n 3 -4 open.test; ping.exe -n 3 -6 open.test; tracert.exe -d -h 4 -w 1000 203.0.113.10")
-check("ping works over IPv4 and IPv6", output.count("Received = 3") == 2)
-run(r"Start-Sleep 6; Get-Content $log | Select-Object -Last 8")
 CODE_INTEGRITY = r"""
 "Events of Windows' code integrity about the driver:"
 Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational' } -ErrorAction SilentlyContinue | Where-Object Message -match 'wintun' | Select-Object Id, Message -First 5 | Format-List
 """
-run(CODE_INTEGRITY + r"""
-Get-CimInstance Win32_SystemDriver -Filter "Name = 'wintun'" | Format-List Name, State, PathName
-Get-NetConnectionProfile | Format-Table InterfaceAlias, IPv4Connectivity, IPv6Connectivity
-""")
+
+
+def set_up():
+    title("Windows")
+    machine.install()
+    run(r"""
+    'wintun.dll', 'site.crt', 'facts.ps1', 'powershell.zip', 'wireguard.msi', 'openvpn.msi' | ForEach-Object { curl.exe --silent --fail --output "C:\trial\$_" "http://192.168.100.1:8000/$_" }
+    Expand-Archive C:\trial\powershell.zip C:\trial\powershell
+    certutil.exe -addstore -f Root C:\trial\site.crt | Out-Null
+    """, 600)
+    run(GET_TRIAL)
+    run(r"& C:\trial\facts.ps1")
+    check("sites answer before Doorman runs", works())
+
+    title("Doorman, for everything on this PC")
+    run(DOORMAN)
+    time.sleep(2)
+    check("sites answer over IPv4 and IPv6", works())
+    check("a blocked site doesn't", blocked())
+    output = run("ping.exe -n 3 -4 open.test; ping.exe -n 3 -6 open.test; tracert.exe -d -h 4 -w 1000 203.0.113.10")
+    check("ping works over IPv4 and IPv6", output.count("Received = 3") == 2)
+    run(r"Start-Sleep 6; Get-Content $log | Select-Object -Last 8")
+    run(CODE_INTEGRITY + r"""
+    Get-CimInstance Win32_SystemDriver -Filter "Name = 'wintun'" | Format-List Name, State, PathName
+    Get-NetConnectionProfile | Format-Table InterfaceAlias, IPv4Connectivity, IPv6Connectivity
+    """)
+
+
+def clean_up():
+    """Another test has used this Windows before."""
+    machine.connect()
+    subprocess.run([f"{HERE}/place.sh", "2", "2"], check=True)
+    for number in 1, 2:
+        machine.cable(number, False)
+        machine.cable(number, True)
+    run(r"""
+    rasdial.exe Company /disconnect | Out-Null
+    Stop-Process -Name openvpn, server -Force -ErrorAction SilentlyContinue
+    foreach ($tunnel in 'full', 'halves', 'company') { & 'C:\Program Files\WireGuard\wireguard.exe' /uninstalltunnelservice $tunnel | Out-Null }
+    Uninstall
+    """)
+    run(GET_TRIAL)
+    run(DOORMAN)
+    time.sleep(5)
+    check("Doorman works in the Windows of the test before", works() and blocked())
 
 
 # What happens, and whether the cable and Wi-Fi are connected then.
@@ -286,16 +310,55 @@ def leaks(seconds, during):
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     time.sleep(1)
     during()
-    return dump.communicate()[0].splitlines()
+    return [line for line in dump.communicate()[0].splitlines() if line]
+
+
+def wireguard(settings):
+    """How to start and end it."""
+    program = r"& 'C:\Program Files\WireGuard\wireguard.exe'"
+    return (f"{program} /installtunnelservice C:\\trial\\{settings}.conf | Out-Null; Start-Sleep 6",
+            f"{program} /uninstalltunnelservice {settings} | Out-Null; Start-Sleep 4")
+
+
+def openvpn(settings):
+    return (f"Start-Process 'C:\\Program Files\\OpenVPN\\bin\\openvpn.exe' '--config C:\\trial\\{settings}.ovpn --log C:\\trial\\openvpn.txt' -WindowStyle Hidden; "
+            "$null = Milliseconds 25 { Select-String -Quiet 'Initialization Sequence Completed' C:\\trial\\openvpn.txt }; Start-Sleep 2",
+            "Stop-Process -Name openvpn -Force; Start-Sleep 4; Remove-Item C:\\trial\\openvpn.txt")
+
+
+IKEV2 = ("rasdial.exe Company tester Only-For-Tests-1; Start-Sleep 3", "rasdial.exe Company /disconnect | Out-Null; Start-Sleep 3")
+
+
+def check_vpn(what, is_right):
+    """A failure shows what could explain it."""
+    check(what, is_right)
+    if not is_right:
+        run(r"""
+        $watch = Start-Process $trial 'filter', '--watch', '--seconds', 7 -RedirectStandardOutput C:\trial\watch.txt -PassThru -WindowStyle Hidden
+        Start-Sleep 1
+        Site only-vpn.test
+        $watch.WaitForExit()
+        Get-Content C:\trial\watch.txt | Select-String '^blocked' | Select-Object -First 8
+        Get-Content $log, C:\trial\openvpn.txt -Tail 8 -ErrorAction SilentlyContinue
+        Get-NetIPInterface -ConnectionState Connected | Format-Table ifIndex, InterfaceAlias, AddressFamily, InterfaceMetric
+        Get-NetRoute | Where-Object { $_.DestinationPrefix -match '/[0-3]$|^203' } | Format-Table ifIndex, DestinationPrefix, NextHop, RouteMetric
+        """)
 
 
 def test_vpn():
     subprocess.run([f"{HERE}/vpn.sh", work], check=True)
     run(r"""
-    foreach ($file in 'full.conf', 'halves.conf', 'company.conf', 'open.ovpn', 'strict.ovpn') { curl.exe --silent --fail --output "C:\trial\$file" "http://192.168.100.1:8000/$file" }
-    Start-Process msiexec '/i C:\trial\wireguard.msi /qn DO_NOT_LAUNCH=1' -Wait
-    Start-Process msiexec '/i C:\trial\openvpn.msi /qn' -Wait
+    foreach ($file in 'full.conf', 'halves.conf', 'company.conf', 'open.ovpn', 'strict.ovpn', 'ike.crt') { curl.exe --silent --fail --output "C:\trial\$file" "http://192.168.100.1:8000/$file" }
+    Uninstall
+    if (-not (Test-Path 'C:\Program Files\WireGuard')) { Start-Process msiexec '/i C:\trial\wireguard.msi /qn DO_NOT_LAUNCH=1' -Wait }
+    if (-not (Test-Path 'C:\Program Files\OpenVPN')) { Start-Process msiexec '/i C:\trial\openvpn.msi /qn' -Wait }
     Test-Path 'C:\Program Files\WireGuard\wireguard.exe', 'C:\Program Files\OpenVPN\bin\openvpn.exe'
+    certutil.exe -addstore -f Root C:\trial\ike.crt | Out-Null
+    powershell.exe -NoProfile -Command {
+        if (Get-VpnConnection -AllUserConnection -Name Company -ErrorAction SilentlyContinue) { return }
+        Add-VpnConnection -AllUserConnection -Name Company -ServerAddress vpn.test -TunnelType Ikev2 -AuthenticationMethod Eap -EncryptionLevel Required -Force
+        Set-VpnConnectionIPsecConfiguration -AllUserConnection -ConnectionName Company -EncryptionMethod AES256 -IntegrityCheckMethod SHA256 -DHGroup Group14 -CipherTransformConstants AES256 -AuthenticationTransformConstants SHA256128 -PfsGroup None -Force
+    }
     """, 400)
     lines = leaks(8, lambda: run("1..4 | ForEach-Object { Site open.test | Out-Null }", quiet=True))
     check(f"without a VPN, the test sees what goes over the cable ({len(lines)} packets)", len(lines) > 8)
@@ -304,50 +367,40 @@ def test_vpn():
     # Its driver sends in the name of this program, past all routes.
     around_wireguard = r'--around "C:\Program Files\WireGuard\wireguard.exe"'
     vpns = [
-        ("WireGuard with its kill switch", "wireguard full", around_wireguard),
-        ("WireGuard without a kill switch", "wireguard halves", around_wireguard),
-        ("OpenVPN", "openvpn open", ""),
-        ("OpenVPN that blocks other DNS servers", "openvpn strict", ""),
+        ("WireGuard with its kill switch", wireguard("full"), around_wireguard),
+        ("WireGuard without a kill switch", wireguard("halves"), around_wireguard),
+        ("OpenVPN", openvpn("open"), ""),
+        ("OpenVPN that blocks other DNS servers", openvpn("strict"), ""),
+        ("IKEv2, which Windows has built in", IKEV2, ""),
     ]
-    for name, vpn, around in vpns:
-        program, settings = vpn.split()
-        if program == "wireguard":
-            up = f"& 'C:\\Program Files\\WireGuard\\wireguard.exe' /installtunnelservice C:\\trial\\{settings}.conf | Out-Null; Start-Sleep 6"
-            down = f"& 'C:\\Program Files\\WireGuard\\wireguard.exe' /uninstalltunnelservice {settings} | Out-Null; Start-Sleep 4"
-        else:
-            up = (f"Start-Process 'C:\\Program Files\\OpenVPN\\bin\\openvpn.exe' '--config C:\\trial\\{settings}.ovpn --log C:\\trial\\openvpn.txt' -WindowStyle Hidden; "
-                  "$null = Milliseconds 25 { Select-String -Quiet 'Initialization Sequence Completed' C:\\trial\\openvpn.txt }; Start-Sleep 2")
-            down = "Stop-Process -Name openvpn -Force; Start-Sleep 4; Remove-Item C:\\trial\\openvpn.txt"
+    for name, (up, down), around in vpns:
         title(name)
         run(up)
-        is_up = answers("only-vpn.test")
-        check("without Doorman, the VPN works", is_up)
-        if not is_up:
-            run("Get-Content C:\\trial\\openvpn.txt -Tail 15 -ErrorAction SilentlyContinue; Get-NetAdapter | Format-Table Name, Status")
+        check_vpn("without Doorman, the VPN works", answers("only-vpn.test"))
         run(doorman.replace("AROUND", around))
-        check("Doorman starts while the VPN is on: sites answer through the VPN", answers("only-vpn.test"))
+        check_vpn("Doorman starts while the VPN is on: sites answer through the VPN", answers("only-vpn.test"))
         check("the blocked site doesn't answer", not answers("blocked.test"))
         lines = leaks(8, lambda: run("1..4 | ForEach-Object { Site open.test | Out-Null }", quiet=True))
         check(f"nothing leaks past the VPN ({len(lines)} packets)", not lines)
         for line in lines[:4]:
             print(f"        {line}")
         run(down)
-        output = until_sites_answer(30)
-        check(f"the VPN ends: sites answer after {output} ms", output.isdigit())
+        time_needed = until_sites_answer(30)
+        check_vpn(f"the VPN ends: sites answer after {time_needed} ms", time_needed.isdigit())
         check("the blocked site doesn't", not answers("blocked.test"))
         run(up)
-        check("the VPN starts while Doorman is on: sites answer through the VPN", answers("only-vpn.test"))
+        check_vpn("the VPN starts while Doorman is on: sites answer through the VPN", answers("only-vpn.test"))
         check("the blocked site doesn't", not answers("blocked.test"))
-        run("Get-Content $log | Select-String 'problem' | Select-Object -Last 3; Get-NetRoute -DestinationPrefix 0.0.0.0/0, 0.0.0.0/1, 0.0.0.0/2 -ErrorAction SilentlyContinue | Format-Table InterfaceAlias, DestinationPrefix, RouteMetric, InterfaceMetric")
         run(down + "; Uninstall")
 
     title("WireGuard, only for the network of a company")
-    run("& 'C:\\Program Files\\WireGuard\\wireguard.exe' /installtunnelservice C:\\trial\\company.conf | Out-Null; Start-Sleep 6")
+    up, down = wireguard("company")
+    run(up)
     run(doorman.replace("AROUND", f"{around_wireguard} --block-site secret.office.test"))
     check("a server of the company answers", answers("office.test"))
     check("another site answers", answers("open.test"))
     check("a blocked one of the company doesn't", not answers("secret.office.test"))
-    run("Uninstall")
+    run(down + "; Uninstall")
 
 
 def answers(name):
@@ -355,6 +408,10 @@ def answers(name):
     return f"This is {name}." in run(f"Site {name}", quiet=True)
 
 
+if machine.is_running():
+    clean_up()
+else:
+    set_up()
 {"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity}[part]()
 print(f"\n{len(failed)} failed")
 for what in failed:

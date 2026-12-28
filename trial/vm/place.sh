@@ -10,5 +10,5 @@ sudo dnsmasq --pid-file="$pid" --dhcp-leasefile="/run/router-$1.leases" --dhcp-a
     --bind-interfaces --interface="$cable" --except-interface=lo --enable-ra \
     --dhcp-range="10.$number.0.50,10.$number.0.99,12h" --dhcp-range="::,constructor:$cable,ra-only" \
     --dhcp-option="option:dns-server,10.$number.0.1" \
-    --address=/test/203.0.113.10 --address=/test/2001:db8::10 \
+    --address=/test/203.0.113.10 --address=/test/2001:db8::10 --address=/vpn.test/203.0.113.11 \
     --address=/www.msftconnecttest.com/203.0.113.10 --address=/dns.msftncsi.com/131.107.255.255
