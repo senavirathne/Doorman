@@ -17,7 +17,7 @@ All targets are met, on Intel/AMD and ARM. Two things are open: Doorman needs a 
 |---|---|---|
 | Block an app, over IPv4 and IPv6 | yes, open connections end within 70 ms | the same |
 | Know the app of a connection | yes, but the report comes up to 1.2 s late | at once, also for each of 300 programs that quit right after sending |
-| Know the site | only for apps that ask Windows for addresses. Edge asks itself | yes, from the first bytes |
+| Know the site | only for apps that ask Windows for addresses. Edge doesn't | yes, from the first bytes |
 | Block a site | only its address. That also blocks other sites there | yes. Other sites at the address stay reachable |
 | Limit downloads | no | yes: 4.0 Mbit/s with a limit of 4 |
 | Limit uploads | yes, with Windows' own network policies | yes |
@@ -36,7 +36,7 @@ A test network with a line of a fixed speed and delay, in turns with and without
 | Download | less than 5 % slower | +0.1 % (−1.1) | 0.0 % (−0.1) | +0.3 % (−0.2) | 0.0 % (−0.1) |
 | Upload | less than 5 % slower | +0.8 % (−0.9) | not slower¹ (−0.3) | −0.2 % (−1.8) | −0.2 % (−0.2) |
 | Latency, slowest 5 % | below +3 ms | +0.1 ms (0.2) | +0.1 ms (0.2) | +0.1 ms (0.1) | +0.1 ms (0.1) |
-| Latency on a full line, slowest 5 % | below +10 ms | +0.4 ms (0.9) | +1.1 ms (4.3) | +0.9 ms (2.9) | +1.5 ms (9.0) |
+| Latency on a full line, slowest 5 % | below +10 ms | +0.4 ms (0.9) | +1.1 ms (4.3) | +0.9 ms (2.9) | +1.5 ms (9.0)² |
 | Lost on a full line, without and with Doorman | no measurable difference | 0 and 0 of 11,200 | 1 and 1 of 16,800 | 0 and 1 of 11,200 | 0 and 1 of 16,800 |
 | Processor, idle | below 1 % | 0.00 % (0.01) | 0.00 % (0.03) | 0.00 % (0.01) | 0.01 % (0.01) |
 | Network back after a crash | within 5 s | 0.1 s at most | | 0.1 s at most | |
@@ -48,7 +48,8 @@ A test network with a line of a fixed speed and delay, in turns with and without
 | Wake-ups each second, idle | | 0.8 (2.0) | 1.1 (1.8) | 2.4 (3.2) | 2.4 (3.8) |
 | Memory at most | | 31 MB | 31 MB | 33 MB | 33 MB |
 
-¹ In most rounds, the test network itself was slower without Doorman.
+¹ In most rounds, the test network itself was slower without Doorman.\
+² The full line of the test network already varies between 26 and 58 ms without Doorman.
 
 **What a battery feels:** an hour of HD video, about 3 GB, needs 12 to 36 seconds of one core. Without traffic, Doorman does next to nothing.
 
