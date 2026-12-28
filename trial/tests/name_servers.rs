@@ -65,3 +65,14 @@ fn a_server_that_only_counts_on_its_cable_is_asked_there() {
     assert_eq!(instead_of(&names, "[fe80::1]:53").as_deref(), Some("[fe80::1%5]:53"));
     assert_eq!(names.present(), ["fe80::1".parse::<IpAddr>().unwrap()]);
 }
+
+/// Windows would ask this one first on Doorman's adapter, and it's the one that is most often out of reach.
+#[test]
+fn a_server_that_only_counts_on_its_cable_is_the_last_choice() {
+    let mut names = NameServers::default();
+    let all = servers(&["[fe80::1%5]:53", HOME]);
+    names.change(all.clone(), &all);
+    assert_eq!(names.now(), servers(&[HOME]));
+    assert_eq!(instead_of(&names, HOME), None);
+    assert_eq!(instead_of(&names, "[fe80::1]:53").as_deref(), Some(HOME));
+}

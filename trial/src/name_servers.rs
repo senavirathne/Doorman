@@ -23,10 +23,14 @@ impl NameServers {
         &self.present
     }
 
-    /// If there are none now, Windows only doesn't know them yet.
-    pub fn change(&mut self, now: Vec<SocketAddr>, all: &[SocketAddr]) {
+    /// If there are none now, Windows only doesn't know them yet. Those that only count on their own cable are the last
+    /// choice: they are often out of reach.
+    pub fn change(&mut self, mut now: Vec<SocketAddr>, all: &[SocketAddr]) {
         if now.is_empty() {
             return;
+        }
+        if !now.iter().all(is_for_one_cable) {
+            now.retain(|server| !is_for_one_cable(server));
         }
         self.gone.append(&mut self.present);
         self.now = now;
@@ -49,6 +53,11 @@ impl NameServers {
         if let Some(known) = self.now.iter().find(|known| known.ip() == server.ip()) {
             return (*known != server).then_some(*known);
         }
-        self.now.first().filter(|_| self.gone.contains(&server.ip())).copied()
+        let is_out_of_reach = is_for_one_cable(&server) || self.gone.contains(&server.ip());
+        self.now.first().filter(|_| is_out_of_reach).copied()
     }
+}
+
+fn is_for_one_cable(server: &SocketAddr) -> bool {
+    matches!(server.ip(), IpAddr::V6(address) if address.is_unicast_link_local())
 }
