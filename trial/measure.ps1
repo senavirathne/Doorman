@@ -63,9 +63,6 @@ if ($phases) {
 }
 $losses | Sort-Object -Unique | ForEach-Object { Write-Host "Doorman's own losses: $($_ -replace "stopped\t")" }
 
-Write-Host 'Ways to wait for an answer, without Doorman:'
-& $trial waiting 198.18.0.10 | ForEach-Object { Write-Host "        $_" }
-
 # Without traffic. What wakes the processor up is what costs a battery.
 $world.Kill()
 $world.WaitForExit()

@@ -5,12 +5,11 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
-use doorman_trial::{measure, server, waiting};
+use doorman_trial::{measure, server};
 
 const HELP: &str = "\
 trial serve <address>              the servers of the test network, for a real line
 trial measure <address> <seconds>  how fast the network to those servers is
-trial waiting <address>            compares two ways to wait for an answer from there
 trial quick <address> <count>      so many programs that send something and quit at once
 
 Only on Windows, and only for administrators:
@@ -37,7 +36,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("{}", measure::measure(address.parse()?, seconds(time)?)?);
             Ok(())
         }
-        ["waiting", address] => Ok(waiting::compare(address.parse()?, 200)?),
         ["quick", address, count] => {
             let mut programs = Vec::new();
             for _ in 0..count.parse()? {

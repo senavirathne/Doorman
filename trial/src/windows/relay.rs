@@ -233,7 +233,7 @@ impl Relay {
     /// Connects, and sends what the app has already said.
     async fn connect(&self, server: SocketAddr, first: Vec<u8>) -> io::Result<TcpStream> {
         let way = self.ways.to(server.ip()).ok_or(io::ErrorKind::NetworkUnreachable)?;
-        // On a thread of its own, because tokio's way to wait for this can lose a tick of Windows' clock: up to 16 ms.
+        // On a thread of its own, because with tokio, both of these can lose a tick of Windows' clock.
         let connecting = spawn_blocking(move || network::connect(server, way, &first));
         let connection = connecting.await.expect("no part of this panics")?;
         connection.set_nonblocking(true)?;
