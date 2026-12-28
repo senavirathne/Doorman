@@ -128,12 +128,14 @@ Doorman itself also needs a signature. Without one, Windows warns before it open
 
 | | Cost | For Doorman |
 |---|---|---|
-| [SignPath](https://signpath.org/terms.html) | free | Its rules exclude proprietary parts, but allow unsigned files of other open-source projects. Wintun is both: open source as code, with a license of its own as a ready-made file. Only SignPath can decide. If it says no, the installer can fetch Wintun from its maker. |
+| [SignPath](https://signpath.org/terms.html) | free | It only takes projects that have already released what it should sign, and Windows shows "SignPath Foundation". Its rules exclude proprietary parts, but allow unsigned files of other open-source projects. Wintun is both: open source as code, with a license of its own as a ready-made file. Only SignPath can decide. If it says no, the installer can fetch Wintun from its maker. |
 | [Certum, for open source](https://certum.store/open-source-code-signing-on-simplysign.html) | about €49 a year | Only for persons, and for projects that earn no money. Windows shows "Open Source Developer" and the person's name. |
 | [Azure Artifact Signing](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options) | $9.99 a month | For persons only in the USA and Canada. |
 | Usual certificate (OV) | $150 to $300 a year | Everywhere. |
 
 Don't expect any of them to stop SmartScreen's warning on the first day. That needs enough people who have installed the signed app.
+
+**My suggestion:** a private beta without a signature, for a few people who know about the warning. Then ask SignPath. If it says no, take Certum.
 
 ## Not tried
 
