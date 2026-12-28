@@ -19,12 +19,6 @@ while [ $SECONDS -lt 18000 ]; do
         gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name="Windows 11, $part, try $count" -f head_sha="$commit" -f status=completed \
             -f conclusion=$result -f 'output[title]'="$part" -f 'output[summary]'="$(tail -3 "$work/result.txt")" \
             -F 'output[text]'=@"$work/result.txt" --jq .html_url
-        if grep -aq '^--- begin' "$work/again.txt"; then  # the last picture of the screen
-            tac "$work/again.txt" | sed -n '/^--- end/,/^--- begin/p' | tac | sed '1d;$d' | base64 -d | convert - -resize 640x -colors 16 "$work/small.png"
-            base64 -w 0 "$work/small.png" | head -c 65000 >"$work/small.txt"
-            gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name="Windows 11, $part, picture $count" -f head_sha="$commit" -f status=completed \
-                -f conclusion=neutral -f 'output[title]'=picture -f 'output[summary]'=picture -F 'output[text]'=@"$work/small.txt" --jq .html_url
-        fi
     fi
     sleep 8
 done

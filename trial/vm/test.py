@@ -517,6 +517,14 @@ function Groups {
 """
 
 
+def show(name):
+    """Makes a picture of the screen a check of this commit, because the log of a try has no pictures."""
+    machine.picture(name)
+    subprocess.run(["bash", "-c", f"""cd {work} && convert screen.png -resize 640x -colors 16 small.png && base64 -w0 small.png | head -c 65000 >small.txt &&
+        gh api repos/$GITHUB_REPOSITORY/check-runs -f name='picture, {name}' -f head_sha=$(git -C {HERE} rev-parse HEAD) -f status=completed -f conclusion=neutral \\
+            -f 'output[title]'=picture -f 'output[summary]'=picture -F 'output[text]'=@small.txt --jq .id"""])
+
+
 def test_commercial():
     """An experiment: the app of a commercial VPN, with my own server, because an account costs money."""
     subprocess.run([f"{HERE}/vpn.sh", work], check=True)
@@ -550,7 +558,7 @@ def test_commercial():
     Get-ChildItem 'C:\ProgramData\Mullvad VPN', "$env:LOCALAPPDATA\Mullvad VPN" -Recurse -ErrorAction SilentlyContinue | Format-Table Length, FullName
     Get-Content 'C:\ProgramData\Mullvad VPN\install.log', "$env:LOCALAPPDATA\Mullvad VPN\install.log" -Tail 40 -ErrorAction SilentlyContinue
     """, 60)
-    machine.picture("installer")
+    show("installer")
     run(MULLVAD + r"""
     Get-Service *mullvad* | Format-Table Name, Status, StartType
     & $mullvad version
