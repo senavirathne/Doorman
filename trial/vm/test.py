@@ -301,9 +301,11 @@ def test_vpn():
     check(f"without a VPN, the test sees what goes over the cable ({len(lines)} packets)", len(lines) > 8)
     check("the site for VPNs doesn't answer without one", not answers("only-vpn.test"))
     doorman = "Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test AROUND'; Start-Sleep 2"
+    # Its driver sends in the name of this program, past all routes.
+    around_wireguard = r'--around "C:\Program Files\WireGuard\wireguard.exe"'
     vpns = [
-        ("WireGuard with its kill switch", "wireguard full", "--around System"),
-        ("WireGuard without a kill switch", "wireguard halves", "--around System"),
+        ("WireGuard with its kill switch", "wireguard full", around_wireguard),
+        ("WireGuard without a kill switch", "wireguard halves", around_wireguard),
         ("OpenVPN", "openvpn open", ""),
         ("OpenVPN that blocks other DNS servers", "openvpn strict", ""),
     ]
@@ -341,7 +343,7 @@ def test_vpn():
 
     title("WireGuard, only for the network of a company")
     run("& 'C:\\Program Files\\WireGuard\\wireguard.exe' /installtunnelservice C:\\trial\\company.conf | Out-Null; Start-Sleep 6")
-    run(doorman.replace("AROUND", "--around System --block-site secret.office.test"))
+    run(doorman.replace("AROUND", f"{around_wireguard} --block-site secret.office.test"))
     check("a server of the company answers", answers("office.test"))
     check("another site answers", answers("open.test"))
     check("a blocked one of the company doesn't", not answers("secret.office.test"))
