@@ -126,6 +126,7 @@ Every switch, rule and limit needs your fingerprint or password, whoever asks fo
 - **No kernel extension.** Doorman uses the packet filter that macOS already has.
 - **If something stops working,** you see what was blocked, and by which list. One switch brings it back.
 - **Off is one click away.** Choose **Off** in the list of profiles, and your Mac is as if Doorman weren't there. It can also be off at set times, such as at weekends, and turn itself on again.
+- **You can always go back.** Save your whole setup to a file, and [load it again](docs/guide.md#save-and-load), also on another Mac. Before Doorman resets anything, it saves your setup by itself.
 - **You can [remove it like any app](docs/guide.md#remove).** Drag it to the Trash, and it offers to remove the rest too.
 
 ## Get it in a minute
@@ -160,8 +161,11 @@ With a VPN, your apps connect as usual, and Doorman still decides which of them 
 **What if Doorman itself has a problem?**<br>
 Choose **About → Report a problem**, and say what went wrong. You see the whole report first, and send it yourself, on GitHub or by mail.
 
+**What comes next?**<br>
+The [beta version](docs/guide.md#the-beta) already says why something was blocked, and warns you about sites that imitate well-known ones. It is for everyone who likes to try new things early.
+
 **Can I trust it?**<br>
-You don't have to: the code is all here. Each version is installed on real Macs with Apple silicon and Intel, on macOS 15 and 26. It has to pass more than 400 checks on each, from blocking a site to removing itself. On macOS 13, 14 and 27, Doorman is still untested.
+You don't have to: the code is all here. Each version is installed on real Macs with Apple silicon and Intel, on macOS 15 and 26. It has to pass more than 480 checks on each, from blocking a site to removing itself. On macOS 13, 14 and 27, Doorman is still untested.
 
 <div align="center">
 
