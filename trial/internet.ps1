@@ -52,6 +52,7 @@ $page = Get-Page https://crypto.cloudflare.com/cdn-cgi/trace
 Write-Host "        Edge says: $(($page -split "`r?`n" | Select-String '^(sni|http|tls)=') -join ', ')"
 Start-Sleep 6
 Check 'Doorman still knows the site' { Test-InLog msedge.exe www.kernel.org }
+Check 'Doorman takes an encrypted name for unknown' { [bool](Get-Log | Select-String 'msedge\.exe\t[^\t]*\t\?\t[^\t]*:443\t') }
 Write-Host "        Doorman says: $((Get-Log | Select-String 'msedge.exe\t.*(cloudflare|ech)' | ForEach-Object { ($_ -split "`t")[3] } | Sort-Object -Unique) -join ', ')"
 Remove-Item $policy -Recurse
 

@@ -16,7 +16,8 @@ Only on Windows, and only for administrators:
 trial world <Mbit/s> <delay in ms> <seconds>
     a network with these servers, for 198.18.0.0/15 and 2001:db8::/32
 trial run [--only <prefix>] [--block-app <path>] [--block-site <name>] [--limit <name or path>=<Mbit/s>]
-          [--around <path>] [--strict] [--refuse-quic] [--mtu <bytes>] [--log <file>] [--seconds <number>]
+          [--around <path>] [--block-unknown] [--strict] [--refuse-quic] [--mtu <bytes>] [--log <file>]
+          [--seconds <number>]
     Doorman with Wintun
 trial service [the same options]
     the same as a service, which only Windows can start
@@ -25,9 +26,7 @@ trial filter [--block-app <path>] [--block-to <prefix>] [--watch] --seconds <num
     Windows' own filter alone
 trial forget
     removes the restrictions that stayed after a strict Doorman has crashed
-trial remove-driver
-trial connecting <address and port>
-    how long the ways to open a connection take";
+trial remove-driver";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let words: Vec<String> = std::env::args().skip(1).collect();
@@ -70,7 +69,7 @@ mod on_windows {
     use doorman_trial::log;
     use doorman_trial::routes::Prefix;
     use doorman_trial::windows::filter::{Condition, Direction, Filters, Verdict, Watch};
-    use doorman_trial::windows::{connecting, run, service, world};
+    use doorman_trial::windows::{run, service, world};
 
     use super::{HELP, seconds};
 
@@ -84,10 +83,6 @@ mod on_windows {
             "filter" => filter(words),
             "forget" => Ok(Filters::remove_lasting()?),
             "remove-driver" => Ok(run::remove_driver()?),
-            "connecting" => {
-                let [server] = words else { return Err(HELP.into()) };
-                Ok(connecting::compare(server.parse()?, 60)?)
-            }
             "world" => {
                 let [speed, delay, time] = words else { return Err(HELP.into()) };
                 Ok(world::run(&world::Settings {
@@ -116,6 +111,7 @@ mod on_windows {
                 "--log" => log::to_file(value()?.as_ref())?,
                 "--strict" => settings.is_strict = true,
                 "--refuse-quic" => settings.refuses_quic = true,
+                "--block-unknown" => settings.rules.blocks_unknown = true,
                 _ => return Err(HELP.into()),
             }
         }

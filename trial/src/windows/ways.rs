@@ -37,12 +37,6 @@ impl Ways {
         Ok(Self { luid, index: network::index(luid)?, only, others: RwLock::default(), servers: Mutex::default() })
     }
 
-    /// Only for asking which way a connection would take.
-    pub fn new_without_adapter() -> io::Result<Self> {
-        let others = RwLock::new(network::routes()?);
-        Ok(Self { luid: 0, index: 0, only: Vec::new(), others, servers: Mutex::default() })
-    }
-
     /// The adapter that a connection would take without Doorman. None if there is no way.
     pub fn to(&self, address: IpAddr) -> Option<u32> {
         way_to(&self.others.read().unwrap(), address)

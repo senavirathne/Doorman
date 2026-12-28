@@ -2,7 +2,6 @@
 
 mod apps;
 mod calls;
-pub mod connecting;
 pub mod filter;
 mod names;
 mod network;

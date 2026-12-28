@@ -27,7 +27,7 @@ use crate::log;
 use crate::packet::{Ends, Packet, Protocol};
 use crate::ping::Ping;
 use crate::redirect::Redirect;
-use crate::rules::Rules;
+use crate::rules::{self, Rules};
 use crate::{Hostname, SpeedLimit};
 
 /// On these ports, apps speak first, and say which site they want.
@@ -144,11 +144,12 @@ impl Relay {
         let Some(Beginning { app: path, start, search }) = self.begun.lock().unwrap().remove(&ends) else { return };
         let accepted = start.elapsed();
         let mut first = Vec::new();
-        let site = if SITES.contains(&ends.destination.port()) { site(&mut app, &mut first).await } else { None };
+        let is_for_site = SITES.contains(&ends.destination.port());
+        let site = if is_for_site { rules::known(site(&mut app, &mut first).await) } else { None };
         let named = start.elapsed();
         let (sent, received) = (AtomicU64::new(0), AtomicU64::new(0));
         let (connected, answered) = (OnceLock::new(), OnceLock::new());
-        let result = if self.rules.blocks(site.as_ref()) {
+        let result = if is_for_site && self.rules.blocks(site.as_ref()) {
             Err("blocked".to_string())
         } else {
             let limits = self.rules.limits_for(path.as_deref(), site.as_ref());
