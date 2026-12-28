@@ -276,17 +276,28 @@ def is_closed():
 
 
 def test_integrity():
-    title("What Windows has of the driver policy that enforces")
+    title("The driver policy that enforces")
     run(r"""
-    Get-ChildItem C:\Windows -Recurse -File -Force -Filter '*8F9CB695*' -ErrorAction SilentlyContinue | Format-Table Length, FullName
-    Get-ChildItem C:\Windows\System32\CodeIntegrity -Recurse -File -Force | Format-Table Length, FullName
-    mountvol.exe S: /S
-    Get-ChildItem S:\EFI\Microsoft\Boot -Recurse -File -Force -Include *.cip, *.p7b | Format-Table Length, FullName
-    reg.exe query HKLM\SYSTEM\CurrentControlSet\Control\CI /s
-    """, 600)
+    # Windows has it on its disk, and switches it on after a hundred hours in which it has found no old driver.
+    citool.exe --update-policy 'C:\Windows\System32\CodeIntegrity\CIPolicies\Reserved\{8F9CB695-5D48-48D6-A329-7202B44607E3}.cip' --json
+    shutdown.exe /r /t 3
+    """)
+    machine.wait_until_ready(900)
+    run(r"& C:\trial\facts.ps1")
+    enforced = "(citool.exe --list-policies --json | ConvertFrom-Json).Policies | Where-Object PolicyID -eq '8F9CB695-5D48-48D6-A329-7202B44607E3' | ForEach-Object IsEnforced"
+    check("Windows enforces it", says(enforced, "True"))
+    check_driver()
+    run("Uninstall; & $trial remove-driver")
+    run(DOORMAN)
+    time.sleep(3)
+    print("        after a new installation:")
+    check_driver()
 
     title("Memory Integrity")
+    # If Windows doesn't start then, this must not be because of Doorman.
     run(r"""
+    Uninstall
+    & $trial remove-driver
     $guard = 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard'
     $integrity = "$guard\Scenarios\HypervisorEnforcedCodeIntegrity"
     New-Item $integrity -Force | Out-Null
@@ -295,8 +306,18 @@ def test_integrity():
     Set-ItemProperty $integrity Enabled 1
     shutdown.exe /r /t 3
     """)
-    machine.wait_until_ready(1500)
+    try:
+        machine.wait_until_ready(900)
+    except TimeoutError:
+        print("        In this virtual machine, Windows doesn't start with it, even without Doorman.")
+        return
     run(r"& C:\trial\facts.ps1")
+    run(DOORMAN)
+    time.sleep(3)
+    check_driver()
+
+
+def check_driver():
     check("Wintun's driver runs", says("(Get-CimInstance Win32_SystemDriver -Filter \"Name = 'wintun'\").State", "Running"))
     check("sites answer", works())
     check("the blocked site doesn't", blocked())
