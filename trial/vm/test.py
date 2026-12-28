@@ -440,33 +440,6 @@ def test_vpn():
     lines = leaks(8, lambda: run("1..4 | ForEach-Object { Site open.test | Out-Null }", quiet=True))
     check(f"without a VPN, the test sees what goes over the cable ({len(lines)} packets)", len(lines) > 8)
     check("the site for VPNs doesn't answer without one", not answers("only-vpn.test"))
-    run(r"""
-    '== An experiment with the kill switch'
-    function Try-Permit($kind) {
-        $permit = Start-Process $trial 'permit', $kind, '203.0.113.10/32', 9 -PassThru -WindowStyle Hidden
-        Start-Sleep 1
-        $address = (Get-NetIPAddress -InterfaceAlias Ethernet -AddressFamily IPv4).IPAddress
-        "permit in the group of ${kind}: $(curl.exe --silent --show-error --max-time 3 --interface $address http://203.0.113.10/ 2>&1)"
-        $permit.WaitForExit()
-    }
-    $wireguard = 'C:\Program Files\WireGuard\wireguard.exe'
-    & $trial forget
-    & $trial place
-    'before:'; & $trial groups
-    & $wireguard /installtunnelservice C:\trial\full.conf | Out-Null; Start-Sleep 4
-    'WireGuard comes second:'; & $trial groups
-    Try-Permit nobody
-    Try-Permit doorman
-    'after:'; & $trial groups
-    & $wireguard /uninstalltunnelservice full | Out-Null; Start-Sleep 3
-    & $trial forget
-    & $wireguard /installtunnelservice C:\trial\full.conf | Out-Null; Start-Sleep 4
-    & $trial place
-    'WireGuard comes first:'; & $trial groups
-    Try-Permit doorman
-    & $wireguard /uninstalltunnelservice full | Out-Null; Start-Sleep 3
-    & $trial forget
-    """)
     doorman = "Install '--refuse-quic --block-site blocked.test --block-site www.blocked.test OPTIONS'; Start-Sleep 2"
     # Unlike others, it makes no route to its server. Its driver sends in the name of this program.
     knows_wireguard = r'--vpn "C:\Program Files\WireGuard\wireguard.exe"'
