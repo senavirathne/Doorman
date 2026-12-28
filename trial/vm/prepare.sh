@@ -8,6 +8,8 @@ sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-system-x86 qemu-utils ovmf swtpm xorriso dnsmasq-base \
     nginx-light wireguard-tools openvpn gcc-mingw-w64-x86-64 imagemagick >/dev/null
 sudo chmod 666 /dev/kvm
+# Ubuntu only lets the program for the security chip (TPM) use a few folders.
+sudo apparmor_parser --remove /etc/apparmor.d/usr.bin.swtpm 2>/dev/null || true
 echo "$(nproc) processors, $(free -g | awk '/Mem/ {print $2}') GB, room: $(df -h --output=avail "$work" | tail -1)"
 
 # Three cables to the virtual machine: one for the tasks, and two networks as at home. Behind them, a small internet.

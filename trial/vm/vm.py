@@ -72,9 +72,11 @@ class Machine:
     def start(self, with_installer=False):
         tpm = self.work / "tpm"
         tpm.mkdir(exist_ok=True)
-        subprocess.Popen(["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={tpm}", "--ctrl", f"type=unixio,path={tpm}/socket",
-                          "--terminate"])
+        chip = subprocess.Popen(["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={tpm}",
+                                 "--ctrl", f"type=unixio,path={tpm}/socket", "--terminate"])
         time.sleep(1)
+        if chip.poll() is not None:
+            raise RuntimeError("the program for the security chip has ended")
         command = [
             "qemu-system-x86_64", "-machine", "q35,smm=on,accel=kvm", "-smp", "4", "-m", "8G", "-rtc", "base=localtime",
             "-cpu", "host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time,hv_vpindex,hv_runtime,hv_synic,hv_stimer",
