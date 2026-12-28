@@ -99,7 +99,7 @@ impl Relay {
                     if !self.begun.lock().unwrap().contains_key(&ends) {
                         let start = Instant::now();
                         let app = apps::app_with(Protocol::Tcp, ends);
-                        if self.ways.leaves_alone(app.as_deref(), ends.destination.ip()) {
+                        if self.ways.leaves_alone(app.as_deref(), ends.destination) {
                             continue;
                         }
                         let beginning = Beginning { app, start, search: start.elapsed() };

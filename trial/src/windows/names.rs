@@ -1,5 +1,5 @@
 //! The servers that Windows asks for the addresses of sites. Each adapter has its own, and Windows asks them through that
-//! adapter. So Doorman's gets the same as the one that leads to the internet, or those questions would go around Doorman.
+//! adapter. So Doorman's gets the same as the one that Windows prefers, or those questions would go around Doorman.
 
 use std::collections::HashMap;
 use std::io;

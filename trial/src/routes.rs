@@ -39,13 +39,21 @@ fn best<'a>(routes: impl Iterator<Item = &'a Route>, address: IpAddr) -> Option<
     leading.min_by_key(|route| (Reverse(route.prefix.length), route.metric))
 }
 
+/// The addresses that have a route of their own over a router. Programs make such a route to the server of a VPN, so that
+/// its packets don't go into the VPN again.
+pub fn on_their_own(routes: &[Route]) -> Vec<IpAddr> {
+    let is_on_its_own = |route: &&Route| {
+        route.prefix == Prefix::only(route.prefix.address) && route.router.is_some() && !route.is_own_network
+    };
+    routes.iter().filter(is_on_its_own).map(|route| route.prefix.address).collect()
+}
+
 /// The routes that an adapter with the lowest metric needs to get all that would go to the others: the two halves of each.
-/// It leaves out those to these servers alone.
-pub fn to_cover(routes: &[Route], servers: &[IpAddr]) -> Vec<Prefix> {
+pub fn to_cover(routes: &[Route]) -> Vec<Prefix> {
     let mut covered = Vec::new();
+    let on_their_own: Vec<Prefix> = on_their_own(routes).into_iter().map(Prefix::only).collect();
     let away = routes.iter().filter(|route| !route.is_own_network).map(|route| route.prefix);
-    let is_server = |prefix: &Prefix| servers.iter().any(|server| *prefix == Prefix::only(*server));
-    let mut routes: Vec<Prefix> = away.filter(|prefix| prefix.leads_away() && !is_server(prefix)).collect();
+    let mut routes: Vec<Prefix> = away.filter(|prefix| prefix.leads_away() && !on_their_own.contains(prefix)).collect();
     routes.sort_by_key(|prefix| prefix.address.is_ipv6());
     for half in routes.iter().flat_map(Prefix::more_exact) {
         if !covered.contains(&half) {

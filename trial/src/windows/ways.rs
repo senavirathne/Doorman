@@ -28,6 +28,9 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// again so often, with this many milliseconds in between.
 const MORE_LOOKS: u32 = 20;
 const TIME_BETWEEN: u32 = 250;
+/// Where Windows' own VPN (IKEv2) agrees on the keys with its server.
+const KEYS: [u16; 2] = [500, 4500];
+const WINDOWS_SERVICES: &str = r"C:\Windows\System32\svchost.exe";
 /// Nobody has these addresses. The way to them is the one to the internet.
 const SOMEWHERE: [SocketAddr; 2] = [
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 443),
@@ -91,8 +94,10 @@ impl Ways {
 
     /// Whether this is the program of a VPN. Then its server gets a way of its own, and Doorman lets this packet go: the
     /// VPN sends it again. If Doorman passed it on, it would send it into the VPN once more.
-    pub fn leaves_alone(&self, app: Option<&str>, server: IpAddr) -> bool {
-        let is_vpn = app.is_some_and(|app| self.vpns.iter().any(|vpn| vpn.eq_ignore_ascii_case(app)));
+    pub fn leaves_alone(&self, app: Option<&str>, server: SocketAddr) -> bool {
+        let is = |program: &str| app.is_some_and(|app| app.eq_ignore_ascii_case(program));
+        let is_vpn = self.vpns.iter().any(|vpn| is(vpn)) || KEYS.contains(&server.port()) && is(WINDOWS_SERVICES);
+        let server = server.ip();
         if is_vpn {
             self.vpn_servers.lock().unwrap().entry(server).or_insert_with(|| {
                 log!("network\t{server} is the server of a VPN");
@@ -127,8 +132,7 @@ impl Ways {
                 }
             }
         }
-        let servers: Vec<IpAddr> = vpn_servers.keys().copied().collect();
-        let wanted = if self.only.is_empty() { to_cover(&others, &servers) } else { self.only.clone() };
+        let wanted = if self.only.is_empty() { to_cover(&others) } else { self.only.clone() };
         for prefix in &wanted {
             if !own.iter().any(|route| route.prefix == *prefix) {
                 network::add_route(*prefix, self.index, None)?;

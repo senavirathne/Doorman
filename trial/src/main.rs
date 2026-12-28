@@ -16,7 +16,7 @@ Only on Windows, and only for administrators:
 trial world <Mbit/s> <delay in ms> <seconds>
     a network with these servers, for 198.18.0.0/15 and 2001:db8::/32
 trial run [--only <prefix>] [--block-app <path>] [--block-site <name>] [--limit <name or path>=<Mbit/s>]
-          [--around <path>] [--block-unknown] [--strict] [--refuse-quic] [--mtu <bytes>] [--log <file>]
+          [--vpn <path>] [--block-unknown] [--strict] [--refuse-quic] [--mtu <bytes>] [--log <file>]
           [--seconds <number>]
     Doorman with Wintun
 trial service [the same options]
@@ -68,7 +68,7 @@ mod on_windows {
 
     use doorman_trial::log;
     use doorman_trial::routes::Prefix;
-    use doorman_trial::windows::filter::{Condition, Direction, Filters, Verdict, Watch};
+    use doorman_trial::windows::filter::{Condition, Direction, Filters, Verdict, Watch, name_of};
     use doorman_trial::windows::{run, service, world};
 
     use super::{HELP, seconds};
@@ -82,6 +82,7 @@ mod on_windows {
             "stop" => Ok(run::stop()?),
             "filter" => filter(words),
             "forget" => Ok(Filters::forget()?),
+            "order" => Ok(order()?),
             "remove-driver" => Ok(run::remove_driver()?),
             "world" => {
                 let [speed, delay, time] = words else { return Err(HELP.into()) };
@@ -105,7 +106,7 @@ mod on_windows {
                 "--block-app" => settings.rules.blocked_apps.push(value()?.clone()),
                 "--block-site" => settings.rules.blocked_sites.push(value()?.clone()),
                 "--limit" => settings.rules.limits.push(value()?.parse()?),
-                "--around" => settings.around.push(value()?.clone()),
+                "--vpn" => settings.vpns.push(value()?.clone()),
                 "--mtu" => settings.mtu = value()?.parse()?,
                 "--seconds" => settings.time = Some(seconds(value()?)?),
                 "--log" => log::to_file(value()?.as_ref())?,
@@ -116,6 +117,38 @@ mod on_windows {
             }
         }
         Ok(settings)
+    }
+
+    /// An experiment: does Doorman's group, which stays, win against one that comes later?
+    fn order() -> Result<(), Box<dyn Error>> {
+        use std::net::{TcpListener, TcpStream};
+        use std::time::Duration;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = listener.local_addr()?;
+        let conditions = [Condition::ToPort(address.port())];
+        let _watch = Watch::new(move |it| {
+            if it.ends.destination == address && !it.is_allowed {
+                println!("blocked by {:?}", it.filter.map(name_of));
+            }
+        })?;
+        let open = || TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok();
+        let permit = || -> Result<Filters, Box<dyn Error>> {
+            let mut filters = Filters::of_doorman()?;
+            filters.add(Verdict::PermitForGood, 12, Direction::Out, &conditions)?;
+            Ok(filters)
+        };
+        println!("without filters: {}", open());
+        let first = permit()?;
+        let mut other = Filters::while_running(5)?;
+        other.add(Verdict::Block, 0, Direction::Out, &conditions)?;
+        println!("the other group comes later: {}", open());
+        drop(first);
+        println!("without Doorman's filters: {}", open());
+        let _second = permit()?;
+        println!("Doorman's filters are new, but its group was there before: {}", open());
+        thread::sleep(Duration::from_secs(3));
+        Filters::forget().unwrap_or_else(|error| println!("forget: {error}"));
+        Ok(())
     }
 
     fn filter(words: &[String]) -> Result<(), Box<dyn Error>> {
@@ -133,7 +166,9 @@ mod on_windows {
                 "--watch" => {
                     watch = Some(Watch::new(|it| {
                         let result = if it.is_allowed { "allowed" } else { "blocked" };
-                        println!("{result}\t{}\t{}\t{}\t{}", it.app, it.protocol, it.ends.source, it.ends.destination);
+                        let by = it.filter.map(|filter| name_of(filter).unwrap_or_else(|error| error.to_string()));
+                        let (from, to, by) = (it.ends.source, it.ends.destination, by.unwrap_or_default());
+                        println!("{result}\t{}\t{}\t{from}\t{to}\t{by}", it.app, it.protocol);
                     })?);
                 }
                 _ => return Err(HELP.into()),

@@ -18,7 +18,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::calls::Calls;
-use super::filter::{Filters, Watch};
+use super::filter::{Filters, Watch, name_of};
 use super::guard::Guard;
 use super::pings::Pings;
 use super::relay::Relay;
@@ -42,8 +42,8 @@ pub struct Settings {
     pub rules: Rules,
     /// Only what goes there passes Doorman. Everything does if this is empty.
     pub only: Vec<Prefix>,
-    /// Programs that may go around Doorman, such as a VPN.
-    pub around: Vec<String>,
+    /// The programs of VPNs that make no route to their server themselves, such as WireGuard.
+    pub vpns: Vec<String>,
     /// The restrictions stay when Doorman ends in an unexpected way.
     pub is_strict: bool,
     pub refuses_quic: bool,
@@ -62,7 +62,7 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER)?);
     let version = adapter.driver_version();
     set_up(&adapter, ADDRESSES, settings.mtu)?;
-    let ways = Arc::new(Ways::new(adapter.luid(), settings.only.clone(), settings.around.clone())?);
+    let ways = Arc::new(Ways::new(adapter.luid(), settings.only.clone(), settings.vpns.clone())?);
     let mut guard = Guard::new(settings, adapter.luid());
     guard.update(&ways.others(), ways.name_servers())?;
 
@@ -91,7 +91,8 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
             && ADDRESSES.contains(&decided.ends.source.ip())
             && !blocked_apps.iter().any(|app| decided.app.to_lowercase().ends_with(app));
         if is_shut_out && !was_told.swap(true, Ordering::Relaxed) {
-            log!("problem\tanother program shuts Doorman out, such as a VPN that was on before. Connect the VPN again");
+            let by = decided.filter.and_then(|filter| name_of(filter).ok()).unwrap_or_default();
+            log!("problem\t{by} shuts Doorman out. If this is a VPN that was on before, connect it again");
         }
         let mut reported = watching.reported.lock().unwrap();
         if decided.is_allowed && ADDRESSES.contains(&decided.ends.source.ip()) && reported.len() < 100_000 {

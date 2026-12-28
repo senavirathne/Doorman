@@ -1,4 +1,4 @@
-//! Lets nothing go around Doorman, except for what a PC needs for its own network.
+//! Lets nothing go around Doorman, except for what a PC needs for its own network and for its VPNs.
 
 use std::net::IpAddr;
 use std::{env, io};
@@ -6,49 +6,52 @@ use std::{env, io};
 use super::filter::{Condition, Direction, Filters, Verdict};
 use super::run::Settings;
 use crate::name_servers::QUESTIONS;
-use crate::routes::{Prefix, Route, own_networks};
+use crate::routes::{Prefix, Route, on_their_own, own_networks};
 
 pub struct Guard<'a> {
     settings: &'a Settings,
     adapter: u64,
-    networks: Vec<Prefix>,
-    name_servers: Vec<IpAddr>,
+    exceptions: Exceptions,
     filters: Option<Filters>,
+}
+
+/// Where apps may go without Doorman. That changes with the network.
+#[derive(Clone, Default, PartialEq)]
+struct Exceptions {
+    own_networks: Vec<Prefix>,
+    vpn_servers: Vec<IpAddr>,
+    /// Windows asks each of them through the adapter that it belongs to, such as one of a company's VPN.
+    name_servers: Vec<IpAddr>,
 }
 
 impl<'a> Guard<'a> {
     pub fn new(settings: &'a Settings, adapter: u64) -> Self {
-        Self { settings, adapter, networks: Vec::new(), name_servers: Vec::new(), filters: None }
+        Self { settings, adapter, exceptions: Exceptions::default(), filters: None }
     }
 
-    /// The own network is another one at another place.
     pub fn update(&mut self, routes: &[Route], mut name_servers: Vec<IpAddr>) -> io::Result<()> {
-        let networks = own_networks(routes);
         name_servers.sort();
-        if self.filters.is_some() && networks == self.networks && name_servers == self.name_servers {
+        let exceptions =
+            Exceptions { own_networks: own_networks(routes), vpn_servers: on_their_own(routes), name_servers };
+        if self.filters.is_some() && exceptions == self.exceptions {
             return Ok(());
         }
         let mut filters = Filters::of_doorman()?;
         let to_doorman = [Condition::Through(self.adapter), own_program()?];
         filters.add(Verdict::PermitForGood, 15, Direction::In, &to_doorman)?;
-        self.fill(&mut filters, &networks, &name_servers, true)?;
+        self.fill(&mut filters, &exceptions, true)?;
         self.filters = Some(filters); // the old ones only end now
         if self.settings.is_strict {
-            Filters::replace_lasting(|filters| self.fill(filters, &networks, &[], false))?;
+            // Without Doorman, nobody can use the address of a site, so nobody has to ask for it.
+            let exceptions = Exceptions { name_servers: Vec::new(), ..exceptions.clone() };
+            Filters::replace_lasting(|filters| self.fill(filters, &exceptions, false))?;
         }
-        self.networks = networks;
-        self.name_servers = name_servers;
+        self.exceptions = exceptions;
         Ok(())
     }
 
-    /// While Doorman doesn't run, only the own network is left.
-    fn fill(
-        &self,
-        filters: &mut Filters,
-        networks: &[Prefix],
-        name_servers: &[IpAddr],
-        is_running: bool,
-    ) -> io::Result<()> {
+    /// While Doorman doesn't run, only the exceptions are left.
+    fn fill(&self, filters: &mut Filters, exceptions: &Exceptions, is_running: bool) -> io::Result<()> {
         let mut add =
             |verdict, weight, conditions: &[Condition]| filters.add(verdict, weight, Direction::Out, conditions);
         add(Verdict::Permit, 15, &[own_program()?])?;
@@ -58,9 +61,6 @@ impl<'a> Guard<'a> {
         }
         if is_running {
             add(Verdict::PermitForGood, 12, &[Condition::Through(self.adapter)])?;
-        }
-        for app in &self.settings.around {
-            add(Verdict::Permit, 11, &[Condition::App(app.clone())])?;
         }
         for prefix in &self.settings.only {
             add(Verdict::Block, 1, &[Condition::To(*prefix)])?;
@@ -73,11 +73,13 @@ impl<'a> Guard<'a> {
             for port in [67, 547] {
                 add(Verdict::Permit, 10, &[Condition::Protocol(UDP), Condition::ToPort(port)])?; // the own address (DHCP)
             }
-            for network in networks {
+            for network in &exceptions.own_networks {
                 add(Verdict::Permit, 10, &[Condition::To(*network)])?;
             }
-            // Windows asks each server through the adapter that it belongs to, such as one of a company's VPN.
-            for server in name_servers {
+            for server in &exceptions.vpn_servers {
+                add(Verdict::Permit, 10, &[Condition::To(Prefix::only(*server))])?;
+            }
+            for server in &exceptions.name_servers {
                 add(Verdict::Permit, 10, &[Condition::To(Prefix::only(*server)), Condition::ToPort(QUESTIONS)])?;
             }
             add(Verdict::Block, 1, &[])?;

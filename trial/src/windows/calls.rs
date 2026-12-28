@@ -139,7 +139,7 @@ impl Calls {
 
     fn try_to_begin(&self, ends: Ends) -> io::Result<()> {
         let app = apps::app_with(Protocol::Udp, ends);
-        if self.ways.leaves_alone(app.as_deref(), ends.destination.ip()) {
+        if self.ways.leaves_alone(app.as_deref(), ends.destination) {
             return Ok(());
         }
         let stand_in = self.stand_in(ends.destination);

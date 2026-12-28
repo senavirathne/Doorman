@@ -23,9 +23,9 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWPM_NET_EVENT_KEYWORD_CLASSIFY_ALLOW, FWPM_NET_EVENT_SUBSCRIPTION0, FWPM_NET_EVENT_TYPE_CLASSIFY_ALLOW,
     FWPM_NET_EVENT_TYPE_CLASSIFY_DROP, FWPM_NET_EVENT5, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SESSION0,
     FWPM_SUBLAYER_FLAG_PERSISTENT, FWPM_SUBLAYER0, FwpmEngineClose0, FwpmEngineOpen0, FwpmEngineSetOption0,
-    FwpmFilterAdd0, FwpmFilterDeleteByKey0, FwpmFreeMemory0, FwpmGetAppIdFromFileName0, FwpmNetEventSubscribe4,
-    FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0, FwpmSubLayerDeleteByKey0, FwpmTransactionBegin0,
-    FwpmTransactionCommit0,
+    FwpmFilterAdd0, FwpmFilterDeleteByKey0, FwpmFilterGetById0, FwpmFreeMemory0, FwpmGetAppIdFromFileName0,
+    FwpmNetEventSubscribe4, FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0, FwpmSubLayerDeleteByKey0,
+    FwpmSubLayerGetByKey0, FwpmTransactionBegin0, FwpmTransactionCommit0,
 };
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
 use windows_sys::core::GUID;
@@ -231,7 +231,7 @@ impl Value {
             let to = &mut value.Anonymous;
             let (field, matching, kind) = match self {
                 Self::App(id) => {
-                    to.byteBlob = (&raw const *id.blob).cast_mut();
+                    to.byteBlob = id.0;
                     (FWPM_CONDITION_ALE_APP_ID, FWP_MATCH_EQUAL, FWP_BYTE_BLOB_TYPE)
                 }
                 Self::Through(luid) => {
@@ -265,32 +265,22 @@ impl Value {
     }
 }
 
-/// How Windows names a program in its filters.
-struct AppId {
-    blob: Box<FWP_BYTE_BLOB>,
-    /// What the blob points to.
-    _name: Vec<u16>,
-}
+/// How the filter knows a program: by its file.
+struct AppId(*mut FWP_BYTE_BLOB);
 
 impl AppId {
     fn of(path: &str) -> io::Result<Self> {
-        // Windows' own kernel isn't a file, but has this name. WireGuard also sends from there.
-        if path == "System" {
-            return Ok(Self::named(wide(path)));
-        }
         let mut id = ptr::null_mut();
-        // SAFETY: the path ends with a 0. Windows hands over a name in UTF-16, and takes it back once.
-        unsafe {
-            check(FwpmGetAppIdFromFileName0(wide(path).as_ptr(), &mut id))?;
-            let name = slice::from_raw_parts((*id).data.cast::<u16>(), (*id).size as usize / 2).to_vec();
-            FwpmFreeMemory0((&raw mut id).cast());
-            Ok(Self::named(name))
-        }
+        // SAFETY: the path ends with a 0, and Windows hands over the id.
+        check(unsafe { FwpmGetAppIdFromFileName0(wide(path).as_ptr(), &mut id) })?;
+        Ok(Self(id))
     }
+}
 
-    fn named(mut name: Vec<u16>) -> Self {
-        let blob = FWP_BYTE_BLOB { size: name.len() as u32 * 2, data: name.as_mut_ptr().cast() };
-        Self { blob: Box::new(blob), _name: name }
+impl Drop for AppId {
+    fn drop(&mut self) {
+        // SAFETY: Windows has handed over this memory, and takes it back once.
+        unsafe { FwpmFreeMemory0((&raw mut self.0).cast()) };
     }
 }
 
@@ -371,6 +361,30 @@ pub struct Decided {
     pub app: String,
     pub protocol: u8,
     pub ends: Ends,
+    /// The filter that has blocked it, for `name_of`.
+    pub filter: Option<u64>,
+}
+
+/// The names of a filter's group and of the filter itself, which their program has given them.
+pub fn name_of(filter: u64) -> io::Result<String> {
+    let engine = Engine::open(0)?;
+    let name = |name: *const u16| {
+        // SAFETY: Windows hands over texts that end with a 0.
+        let length = (0..).take_while(|&at| !name.is_null() && unsafe { *name.add(at) } != 0).count();
+        if length == 0 { "?".into() } else { String::from_utf16_lossy(unsafe { slice::from_raw_parts(name, length) }) }
+    };
+    // SAFETY: Windows hands over both structures, and takes them back once.
+    unsafe {
+        let mut found: *mut FWPM_FILTER0 = ptr::null_mut();
+        check(FwpmFilterGetById0(engine.0, filter, &mut found))?;
+        let mut group: *mut FWPM_SUBLAYER0 = ptr::null_mut();
+        let result = check(FwpmSubLayerGetByKey0(engine.0, &(*found).subLayerKey, &mut group));
+        let names =
+            result.map(|()| format!("{}: {}", name((*group).displayData.name), name((*found).displayData.name)));
+        FwpmFreeMemory0((&raw mut group).cast());
+        FwpmFreeMemory0((&raw mut found).cast());
+        names
+    }
 }
 
 type Report = dyn Fn(Decided) + Send + Sync;
@@ -428,6 +442,9 @@ unsafe extern "system" fn on_event(report: *mut c_void, event: *const FWPM_NET_E
         FWPM_NET_EVENT_TYPE_CLASSIFY_DROP => false,
         _ => return,
     };
+    // SAFETY: an event of this kind has these details.
+    let filter =
+        unsafe { (!is_allowed).then(|| event.Anonymous.classifyDrop.as_ref().map(|drop| drop.filterId)) }.flatten();
     let header = &event.header;
     // SAFETY: the version says which addresses these are, and the id has as many bytes as it says.
     let (local, remote, app) = unsafe {
@@ -455,5 +472,6 @@ unsafe extern "system" fn on_event(report: *mut c_void, event: *const FWPM_NET_E
             source: SocketAddr::new(local, header.localPort),
             destination: SocketAddr::new(remote, header.remotePort),
         },
+        filter,
     });
 }
