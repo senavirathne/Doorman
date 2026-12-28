@@ -34,6 +34,9 @@ use super::{check, wide};
 use crate::packet::Ends;
 use crate::routes::Prefix;
 
+/// Doorman's group. It stays, even without any filter: among groups with the same weight, the one that came first wins. So
+/// it has to be there before that of a VPN, whose kill switch would block all that goes to Doorman.
+const DOORMAN: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c01;
 const LASTING: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c02;
 /// The numbers of the lasting filters follow this one.
 const LASTING_FILTERS: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e9000;
@@ -78,15 +81,18 @@ pub struct Filters {
 }
 
 impl Filters {
-    /// Windows removes these filters when the program ends, whatever the reason. Each program has its own number. They come
-    /// before all others, so that nobody blocks what Doorman passes on.
+    /// Windows removes these filters when the program ends, whatever the reason. Each program has its own number.
     pub fn while_running(number: u128) -> io::Result<Self> {
-        Self::with_weight(number, u16::MAX)
+        let (engine, group) = (Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?, GUID::from_u128(number));
+        engine.add_group(group, u16::MAX, 0)?;
+        Ok(Self { engine, group, is_lasting: false, count: 0 })
     }
 
-    pub fn with_weight(number: u128, weight: u16) -> io::Result<Self> {
-        let engine = Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?;
-        Self { engine, group: GUID::from_u128(number), is_lasting: false, count: 0 }.with_group(weight, 0)
+    /// The same for Doorman, in the group that stays.
+    pub fn of_doorman() -> io::Result<Self> {
+        let group = GUID::from_u128(DOORMAN);
+        Engine::open(0)?.add_group(group, u16::MAX, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
+        Ok(Self { engine: Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?, group, is_lasting: false, count: 0 })
     }
 
     /// These filters stay when the program ends, and when Windows starts again. They take the place of those before in one
@@ -95,8 +101,9 @@ impl Filters {
         let engine = Engine::open(0)?;
         engine.begin()?;
         engine.remove_lasting()?;
-        let filters = Self { engine, group: GUID::from_u128(LASTING), is_lasting: true, count: 0 };
-        let mut filters = filters.with_group(u16::MAX - 16, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
+        let group = GUID::from_u128(LASTING);
+        engine.add_group(group, u16::MAX - 16, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
+        let mut filters = Self { engine, group, is_lasting: true, count: 0 };
         fill(&mut filters)?;
         filters.engine.commit()
     }
@@ -108,18 +115,10 @@ impl Filters {
         engine.commit()
     }
 
-    fn with_group(self, weight: u16, flags: u32) -> io::Result<Self> {
-        let mut name = wide("Doorman");
-        // SAFETY: the empty structure is valid, and all of it lives longer than the call.
-        unsafe {
-            let mut group: FWPM_SUBLAYER0 = mem::zeroed();
-            group.subLayerKey = self.group;
-            group.displayData.name = name.as_mut_ptr();
-            group.flags = flags;
-            group.weight = weight;
-            ignoring(ALREADY_EXISTS, FwpmSubLayerAdd0(self.engine.0, &group, ptr::null_mut()))?;
-        }
-        Ok(self)
+    /// Nothing of Doorman is left. This is for when it doesn't run, such as when it gets uninstalled.
+    pub fn forget() -> io::Result<()> {
+        Self::remove_lasting()?;
+        Engine::open(0)?.remove_group(DOORMAN)
     }
 
     /// The weight goes from 0 to 15.
@@ -331,8 +330,25 @@ impl Engine {
             // SAFETY: the engine is open.
             ignoring(FILTER_NOT_FOUND, unsafe { FwpmFilterDeleteByKey0(self.0, &key) })?;
         }
+        self.remove_group(LASTING)
+    }
+
+    fn add_group(&self, group: GUID, weight: u16, flags: u32) -> io::Result<()> {
+        let mut name = wide("Doorman");
+        // SAFETY: the empty structure is valid, and all of it lives longer than the call.
+        unsafe {
+            let mut new: FWPM_SUBLAYER0 = mem::zeroed();
+            new.subLayerKey = group;
+            new.displayData.name = name.as_mut_ptr();
+            new.flags = flags;
+            new.weight = weight;
+            ignoring(ALREADY_EXISTS, FwpmSubLayerAdd0(self.0, &new, ptr::null_mut()))
+        }
+    }
+
+    fn remove_group(&self, number: u128) -> io::Result<()> {
         // SAFETY: the engine is open.
-        ignoring(SUBLAYER_NOT_FOUND, unsafe { FwpmSubLayerDeleteByKey0(self.0, &GUID::from_u128(LASTING)) })
+        ignoring(SUBLAYER_NOT_FOUND, unsafe { FwpmSubLayerDeleteByKey0(self.0, &GUID::from_u128(number)) })
     }
 }
 

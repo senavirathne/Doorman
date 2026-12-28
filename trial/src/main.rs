@@ -25,7 +25,7 @@ trial stop
 trial filter [--block-app <path>] [--block-to <prefix>] [--watch] --seconds <number>
     Windows' own filter alone
 trial forget
-    removes the restrictions that stayed after a strict Doorman has crashed
+    removes what Doorman leaves in Windows' filter, such as the restrictions after a strict one has crashed
 trial remove-driver";
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -81,8 +81,7 @@ mod on_windows {
             "service" => Ok(service::run(settings(words)?)?),
             "stop" => Ok(run::stop()?),
             "filter" => filter(words),
-            "forget" => Ok(Filters::remove_lasting()?),
-            "order" => Ok(doorman_trial::windows::order::compare()?),
+            "forget" => Ok(Filters::forget()?),
             "remove-driver" => Ok(run::remove_driver()?),
             "world" => {
                 let [speed, delay, time] = words else { return Err(HELP.into()) };

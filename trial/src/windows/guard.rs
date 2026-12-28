@@ -8,21 +8,17 @@ use super::run::Settings;
 use crate::name_servers::QUESTIONS;
 use crate::routes::{Prefix, Route, own_networks};
 
-/// Each group of filters has the next number, so that the new ones begin before the old ones end.
-const FILTERS: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5ea000;
-
 pub struct Guard<'a> {
     settings: &'a Settings,
     adapter: u64,
     networks: Vec<Prefix>,
     name_servers: Vec<IpAddr>,
     filters: Option<Filters>,
-    count: u128,
 }
 
 impl<'a> Guard<'a> {
     pub fn new(settings: &'a Settings, adapter: u64) -> Self {
-        Self { settings, adapter, networks: Vec::new(), name_servers: Vec::new(), filters: None, count: 0 }
+        Self { settings, adapter, networks: Vec::new(), name_servers: Vec::new(), filters: None }
     }
 
     /// The own network is another one at another place.
@@ -32,12 +28,11 @@ impl<'a> Guard<'a> {
         if self.filters.is_some() && networks == self.networks && name_servers == self.name_servers {
             return Ok(());
         }
-        let mut filters = Filters::while_running(FILTERS + self.count)?;
-        self.count += 1;
+        let mut filters = Filters::of_doorman()?;
         let to_doorman = [Condition::Through(self.adapter), own_program()?];
         filters.add(Verdict::PermitForGood, 15, Direction::In, &to_doorman)?;
         self.fill(&mut filters, &networks, &name_servers, true)?;
-        self.filters = Some(filters);
+        self.filters = Some(filters); // the old ones only end now
         if self.settings.is_strict {
             Filters::replace_lasting(|filters| self.fill(filters, &networks, &[], false))?;
         }

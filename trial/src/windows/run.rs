@@ -5,6 +5,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -81,7 +82,17 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
         newcomers,
     });
     let watching = relay.clone();
+    let blocked_apps =
+        settings.rules.blocked_apps.iter().filter_map(|app| Some(app.rsplit('\\').next()?.to_lowercase()));
+    let (blocked_apps, was_told) = (blocked_apps.collect::<Vec<_>>(), AtomicBool::new(false));
     let watch = Watch::new(move |decided| {
+        // Doorman's own filters permit this for good, except for apps that it blocks.
+        let is_shut_out = !decided.is_allowed
+            && ADDRESSES.contains(&decided.ends.source.ip())
+            && !blocked_apps.iter().any(|app| decided.app.to_lowercase().ends_with(app));
+        if is_shut_out && !was_told.swap(true, Ordering::Relaxed) {
+            log!("problem\tanother program shuts Doorman out, such as a VPN that was on before. Connect the VPN again");
+        }
         let mut reported = watching.reported.lock().unwrap();
         if decided.is_allowed && ADDRESSES.contains(&decided.ends.source.ip()) && reported.len() < 100_000 {
             reported.insert(decided.ends, (decided.app, Instant::now()));

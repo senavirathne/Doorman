@@ -1,8 +1,5 @@
 # filter.ps1: the same tasks with Windows' own filter alone, without an adapter.
 . $PSScriptRoot/common.ps1
-
-Write-Host '== Two groups of filters: which one wins?'
-& $trial order | ForEach-Object { Write-Host "        $_" }
 $world = Start-Trial world 'world', 200, 5, 900
 $app = "$out/Tested app.exe"
 Copy-Item $curl $app -Force
