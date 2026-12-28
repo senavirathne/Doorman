@@ -1,6 +1,6 @@
 //! The addresses of the adapters, and the routes between them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::mem;
 use std::net::{IpAddr, SocketAddr, TcpStream};
@@ -106,6 +106,20 @@ fn row(prefix: Prefix, interface: u32, router: Option<IpAddr>) -> MIB_IPFORWARD_
     }
 }
 
+/// How much Windows likes to use each connected adapter, for IPv4 or IPv6. It takes the one with the lowest number.
+pub fn metrics() -> io::Result<HashMap<(u32, bool), u32>> {
+    let mut interfaces: *mut MIB_IPINTERFACE_TABLE = ptr::null_mut();
+    // SAFETY: Windows hands over a table with so many rows, and they are copied before it takes them back.
+    unsafe {
+        check(GetIpInterfaceTable(AF_UNSPEC, &mut interfaces))?;
+        let rows = slice::from_raw_parts((*interfaces).Table.as_ptr(), (*interfaces).NumEntries as usize);
+        let connected = rows.iter().filter(|row| row.Connected);
+        let metrics = connected.map(|row| ((row.InterfaceIndex, row.Family == AF_INET), row.Metric)).collect();
+        FreeMibTable(interfaces.cast());
+        Ok(metrics)
+    }
+}
+
 /// The adapters that have an address now, for IPv4 or IPv6. A new address can only be used after a moment, when Windows is
 /// sure that nobody else has it. An address that only counts on one cable isn't enough.
 fn usable() -> io::Result<HashSet<(u32, bool)>> {
@@ -135,20 +149,10 @@ pub fn index(luid: u64) -> io::Result<u32> {
 
 /// The routes of all adapters that are connected.
 pub fn routes() -> io::Result<Vec<Route>> {
-    let usable = usable()?;
-    let mut interfaces: *mut MIB_IPINTERFACE_TABLE = ptr::null_mut();
+    let (usable, metrics) = (usable()?, metrics()?);
     let mut routes: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
-    // SAFETY: Windows hands over tables with so many rows, and they are copied before it takes them back.
+    // SAFETY: Windows hands over a table with so many rows, and they are copied before it takes them back.
     unsafe {
-        check(GetIpInterfaceTable(AF_UNSPEC, &mut interfaces))?;
-        let rows = slice::from_raw_parts((*interfaces).Table.as_ptr(), (*interfaces).NumEntries as usize);
-        let metrics: Vec<(u32, bool, u32)> = rows
-            .iter()
-            .filter(|row| row.Connected)
-            .map(|row| (row.InterfaceIndex, row.Family == AF_INET, row.Metric))
-            .collect();
-        FreeMibTable(interfaces.cast());
-
         check(GetIpForwardTable2(AF_UNSPEC, &mut routes))?;
         let rows = slice::from_raw_parts((*routes).Table.as_ptr(), (*routes).NumEntries as usize);
         let all = rows.iter().filter_map(|row| {
@@ -156,11 +160,10 @@ pub fn routes() -> io::Result<Vec<Route>> {
             if !usable.contains(&(row.InterfaceIndex, address.is_ipv4())) {
                 return None;
             }
-            let belongs = |metric: &&(u32, bool, u32)| (metric.0, metric.1) == (row.InterfaceIndex, address.is_ipv4());
             Some(Route {
                 prefix: Prefix::new(address, row.DestinationPrefix.PrefixLength)?,
                 interface: row.InterfaceIndex,
-                metric: row.Metric + metrics.iter().find(belongs)?.2,
+                metric: row.Metric + metrics.get(&(row.InterfaceIndex, address.is_ipv4()))?,
                 is_own_network: row.Protocol == RouteProtocolLocal,
                 router: from_windows(&row.NextHop).filter(|router| !router.is_unspecified()),
             })
