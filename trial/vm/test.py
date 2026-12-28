@@ -39,6 +39,9 @@ function ServiceProcess { Get-Process -Id (Get-CimInstance Win32_Service -Filter
 """
 
 
+GET_TRIAL = r"curl.exe --silent --fail --output $trial http://192.168.100.1:8000/doorman-trial.exe; (Get-Item $trial).Length"
+
+
 def run(script, seconds=300, quiet=False):
     return machine.run(COMMON + script, seconds, quiet)
 
@@ -90,10 +93,11 @@ def set_up():
     title("Windows")
     machine.install()
     run(r"""
-    'doorman-trial.exe', 'wintun.dll', 'site.crt', 'facts.ps1', 'powershell.zip', 'wireguard.msi', 'openvpn.msi' | ForEach-Object { curl.exe --silent --fail --output "C:\trial\$_" "http://192.168.100.1:8000/$_" }
+    'wintun.dll', 'site.crt', 'facts.ps1', 'powershell.zip', 'wireguard.msi', 'openvpn.msi' | ForEach-Object { curl.exe --silent --fail --output "C:\trial\$_" "http://192.168.100.1:8000/$_" }
     Expand-Archive C:\trial\powershell.zip C:\trial\powershell
     certutil.exe -addstore -f Root C:\trial\site.crt | Out-Null
     """, 600)
+    run(GET_TRIAL)
     run(r"& C:\trial\facts.ps1")
     check("sites answer before Doorman runs", works())
 
@@ -109,6 +113,25 @@ def set_up():
     Get-CimInstance Win32_SystemDriver -Filter "Name = 'wintun'" | Format-List Name, State, PathName
     Get-NetConnectionProfile | Format-Table InterfaceAlias, IPv4Connectivity, IPv6Connectivity
     """)
+
+
+def clean_up():
+    """Another test has used this Windows before."""
+    machine.connect()
+    subprocess.run([f"{HERE}/place.sh", "2", "2"], check=True)
+    for number in 1, 2:
+        machine.cable(number, False)
+        machine.cable(number, True)
+    run(r"""
+    rasdial.exe Company /disconnect | Out-Null
+    Stop-Process -Name openvpn, server -Force -ErrorAction SilentlyContinue
+    foreach ($tunnel in 'full', 'halves', 'company') { & 'C:\Program Files\WireGuard\wireguard.exe' /uninstalltunnelservice $tunnel | Out-Null }
+    Uninstall
+    """)
+    run(GET_TRIAL)
+    run(DOORMAN)
+    time.sleep(5)
+    check("Doorman works in the Windows of the test before", works() and blocked())
 
 
 # What happens, and whether the cable and Wi-Fi are connected then.
@@ -170,6 +193,10 @@ def test_networks():
         else:
             check(f"{what}: nothing answers", after == "never")
 
+    look_closer("the cable is pulled, Wi-Fi goes on", (False, True))
+    look_closer("the cable is back", (True, True))
+    look_closer("Wi-Fi is gone, the cable goes on", (True, False))
+
     title("Another place, with a network that is new")
     time_needed = move(3)
     check(f"sites answer after {time_needed} ms, without Doorman after {moved_alone} ms", time_needed.isdigit())
@@ -178,6 +205,30 @@ def test_networks():
     check("the blocked site stays blocked", blocked())
     check("a device there answers over IPv4 and IPv6", neighbor(3))
     run("Get-NetIPAddress -InterfaceAlias Wi-Fi | Format-Table IPAddress, PrefixLength; Get-Content $log | Select-String 'problem' | Select-Object -Last 5")
+
+
+def look_closer(what, cables):
+    """Shows who asks whom after a change."""
+    title(f"A closer look: {what}")
+    log = "Microsoft-Windows-DNS-Client/Operational"
+    run(f"wevtutil.exe set-log {log} /enabled:true /quiet:true; wevtutil.exe clear-log {log}")
+    dump = subprocess.Popen(["sudo", "timeout", "7", "tcpdump", "-i", "any", "-n", "-tt", "(port 53 or port 443) and not net 192.168.100.0/24"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    time.sleep(1)
+    start = time.time()
+    print(f"        sites answer after {change(cables)} ms")
+    for line in dump.communicate()[0].splitlines()[:28]:
+        moment, _, rest = line.partition(" ")
+        if moment.replace(".", "").isdigit():
+            print(f"        {float(moment) - start:6.3f} s  {rest[:150]}")
+    run(f"""
+    'What Windows says:'
+    Get-WinEvent -FilterHashtable @{{ LogName = '{log}' }} | Where-Object Message -match 'open.test' | Sort-Object TimeCreated | Select-Object -First 26 | ForEach-Object {{
+        $text = "$($_.TimeCreated.ToString('ss.fff')) $($_.Id) $($_.Message -replace '\\s+', ' ')"
+        $text.Substring(0, [math]::Min(190, $text.Length))
+    }}
+    Get-Content $log | Select-String '^network' | Select-Object -Last 4
+    """)
 
 
 def neighbor(place):
@@ -373,12 +424,13 @@ def test_vpn():
     run(r"""
     foreach ($file in 'full.conf', 'halves.conf', 'company.conf', 'open.ovpn', 'strict.ovpn', 'ike-ca.crt', 'ike-user.pfx') { curl.exe --silent --fail --output "C:\trial\$file" "http://192.168.100.1:8000/$file" }
     Uninstall
-    Start-Process msiexec '/i C:\trial\wireguard.msi /qn DO_NOT_LAUNCH=1' -Wait
-    Start-Process msiexec '/i C:\trial\openvpn.msi /qn' -Wait
+    if (-not (Test-Path 'C:\Program Files\WireGuard')) { Start-Process msiexec '/i C:\trial\wireguard.msi /qn DO_NOT_LAUNCH=1' -Wait }
+    if (-not (Test-Path 'C:\Program Files\OpenVPN')) { Start-Process msiexec '/i C:\trial\openvpn.msi /qn' -Wait }
     Test-Path 'C:\Program Files\WireGuard\wireguard.exe', 'C:\Program Files\OpenVPN\bin\openvpn.exe'
     certutil.exe -addstore -f Root C:\trial\ike-ca.crt | Out-Null
     powershell.exe -NoProfile -Command {
         Import-PfxCertificate C:\trial\ike-user.pfx Cert:\LocalMachine\My -Password (ConvertTo-SecureString trial -AsPlainText -Force) | Out-Null
+        Remove-VpnConnection -AllUserConnection -Name Company -Force -ErrorAction SilentlyContinue
         Add-VpnConnection -AllUserConnection -Name Company -ServerAddress vpn.test -TunnelType Ikev2 -AuthenticationMethod MachineCertificate -EncryptionLevel Required -Force
         Set-VpnConnection -AllUserConnection -Name Company -MachineCertificateIssuerFilter C:\trial\ike-ca.crt
         Set-VpnConnectionIPsecConfiguration -AllUserConnection -ConnectionName Company -EncryptionMethod AES256 -IntegrityCheckMethod SHA256 -DHGroup Group14 -CipherTransformConstants AES256 -AuthenticationTransformConstants SHA256128 -PfsGroup None -Force
@@ -431,13 +483,86 @@ def test_vpn():
     run(down + "; Uninstall")
 
 
+MULLVAD = r"""
+$mullvad = 'C:\Program Files\Mullvad VPN\resources\mullvad.exe'
+function Groups {
+    Remove-Item C:\trial\wfp.xml -ErrorAction SilentlyContinue
+    netsh.exe wfp show state file=C:\trial\wfp.xml | Out-Null
+    (Select-Xml -Path C:\trial\wfp.xml -XPath '//subLayers/item').Node | Sort-Object { [int]$_.weight } -Descending | Select-Object -First 7 |
+        ForEach-Object { '{0:x4} {1} {2}' -f [int]$_.weight, $_.displayData.name, (@($_.flags.item) -join ' ') }
+}
+"""
+
+
+def test_commercial():
+    """An experiment: the app of a commercial VPN, with my own server, because an account costs money."""
+    subprocess.run([f"{HERE}/vpn.sh", work], check=True)
+    key, server = ((machine.work / name).read_text().strip() for name in ("user.key", "server.pub"))
+
+    def look(what):
+        title(what)
+        run(MULLVAD + "& $mullvad status -v; Groups")
+        sites = {name: answers(name) for name in ("open.test", "only-vpn.test", "blocked.test")}
+        print(f"        {sites}")
+        run("Get-Content $log -ErrorAction SilentlyContinue | Select-String 'problem|VPN' | Select-Object -Last 3")
+
+    def vpn(*words, wait=6):
+        for word in words:
+            run(MULLVAD + f"& $mullvad {word}")
+        time.sleep(wait)
+
+    run("Uninstall")
+    run(MULLVAD + r"""
+    if (-not (Test-Path $mullvad)) {
+        curl.exe --silent --fail --output C:\trial\mullvad.exe http://192.168.100.1:8000/mullvad.exe
+        Start-Process C:\trial\mullvad.exe /S -Wait
+        Start-Sleep 10
+    }
+    Get-Service *mullvad* | Format-Table Name, Status, StartType
+    & $mullvad version
+    & $mullvad relay set custom wireguard --help
+    & $mullvad lockdown-mode get
+    """, 400)
+    look("Without Doorman: only installed")
+    vpn("lockdown-mode set on")
+    look("Without Doorman: the kill switch without a VPN")
+    run(MULLVAD + f"'{key}' | & $mullvad relay set custom wireguard 203.0.113.11 51820 {server} 10.9.0.2 --v4-gateway 10.9.0.1")
+    vpn("relay get", "connect", wait=10)
+    look("Without Doorman: connected")
+    vpn("disconnect", "lockdown-mode set off")
+
+    run(DOORMAN)
+    look("Doorman gets installed while the VPN's service runs, not connected")
+    vpn("connect", wait=10)
+    look("Doorman runs, and the VPN connects")
+    run("Restart-Service DoormanTrial; Start-Sleep 3")
+    look("Doorman starts again while the VPN is on")
+    vpn("disconnect", "lockdown-mode set on")
+    look("Doorman runs, and the kill switch is on without a VPN")
+    vpn("lockdown-mode set off")
+    look("Doorman runs, and the kill switch is off again")
+
+    run("shutdown.exe /r /t 3")
+    machine.wait_until_ready(600)
+    time.sleep(15)
+    look("After a restart of Windows")
+    vpn("connect", wait=10)
+    look("After a restart, and the VPN connects")
+    vpn("disconnect")
+    look("The VPN has ended")
+    run("Get-CimInstance Win32_Service -Filter \"Name = 'DoormanTrial' or Name like '%mullvad%'\" | ForEach-Object { '{0} started {1}' -f $_.Name, (Get-Process -Id $_.ProcessId).StartTime.ToString('HH:mm:ss.fff') }")
+
+
 def answers(name):
     """Whether a site answers, over whichever way there is."""
     return f"This is {name}." in run(f"Site {name}", quiet=True)
 
 
-set_up()
-{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity}[part]()
+if machine.is_running():
+    clean_up()
+else:
+    set_up()
+{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity, "commercial": test_commercial}[part]()
 print(f"\n{len(failed)} failed")
 for what in failed:
     print(f"        {what}")

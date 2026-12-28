@@ -72,6 +72,7 @@ wireguard=https://download.wireguard.com/windows-client
 get wireguard.msi "$wireguard/$(curl -sS $wireguard/latest.sig | grep -Eo 'wireguard-amd64-[0-9.]+\.msi' | sort -V | tail -1)"
 get openvpn.msi "$(curl -sSL -A "Mozilla/5.0 (X11; Linux x86_64)" https://openvpn.net/community-downloads/ |
     grep -Eo 'https://[^"]+/OpenVPN-[0-9.]+-I[0-9]+-amd64\.msi' | sort -V | tail -1)"
+get mullvad.exe https://github.com/mullvad/mullvadvpn-app/releases/download/2026.6/MullvadVPN-2026.6_x64.exe
 curl -sSL --retry 3 -o "$work/wintun.zip" https://www.wintun.net/builds/wintun-0.14.1.zip
 unzip -qoj "$work/wintun.zip" wintun/bin/amd64/wintun.dll -d "$work/files"
 echo "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce  $work/files/wintun.dll" | sha256sum -c

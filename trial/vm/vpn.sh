@@ -4,6 +4,13 @@
 set -euo pipefail
 work=$1; files=$work/files; server=203.0.113.11
 
+# Another try begins from zero.
+sudo pkill openvpn || true
+sudo ip link delete wg0 2>/dev/null || true
+if which ipsec >/dev/null; then sudo ipsec stop || true; fi
+if [ -s /run/vpn-names.pid ]; then sudo kill "$(cat /run/vpn-names.pid)" || true; fi
+for address in 198.51.100.10/32 10.7.0.1/32; do sudo ip address delete $address dev internet 2>/dev/null || true; done
+
 # WireGuard
 sudo modprobe wireguard
 key() { umask 077; wg genkey >"$work/$1.key"; wg pubkey <"$work/$1.key" >"$work/$1.pub"; }
@@ -67,10 +74,12 @@ certificate() {  # certificate <file> <name> <use>
     openssl x509 -req -days 30 -in "$1.csr" -CA "$files/ike-ca.crt" -CAkey ike-ca.key -CAcreateserial -out "$1.crt" \
         -extfile <(printf 'subjectAltName=DNS:%s\nextendedKeyUsage=%s\n' "$2" "$3") 2>/dev/null
 }
-openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Company" -keyout ike-ca.key -out "$files/ike-ca.crt" 2>/dev/null
-certificate ike vpn.test serverAuth
-certificate ike-user this-pc.test clientAuth
-openssl pkcs12 -export -passout pass:trial -in ike-user.crt -inkey ike-user.key -out "$files/ike-user.pfx"
+if [ ! -s "$files/ike-user.pfx" ]; then
+    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Company" -keyout ike-ca.key -out "$files/ike-ca.crt" 2>/dev/null
+    certificate ike vpn.test serverAuth
+    certificate ike-user this-pc.test clientAuth
+    openssl pkcs12 -export -passout pass:trial -in ike-user.crt -inkey ike-user.key -out "$files/ike-user.pfx"
+fi
 sudo cp "$files/ike-ca.crt" /etc/ipsec.d/cacerts/
 sudo cp ike.crt /etc/ipsec.d/certs/
 sudo cp ike.key /etc/ipsec.d/private/
@@ -100,6 +109,7 @@ sudo ip address add 10.7.0.1/32 dev internet
 sudo dnsmasq --pid-file=/run/vpn-names.pid --no-resolv --no-hosts --bind-interfaces --interface=wg0 --interface=tun9 --except-interface=lo \
     --listen-address=10.7.0.1 \
     --address=/office.test/198.51.100.10 --address=/test/203.0.113.10 --address=/test/2001:db8::10
+sudo rm -f /etc/nginx/conf.d/vpn.conf
 sudo tee /etc/nginx/sites-enabled/vpn >/dev/null <<N  # after "default", which is for all other names
 server {
     listen 203.0.113.10:443 ssl; listen [2001:db8::10]:443 ssl; listen 198.51.100.10:443 ssl;
