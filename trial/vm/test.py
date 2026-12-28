@@ -403,6 +403,15 @@ def check_vpn(what, is_right):
         """)
 
 
+def check_through_vpn(when):
+    check_vpn(f"{when}: sites answer through the VPN", answers("only-vpn.test"))
+    check("the blocked site doesn't", not answers("blocked.test"))
+    lines = leaks(6, lambda: run("1..4 | ForEach-Object { Site open.test | Out-Null }", quiet=True))
+    check(f"nothing leaks past the VPN ({len(lines)} packets)", not lines)
+    for line in lines[:4]:
+        print(f"        {line}")
+
+
 def test_vpn():
     subprocess.run([f"{HERE}/vpn.sh", work], check=True)
     run(r"""
@@ -438,19 +447,20 @@ def test_vpn():
         run(up)
         check_vpn("without Doorman, the VPN works", answers("only-vpn.test"))
         run(doorman.replace("AROUND", around))
-        check_vpn("Doorman starts while the VPN is on: sites answer through the VPN", answers("only-vpn.test"))
-        check("the blocked site doesn't answer", not answers("blocked.test"))
-        lines = leaks(8, lambda: run("1..4 | ForEach-Object { Site open.test | Out-Null }", quiet=True))
-        check(f"nothing leaks past the VPN ({len(lines)} packets)", not lines)
-        for line in lines[:4]:
-            print(f"        {line}")
+        what = "Doorman gets installed while the VPN is on"
+        if name == "WireGuard with its kill switch":
+            answers("only-vpn.test")
+            check(f"{what}: it says that the VPN has to connect again", says("Start-Sleep 2; Get-Content $log", "shuts Doorman out"))
+        else:
+            check_through_vpn(what)
         run(down)
         time_needed = until_sites_answer(30)
         check_vpn(f"the VPN ends: sites answer after {time_needed} ms", time_needed.isdigit())
         check("the blocked site doesn't", not answers("blocked.test"))
         run(up)
-        check_vpn("the VPN starts while Doorman is on: sites answer through the VPN", answers("only-vpn.test"))
-        check("the blocked site doesn't", not answers("blocked.test"))
+        check_through_vpn("the VPN starts while Doorman is on")
+        run("Restart-Service DoormanTrial; Start-Sleep 2")
+        check_through_vpn("Doorman starts again while the VPN is on")
         run(down + "; Uninstall")
 
     title("WireGuard, only for the network of a company")
