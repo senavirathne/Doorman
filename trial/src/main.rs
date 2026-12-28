@@ -36,6 +36,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("{}", measure::measure(address.parse()?, seconds(time)?)?);
             Ok(())
         }
+        ["connect", address, count] => {
+            for (what, delays) in ["open", "answered"].iter().zip(measure::connect(address.parse()?, count.parse()?)?) {
+                let [half, most, nearly_all, all] = [50, 95, 99, 100].map(|percent| delays.percentile(percent));
+                println!("{what:9} {half:8.1} {most:8.1} {nearly_all:8.1} {all:8.1}");
+            }
+            Ok(())
+        }
         ["quick", address, count] => {
             let mut programs = Vec::new();
             for _ in 0..count.parse()? {

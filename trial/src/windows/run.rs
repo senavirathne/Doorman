@@ -101,7 +101,13 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
         }
     })?;
     for listener in listeners {
-        runtime.spawn(relay.clone().accept(listener));
+        if env::var("TRIAL_ACCEPT").as_deref() == Ok("thread") {
+            let (listener, relay, handle) = (listener.into_std()?, relay.clone(), runtime.handle().clone());
+            listener.set_nonblocking(false)?;
+            thread::spawn(move || relay.accept_here(&listener, &handle));
+        } else {
+            runtime.spawn(relay.clone().accept(listener));
+        }
     }
 
     let welcoming = relay.clone();
@@ -133,9 +139,11 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
         Filters::remove_lasting()?; // someone has stopped Doorman, so the restrictions end too
     }
     log!(
-        "stopped\t{} packets lost for want of room, {} of calls that Windows didn't take",
+        "stopped\t{} packets lost for want of room, {} of calls that Windows didn't take, slowest line {} µs, {} slow",
         adapter.refused(),
-        relay.calls.refused()
+        relay.calls.refused(),
+        crate::log::SLOWEST.load(std::sync::atomic::Ordering::Relaxed),
+        crate::log::SLOW.load(std::sync::atomic::Ordering::Relaxed)
     );
     Ok(())
 }

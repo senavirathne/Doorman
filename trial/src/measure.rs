@@ -127,7 +127,7 @@ fn echo(server: IpAddr, time: Duration) -> io::Result<Delays> {
     })
 }
 
-fn connect(server: IpAddr, count: usize) -> io::Result<[Delays; 2]> {
+pub fn connect(server: IpAddr, count: usize) -> io::Result<[Delays; 2]> {
     let (mut opened, mut answered) = (Vec::new(), Vec::new());
     for _ in 0..count {
         let start = Instant::now();

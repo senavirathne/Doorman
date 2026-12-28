@@ -124,6 +124,21 @@ impl Relay {
         &self.redirects[usize::from(!is_ipv4)]
     }
 
+    /// An experiment: the same on a thread of its own.
+    pub fn accept_here(self: &Arc<Self>, listener: &std::net::TcpListener, runtime: &tokio::runtime::Handle) {
+        while let Ok((app, other_end)) = listener.accept() {
+            let relay = self.clone();
+            runtime.spawn(async move {
+                app.set_nonblocking(true).expect("this can't fail");
+                let app = TcpStream::from_std(app).expect("this can't fail");
+                let redirect = relay.redirect(other_end.is_ipv4());
+                if let Some(ends) = redirect.original(other_end) {
+                    relay.pass(app, ends, || redirect.end(other_end)).await;
+                }
+            });
+        }
+    }
+
     pub async fn accept(self: Arc<Self>, listener: TcpListener) {
         loop {
             match listener.accept().await {
