@@ -61,6 +61,8 @@ if ($phases) {
         Write-Host ('        {0,-10} {1:0.0} ms ({2:0.0} ms)' -f ('app', 'accepted', 'site', 'connected', 'answered')[$step], (Get-Median $times), $times[[math]::Ceiling($times.Count * 0.95) - 1])
     }
 }
+$lost = foreach ($way in 'without', 'with') { [math]::Round(($results.$way.under_load_lost | Measure-Object -Sum).Sum * 4) }
+Write-Host "Small packets lost while the line was full, in all rounds: $($lost[0]) of $(400 * $rounds) without Doorman, $($lost[1]) of $(400 * $rounds) with it"
 $losses | Sort-Object -Unique | ForEach-Object { Write-Host "Doorman's own losses: $($_ -replace "stopped\t")" }
 
 # Without traffic. What wakes the processor up is what costs a battery.
