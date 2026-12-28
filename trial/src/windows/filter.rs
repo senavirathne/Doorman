@@ -37,7 +37,7 @@ use crate::routes::Prefix;
 /// Doorman's group stays, even without any filter. Windows gives each weight only once: the group that comes first gets the
 /// highest one, and the next one gets less. So Doorman's has to be there before that of a VPN, whose kill switch would block
 /// all that goes to Doorman. The second number is for a new group, if the first one came too late.
-const DOORMAN: [u128; 2] = [0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c01, 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c03];
+const DOORMAN: [u128; 2] = [0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c01, 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c10];
 const LASTING: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c02;
 /// The numbers of the lasting filters follow this one.
 const LASTING_FILTERS: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e9000;
@@ -83,10 +83,11 @@ pub struct Filters {
 }
 
 impl Filters {
-    /// Windows removes these filters when the program ends, whatever the reason. Each program has its own number.
+    /// Windows removes these filters when the program ends, whatever the reason. Each program has its own number. They come
+    /// after Doorman's.
     pub fn while_running(number: u128) -> io::Result<Self> {
         let (engine, group) = (Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?, GUID::from_u128(number));
-        engine.add_group(group, u16::MAX, 0)?;
+        engine.add_group(group, u16::MAX - 64, 0)?;
         Ok(Self { engine, group, is_lasting: false, count: 0 })
     }
 
