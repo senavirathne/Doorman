@@ -42,6 +42,19 @@ pub fn to_cover(routes: &[Route]) -> Vec<Prefix> {
     covered
 }
 
+/// Where the devices around this PC are, such as printers and the router.
+pub fn own_networks(routes: &[Route]) -> Vec<Prefix> {
+    let always = ["224.0.0.0/4", "255.255.255.255/32", "169.254.0.0/16", "ff00::/8", "fe80::/10"];
+    let mut networks: Vec<Prefix> = always.iter().map(|text| text.parse().expect("these are prefixes")).collect();
+    for network in routes.iter().filter(|route| route.is_own_network).map(|route| route.prefix) {
+        let has_others = 0 < network.length && network.length < network.bits() - 1;
+        if has_others && !network.address.is_loopback() && !networks.contains(&network) {
+            networks.push(network);
+        }
+    }
+    networks
+}
+
 impl Prefix {
     /// None if the address has fewer bits than that, or bits after the prefix.
     pub fn new(address: IpAddr, length: u8) -> Option<Self> {

@@ -1,4 +1,4 @@
-use doorman_trial::routes::{Prefix, Route, to_cover, way_to};
+use doorman_trial::routes::{Prefix, Route, own_networks, to_cover, way_to};
 
 const DOORMAN: u32 = 9;
 const ETHERNET: u32 = 4;
@@ -117,4 +117,23 @@ fn the_own_network_stays_as_it_is() {
 fn each_route_is_covered_once() {
     let routes = [route("0.0.0.0/0", ETHERNET, 25), route("0.0.0.0/0", WIFI, 50), route("0.0.0.0/1", VPN, 5)];
     assert_eq!(to_cover(&routes), prefixes(&["0.0.0.0/1", "128.0.0.0/1", "0.0.0.0/2", "64.0.0.0/2"]));
+}
+
+/// Printers and the router are there. On the way from home to work, this changes.
+#[test]
+fn the_own_networks_are_those_around_this_pc() {
+    let around = |networks: &[&str]| {
+        let own = networks.iter().map(|network| Route { is_own_network: true, ..route(network, WIFI, 300) });
+        let routes: Vec<Route> = own.chain([route("0.0.0.0/0", WIFI, 50), route("10.20.0.0/16", VPN, 5)]).collect();
+        own_networks(&routes)
+    };
+    let nowhere = around(&[]);
+    assert!(
+        prefixes(&["224.0.0.0/4", "255.255.255.255/32", "ff00::/8", "fe80::/10"]).iter().all(|it| nowhere.contains(it))
+    );
+    let at_home = around(&["127.0.0.0/8", "127.0.0.1/32", "192.168.1.0/24", "192.168.1.7/32", "192.168.1.255/32"]);
+    assert_eq!(at_home, [nowhere.clone(), prefixes(&["192.168.1.0/24"])].concat());
+    let with_ipv6 = around(&["::1/128", "fd01::/64", "fd01::7/128", "fe80::/64"]);
+    assert_eq!(with_ipv6, [nowhere.clone(), prefixes(&["fd01::/64", "fe80::/64"])].concat());
+    assert_eq!(around(&["10.7.0.0/16", "10.7.0.0/16", "224.0.0.0/4"]), [nowhere, prefixes(&["10.7.0.0/16"])].concat());
 }

@@ -16,7 +16,9 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 
+use super::guard::Guard;
 use super::{check, names, network};
+use crate::log;
 use crate::routes::{Prefix, Route, to_cover, way_to};
 
 /// One change often comes with others.
@@ -83,13 +85,21 @@ impl Ways {
         Ok(())
     }
 
-    /// Updates the routes after each change, until the event `stop`.
-    pub fn follow(&self, stop: HANDLE) -> io::Result<()> {
+    /// Updates the routes after each change, until the event `stop`. The guard has to know the ways of the others, too.
+    pub fn follow(&self, stop: HANDLE, guard: &mut Guard) -> io::Result<()> {
         let changes = Changes::new()?;
         loop {
-            self.update()?;
+            let result = self.update().and_then(|()| guard.update(&self.others.read().unwrap()));
+            // In the middle of a change, a route can be gone again before Doorman has used it.
+            let time = result.map_or_else(
+                |error| {
+                    log!("problem\tcan’t follow the networks: {error}");
+                    1000
+                },
+                |()| INFINITE,
+            );
             // SAFETY: both events are open.
-            match unsafe { WaitForMultipleObjects(2, [stop, changes.event].as_ptr(), 0, INFINITE) } {
+            match unsafe { WaitForMultipleObjects(2, [stop, changes.event].as_ptr(), 0, time) } {
                 WAIT_OBJECT_0 => return Ok(()),
                 _ => thread::sleep(PAUSE),
             }

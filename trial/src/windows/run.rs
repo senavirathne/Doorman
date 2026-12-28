@@ -17,7 +17,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::calls::Calls;
-use super::filter::{Condition, Direction, Filters, Verdict, Watch};
+use super::filter::{Filters, Watch};
+use super::guard::Guard;
 use super::pings::Pings;
 use super::relay::Relay;
 use super::ways::Ways;
@@ -25,11 +26,10 @@ use super::wintun::{self, Adapter};
 use super::{network, wide};
 use crate::log;
 use crate::redirect::Redirect;
-use crate::routes::{Prefix, Route};
+use crate::routes::Prefix;
 use crate::rules::Rules;
 
 const ADAPTER: u128 = 0x2c9e1b74_31d5_4c0e_8f0a_5b1f6d9a7e01;
-const FILTERS: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c01;
 const STOP: &str = "Global\\DoormanTrialStop";
 
 /// The adapter's own addresses. The next one after each is the guest's.
@@ -62,13 +62,8 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     let version = adapter.driver_version();
     set_up(&adapter, ADDRESSES, settings.mtu)?;
     let ways = Arc::new(Ways::new(adapter.luid(), settings.only.clone())?);
-
-    let mut filters = Filters::while_running(FILTERS)?;
-    filters.add(Verdict::PermitForGood, 15, Direction::In, &[Condition::Through(adapter.luid()), own_program()?])?;
-    guard(&mut filters, settings, Some(adapter.luid()))?;
-    if settings.is_strict {
-        guard(&mut Filters::lasting()?, settings, None)?;
-    }
+    let mut guard = Guard::new(settings, adapter.luid());
+    guard.update(&network::routes()?)?;
 
     let runtime = Runtime::new()?;
     let (listeners, redirects) = listen(&runtime, ADDRESSES)?;
@@ -101,7 +96,7 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     thread::scope(|scope| {
         let packets = scope.spawn(|| relay.pass_packets());
         ways.update()?;
-        let following = scope.spawn(|| ways.follow(stop.handle()));
+        let following = scope.spawn(|| ways.follow(stop.handle(), &mut guard));
         log!("ready\t{} ms\tWintun {version}", start.elapsed().as_millis());
         on_ready();
         stop.wait(settings.time)?;
@@ -141,56 +136,6 @@ pub fn stop() -> io::Result<()> {
         CloseHandle(stop);
     }
     Ok(())
-}
-
-/// Nothing goes around Doorman, except for what a PC needs for its own network. Without the adapter, nothing leaves at all.
-fn guard(filters: &mut Filters, settings: &Settings, adapter: Option<u64>) -> io::Result<()> {
-    let mut add = |verdict, weight, conditions: &[Condition]| filters.add(verdict, weight, Direction::Out, conditions);
-    add(Verdict::Permit, 15, &[own_program()?])?;
-    add(Verdict::Permit, 14, &[Condition::WithinThisPc])?;
-    for app in &settings.rules.blocked_apps {
-        add(Verdict::Block, 13, &[Condition::App(app.clone())])?;
-    }
-    if let Some(adapter) = adapter {
-        add(Verdict::PermitForGood, 12, &[Condition::Through(adapter)])?;
-    }
-    for app in &settings.around {
-        add(Verdict::Permit, 11, &[Condition::App(app.clone())])?;
-    }
-    for prefix in &settings.only {
-        add(Verdict::Block, 1, &[Condition::To(*prefix)])?;
-    }
-    if settings.only.is_empty() {
-        const UDP: u8 = 17;
-        for icmp in [1, 58] {
-            add(Verdict::Permit, 10, &[Condition::Protocol(icmp)])?; // pings, which Windows sends for Doorman
-        }
-        for port in [67, 547] {
-            add(Verdict::Permit, 10, &[Condition::Protocol(UDP), Condition::ToPort(port)])?; // the own address (DHCP)
-        }
-        for prefix in own_networks()? {
-            add(Verdict::Permit, 10, &[Condition::To(prefix)])?;
-        }
-        add(Verdict::Block, 1, &[])?;
-    }
-    Ok(())
-}
-
-/// Where the devices around are, such as printers and the router.
-fn own_networks() -> io::Result<Vec<Prefix>> {
-    let always = ["224.0.0.0/4", "255.255.255.255/32", "169.254.0.0/16", "ff00::/8", "fe80::/10"];
-    let mut prefixes: Vec<Prefix> = always.iter().map(|text| text.parse().expect("these are prefixes")).collect();
-    let is_network = |route: &Route| route.is_own_network && route.prefix.length() < 31 && route.prefix.length() > 0;
-    for route in network::routes()?.into_iter().filter(is_network) {
-        if !prefixes.contains(&route.prefix) && !route.prefix.address().is_loopback() {
-            prefixes.push(route.prefix);
-        }
-    }
-    Ok(prefixes)
-}
-
-fn own_program() -> io::Result<Condition> {
-    Ok(Condition::App(env::current_exe()?.to_string_lossy().into_owned()))
 }
 
 /// Next to this program, where only administrators can put it.
