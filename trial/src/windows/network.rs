@@ -1,5 +1,6 @@
 //! The addresses of the adapters, and the routes between them.
 
+use std::collections::HashSet;
 use std::io::{self, Write};
 use std::mem;
 use std::net::{IpAddr, SocketAddr, TcpStream};
@@ -13,14 +14,15 @@ use socket2::{Domain, Socket, Type};
 use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry, DeleteIpForwardEntry2,
-    FreeMibTable, GetIpForwardTable2, GetIpInterfaceEntry, GetIpInterfaceTable, InitializeIpForwardEntry,
-    InitializeIpInterfaceEntry, InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2,
-    MIB_IPINTERFACE_ROW, MIB_IPINTERFACE_TABLE, MIB_UNICASTIPADDRESS_ROW, SetIpInterfaceEntry,
+    FreeMibTable, GetIpForwardTable2, GetIpInterfaceEntry, GetIpInterfaceTable, GetUnicastIpAddressTable,
+    InitializeIpForwardEntry, InitializeIpInterfaceEntry, InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2,
+    MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW, MIB_IPINTERFACE_TABLE, MIB_UNICASTIPADDRESS_ROW,
+    MIB_UNICASTIPADDRESS_TABLE, SetIpInterfaceEntry,
 };
 use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows_sys::Win32::Networking::WinSock::{
-    AF_INET, AF_INET6, AF_UNSPEC, IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, IpDadStatePreferred,
-    RouteProtocolLocal, RouterDiscoveryDisabled, SOCKADDR_INET, setsockopt,
+    AF_INET, AF_INET6, AF_UNSPEC, IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, IpDadStateDeprecated,
+    IpDadStatePreferred, RouteProtocolLocal, RouterDiscoveryDisabled, SOCKADDR_INET, setsockopt,
 };
 
 use super::check;
@@ -74,30 +76,53 @@ fn set_up_family(luid: u64, is_ipv4: bool, mtu: u32) -> io::Result<()> {
     }
 }
 
-/// It is there as long as its adapter.
-pub fn add_route(luid: u64, prefix: Prefix) -> io::Result<()> {
+/// Leads there through an adapter, and through a router if there is one. The route is there as long as the adapter.
+pub fn add_route(prefix: Prefix, interface: u32, router: Option<IpAddr>) -> io::Result<()> {
     // SAFETY: Windows only reads the row.
-    let result = unsafe { CreateIpForwardEntry2(&row(luid, prefix)) };
+    let result = unsafe { CreateIpForwardEntry2(&row(prefix, interface, router)) };
     if result == ERROR_OBJECT_ALREADY_EXISTS { Ok(()) } else { check(result) }
 }
 
-pub fn remove_route(luid: u64, prefix: Prefix) -> io::Result<()> {
+pub fn remove_route(prefix: Prefix, interface: u32, router: Option<IpAddr>) -> io::Result<()> {
     // SAFETY: Windows only reads the row.
-    let result = unsafe { DeleteIpForwardEntry2(&row(luid, prefix)) };
+    let result = unsafe { DeleteIpForwardEntry2(&row(prefix, interface, router)) };
     if result == ERROR_NOT_FOUND { Ok(()) } else { check(result) }
 }
 
-fn row(luid: u64, prefix: Prefix) -> MIB_IPFORWARD_ROW2 {
+fn row(prefix: Prefix, interface: u32, router: Option<IpAddr>) -> MIB_IPFORWARD_ROW2 {
     // SAFETY: the empty row is valid, and Windows fills it.
     unsafe {
         let mut row: MIB_IPFORWARD_ROW2 = mem::zeroed();
         InitializeIpForwardEntry(&mut row);
-        row.InterfaceLuid = NET_LUID_LH { Value: luid };
+        row.InterfaceIndex = interface;
         row.DestinationPrefix.Prefix = to_windows(prefix.address());
         row.DestinationPrefix.PrefixLength = prefix.length();
-        row.NextHop.si_family = row.DestinationPrefix.Prefix.si_family; // without an address: right on the adapter
+        match router {
+            Some(router) => row.NextHop = to_windows(router),
+            None => row.NextHop.si_family = row.DestinationPrefix.Prefix.si_family,
+        }
         row.Metric = 0;
         row
+    }
+}
+
+/// The adapters that have an address now, for IPv4 or IPv6. A new address can only be used after a moment, when Windows is
+/// sure that nobody else has it. An address that only counts on one cable isn't enough.
+fn usable() -> io::Result<HashSet<(u32, bool)>> {
+    let mut addresses: *mut MIB_UNICASTIPADDRESS_TABLE = ptr::null_mut();
+    // SAFETY: Windows hands over a table with so many rows, and they are copied before it takes them back.
+    unsafe {
+        check(GetUnicastIpAddressTable(AF_UNSPEC, &mut addresses))?;
+        let rows = slice::from_raw_parts((*addresses).Table.as_ptr(), (*addresses).NumEntries as usize);
+        let usable = rows.iter().filter_map(|row| {
+            let address = from_windows(&row.Address)?;
+            let is_far_reaching = !matches!(address, IpAddr::V6(address) if address.is_unicast_link_local());
+            let is_ready = [IpDadStatePreferred, IpDadStateDeprecated].contains(&row.DadState);
+            (is_ready && is_far_reaching).then_some((row.InterfaceIndex, address.is_ipv4()))
+        });
+        let usable = usable.collect();
+        FreeMibTable(addresses.cast());
+        Ok(usable)
     }
 }
 
@@ -110,6 +135,7 @@ pub fn index(luid: u64) -> io::Result<u32> {
 
 /// The routes of all adapters that are connected.
 pub fn routes() -> io::Result<Vec<Route>> {
+    let usable = usable()?;
     let mut interfaces: *mut MIB_IPINTERFACE_TABLE = ptr::null_mut();
     let mut routes: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
     // SAFETY: Windows hands over tables with so many rows, and they are copied before it takes them back.
@@ -127,12 +153,16 @@ pub fn routes() -> io::Result<Vec<Route>> {
         let rows = slice::from_raw_parts((*routes).Table.as_ptr(), (*routes).NumEntries as usize);
         let all = rows.iter().filter_map(|row| {
             let address = from_windows(&row.DestinationPrefix.Prefix)?;
+            if !usable.contains(&(row.InterfaceIndex, address.is_ipv4())) {
+                return None;
+            }
             let belongs = |metric: &&(u32, bool, u32)| (metric.0, metric.1) == (row.InterfaceIndex, address.is_ipv4());
             Some(Route {
                 prefix: Prefix::new(address, row.DestinationPrefix.PrefixLength)?,
                 interface: row.InterfaceIndex,
                 metric: row.Metric + metrics.iter().find(belongs)?.2,
                 is_own_network: row.Protocol == RouteProtocolLocal,
+                router: from_windows(&row.NextHop).filter(|router| !router.is_unspecified()),
             })
         });
         let all = all.collect();

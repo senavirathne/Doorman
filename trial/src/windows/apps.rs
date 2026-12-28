@@ -33,8 +33,12 @@ fn owner(protocol: Protocol, ends: Ends) -> io::Result<Option<u32>> {
     }
 }
 
-/// None if the process is gone, or if Windows doesn't say more about it, as for its own core.
+/// None if the process is gone. Windows' own kernel isn't a file, and has only a name.
 fn path_of(process: u32) -> Option<String> {
+    const KERNEL: u32 = 4;
+    if process == KERNEL {
+        return Some("System".to_string());
+    }
     // SAFETY: the buffer is as long as it says, and the handle is closed once.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);

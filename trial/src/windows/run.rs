@@ -26,7 +26,7 @@ use super::wintun::{self, Adapter};
 use super::{network, wide};
 use crate::log;
 use crate::redirect::Redirect;
-use crate::routes::Prefix;
+use crate::routes::{Prefix, Route};
 use crate::rules::Rules;
 
 const ADAPTER: u128 = 0x2c9e1b74_31d5_4c0e_8f0a_5b1f6d9a7e01;
@@ -61,9 +61,9 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER)?);
     let version = adapter.driver_version();
     set_up(&adapter, ADDRESSES, settings.mtu)?;
-    let ways = Arc::new(Ways::new(adapter.luid(), settings.only.clone())?);
+    let ways = Arc::new(Ways::new(adapter.luid(), settings.only.clone(), settings.around.clone())?);
     let mut guard = Guard::new(settings, adapter.luid());
-    guard.update(&ways.others()?)?;
+    guard.update(&ways.others())?;
 
     let runtime = Runtime::new()?;
     let (listeners, redirects) = listen(&runtime, ADDRESSES)?;
@@ -96,7 +96,15 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     thread::scope(|scope| {
         let packets = scope.spawn(|| relay.pass_packets());
         ways.update()?;
-        let following = scope.spawn(|| ways.follow(stop.handle(), &mut guard));
+        if settings.only.is_empty() {
+            ways.announce_names()?;
+        }
+        let on_change = |routes: &[Route]| {
+            guard.update(routes)?;
+            relay.calls.move_over();
+            Ok(())
+        };
+        let following = scope.spawn(|| ways.follow(stop.handle(), on_change));
         log!("ready\t{} ms\tWintun {version}", start.elapsed().as_millis());
         on_ready();
         stop.wait(settings.time)?;

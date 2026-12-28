@@ -51,7 +51,7 @@ pub fn run(settings: &Settings) -> io::Result<()> {
         runtime.spawn(accept(listener, redirects.clone(), number));
     }
     for prefix in NETWORKS {
-        network::add_route(adapter.luid(), prefix.parse().expect("this is a prefix"))?;
+        network::add_route(prefix.parse().expect("this is a prefix"), network::index(adapter.luid())?, None)?;
     }
     println!("ready");
 

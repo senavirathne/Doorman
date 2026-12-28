@@ -4,6 +4,7 @@ pub mod doorman;
 pub mod line;
 pub mod log;
 pub mod measure;
+pub mod name_servers;
 pub mod packet;
 pub mod ping;
 pub mod redirect;

@@ -20,19 +20,32 @@ pub struct Route {
     pub metric: u32,
     /// Whether it only leads to the devices around, such as at home. Windows makes these routes itself.
     pub is_own_network: bool,
+    /// The next station, such as the router at home. None if the adapter itself leads there, as for some VPNs.
+    pub router: Option<IpAddr>,
 }
 
 /// None if no route leads there.
 pub fn way_to(routes: &[Route], address: IpAddr) -> Option<u32> {
-    let leading = routes.iter().filter(|route| route.prefix.contains(address));
-    leading.min_by_key(|route| (Reverse(route.prefix.length), route.metric)).map(|route| route.interface)
+    best(routes.iter(), address).map(|route| route.interface)
+}
+
+/// The way that the packets of a VPN take to its server. They can't go through the VPN itself, but only over a router.
+pub fn way_outside(routes: &[Route], server: IpAddr) -> Option<Route> {
+    best(routes.iter().filter(|route| route.router.is_some()), server).copied()
+}
+
+fn best<'a>(routes: impl Iterator<Item = &'a Route>, address: IpAddr) -> Option<&'a Route> {
+    let leading = routes.filter(|route| route.prefix.contains(address));
+    leading.min_by_key(|route| (Reverse(route.prefix.length), route.metric))
 }
 
 /// The routes that an adapter with the lowest metric needs to get all that would go to the others: the two halves of each.
-pub fn to_cover(routes: &[Route]) -> Vec<Prefix> {
+/// It leaves out those to these servers alone.
+pub fn to_cover(routes: &[Route], servers: &[IpAddr]) -> Vec<Prefix> {
     let mut covered = Vec::new();
     let away = routes.iter().filter(|route| !route.is_own_network).map(|route| route.prefix);
-    let mut routes: Vec<Prefix> = away.filter(Prefix::leads_away).collect();
+    let is_server = |prefix: &Prefix| servers.iter().any(|server| *prefix == Prefix::only(*server));
+    let mut routes: Vec<Prefix> = away.filter(|prefix| prefix.leads_away() && !is_server(prefix)).collect();
     routes.sort_by_key(|prefix| prefix.address.is_ipv6());
     for half in routes.iter().flat_map(Prefix::more_exact) {
         if !covered.contains(&half) {
@@ -60,6 +73,11 @@ impl Prefix {
     pub fn new(address: IpAddr, length: u8) -> Option<Self> {
         let prefix = Self { address, length };
         (length <= prefix.bits() && number(address) & !prefix.mask() == 0).then_some(prefix)
+    }
+
+    /// A single address.
+    pub fn only(address: IpAddr) -> Self {
+        Self { address, length: if address.is_ipv4() { 32 } else { 128 } }
     }
 
     pub fn address(&self) -> IpAddr {

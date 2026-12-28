@@ -77,7 +77,7 @@ impl Relay {
             }
             let is_new = match packet.protocol() {
                 Protocol::Tcp => packet.is_first(),
-                Protocol::Udp => !self.calls.send(&packet),
+                Protocol::Udp => !self.calls.send(ends, packet.payload()),
             };
             if is_new {
                 let _ = self.newcomers.send(packet.bytes().to_vec()); // it only fails when Doorman ends
@@ -96,18 +96,18 @@ impl Relay {
             let ends = packet.ends();
             match packet.protocol() {
                 Protocol::Tcp => {
-                    self.begun.lock().unwrap().entry(ends).or_insert_with(|| {
+                    if !self.begun.lock().unwrap().contains_key(&ends) {
                         let start = Instant::now();
-                        Beginning { app: apps::app_with(Protocol::Tcp, ends), start, search: start.elapsed() }
-                    });
+                        let app = apps::app_with(Protocol::Tcp, ends);
+                        if self.ways.leaves_alone(app.as_deref(), ends.destination.ip()) {
+                            continue;
+                        }
+                        let beginning = Beginning { app, start, search: start.elapsed() };
+                        self.begun.lock().unwrap().insert(ends, beginning);
+                    }
                     self.redirect_packet(&mut packet);
                 }
-                Protocol::Udp => {
-                    if !self.calls.send(&packet) {
-                        self.calls.begin(ends);
-                        self.calls.send(&packet);
-                    }
-                }
+                Protocol::Udp => self.calls.pass_on(ends, packet.payload()),
             }
         }
     }
@@ -232,6 +232,7 @@ impl Relay {
 
     /// Connects, and sends what the app has already said.
     async fn connect(&self, server: SocketAddr, first: Vec<u8>) -> io::Result<TcpStream> {
+        let server = self.ways.instead_of(server).unwrap_or(server);
         let way = self.ways.to(server.ip()).ok_or(io::ErrorKind::NetworkUnreachable)?;
         // On a thread of its own, because with tokio, both of these can lose a tick of Windows' clock.
         let connecting = spawn_blocking(move || network::connect(server, way, &first));
