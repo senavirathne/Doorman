@@ -37,8 +37,8 @@ pub(crate) struct Relay {
     pub redirects: Vec<Redirect>,
     pub rules: Rules,
     pub throttles: Mutex<Throttles>,
-    /// The program of each new connection, as Windows' filter has reported it.
-    pub reported: Mutex<HashMap<Ends, String>>,
+    /// The program of each new connection, as Windows' filter has reported it, and when.
+    pub reported: Mutex<HashMap<Ends, (String, Instant)>>,
 }
 
 impl Relay {
@@ -75,8 +75,7 @@ impl Relay {
                     tokio::spawn(async move {
                         let redirect = relay.redirect(other_end.is_ipv4());
                         if let Some(ends) = redirect.original(other_end) {
-                            relay.pass(app, ends).await;
-                            redirect.end(other_end);
+                            relay.pass(app, ends, || redirect.end(other_end)).await;
                         }
                     });
                 }
@@ -85,7 +84,7 @@ impl Relay {
         }
     }
 
-    async fn pass(&self, mut app: TcpStream, ends: Ends) {
+    async fn pass(&self, mut app: TcpStream, ends: Ends, after: impl FnOnce()) {
         let start = Instant::now();
         // Now, because it may close the connection soon.
         let owner = apps::owner(Protocol::Tcp, ends).unwrap_or_default();
@@ -104,19 +103,37 @@ impl Relay {
             let _ = SockRef::from(&app).set_linger(Some(Duration::ZERO)); // the app notices it at once
         }
         drop(app);
+        after();
         let result = result.map_or_else(|reason| reason, |()| "allowed".to_string());
-        let reported = self.reported.lock().unwrap().remove(&ends);
+        let time = start.elapsed();
+        let reported = self.report(&ends).await;
         let counts = [sent, received].map(|count| count.load(Ordering::Relaxed));
         println!(
-            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms",
+            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms\t{}",
             path.as_deref().unwrap_or("?"),
-            reported.as_deref().unwrap_or("?"),
+            reported.as_ref().map_or("?", |(app, _)| app),
             site.as_ref().map_or("?".to_string(), Hostname::to_string),
             ends.destination,
             counts[0],
             counts[1],
-            start.elapsed().as_millis(),
+            time.as_millis(),
+            reported.as_ref().map_or("no report".into(), |(_, at)| {
+                format!("reported after {} ms", at.saturating_duration_since(start).as_millis())
+            }),
         );
+    }
+
+    /// What Windows' filter has reported. It can take a while, so this is only for the log.
+    async fn report(&self, ends: &Ends) -> Option<(String, Instant)> {
+        const LONGEST: Duration = Duration::from_secs(5);
+        let end = Instant::now() + LONGEST;
+        loop {
+            let report = self.reported.lock().unwrap().remove(ends);
+            if report.is_some() || Instant::now() > end {
+                return report;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     async fn pass_on(

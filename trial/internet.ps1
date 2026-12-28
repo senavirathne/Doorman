@@ -1,0 +1,67 @@
+# internet.ps1: everything on this PC passes Doorman, also the connection to GitHub. Real apps ask for real sites.
+. $PSScriptRoot/common.ps1
+$edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+
+# Loads a page with Edge, the way that people do, but without a window.
+function Get-Page([string]$address, [string[]]$options) {
+    $file = "$out/edge-$([guid]::NewGuid().ToString('n').Substring(0, 6))"
+    $words = @('--headless', '--disable-gpu', '--no-first-run', "--user-data-dir=$file") + $options + '--dump-dom', $address
+    Start-Process $edge $words -RedirectStandardOutput "$file.txt" -RedirectStandardError "$file-errors.txt" -Wait
+    Get-Content "$file.txt" -Raw
+}
+
+function Test-InLog([string]$app, [string]$site) {
+    [bool](Get-Log | Select-String "^tcp\t[^\t]*$([regex]::Escape($app))\t[^\t]*\t$([regex]::Escape($site))\t")
+}
+
+Write-Host "Way to the internet before: $((Find-NetRoute -RemoteIPAddress 8.8.8.8 | Select-Object -Last 1).InterfaceAlias)"
+$doorman = Start-Trial doorman 'run', '--refuse-quic', '--block-site', 'blocked.example.com', '--block-site', 'neverssl.com', '--seconds', 420
+Write-Host "Way to the internet now: $((Find-NetRoute -RemoteIPAddress 8.8.8.8 | Select-Object -Last 1).InterfaceAlias)"
+
+Write-Host '== Apps'
+Check 'curl' { (& $curl --silent --show-error --max-time 20 https://example.com/) -match 'Example Domain' }
+Check 'PowerShell' { (Invoke-WebRequest https://www.wikipedia.org/ -TimeoutSec 20).StatusCode -eq 200 }
+Check 'Git' { (git ls-remote https://github.com/senavirathne/Doorman.git HEAD) -match '^[0-9a-f]{40}\s+HEAD' }
+Check 'Node' { (node -e "fetch('https://registry.npmjs.org/').then(it => console.log('status', it.status))") -match 'status 200' }
+Check 'Python' { (python -c "import urllib.request as it; print('status', it.urlopen('https://pypi.org/simple/pip/').status)") -match 'status 200' }
+Check 'Edge' { (Get-Page https://www.rust-lang.org/) -match 'Rust' }
+$file = "$out/Doorman.pkg"
+& $curl --silent --location --output $file https://github.com/senavirathne/Doorman/releases/download/v0.7.6/Doorman.pkg
+Check 'a file of 8 MB arrives unchanged' { (Get-FileHash $file).Hash -eq 'b13e8b84766c200a44d69a8a7b3671d4468b4868325251e288c91d4ac9bbc162' }
+Check 'a blocked site is out of reach' { (& $curl --silent --show-error --max-time 10 http://neverssl.com/ 2>&1) -match 'reset|Recv failure' }
+
+Write-Host '== What Doorman knows about them'
+Start-Sleep 6
+foreach ($pair in @(@('curl.exe', 'example.com'), @('pwsh.exe', 'www.wikipedia.org'), @('node.exe', 'registry.npmjs.org'), @('python.exe', 'pypi.org'), @('msedge.exe', 'www.rust-lang.org'), @('curl.exe', 'neverssl.com'))) {
+    Check "$($pair[0]) at $($pair[1])" { Test-InLog $pair[0] $pair[1] }
+}
+
+Write-Host '== Encrypted names (ECH), with encrypted questions for addresses (DoH)'
+$policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+New-Item $policy -Force | Out-Null
+Set-ItemProperty $policy DnsOverHttpsMode secure
+Set-ItemProperty $policy DnsOverHttpsTemplates 'https://cloudflare-dns.com/dns-query'
+Set-ItemProperty $policy EncryptedClientHelloEnabled 1 -Type DWord
+$page = Get-Page https://crypto.cloudflare.com/cdn-cgi/trace
+Write-Host "        Edge says: $(($page -split "`n" | Select-String '^(sni|http|tls)=') -join ', ')"
+Start-Sleep 6
+Write-Host "        Doorman says: $((Get-Log | Select-String 'msedge.exe\t.*(cloudflare|ech)' | ForEach-Object { ($_ -split "`t")[3] } | Sort-Object -Unique) -join ', ')"
+Remove-Item $policy -Recurse
+
+Write-Host '== What Windows thinks of the network'
+Get-NetConnectionProfile | Format-Table InterfaceAlias, NetworkCategory, IPv4Connectivity, IPv6Connectivity -AutoSize | Out-String | Write-Host
+Write-Host "        ping: $((ping.exe -n 2 1.1.1.1 | Select-String 'Received|TTL') -join '; ')"
+
+Check 'Doorman still runs' { -not $doorman.HasExited }
+Check 'Doorman ends' { Stop-Doorman $doorman; $doorman.ExitCode -eq 0 }
+Check 'the internet works as before' { (& $curl --silent --max-time 20 https://example.com/) -match 'Example Domain' }
+
+Write-Host '== All connections'
+$lines = Get-Log | Select-String '^tcp' | ForEach-Object { , ($_.Line -split "`t") }
+$sites = $lines | Where-Object { $_[4] -match ':(443|80)$' }
+Write-Host "$($lines.Count) connections. App known from the table: $(@($lines | Where-Object { $_[1] -ne '?' }).Count), from the filter's events: $(@($lines | Where-Object { $_[2] -ne '?' }).Count)"
+Write-Host "$($sites.Count) of them to web sites, name known: $(@($sites | Where-Object { $_[3] -ne '?' }).Count)"
+$delays = @($lines | ForEach-Object { if ($_[9] -match 'after (\d+) ms') { [int]$Matches[1] } } | Sort-Object)
+if ($delays) { Write-Host "The events came after $($delays[0]) to $($delays[-1]) ms, half of them after $($delays[[int]($delays.Count / 2)]) ms or more" }
+Get-Log | Write-Host
+exit $script:failed

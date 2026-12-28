@@ -80,7 +80,7 @@ pub fn run(settings: &Settings) -> io::Result<()> {
     let watch = Watch::new(move |decided| {
         let mut reported = watching.reported.lock().unwrap();
         if decided.is_allowed && ADDRESSES.contains(&decided.ends.source.ip()) && reported.len() < 100_000 {
-            reported.insert(decided.ends, decided.app);
+            reported.insert(decided.ends, (decided.app, Instant::now()));
         }
     })?;
     for listener in listeners {

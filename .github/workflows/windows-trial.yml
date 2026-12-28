@@ -13,34 +13,59 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: pwsh
+    working-directory: trial
+
 jobs:
-  trial:
-    name: ${{ matrix.name }}
+  build:
+    name: Build for ${{ matrix.kind }}
+    strategy:
+      matrix:
+        include:
+          - { kind: x64, runner: windows-2025 }
+          - { kind: ARM64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          cargo build --release
+          cargo test --release
+          ./facts.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: trial-${{ matrix.kind }}
+          path: trial/target/release/doorman-trial.exe
+
+  test:
+    name: ${{ matrix.kind }}, ${{ matrix.part }}
+    needs: build
     strategy:
       fail-fast: false
       matrix:
+        kind: [x64, ARM64]
+        part:
+          - test
+          - filter
+          - internet
+          - measure 100 10 6
+          - measure 1000 2 6
+          - measure 1000 2 3 1500
+          - measure 10000 0 3
         include:
-          - { name: Intel or AMD, runner: windows-2025, wintun: amd64 }
-          - { name: ARM, runner: windows-11-arm, wintun: arm64 }
+          - { kind: x64, runner: windows-2025, wintun: amd64 }
+          - { kind: ARM64, runner: windows-11-arm, wintun: arm64 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
-    defaults:
-      run:
-        shell: pwsh
-        working-directory: trial
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-
-      - name: Build
-        run: |
-          cargo build --release
-          cargo test --release
-
-      - name: Get Wintun from its maker
-        run: ./get-wintun.ps1 ${{ matrix.wintun }}
-
-      - name: Facts
-        run: ./facts.ps1
-
-      - name: Test
-        run: ./test.ps1
+      - uses: actions/download-artifact@v8
+        with:
+          name: trial-${{ matrix.kind }}
+          path: trial/target/release
+      - run: ./get-wintun.ps1 ${{ matrix.wintun }}
+      - run: |
+          $name, $words = '${{ matrix.part }}' -split ' '
+          & "./$name.ps1" @words
