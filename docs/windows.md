@@ -104,6 +104,8 @@ Over all of this, ping and tracert worked, devices at home stayed reachable, oth
 - **Doorman holds the first packet of a connection until it knows the app.** The app waits for the answer in the meantime, so it can't be gone. A question to the person fits into the same place.
 - **Doorman waits when the adapter is full**, up to 10 ms. On an overloaded PC, it lost a few hundred packets before.
 - **Connections to servers are opened on a thread that waits.** tokio's own way sometimes lost a tick of Windows' clock, up to 25 ms.
+- **Nothing that can wait may run where connections wait.** At first, Doorman wrote its log there. Windows sometimes needed up to 0.8 s for a single line, and a web page with 50 new connections took 0.1 to 0.6 s longer. Now a thread of its own writes the log.
+- **One look at Windows' list of connections has to do for all new ones.** Windows doesn't tell about a single connection. With thousands of them, each look takes 1 to 3 ms.
 - **An encrypted name (ECH) is an unknown site.** Doorman only sees a stand-in, such as `cloudflare-ech.com`. A rule can be for unknown sites.
 
 **Networks**
