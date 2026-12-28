@@ -63,7 +63,8 @@ fi
 ls -la "$work/windows.iso"
 
 # What the virtual machine gets from here.
-xorriso -as mkisofs -quiet -J -r -o "$work/answers.iso" "$here/autounattend.xml" "$here/set-up.ps1" "$here/agent.ps1"
+xorriso -as mkisofs -quiet -J -r -o "$work/answers.iso" "$here/autounattend.xml" "$here/SetupComplete.cmd" "$here/set-up.ps1" \
+    "$here/agent.ps1"
 get() { echo "$2"; curl -sSL --fail --retry 3 -o "$work/files/$1" "$2"; }
 version=7.7.0
 get powershell.zip "https://github.com/PowerShell/PowerShell/releases/download/v$version/PowerShell-$version-win-x64.zip"

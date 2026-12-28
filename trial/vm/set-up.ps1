@@ -1,4 +1,6 @@
-# Runs once in the new Windows: from now on, the tests can give it tasks.
+# Runs once in the new Windows: from now on, the tests can give it tasks. SetupComplete.cmd starts this. The first login does
+# so too, for the case that Windows has left that out.
+if (Test-Path C:\trial\agent.ps1) { exit }
 Start-Transcript C:\set-up.txt
 New-Item C:\trial -ItemType Directory -Force | Out-Null
 Copy-Item "$PSScriptRoot\agent.ps1" C:\trial
