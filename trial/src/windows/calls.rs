@@ -12,9 +12,10 @@ use tokio::net::UdpSocket;
 use tokio::runtime::Handle;
 use tokio::time::timeout;
 
+use super::apps::Look;
 use super::ways::Ways;
 use super::wintun::Adapter;
-use super::{apps, network, relay};
+use super::{network, relay};
 use crate::doorman::quic::refuse_quic;
 use crate::log;
 use crate::name_servers::QUESTIONS;
@@ -72,9 +73,9 @@ impl Calls {
     }
 
     /// Passes on what an app sends. If this is the first of it, a call begins.
-    pub fn pass_on(&self, ends: Ends, payload: &[u8]) {
+    pub fn pass_on(&self, ends: Ends, payload: &[u8], look: &Look) {
         if !self.send(ends, payload) {
-            self.begin(ends);
+            self.begin(ends, look);
             self.send(ends, payload);
         }
     }
@@ -107,7 +108,8 @@ impl Calls {
             let is_open = call.received.load(Ordering::Relaxed) == 0 && call.begin.elapsed() < LONGEST_WAIT;
             let question = call.question.lock().unwrap().clone();
             if is_open && !question.is_empty() {
-                self.pass_on(Ends { source: key.app, destination: key.instead_of.unwrap_or(server) }, &question);
+                let ends = Ends { source: key.app, destination: key.instead_of.unwrap_or(server) };
+                self.pass_on(ends, &question, &Look::default());
             }
         }
     }
@@ -131,14 +133,14 @@ impl Calls {
         self.refused.load(Ordering::Relaxed)
     }
 
-    fn begin(&self, ends: Ends) {
-        if let Err(error) = self.try_to_begin(ends) {
+    fn begin(&self, ends: Ends, look: &Look) {
+        if let Err(error) = self.try_to_begin(ends, look) {
             log!("problem\tcan’t pass on UDP to {}: {error}", ends.destination);
         }
     }
 
-    fn try_to_begin(&self, ends: Ends) -> io::Result<()> {
-        let app = apps::app_with(Protocol::Udp, ends);
+    fn try_to_begin(&self, ends: Ends, look: &Look) -> io::Result<()> {
+        let app = look.app_with(Protocol::Udp, ends);
         if self.ways.leaves_alone(app.as_deref(), ends.destination) {
             return Ok(());
         }

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::iter;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -15,7 +16,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout_at;
 
-use super::apps;
+use super::apps::Look;
 use super::calls::Calls;
 use super::network;
 use super::pings::Pings;
@@ -47,8 +48,8 @@ pub(crate) struct Relay {
     pub reported: Mutex<HashMap<Ends, (String, Instant)>>,
     /// New connections that the listener hasn't got yet.
     pub begun: Mutex<HashMap<Ends, Beginning>>,
-    /// First packets on their way to `welcome`.
-    pub newcomers: Sender<Vec<u8>>,
+    /// First packets on their way to `welcome`, and when they came.
+    pub newcomers: Sender<(Instant, Vec<u8>)>,
 }
 
 /// What `welcome` knows about a new connection.
@@ -80,7 +81,7 @@ impl Relay {
                 Protocol::Udp => !self.calls.send(ends, packet.payload()),
             };
             if is_new {
-                let _ = self.newcomers.send(packet.bytes().to_vec()); // it only fails when Doorman ends
+                let _ = self.newcomers.send((Instant::now(), packet.bytes().to_vec())); // it only fails when Doorman ends
             } else if packet.protocol() == Protocol::Tcp {
                 self.redirect_packet(&mut packet);
             }
@@ -90,24 +91,28 @@ impl Relay {
 
     /// Finds out which app begins a connection, and only then lets it begin. The app waits for the answer in the meantime,
     /// so even one that quits right after is still there.
-    pub fn welcome(&self, newcomers: Receiver<Vec<u8>>) {
-        for mut bytes in newcomers {
-            let mut packet = Packet::read(&mut bytes).expect("this has been a packet before");
-            let ends = packet.ends();
-            match packet.protocol() {
-                Protocol::Tcp => {
-                    if !self.begun.lock().unwrap().contains_key(&ends) {
-                        let start = Instant::now();
-                        let app = apps::app_with(Protocol::Tcp, ends);
-                        if self.ways.leaves_alone(app.as_deref(), ends.destination) {
-                            continue;
+    pub fn welcome(&self, newcomers: Receiver<(Instant, Vec<u8>)>) {
+        while let Ok(first) = newcomers.recv() {
+            // For a web page, many come at once.
+            let waiting: Vec<(Instant, Vec<u8>)> = iter::once(first).chain(newcomers.try_iter()).collect();
+            let look = Look::default();
+            for (start, mut bytes) in waiting {
+                let mut packet = Packet::read(&mut bytes).expect("this has been a packet before");
+                let ends = packet.ends();
+                match packet.protocol() {
+                    Protocol::Tcp => {
+                        if !self.begun.lock().unwrap().contains_key(&ends) {
+                            let app = look.app_with(Protocol::Tcp, ends);
+                            if self.ways.leaves_alone(app.as_deref(), ends.destination) {
+                                continue;
+                            }
+                            let beginning = Beginning { app, start, search: start.elapsed() };
+                            self.begun.lock().unwrap().insert(ends, beginning);
                         }
-                        let beginning = Beginning { app, start, search: start.elapsed() };
-                        self.begun.lock().unwrap().insert(ends, beginning);
+                        self.redirect_packet(&mut packet);
                     }
-                    self.redirect_packet(&mut packet);
+                    Protocol::Udp => self.calls.pass_on(ends, packet.payload(), &look),
                 }
-                Protocol::Udp => self.calls.pass_on(ends, packet.payload()),
             }
         }
     }
@@ -122,21 +127,6 @@ impl Relay {
 
     fn redirect(&self, is_ipv4: bool) -> &Redirect {
         &self.redirects[usize::from(!is_ipv4)]
-    }
-
-    /// An experiment: the same on a thread of its own.
-    pub fn accept_here(self: &Arc<Self>, listener: &std::net::TcpListener, runtime: &tokio::runtime::Handle) {
-        while let Ok((app, other_end)) = listener.accept() {
-            let relay = self.clone();
-            runtime.spawn(async move {
-                app.set_nonblocking(true).expect("this can't fail");
-                let app = TcpStream::from_std(app).expect("this can't fail");
-                let redirect = relay.redirect(other_end.is_ipv4());
-                if let Some(ends) = redirect.original(other_end) {
-                    relay.pass(app, ends, || redirect.end(other_end)).await;
-                }
-            });
-        }
     }
 
     pub async fn accept(self: Arc<Self>, listener: TcpListener) {

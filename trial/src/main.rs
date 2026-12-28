@@ -5,7 +5,7 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
-use doorman_trial::{measure, server};
+use doorman_trial::{log, measure, server};
 
 const HELP: &str = "\
 trial serve <address>              the servers of the test network, for a real line
@@ -29,18 +29,16 @@ trial forget
 trial remove-driver";
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let words: Vec<String> = std::env::args().skip(1).collect();
+    let result = run(&std::env::args().skip(1).collect::<Vec<_>>());
+    log::finish();
+    result
+}
+
+fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["serve", address] => Ok(tokio::runtime::Runtime::new()?.block_on(server::run(address.parse()?))?),
         ["measure", address, time] => {
             println!("{}", measure::measure(address.parse()?, seconds(time)?)?);
-            Ok(())
-        }
-        ["connect", address, count] => {
-            for (what, delays) in ["open", "answered"].iter().zip(measure::connect(address.parse()?, count.parse()?)?) {
-                let [half, most, nearly_all, all] = [50, 95, 99, 100].map(|percent| delays.percentile(percent));
-                println!("{what:9} {half:8.1} {most:8.1} {nearly_all:8.1} {all:8.1}");
-            }
             Ok(())
         }
         ["quick", address, count] => {

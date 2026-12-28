@@ -49,7 +49,7 @@ function Get-Median($numbers) {
 
 function Show-Comparison([string]$title, [string]$with) {
     Write-Host "`n== ${title}: $speed Mbit/s, $delay ms each way, MTU $mtu, $rounds rounds, medians (lowest to highest)"
-    $names = 'download', 'upload', 'idle', 'idle_95', 'under_load', 'under_load_95', 'connecting', 'connecting_95', 'new_connections', 'new_connections_95', 'idle_lost', 'under_load_lost'
+    $names = 'download', 'upload', 'idle', 'idle_95', 'under_load', 'under_load_95', 'connecting', 'connecting_95', 'new_connections', 'new_connections_95', 'page', 'page_95', 'page_lost', 'idle_lost', 'under_load_lost'
     $lines = foreach ($name in $names) {
         $values = foreach ($way in 'without', $with) {
             $numbers = $results.$way.$name

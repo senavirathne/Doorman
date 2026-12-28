@@ -1,11 +1,13 @@
 //! Which app has a connection.
 
+use std::cell::OnceCell;
 use std::ffi::c_void;
 use std::io;
 use std::mem;
 use std::net::{IpAddr, SocketAddr};
 use std::ptr;
 use std::slice;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -20,16 +22,75 @@ use windows_sys::Win32::System::Threading::{
 use super::check;
 use crate::packet::{Ends, Protocol};
 
-/// The program that has this end of a connection. None if Windows doesn't say, or if it is gone.
-pub fn app_with(protocol: Protocol, ends: Ends) -> Option<String> {
-    owner(protocol, ends).unwrap_or_default().and_then(path_of)
+/// One look at the sockets of this PC. Windows doesn't tell about a single one, and with thousands of them, its answer takes
+/// milliseconds. So one look is for all that wait for an answer.
+#[derive(Default)]
+pub struct Look {
+    /// TCP and UDP, each for IPv4 and IPv6. Doorman only reads what it needs.
+    tables: [[OnceCell<Vec<Socket>>; 2]; 2],
 }
 
-/// None if nobody has the connection any more.
-fn owner(protocol: Protocol, ends: Ends) -> io::Result<Option<u32>> {
-    match protocol {
-        Protocol::Tcp => owner_of_connection(ends),
-        Protocol::Udp => owner_of_port(ends.source),
+struct Socket {
+    port: u16,
+    /// UDP has no connections: a socket can send to anyone.
+    server: Option<SocketAddr>,
+    process: u32,
+}
+
+impl Look {
+    /// The program that has this end of a connection. None if Windows doesn't say, or if it is gone.
+    pub fn app_with(&self, protocol: Protocol, ends: Ends) -> Option<String> {
+        let is_ipv6 = ends.source.is_ipv6();
+        let server = (protocol == Protocol::Tcp).then_some(ends.destination);
+        let find = |is_ipv6| {
+            let mut sockets = self.sockets(protocol, is_ipv6).iter();
+            sockets.find(|socket| socket.port == ends.source.port() && socket.server == server)
+        };
+        // For UDP, one for IPv6 can also send over IPv4.
+        let socket = find(is_ipv6).or_else(|| if protocol == Protocol::Udp { find(true) } else { None })?;
+        path_of(socket.process)
+    }
+
+    fn sockets(&self, protocol: Protocol, is_ipv6: bool) -> &[Socket] {
+        self.tables[usize::from(protocol == Protocol::Udp)][usize::from(is_ipv6)].get_or_init(|| {
+            let sockets = match (protocol, is_ipv6) {
+                (Protocol::Tcp, false) => tcp_table::<MIB_TCPROW_OWNER_PID>(AF_INET),
+                (Protocol::Tcp, true) => tcp_table::<MIB_TCP6ROW_OWNER_PID>(AF_INET6),
+                (Protocol::Udp, false) => udp_table::<MIB_UDPROW_OWNER_PID>(AF_INET),
+                (Protocol::Udp, true) => udp_table::<MIB_UDP6ROW_OWNER_PID>(AF_INET6),
+            };
+            sockets.unwrap_or_default()
+        })
+    }
+}
+
+fn port(port: u32) -> u16 {
+    u16::from_be(port as u16)
+}
+
+impl From<&MIB_TCPROW_OWNER_PID> for Socket {
+    fn from(row: &MIB_TCPROW_OWNER_PID) -> Self {
+        let server = SocketAddr::new(IpAddr::V4(u32::from_be(row.dwRemoteAddr).into()), port(row.dwRemotePort));
+        Self { port: port(row.dwLocalPort), server: Some(server), process: row.dwOwningPid }
+    }
+}
+
+impl From<&MIB_TCP6ROW_OWNER_PID> for Socket {
+    fn from(row: &MIB_TCP6ROW_OWNER_PID) -> Self {
+        let server = SocketAddr::new(IpAddr::V6(row.ucRemoteAddr.into()), port(row.dwRemotePort));
+        Self { port: port(row.dwLocalPort), server: Some(server), process: row.dwOwningPid }
+    }
+}
+
+impl From<&MIB_UDPROW_OWNER_PID> for Socket {
+    fn from(row: &MIB_UDPROW_OWNER_PID) -> Self {
+        Self { port: port(row.dwLocalPort), server: None, process: row.dwOwningPid }
+    }
+}
+
+impl From<&MIB_UDP6ROW_OWNER_PID> for Socket {
+    fn from(row: &MIB_UDP6ROW_OWNER_PID) -> Self {
+        Self { port: port(row.dwLocalPort), server: None, process: row.dwOwningPid }
     }
 }
 
@@ -53,64 +114,51 @@ fn path_of(process: u32) -> Option<String> {
     }
 }
 
-fn owner_of_connection(ends: Ends) -> io::Result<Option<u32>> {
-    let port = |port: u32| u16::from_be(port as u16);
-    if ends.source.is_ipv4() {
-        let rows = tcp_table::<MIB_TCPROW_OWNER_PID>(AF_INET)?;
-        let server = |row: &MIB_TCPROW_OWNER_PID| {
-            SocketAddr::new(IpAddr::V4(u32::from_be(row.dwRemoteAddr).into()), port(row.dwRemotePort))
-        };
-        let row =
-            rows.iter().find(|row| port(row.dwLocalPort) == ends.source.port() && server(row) == ends.destination);
-        return Ok(row.map(|row| row.dwOwningPid));
-    }
-    let rows = tcp_table::<MIB_TCP6ROW_OWNER_PID>(AF_INET6)?;
-    let server =
-        |row: &MIB_TCP6ROW_OWNER_PID| SocketAddr::new(IpAddr::V6(row.ucRemoteAddr.into()), port(row.dwRemotePort));
-    let row = rows.iter().find(|row| port(row.dwLocalPort) == ends.source.port() && server(row) == ends.destination);
-    Ok(row.map(|row| row.dwOwningPid))
-}
-
-/// UDP has no connections: a socket can send to anyone. One for IPv6 can also be for IPv4.
-fn owner_of_port(app: SocketAddr) -> io::Result<Option<u32>> {
-    let port = |port: u32| u16::from_be(port as u16);
-    let v4 = || -> io::Result<Option<u32>> {
-        let rows = udp_table::<MIB_UDPROW_OWNER_PID>(AF_INET)?;
-        Ok(rows.iter().find(|row| port(row.dwLocalPort) == app.port()).map(|row| row.dwOwningPid))
-    };
-    let v6 = || -> io::Result<Option<u32>> {
-        let rows = udp_table::<MIB_UDP6ROW_OWNER_PID>(AF_INET6)?;
-        Ok(rows.iter().find(|row| port(row.dwLocalPort) == app.port()).map(|row| row.dwOwningPid))
-    };
-    if app.is_ipv4() { Ok(v4()?.or(v6()?)) } else { v6() }
-}
-
-fn tcp_table<Row: Copy>(family: u16) -> io::Result<Vec<Row>> {
+fn tcp_table<Row>(family: u16) -> io::Result<Vec<Socket>>
+where
+    for<'a> &'a Row: Into<Socket>,
+{
     // SAFETY: the buffer is as long as it says.
-    table(|buffer, length| unsafe { GetExtendedTcpTable(buffer, length, 0, family.into(), TCP_TABLE_OWNER_PID_ALL, 0) })
+    table::<Row>(|buffer, length| unsafe {
+        GetExtendedTcpTable(buffer, length, 0, family.into(), TCP_TABLE_OWNER_PID_ALL, 0)
+    })
 }
 
-fn udp_table<Row: Copy>(family: u16) -> io::Result<Vec<Row>> {
+fn udp_table<Row>(family: u16) -> io::Result<Vec<Socket>>
+where
+    for<'a> &'a Row: Into<Socket>,
+{
     // SAFETY: the buffer is as long as it says.
-    table(|buffer, length| unsafe { GetExtendedUdpTable(buffer, length, 0, family.into(), UDP_TABLE_OWNER_PID, 0) })
+    table::<Row>(|buffer, length| unsafe {
+        GetExtendedUdpTable(buffer, length, 0, family.into(), UDP_TABLE_OWNER_PID, 0)
+    })
 }
 
 /// Reads a table: the number of its rows, and then the rows.
-fn table<Row: Copy>(read: impl Fn(*mut c_void, *mut u32) -> u32) -> io::Result<Vec<Row>> {
-    let mut length = 32 << 10;
+fn table<Row>(read: impl Fn(*mut c_void, *mut u32) -> u32) -> io::Result<Vec<Socket>>
+where
+    for<'a> &'a Row: Into<Socket>,
+{
+    /// The most that was needed until now, so that Windows seldom has to look twice.
+    static LENGTH: AtomicU32 = AtomicU32::new(32 << 10);
+    let mut length = LENGTH.load(Ordering::Relaxed);
     loop {
         let mut buffer = vec![0u64; (length as usize).div_ceil(8)];
         length = (buffer.len() * 8) as u32;
         match read(buffer.as_mut_ptr().cast(), &mut length) {
-            ERROR_INSUFFICIENT_BUFFER => length += 4 << 10, // more connections can come in the meantime
+            ERROR_INSUFFICIENT_BUFFER => {
+                length += length / 4; // more connections can come in the meantime
+                LENGTH.fetch_max(length, Ordering::Relaxed);
+            }
             result => {
                 check(result)?;
                 // SAFETY: Windows has filled the buffer with a table of these rows.
-                return Ok(unsafe {
+                let rows = unsafe {
                     let count = ptr::read(buffer.as_ptr().cast::<u32>()) as usize;
                     let start = buffer.as_ptr().cast::<u8>().add(mem::size_of::<u32>().max(mem::align_of::<Row>()));
-                    slice::from_raw_parts(start.cast::<Row>(), count).to_vec()
-                });
+                    slice::from_raw_parts(start.cast::<Row>(), count)
+                };
+                return Ok(rows.iter().map(Into::into).collect());
             }
         }
     }

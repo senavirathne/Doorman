@@ -12,6 +12,8 @@ use socket2::SockRef;
 use crate::server::{ECHO, WEB};
 
 const CONNECTIONS: usize = 4;
+/// A web page opens many connections at once.
+const CONNECTIONS_OF_A_PAGE: usize = 50;
 /// Each connection needs a moment until it is as fast as the line.
 const RUN_UP: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(2);
@@ -26,6 +28,8 @@ pub struct Measurement {
     pub connecting: Delays,
     /// Until it has its first answer.
     pub new_connections: Delays,
+    /// Until each of the new connections has its first answer.
+    pub page: Delays,
 }
 
 /// Takes about four times as long.
@@ -34,7 +38,9 @@ pub fn measure(server: IpAddr, time: Duration) -> io::Result<Measurement> {
     let [connecting, new_connections] = connect(server, 100)?;
     let download = download(server, time, || Ok(()))?.0;
     let under_load = self::download(server, time, || echo(server, time - RUN_UP))?.1;
-    Ok(Measurement { download, upload: upload(server, time)?, idle, under_load, connecting, new_connections })
+    let upload = upload(server, time)?;
+    let page = pages(server, 20)?;
+    Ok(Measurement { download, upload, idle, under_load, connecting, new_connections, page })
 }
 
 /// Lets something else happen as soon as the line is full. Returns the speed, too.
@@ -127,21 +133,43 @@ fn echo(server: IpAddr, time: Duration) -> io::Result<Delays> {
     })
 }
 
-pub fn connect(server: IpAddr, count: usize) -> io::Result<[Delays; 2]> {
+fn connect(server: IpAddr, count: usize) -> io::Result<[Delays; 2]> {
     let (mut opened, mut answered) = (Vec::new(), Vec::new());
     for _ in 0..count {
         let start = Instant::now();
-        let mut stream = TcpStream::connect(SocketAddr::new(server, WEB))?;
+        let stream = TcpStream::connect(SocketAddr::new(server, WEB))?;
         opened.push(start.elapsed());
-        stream.set_read_timeout(Some(LONGEST))?;
-        stream.write_all(b"GET / HTTP/1.1\r\nHost: connect.example\r\n\r\n")?;
-        let mut answer = [0; 1];
-        if stream.read(&mut answer).is_ok_and(|length| length == 1) {
+        if has_answer(stream, "connect.example")? {
             answered.push(start.elapsed());
         }
         thread::sleep(Duration::from_millis(5));
     }
     Ok([opened, answered].map(|delays| Delays::new(delays, count)))
+}
+
+fn pages(server: IpAddr, count: usize) -> io::Result<Delays> {
+    let mut delays = Vec::new();
+    for _ in 0..count {
+        let start = Instant::now();
+        let connection = || has_answer(TcpStream::connect(SocketAddr::new(server, WEB))?, "page.example");
+        let is_complete = thread::scope(|scope| {
+            let connections: Vec<_> = (0..CONNECTIONS_OF_A_PAGE).map(|_| scope.spawn(connection)).collect();
+            let mut answers = connections.into_iter().map(|it| it.join().expect("no part of this panics"));
+            answers.try_fold(true, |all, answer| io::Result::Ok(answer? && all))
+        })?;
+        if is_complete {
+            delays.push(start.elapsed());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(Delays::new(delays, count))
+}
+
+/// Asks for a page. Returns false if no answer comes.
+fn has_answer(mut stream: TcpStream, name: &str) -> io::Result<bool> {
+    stream.set_read_timeout(Some(LONGEST))?;
+    stream.write_all(format!("GET / HTTP/1.1\r\nHost: {name}\r\n\r\n").as_bytes())?;
+    Ok(stream.read(&mut [0; 1]).is_ok_and(|length| length == 1))
 }
 
 fn mbits(bytes: u64, time: Duration) -> f64 {
@@ -181,6 +209,7 @@ impl fmt::Display for Measurement {
             ("under_load", &self.under_load),
             ("connecting", &self.connecting),
             ("new_connections", &self.new_connections),
+            ("page", &self.page),
         ] {
             let (median, slow, lost) = (delays.percentile(50), delays.percentile(95), delays.lost());
             write!(formatter, r#","{name}":{median:.3},"{name}_95":{slow:.3},"{name}_lost":{lost:.2}"#)?;
