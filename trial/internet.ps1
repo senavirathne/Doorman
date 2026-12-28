@@ -50,8 +50,6 @@ Remove-Item $policy -Recurse
 
 Write-Host '== What Windows thinks of the network'
 Get-NetConnectionProfile | Format-Table InterfaceAlias, NetworkCategory, IPv4Connectivity, IPv6Connectivity -AutoSize | Out-String | Write-Host
-Check 'ping' { (ping.exe -n 2 1.1.1.1 | Out-String) -match 'Received = [12]' } # GitHub's network may not let it through
-Write-Host "        ping: $((ping.exe -n 2 1.1.1.1 | Select-String 'Received|TTL') -join '; ')"
 
 Check 'Doorman still runs' { -not $doorman.HasExited }
 Check 'Doorman ends' { Stop-Doorman $doorman; $doorman.ExitCode -eq 0 }

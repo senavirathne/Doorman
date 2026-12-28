@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use socket2::SockRef;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{ReadHalf, WriteHalf};
-use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::task::spawn_blocking;
 use tokio::time::timeout_at;
 
 use super::apps;
@@ -216,9 +217,11 @@ impl Relay {
 
     async fn connect(&self, server: SocketAddr) -> io::Result<TcpStream> {
         let way = self.ways.to(server.ip()).ok_or(io::ErrorKind::NetworkUnreachable)?;
-        let socket = if server.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
-        network::use_interface(&socket, server.is_ipv4(), way)?;
-        socket.connect(server).await
+        // On a thread of its own, because tokio's way to wait for this can lose a tick of Windows' clock: up to 16 ms.
+        let connecting = spawn_blocking(move || network::connect(server, way));
+        let connection = connecting.await.expect("no part of this panics")?;
+        connection.set_nonblocking(true)?;
+        TcpStream::from_std(connection)
     }
 }
 

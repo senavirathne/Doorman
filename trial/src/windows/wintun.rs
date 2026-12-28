@@ -53,21 +53,18 @@ impl Library {
         unsafe {
             Ok(Self {
                 module,
-                create_adapter: mem::transmute::<Function, _>(function(module, c"WintunCreateAdapter")?),
-                close_adapter: mem::transmute::<Function, _>(function(module, c"WintunCloseAdapter")?),
-                get_adapter_luid: mem::transmute::<Function, _>(function(module, c"WintunGetAdapterLUID")?),
-                get_running_driver_version: mem::transmute::<Function, _>(function(
-                    module,
-                    c"WintunGetRunningDriverVersion",
-                )?),
-                delete_driver: mem::transmute::<Function, _>(function(module, c"WintunDeleteDriver")?),
-                start_session: mem::transmute::<Function, _>(function(module, c"WintunStartSession")?),
-                end_session: mem::transmute::<Function, _>(function(module, c"WintunEndSession")?),
-                get_read_wait_event: mem::transmute::<Function, _>(function(module, c"WintunGetReadWaitEvent")?),
-                receive_packet: mem::transmute::<Function, _>(function(module, c"WintunReceivePacket")?),
-                release_receive_packet: mem::transmute::<Function, _>(function(module, c"WintunReleaseReceivePacket")?),
-                allocate_send_packet: mem::transmute::<Function, _>(function(module, c"WintunAllocateSendPacket")?),
-                send_packet: mem::transmute::<Function, _>(function(module, c"WintunSendPacket")?),
+                create_adapter: function(module, c"WintunCreateAdapter")?,
+                close_adapter: function(module, c"WintunCloseAdapter")?,
+                get_adapter_luid: function(module, c"WintunGetAdapterLUID")?,
+                get_running_driver_version: function(module, c"WintunGetRunningDriverVersion")?,
+                delete_driver: function(module, c"WintunDeleteDriver")?,
+                start_session: function(module, c"WintunStartSession")?,
+                end_session: function(module, c"WintunEndSession")?,
+                get_read_wait_event: function(module, c"WintunGetReadWaitEvent")?,
+                receive_packet: function(module, c"WintunReceivePacket")?,
+                release_receive_packet: function(module, c"WintunReleaseReceivePacket")?,
+                allocate_send_packet: function(module, c"WintunAllocateSendPacket")?,
+                send_packet: function(module, c"WintunSendPacket")?,
             })
         }
     }
@@ -80,11 +77,14 @@ impl Drop for Library {
     }
 }
 
-type Function = unsafe extern "system" fn() -> isize;
-
-fn function(module: HMODULE, name: &CStr) -> io::Result<Function> {
-    // SAFETY: the module is loaded, and the name ends with a 0.
-    unsafe { GetProcAddress(module, name.as_ptr().cast()) }.ok_or_else(io::Error::last_os_error)
+/// Finds a function in a library. `F` has to be its type.
+unsafe fn function<F: Copy>(module: HMODULE, name: &CStr) -> io::Result<F> {
+    // SAFETY: the module is loaded, the name ends with a 0, and the caller knows the type of the function.
+    unsafe {
+        let function = GetProcAddress(module, name.as_ptr().cast()).ok_or_else(io::Error::last_os_error)?;
+        assert_eq!(size_of::<F>(), size_of_val(&function), "this has to be the type of a function");
+        Ok(mem::transmute_copy(&function))
+    }
 }
 
 /// Removes the driver from Windows. It fails while an adapter is in use.
