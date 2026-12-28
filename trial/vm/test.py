@@ -126,6 +126,9 @@ def set_up():
 def clean_up():
     """Another test has used this Windows before."""
     machine.connect()
+    machine.qmp("system_reset")
+    machine.wait_until_ready(600)
+    time.sleep(10)
     subprocess.run([f"{HERE}/place.sh", "2", "2"], check=True)
     for number in 1, 2:
         machine.cable(number, False)
@@ -535,7 +538,9 @@ def test_commercial():
     run(MULLVAD + r"""
     if (-not (Test-Path $mullvad)) {
         curl.exe --silent --fail --output C:\trial\mullvad.exe http://192.168.100.1:8000/mullvad.exe
-        Start-Process C:\trial\mullvad.exe /S -Wait
+        $installer = Start-Process C:\trial\mullvad.exe /S -PassThru  # it starts the app, which stays
+        $installer.WaitForExit()
+        "installed: $($installer.ExitCode)"
         Start-Sleep 10
     }
     Get-Service *mullvad* | Format-Table Name, Status, StartType
