@@ -5,6 +5,7 @@ use std::ffi::c_void;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -28,6 +29,8 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// again so often, with this many milliseconds in between.
 const MORE_LOOKS: u32 = 20;
 const TIME_BETWEEN: u32 = 250;
+/// Nothing tells when a kill switch ends without a change of network. So Doorman looks from time to time while it is aside.
+const TIME_ASIDE: u32 = 2_000;
 /// Where Windows' own VPN (IKEv2) agrees on the keys with its server.
 const KEYS: [u16; 2] = [500, 4500];
 const WINDOWS_SERVICES: &str = r"C:\Windows\System32\svchost.exe";
@@ -50,6 +53,9 @@ pub struct Ways {
     names: RwLock<NameServers>,
     /// The DNS servers that Windows has for Doorman's adapter.
     announced: Mutex<Vec<IpAddr>>,
+    /// All connections go past Doorman.
+    is_aside: AtomicBool,
+    changes: Changes,
 }
 
 impl Ways {
@@ -63,6 +69,8 @@ impl Ways {
             others: RwLock::default(),
             names: RwLock::default(),
             announced: Mutex::default(),
+            is_aside: AtomicBool::new(false),
+            changes: Changes::new()?,
         };
         *ways.others.write().unwrap() = ways.read()?.1;
         ways.update_names()?;
@@ -110,6 +118,25 @@ impl Ways {
         is_vpn
     }
 
+    /// Leaves all connections to the others, or takes them back.
+    pub fn step_aside(&self, now: bool) -> io::Result<()> {
+        if self.is_aside.swap(now, Ordering::Relaxed) != now {
+            log!("network\tDoorman {}", if now { "steps aside" } else { "is back" });
+            self.update_routes()?;
+        }
+        Ok(())
+    }
+
+    fn is_aside(&self) -> bool {
+        self.is_aside.load(Ordering::Relaxed)
+    }
+
+    /// Lets `follow` look at once.
+    pub fn look_again(&self) {
+        // SAFETY: the event is open.
+        unsafe { SetEvent(self.changes.event) };
+    }
+
     /// Adapts to the routes and the DNS servers of the others.
     pub fn update(&self) -> io::Result<()> {
         self.update_routes()?;
@@ -132,7 +159,13 @@ impl Ways {
                 }
             }
         }
-        let wanted = if self.only.is_empty() { to_cover(&others) } else { self.only.clone() };
+        let wanted = if self.is_aside() {
+            Vec::new()
+        } else if self.only.is_empty() {
+            to_cover(&others)
+        } else {
+            self.only.clone()
+        };
         for prefix in &wanted {
             if !own.iter().any(|route| route.prefix == *prefix) {
                 network::add_route(*prefix, self.index, None)?;
@@ -168,7 +201,11 @@ impl Ways {
 
     /// Tells Windows which DNS servers Doorman's adapter has. This can take a while.
     pub fn announce_names(&self) -> io::Result<()> {
-        let servers: Vec<IpAddr> = self.names.read().unwrap().now().iter().map(SocketAddr::ip).collect();
+        let servers: Vec<IpAddr> = if self.is_aside() {
+            Vec::new()
+        } else {
+            self.names.read().unwrap().now().iter().map(SocketAddr::ip).collect()
+        };
         let mut announced = self.announced.lock().unwrap();
         if *announced != servers {
             names::set_servers(self.luid, &servers)?;
@@ -179,7 +216,6 @@ impl Ways {
 
     /// Adapts after each change, until the event `stop`.
     pub fn follow(&self, stop: HANDLE, mut on_change: impl FnMut() -> io::Result<()>) -> io::Result<()> {
-        let changes = Changes::new()?;
         let (mut looks, mut state) = (MORE_LOOKS, None);
         loop {
             let start = Instant::now();
@@ -200,11 +236,17 @@ impl Ways {
                 );
                 state = Some(now);
             }
-            let time = if looks > 0 { TIME_BETWEEN } else { INFINITE };
+            let time = if looks > 0 {
+                TIME_BETWEEN
+            } else if self.is_aside() {
+                TIME_ASIDE
+            } else {
+                INFINITE
+            };
             // SAFETY: both events are open.
-            match unsafe { WaitForMultipleObjects(2, [stop, changes.event].as_ptr(), 0, time) } {
+            match unsafe { WaitForMultipleObjects(2, [stop, self.changes.event].as_ptr(), 0, time) } {
                 WAIT_OBJECT_0 => return self.remove_ways(),
-                WAIT_TIMEOUT => looks -= 1,
+                WAIT_TIMEOUT => looks = looks.saturating_sub(1),
                 _ => {
                     thread::sleep(PAUSE);
                     looks = MORE_LOOKS;
@@ -229,6 +271,10 @@ struct Changes {
     event: HANDLE,
     notifications: [HANDLE; 3],
 }
+
+// SAFETY: Windows allows their use from any thread.
+unsafe impl Send for Changes {}
+unsafe impl Sync for Changes {}
 
 impl Changes {
     fn new() -> io::Result<Self> {

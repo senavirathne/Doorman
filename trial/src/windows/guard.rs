@@ -1,16 +1,17 @@
 //! Lets nothing go around Doorman, except for what a PC needs for its own network and for its VPNs.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, UdpSocket};
 use std::{env, io};
 
 use super::filter::{Condition, Direction, Filters, Verdict};
-use super::run::Settings;
+use super::run::{Settings, next};
 use crate::name_servers::QUESTIONS;
 use crate::routes::{Prefix, Route, on_their_own, own_networks};
 
 pub struct Guard<'a> {
     settings: &'a Settings,
     adapter: u64,
+    address: IpAddr,
     exceptions: Exceptions,
     filters: Option<Filters>,
     /// Whether nobody else's filters can block what Doorman permits for good.
@@ -24,20 +25,30 @@ struct Exceptions {
     vpn_servers: Vec<IpAddr>,
     /// Windows asks each of them through the adapter that it belongs to, such as one of a company's VPN.
     name_servers: Vec<IpAddr>,
+    /// While Doorman steps aside.
+    everywhere: bool,
 }
 
 impl<'a> Guard<'a> {
-    pub fn new(settings: &'a Settings, adapter: u64) -> Self {
-        Self { settings, adapter, exceptions: Exceptions::default(), filters: None, comes_first: false }
+    /// The adapter has this address.
+    pub fn new(settings: &'a Settings, adapter: u64, address: IpAddr) -> Self {
+        Self { settings, adapter, address, exceptions: Exceptions::default(), filters: None, comes_first: false }
     }
 
-    pub fn update(&mut self, routes: &[Route], mut name_servers: Vec<IpAddr>) -> io::Result<()> {
+    /// Returns whether Doorman has to step aside, because somebody else's filters block what goes to it. That is for a VPN
+    /// whose kill switch came first. Without Doorman, the internet goes on through this VPN. In strict mode, nothing gets
+    /// out instead.
+    pub fn update(&mut self, routes: &[Route], mut name_servers: Vec<IpAddr>) -> io::Result<bool> {
         name_servers.sort();
-        let exceptions =
-            Exceptions { own_networks: own_networks(routes), vpn_servers: on_their_own(routes), name_servers };
-        // A VPN can have the first place when Doorman gets installed. It is free again when the VPN disconnects.
+        let exceptions = Exceptions {
+            own_networks: own_networks(routes),
+            vpn_servers: on_their_own(routes),
+            name_servers,
+            everywhere: !self.settings.is_strict && !self.comes_first && is_blocked(self.address),
+        };
+        // The first place gets free when the VPN ends.
         if self.comes_first && exceptions == self.exceptions {
-            return Ok(());
+            return Ok(false);
         }
         let (mut filters, comes_first) = Filters::of_doorman()?;
         let to_doorman = [Condition::Through(self.adapter), own_program()?];
@@ -51,7 +62,7 @@ impl<'a> Guard<'a> {
             Filters::replace_lasting(|filters| self.fill(filters, &exceptions, false))?;
         }
         self.exceptions = exceptions;
-        Ok(())
+        Ok(self.exceptions.everywhere)
     }
 
     /// While Doorman doesn't run, only the exceptions are left.
@@ -86,10 +97,18 @@ impl<'a> Guard<'a> {
             for server in &exceptions.name_servers {
                 add(Verdict::Permit, 10, &[Condition::To(Prefix::only(*server)), Condition::ToPort(QUESTIONS)])?;
             }
-            add(Verdict::Block, 1, &[])?;
+            if !exceptions.everywhere {
+                add(Verdict::Block, 1, &[])?;
+            }
         }
         Ok(())
     }
+}
+
+/// Whether somebody blocks connections through the adapter with this address. Nothing gets sent for that.
+fn is_blocked(address: IpAddr) -> bool {
+    let result = UdpSocket::bind((address, 0)).and_then(|socket| socket.connect((next(address), 9)));
+    matches!(result, Err(error) if error.kind() == io::ErrorKind::PermissionDenied)
 }
 
 fn own_program() -> io::Result<Condition> {
