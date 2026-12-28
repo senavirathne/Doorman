@@ -69,7 +69,7 @@ Everything here passed on Windows Server 2025 (Intel/AMD) and Windows 11 25H2 (A
 
 **Rules for drivers.** Windows 11 has a policy of Microsoft on its disk that no longer lets old drivers in. Windows switches it on by itself after a while. I switched it on by hand, in Windows 11 26H2 with Secure Boot: Wintun loaded, also after a new installation, and Windows noted nothing against it. Where I forbade Wintun, Windows refused it, so the test itself works.
 
-**Networks, sleep and power.** GitHub's own Windows machines can't restart, sleep or change their network. So I installed Windows 11 26H2 in a virtual machine.
+**Networks, sleep and power.** GitHub's own Windows machines can't restart, sleep or change their network. So I installed Windows 11 26H2 in a virtual machine. Its Wi-Fi is a second network card.
 
 | What happens | Sites answer after | Without Doorman |
 |---|---|---|
