@@ -485,6 +485,7 @@ def check_aside(options):
               time_needed.isdigit())
     check("it says why", says("Start-Sleep 2; Get-Content $log", "shuts Doorman out"))
     check("the blocked app gets nowhere", not answers("open.test", BLOCKED_APP))
+    check("an app that Windows' own firewall blocks doesn't either", not answers("open.test", APP_OF_FIREWALL))
     check_no_leaks()
     run(doorman(f"{options} --strict"))
     check("in strict mode, nothing gets out", not answers("open.test") and not answers("only-vpn.test"))
@@ -637,6 +638,8 @@ def test_vpn_app():
     groups = run(GROUPS)
     check("Doorman's filters come first", "ffff Doorman" in groups)
     check_through_vpn("the VPN connects", after=up)
+    # Only while the kill switch is on, Doorman has to overrule what comes after it.
+    print(f"        an app that Windows' own firewall blocks gets through Doorman: {answers('only-vpn.test', APP_OF_FIREWALL)}")
     run("Restart-Service DoormanTrial")
     check_through_vpn("Doorman starts again while the VPN is on")
     check_other_place("at another place")
@@ -647,6 +650,8 @@ def test_vpn_app():
     time_needed = until_sites_answer(30, after=kill_switch_off)
     check_vpn(f"the kill switch is off: sites answer after {time_needed} ms", time_needed.isdigit())
     check("the blocked site doesn't", not answers("blocked.test"))
+    time.sleep(3)
+    check("an app that Windows' own firewall blocks gets nowhere", not answers("open.test", APP_OF_FIREWALL))
     run("Uninstall")
     time_needed = until_sites_answer(30, "only-vpn.test", after=up)
     check(f"without Doorman, the VPN works as before, after {time_needed} ms", time_needed.isdigit())
@@ -662,7 +667,7 @@ if machine.is_running():
     clean_up()
 else:
     set_up()
-{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity, "commercial": lambda: None}[part]()
+{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity, "commercial": lambda: (test_vpn_app(), test_vpn())}[part]()
 print(f"\n{len(failed)} failed")
 for what in failed:
     print(f"        {what}")
