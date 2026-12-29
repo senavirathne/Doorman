@@ -487,9 +487,16 @@ impl<S: System> Firewall<S> {
         if !self.is_on() {
             return Vec::new();
         }
+        let rules = self.rules_in_force();
+        // Those that a rule names can start at any time.
+        let named = rules.iter().filter_map(|rule| match &rule.app {
+            App::At(app) if app.is_program() && !programs.contains(app) => Some(app),
+            _ => None,
+        });
+        let programs: Vec<AppPath> = programs.iter().chain(named).cloned().collect();
         let listed =
             programs.iter().filter(|program| self.blocklists.have_program(program)).cloned().collect::<Vec<_>>();
-        self.rules_in_force().direct(programs, &listed)
+        rules.direct(&programs, &listed)
     }
 
     /// Whether that can be anything at all, whatever runs. It stays so until the rules change.

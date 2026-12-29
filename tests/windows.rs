@@ -289,6 +289,42 @@ fn logs_the_script_behind_a_connection() {
     assert!(last.sent > 50 && last.received > 100, "{last}");
 }
 
+/// Many of Windows' own services share one program, so the log has their names too. Whenever a network comes, one of them looks
+/// whether it works.
+#[test]
+#[ignore = "takes over the network"]
+fn says_which_service_has_connected() {
+    let _doorman = Doorman::start("");
+    let is_named = |connection: LoggedConnection| {
+        connection.program.name().eq_ignore_ascii_case("svchost") && connection.started_by.starts_with("service ")
+    };
+    wait_until(|| Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap().any(is_named));
+}
+
+/// Many apps show a page with a part of Edge that they all share. What that does counts for the app that has started it.
+#[test]
+#[ignore = "takes over the network"]
+fn a_web_view_counts_as_its_app() {
+    let (program, folder) = (this_program(), env::temp_dir().join("doorman web view"));
+    let web_view = folder.join("msedgewebview2.exe");
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(CURL, &web_view).unwrap();
+    let doorman = Doorman::start(&format!("block {program} example.com"));
+    let loads = |address: &str| {
+        let words = ["--silent", "--max-time", "15", "--output", "NUL", address];
+        Command::new(&web_view).args(words).status().unwrap().success()
+    };
+    assert!(!loads("https://example.com") && loads("https://example.org"));
+    doorman.expect(&format!("block {program} example.com:443"));
+    doorman.expect(&format!("allow {program} example.org:443"));
+
+    // A call in the same network goes past Doorman.
+    let phone = Phone::new();
+    assert!(self::doorman(&["block", &program, &phone.0]).status().unwrap().success());
+    let _call = Helper::start(web_view.to_str().unwrap(), &["--max-time", "8", &format!("tftp://{}/call", phone.0)]);
+    doorman.expect(&format!("block {program} {}:69", phone.0));
+}
+
 /// By its router, so that a profile can be for it.
 #[test]
 #[ignore = "takes over the network"]
@@ -384,25 +420,24 @@ fn counts_calls_and_games() {
     wait_until(|| counted() == before + 102_800);
 }
 
-/// One end of a call.
+/// It answers everybody.
+const TIME_SERVER: &str = "162.159.200.123:123";
+
+/// One end of a call. A server for the time can be the other one.
 struct Call(UdpSocket);
 
 impl Call {
     fn to(address: &str) -> Self {
         let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
         socket.connect(address).unwrap();
-        socket.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        socket.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
         Self(socket)
     }
 
-    /// Whether nobody refuses what someone says in half a second. Windows tells it with the next thing that the app does.
-    fn talks(&self) -> bool {
-        let is_refused = |error: &io::Error| !matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut);
-        let sent = (0..10).filter(|_| {
-            let result = self.0.send(&[7; 1000]).and_then(|_| self.0.recv(&mut [0; 100]));
-            !result.is_err_and(|error| is_refused(&error))
-        });
-        sent.count() == 10
+    /// Whether the other end hears it, and this one its answer. A packet can get lost.
+    fn goes_on(&self) -> bool {
+        let question = [&[0x23][..], &[0; 47]].concat();
+        (0..3).any(|_| self.0.send(&question).is_ok() && self.0.recv(&mut [0; 100]).is_ok())
     }
 }
 
@@ -430,8 +465,7 @@ impl Drop for Phone {
     }
 }
 
-/// Apps call a phone in the same network directly. The app hears at once that it can't. When it may connect again, the
-/// same call goes on.
+/// It also stops if the app opens it again. When the app may connect again, the same call goes on.
 #[test]
 #[ignore = "takes over the network"]
 fn a_call_of_a_blocked_app_stops() {
@@ -439,19 +473,29 @@ fn a_call_of_a_blocked_app_stops() {
     let doorman = Doorman::start("");
     let program = this_program();
     let change = |action: &str| assert!(self::doorman(&[action, &program]).status().unwrap().success());
-    // Nobody has the first address.
-    for address in ["203.0.113.7:3478", &format!("{}:37145", phone.0)] {
-        let call = Call::to(address);
-        assert!(call.talks() && call.talks() && call.talks(), "{address}");
-        change("block");
-        wait_until(|| !call.talks());
-        doorman.expect(&format!("block {program} {address}"));
-        assert!(!call.talks(), "Doorman doesn't forget it");
-        let answer = run("nslookup.exe", &["-type=A", "example.com", "1.1.1.1"]);
-        assert!(answer.matches("Address").count() >= 2, "others go on");
-        change("remove");
-        wait_until(|| call.talks());
-    }
+    let call = Call::to(TIME_SERVER);
+    assert!(call.goes_on());
+    change("block");
+    wait_until(|| !call.goes_on());
+    doorman.expect(&format!("block {program} {TIME_SERVER}"));
+    assert!(!call.goes_on(), "Doorman doesn't forget it");
+    wait_until(|| !Call::to(TIME_SERVER).goes_on());
+    let answer = run("nslookup.exe", &["-type=A", "example.com", "1.1.1.1"]);
+    assert!(answer.matches("Address").count() >= 2, "others go on");
+    change("remove");
+    wait_until(|| call.goes_on());
+
+    // Apps call a phone in the same network directly.
+    let phone = format!("{}:37145", phone.0);
+    let is_refused =
+        || Call::to(&phone).0.send(b"hello").is_err_and(|error| error.kind() == ErrorKind::PermissionDenied);
+    let call = Call::to(&phone);
+    assert!(call.0.send(b"hello").is_ok() && !is_refused());
+    change("block");
+    wait_until(is_refused);
+    doorman.expect(&format!("block {program} {phone}"));
+    change("remove");
+    wait_until(|| !is_refused());
 }
 
 /// What goes to a printer or another PC at home doesn't pass Doorman on Windows, but the rules count there too.
@@ -496,8 +540,7 @@ fn blocks_apps_while_others_shut_it_out() {
     assert!(loads_with_dotnet("https://example.com"), "the others go on, without Doorman");
     let refused = TcpStream::connect_timeout(&"203.0.113.7:80".parse().unwrap(), Duration::from_secs(2));
     assert_eq!(refused.unwrap_err().kind(), ErrorKind::PermissionDenied);
-    let recent = Activity::read(ACTIVITY_SOCKET).unwrap().recent;
-    assert!(recent.iter().any(|recent| recent.rule.to_string().contains("203.0.113.7:80")), "{recent:?}");
+    doorman.expect(&format!("block {} 203.0.113.7:80", this_program()));
 
     drop(others);
     let is_with_doorman = || {
@@ -507,6 +550,34 @@ fn blocks_apps_while_others_shut_it_out() {
         }
     };
     wait_until(is_with_doorman);
+}
+
+/// Apps connect all the time, also at the moment when Doorman starts, or goes off and on.
+#[test]
+#[ignore = "takes over the network"]
+fn no_connection_fails_while_it_comes_and_goes() {
+    let (is_over, over) = channel::<()>();
+    let app = thread::spawn(move || {
+        let (start, mut count, mut failed) = (Instant::now(), 0, Vec::new());
+        while over.recv_timeout(Duration::from_millis(5)) == Err(RecvTimeoutError::Timeout) {
+            count += 1;
+            if let Err(error) = request("1.1.1.1:80") {
+                failed.push((start.elapsed(), error.to_string()));
+            }
+        }
+        (count, failed)
+    });
+    thread::sleep(Duration::from_millis(500));
+    let firewall = Doorman::start("");
+    for command in ["off", "on", "off", "on"] {
+        thread::sleep(Duration::from_millis(1500));
+        assert!(doorman(&[command]).status().unwrap().success());
+        firewall.expect(command);
+    }
+    thread::sleep(Duration::from_millis(1500));
+    drop(is_over);
+    let (count, failed) = app.join().unwrap();
+    assert!(count > 200 && failed.is_empty(), "{} of {count}: {failed:?}", failed.len());
 }
 
 /// A connection that an app keeps open, as for its messages.
@@ -534,16 +605,17 @@ fn only_the_calls_of_an_app_stop() {
     let program = this_program();
     let change = |action: &str| assert!(self::doorman(&[action, &program, "calls"]).status().unwrap().success());
     let messages = Messages::to("1.1.1.1:80");
-    let call = Call::to("203.0.113.7:3478"); // nobody has this address
-    assert!(call.talks() && call.talks() && call.talks());
+    let call = Call::to(TIME_SERVER);
+    assert!(call.goes_on());
     change("block");
-    wait_until(|| !call.talks());
-    doorman.expect(&format!("block {program} 203.0.113.7:3478"));
+    wait_until(|| !call.goes_on());
+    doorman.expect(&format!("block {program} {TIME_SERVER}"));
     assert!(messages.go_on());
-    assert!(request("203.0.113.7:80").is_err());
-    doorman.expect(&format!("block {program} 203.0.113.7:80"));
+    let over_tcp = TIME_SERVER.replace(":123", ":80");
+    assert!(request(&over_tcp).is_err());
+    doorman.expect(&format!("block {program} {over_tcp}"));
     change("remove");
-    wait_until(|| call.talks());
+    wait_until(|| call.goes_on());
 }
 
 /// As when an app connects during an update of Doorman. Such a connection can last for hours.

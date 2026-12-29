@@ -9,7 +9,9 @@ use std::ptr;
 use std::slice;
 
 use doorman::{AppPath, Origin, script_on_windows};
-use doorman_network::windows::{Opening, Program, wide};
+use doorman_network::windows::{Look, Opening, Program, wide};
+
+use super::services;
 use windows_sys::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
 };
@@ -30,16 +32,39 @@ const STARTERS: [&str; 6] = [
     r"C:\Windows\System32\winlogon.exe",
 ];
 
+const LONGEST_LINEAGE: usize = 8;
+
 /// Who has opened a connection. The network has found the program already.
 pub fn origin(opening: Opening) -> io::Result<Option<Origin>> {
     let address: SocketAddr = opening.ends.destination;
     let unknown = || io::Error::other(format!("Windows doesn't say who it is, found one to {address}"));
-    let Program { process, path } = opening.app.ok_or_else(unknown)?;
+    let Program { process, path } = app_behind(opening.app.ok_or_else(unknown)?);
     let app: AppPath = path.parse().map_err(|_| unknown())?;
     let lineage = lineage(process);
     let started_by = started_by(&lineage);
     let processes = lineage.into_iter().map(u32::cast_signed).collect();
     Ok(Some(Origin { app, started_by, processes, address }))
+}
+
+/// Many apps show a page with WebView2, which is a part of Edge. Each has processes of its own for that, and so their
+/// connections are the app's. Any other program is an app itself.
+pub fn app_behind(program: Program) -> Program {
+    if !is_web_view(&program) {
+        return program;
+    }
+    let parents = iter::successors(parent(program.process), |process| parent(*process)).map_while(Program::of);
+    parents.take(LONGEST_LINEAGE).find(|parent| !is_web_view(parent)).filter(|app| !is_starter(app)).unwrap_or(program)
+}
+
+/// The ports that apps use for calls and the like in their web views.
+pub fn ports_of_web_views() -> Vec<(AppPath, u16)> {
+    let ports = Look::default().udp_ports().into_iter().filter(|(program, _)| is_web_view(program));
+    ports.filter_map(|(program, port)| Some((app_behind(program).path.parse().ok()?, port))).collect()
+}
+
+fn is_web_view(program: &Program) -> bool {
+    const WEB_VIEW: &str = r"\msedgewebview2.exe";
+    program.path.to_lowercase().ends_with(WEB_VIEW)
 }
 
 /// The program itself, unless it is the `doorman` command, and those that led to it.
@@ -59,8 +84,15 @@ fn started_by(lineage: &[u32]) -> String {
         let program = Program::of(*process)?.path;
         Some(script(*process).map_or(program.clone(), |script| format!("{script} ({program})")))
     };
-    let own = lineage.first().and_then(|process| script(*process));
+    let own = lineage.first().and_then(|process| script(*process).or_else(|| services(*process)));
     own.into_iter().chain(lineage.iter().skip(1).map_while(name)).collect::<Vec<_>>().join(" < ")
+}
+
+/// The parts of Windows and others that run in this process, such as `service wuauserv (Windows Update)`.
+fn services(process: u32) -> Option<String> {
+    let services = services::of(process);
+    let name = |(name, title): &(String, String)| format!("service {name} ({title})");
+    (!services.is_empty()).then(|| services.iter().map(name).collect::<Vec<_>>().join(", "))
 }
 
 /// The script that the process runs, if it is a shell or another interpreter.
@@ -102,12 +134,13 @@ pub fn programs() -> Vec<AppPath> {
 
 /// A process and those that led to it, the nearest first. Ends at what Windows starts everything else with.
 fn lineage(process: u32) -> Vec<u32> {
-    const LIMIT: usize = 8;
-    let is_starter = |process: u32| {
-        Program::of(process).is_none_or(|program| STARTERS.iter().any(|it| program.path.eq_ignore_ascii_case(it)))
-    };
-    let next = |&process: &u32| parent(process).filter(|&parent| !is_starter(parent));
-    iter::successors(Some(process), next).take(LIMIT).collect()
+    let is_start = |process: u32| Program::of(process).is_none_or(|program| is_starter(&program));
+    let next = |&process: &u32| parent(process).filter(|&parent| !is_start(parent));
+    iter::successors(Some(process), next).take(LONGEST_LINEAGE).collect()
+}
+
+fn is_starter(program: &Program) -> bool {
+    STARTERS.iter().any(|it| program.path.eq_ignore_ascii_case(it))
 }
 
 /// None if it is gone. Another process can have its number by now, but that one has started later.

@@ -136,6 +136,18 @@ fn a_file_has_what_someone_has_set_up() {
     );
     fs::write(mac.0.join("settings"), "theme dark\n").unwrap();
     let version = doorman::VERSION;
+    let of_system = if cfg!(windows) {
+        r"    # Windows finds out with the first whether a network works, and gets the list of those who make certificates from the other.
+    allow C:\Windows\System32\svchost.exe *.msftconnecttest.com
+    allow C:\Windows\System32\svchost.exe ctldl.windowsupdate.com
+"
+    } else {
+        "    # macOS checks certificates with the first, and signs in to networks such as a hotel's with the others.
+    allow /usr/libexec/trustd *
+    allow /usr/libexec/captiveagent *
+    allow /System/Library/CoreServices/Captive Network Assistant.app *
+"
+    };
     let expected = format!(
         "\
 Saved by Doorman {version} on 2026-12-24 14:00:00
@@ -153,11 +165,7 @@ profile Work
     # Only what the rules below allow may connect.
     block * *
 
-    # macOS checks certificates with the first, and signs in to networks such as a hotel's with the others.
-    allow /usr/libexec/trustd *
-    allow /usr/libexec/captiveagent *
-    allow /System/Library/CoreServices/Captive Network Assistant.app *
-
+{of_system}
 blocklists
     My ads
 

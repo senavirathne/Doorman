@@ -53,6 +53,11 @@ impl AppPath {
         matches!(fs::exists(&self.text), Ok(false)) && !(self.is_of_windows() && windows::has_version(&self.text))
     }
 
+    /// Whether it is a file, and no folder with several programs.
+    pub(crate) fn is_program(&self) -> bool {
+        fs::metadata(&self.text).is_ok_and(|it| it.is_file())
+    }
+
     fn is_of_windows(&self) -> bool {
         self.identity.is_some()
     }

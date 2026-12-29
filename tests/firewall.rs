@@ -727,6 +727,8 @@ async fn says_what_has_to_happen_nearby() {
     setup.change("block /usr/bin/ssh calls").await.unwrap();
     changes.changed().await.unwrap();
     assert_eq!(blocked(), ["/usr/bin/ssh", "/usr/bin/curl"]);
+    setup.change("block /usr/bin/env calls").await.unwrap();
+    assert!(blocked().contains(&"/usr/bin/env".to_string()), "it can start at any time");
     setup.change("off").await.unwrap();
     assert_eq!(blocked(), Vec::<String>::new());
     assert!(!setup.firewall.restricts_direct());

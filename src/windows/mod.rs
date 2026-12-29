@@ -3,6 +3,7 @@
 mod files;
 mod processes;
 mod service;
+mod services;
 mod signature;
 mod tls;
 mod web;
@@ -23,9 +24,11 @@ use doorman::{
     Question, Range, Router, RulesFile, Server, Signer, Stopped, System, WayOut, countries_path, note_problems,
     problems_path, records_path, refuse_quic, rules_path,
 };
-use doorman_network::packet::Ends;
+use doorman_network::packet::{Ends, Protocol};
 use doorman_network::routes::Prefix;
-use doorman_network::windows::{Blocked, Direct, Exchange, Look, Network, Opening, Settings, Stop, interfaces};
+use doorman_network::windows::{
+    Blocked, Direct, Exchange, Look, Network, Opening, Program, Settings, Stop, interfaces,
+};
 use tokio::io::DuplexStream;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::runtime::Runtime;
@@ -148,7 +151,7 @@ impl System for ThisPc {
     /// They pass Doorman's network, which knows their apps already.
     fn flows(&self) -> io::Result<Vec<Flow>> {
         let exchanges = self.network.exchanges();
-        let app = |exchange: &Exchange| Some((exchange.id, exchange.app.as_ref()?.path.parse().ok()?));
+        let app = |exchange: &Exchange| Some((exchange.id, app_of(exchange.app.clone()?)?));
         *self.apps.lock().unwrap() = exchanges.iter().filter_map(app).collect();
         let counted = exchanges.iter().map(|exchange| {
             let flow = Flow { id: exchange.id, bytes: exchange.bytes, ..flow_between(exchange.ends) };
@@ -163,7 +166,7 @@ impl System for ThisPc {
 
     fn udp_ports(&self, app: &AppPath) -> io::Result<BTreeSet<u16>> {
         let open = Look::default().udp_ports().into_iter();
-        Ok(open.filter(|(program, _)| program.path.parse().as_ref() == Ok(app)).map(|(_, port)| port).collect())
+        Ok(open.filter_map(|(program, port)| (app_of(program)? == *app).then_some(port)).collect())
     }
 
     fn server_at(&self, address: SocketAddr) -> Option<Server> {
@@ -183,7 +186,7 @@ impl System for ThisPc {
 
     fn older_connections(&self) -> io::Result<Vec<OlderConnection>> {
         let older = self.network.older_connections().into_iter().filter_map(|(program, ends)| {
-            Some(OlderConnection { app: program.path.parse().ok()?, local: ends.source, remote: ends.destination })
+            Some(OlderConnection { app: app_of(program)?, local: ends.source, remote: ends.destination })
         });
         Ok(older.collect())
     }
@@ -191,6 +194,10 @@ impl System for ThisPc {
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download> {
         web::download(address, known)
     }
+}
+
+fn app_of(program: Program) -> Option<AppPath> {
+    processes::app_behind(program).path.parse().ok()
 }
 
 fn flow_between(Ends { source, destination }: Ends) -> Flow {
@@ -256,8 +263,10 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
     let noting = firewall.clone();
     network.on_blocked(move |Blocked { app, ends, is_udp }| {
         let Ok(app) = app.parse::<AppPath>() else { return };
-        // Windows' filter writes the path in small letters. The process has it as people know it.
-        let known = processes::programs().into_iter().find(|program| *program == app);
+        // Windows' filter writes the path in small letters. A process has it as people know it.
+        let protocol = if is_udp { Protocol::Udp } else { Protocol::Tcp };
+        let with_socket = Look::default().program_with(protocol, ends).and_then(app_of);
+        let known = with_socket.or_else(|| processes::programs().into_iter().find(|program| *program == app));
         noting.note_blocked(known.unwrap_or(app), ends.destination, is_udp);
     });
     runtime.spawn(restrict_direct(firewall.clone(), network.clone()));
@@ -292,22 +301,33 @@ async fn restrict_direct(firewall: Arc<Firewall<ThisPc>>, network: Arc<Network>)
             let _ = changes.changed().await;
             continue;
         }
-        let programs = spawn_blocking(processes::programs).await.unwrap_or_default();
-        network.restrict_direct(firewall.direct_rules(&programs).into_iter().filter_map(direct).collect());
+        let running = spawn_blocking(|| (processes::programs(), processes::ports_of_web_views())).await;
+        let (programs, web_views) = running.unwrap_or_default();
+        let rules = firewall.direct_rules(&programs).into_iter();
+        network.restrict_direct(rules.flat_map(|rule| direct(rule, &web_views)).collect());
         let _ = timeout(Duration::from_secs(1), changes.changed()).await;
     }
 }
 
-fn direct(rule: DirectRule) -> Option<Direct> {
+/// Windows' filter knows only the program of a connection. All web views share one, so each app has them by the ports that
+/// they use in calls.
+fn direct(rule: DirectRule, web_views: &[(AppPath, u16)]) -> Vec<Direct> {
     let prefix = |range: Range| Prefix::new(range.start(), range.length());
-    Some(Direct {
+    let Some(to) = rule.range.map_or(Some(None), |range| prefix(range).map(Some)) else { return Vec::new() };
+    let is_about = |app: &AppPath| rule.programs.as_ref().is_some_and(|programs| programs.contains(app));
+    let ports: Vec<u16> = web_views.iter().filter(|(app, _)| is_about(app)).map(|(_, port)| *port).collect();
+    let for_programs = Direct {
         blocks: rule.action == Action::Block,
         programs: rule.programs.map(|programs| programs.iter().map(AppPath::to_string).collect()),
-        to: rule.range.map_or(Some(None), |range| prefix(range).map(Some))?,
+        from_ports: Vec::new(),
+        to,
         port: rule.port,
         is_only_udp: rule.is_for_calls,
         is_only_nearby: rule.is_only_nearby,
-    })
+    };
+    let for_web_views = Direct { programs: None, from_ports: ports, is_only_udp: true, ..for_programs.clone() };
+    let has_some = !for_web_views.from_ports.is_empty();
+    [Some(for_programs), has_some.then_some(for_web_views)].into_iter().flatten().collect()
 }
 
 /// Any program can take the name for requests while Doorman doesn't run. That must not keep the firewall from its work.
