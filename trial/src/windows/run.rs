@@ -5,6 +5,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -83,14 +84,15 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     let watching = relay.clone();
     let blocked_apps =
         settings.rules.blocked_apps.iter().filter_map(|app| Some(app.rsplit('\\').next()?.to_lowercase()));
-    let (blocked_apps, told) = (blocked_apps.collect::<Vec<_>>(), Mutex::new(None));
+    let (blocked_apps, was_told) = (blocked_apps.collect::<Vec<_>>(), Arc::new(AtomicBool::new(false)));
+    let tell = was_told.clone();
     let rest = if settings.is_strict { "nothing gets out" } else { "Doorman only blocks apps" };
     let watch = Watch::new(move |decided| {
         // Doorman's own filters permit this for good, except for apps that it blocks.
         let is_shut_out = !decided.is_allowed
             && ADDRESSES.contains(&decided.ends.source.ip())
             && !blocked_apps.iter().any(|app| decided.app.to_lowercase().ends_with(app));
-        if is_shut_out && told.lock().unwrap().replace(decided.filter) != Some(decided.filter) {
+        if is_shut_out && !tell.swap(true, Ordering::Relaxed) {
             let by = decided.filter.and_then(|filter| name_of(filter).ok()).unwrap_or_default();
             log!("problem\t{by} shuts Doorman out. Until that ends, {rest}. If this is a VPN, connect it again");
             watching.ways.look_again();
@@ -113,7 +115,10 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
             ways.announce_names()?;
         }
         let on_change = || {
-            ways.step_aside(guard.update(&ways.others(), ways.name_servers())?)?;
+            let steps_aside = guard.update(&ways.others(), ways.name_servers())?;
+            if ways.step_aside(steps_aside)? && !steps_aside {
+                was_told.store(false, Ordering::Relaxed); // it can happen again
+            }
             relay.calls.move_over();
             Ok(())
         };

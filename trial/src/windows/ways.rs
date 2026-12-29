@@ -118,13 +118,14 @@ impl Ways {
         is_vpn
     }
 
-    /// Leaves all connections to the others, or takes them back.
-    pub fn step_aside(&self, now: bool) -> io::Result<()> {
-        if self.is_aside.swap(now, Ordering::Relaxed) != now {
+    /// Leaves all connections to the others, or takes them back. Returns whether that is a change.
+    pub fn step_aside(&self, now: bool) -> io::Result<bool> {
+        let is_change = self.is_aside.swap(now, Ordering::Relaxed) != now;
+        if is_change {
             log!("network\tDoorman {}", if now { "steps aside" } else { "is back" });
             self.update_routes()?;
         }
-        Ok(())
+        Ok(is_change)
     }
 
     fn is_aside(&self) -> bool {
