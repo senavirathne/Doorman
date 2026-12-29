@@ -1,93 +1,43 @@
-# measure.ps1 <Mbit/s> <delay in ms, each way> <rounds>: compares the test network alone, with Windows' own filter, and with
-# Doorman, in turns.
-param([Parameter(Mandatory)][int]$speed, [Parameter(Mandatory)][double]$delay, [int]$rounds = 4, [int]$mtu = 1500)
+# measure.ps1 <Mbit/s> <delay in ms, each way> <rounds>: measures the test network without Doorman and with it, in turns.
+# Saves the results for the report.
+param([Parameter(Mandatory)][int]$speed, [Parameter(Mandatory)][double]$delay, [int]$rounds = 4)
 . $PSScriptRoot/common.ps1
 
 $measure = "$out/Measure.exe"
 Copy-Item $trial $measure -Force
-$world = Start-Trial world 'world', $speed, $delay, 1500
-$results = @{ without = @(); filter = @(); with = @() }
-$phases = @()
-$losses = @()
+$world = Start-Trial world 'world', $speed, $delay, 1700
+$used = @() # by Doorman, for each round
 
-function Measure-Without { $results.without += & $measure measure 198.18.0.10 5 | ConvertFrom-Json }
-
-# As far as the filter can take Doorman's place: it blocks an app, and tells about each connection.
-function Measure-Filter {
-    $filter = Start-Trial filter 'filter', '--block-app', $curl, '--watch', '--seconds', 200
-    $results.filter += & $measure measure 198.18.0.10 5 | ConvertFrom-Json
-    $filter.Kill()
-    $filter.WaitForExit()
+function Measure-Without {
+    & $measure measure 198.18.0.10 5 | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'The measurement has failed' }
 }
 
 function Measure-With {
-    $doorman = Start-Trial doorman (@('run') + $scope + '--mtu', $mtu, '--seconds', 200)
-    $before = $doorman.TotalProcessorTime
-    $start = Get-Date
-    $result = & $measure measure 198.18.0.10 5 | ConvertFrom-Json
+    $doorman = Start-Trial doorman (@('run') + $scope + '--seconds', 200)
+    $before, $start = $doorman.TotalProcessorTime, (Get-Date)
+    $result = Measure-Without
+    $time = ((Get-Date) - $start).TotalSeconds
     $doorman.Refresh()
-    $used = ($doorman.TotalProcessorTime - $before).TotalSeconds
-    $result | Add-Member processor ($used / ((Get-Date) - $start).TotalSeconds / $env:NUMBER_OF_PROCESSORS * 100)
-    # Two downloads and an upload fill the line for five seconds each.
-    $result | Add-Member for_a_gigabyte ($used / ((2 * $result.download + $result.upload) * 5 / 8000))
-    $result | Add-Member memory ($doorman.PeakWorkingSet64 / 1MB)
-    $results.with += $result
-    Start-Sleep 1
-    $script:phases += Get-Log | Select-String 'connect\.example.*\tapp ([\d.]+), accepted ([\d.]+), site ([\d.]+), connected ([\d.]+), answered ([\d.]+) ms' | ForEach-Object { , ($_.Matches[0].Groups[1..5].Value | ForEach-Object { [double]$_ }) }
+    $seconds = ($doorman.TotalProcessorTime - $before).TotalSeconds
+    # The line is full four times, for six seconds each.
+    $gigabytes = ('download', 'upload', 'both', 'call' | ForEach-Object { $result.$_.download + $result.$_.upload } | Measure-Object -Sum).Sum * 6 / 8000
+    $script:used += [pscustomobject]@{ processor = $seconds / $time / $env:NUMBER_OF_PROCESSORS * 100; for_a_gigabyte = $seconds / $gigabytes; memory = $doorman.PeakWorkingSet64 / 1MB }
     Stop-Doorman $doorman
-    $script:losses += (Get-Log | Select-String '^stopped').Line
+    Write-Host "Doorman's own losses: $((Get-Log | Select-String '^stopped').Line -replace "stopped`t")"
+    $result
 }
 
-foreach ($round in 1..$rounds) {
-    if ($round % 2) { Measure-Without; Measure-Filter; Measure-With } else { Measure-With; Measure-Filter; Measure-Without }
+$measured = foreach ($round in 1..$rounds) {
+    if ($round % 2) { $without = Measure-Without; $with = Measure-With } else { $with = Measure-With; $without = Measure-Without }
+    @{ without = $without; with = $with }
 }
-
-function Get-Median($numbers) {
-    $sorted = @($numbers | Sort-Object)
-    ($sorted[[math]::Floor(($sorted.Count - 1) / 2)] + $sorted[[math]::Floor($sorted.Count / 2)]) / 2
-}
-
-function Show-Comparison([string]$title, [string]$with) {
-    Write-Host "`n== ${title}: $speed Mbit/s, $delay ms each way, MTU $mtu, $rounds rounds, medians (lowest to highest)"
-    $names = 'download', 'upload', 'idle', 'idle_95', 'under_load', 'under_load_95', 'connecting', 'connecting_95', 'new_connections', 'new_connections_95', 'page', 'page_95', 'page_lost', 'idle_lost', 'under_load_lost'
-    $lines = foreach ($name in $names) {
-        $values = foreach ($way in 'without', $with) {
-            $numbers = $results.$way.$name
-            $median = Get-Median $numbers
-            [pscustomobject]@{ Median = $median; Text = '{0:0.00} ({1:0.00} to {2:0.00})' -f $median, ($numbers | Measure-Object -Minimum).Minimum, ($numbers | Measure-Object -Maximum).Maximum }
-        }
-        $difference = $values[1].Median - $values[0].Median
-        $isSpeed = $name -in 'download', 'upload'
-        $target = switch -Regex ($name) { 'download|upload' { -5 } '^idle(_95)?$' { 3 } '^under_load(_95)?$' { 10 } 'lost' { 0.05 } }
-        $change = if ($isSpeed) { $difference / $values[0].Median * 100 } else { $difference }
-        $verdict = if ($null -eq $target) { '' } elseif ($isSpeed) { if ($change -gt $target) { 'within' } else { 'MISSED' } } elseif ($change -lt $target) { 'within' } else { 'MISSED' }
-        $unit = if ($isSpeed) { 'Mbit/s' } elseif ($name -match 'lost') { '%' } else { 'ms' }
-        [pscustomobject]@{ What = "$name ($unit)"; Without = $values[0].Text; With = $values[1].Text; Difference = ('{0:+0.00;-0.00}' -f $change) + $(if ($isSpeed) { ' %' } else { " $unit" }); Target = $verdict }
-    }
-    $lines | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
-}
-
-Show-Comparison "Windows' own filter alone" filter
-Show-Comparison 'Doorman' with
-Write-Host "Doorman's share of the whole processor while measuring: $('{0:0.0}' -f (Get-Median $results.with.processor)) %, memory at most $('{0:0}' -f ($results.with.memory | Measure-Object -Maximum).Maximum) MB"
-Write-Host "(per processor core: $('{0:0}' -f ((Get-Median $results.with.processor) * $env:NUMBER_OF_PROCESSORS)) %)"
-Write-Host "For a gigabyte, it needs $('{0:0.0}' -f (Get-Median $results.with.for_a_gigabyte)) s of one core"
-if ($phases) {
-    Write-Host 'A new connection, step by step, each from the one before: median (95 % within)'
-    foreach ($step in 0..4) {
-        $times = @($phases | ForEach-Object { if ($step -le 1) { $_[$step] } else { $_[$step] - $_[$step - 1] } } | Sort-Object)
-        Write-Host ('        {0,-10} {1:0.0} ms ({2:0.0} ms)' -f ('app', 'accepted', 'site', 'connected', 'answered')[$step], (Get-Median $times), $times[[math]::Ceiling($times.Count * 0.95) - 1])
-    }
-}
-$lost = foreach ($way in 'without', 'with') { [math]::Round(($results.$way.under_load_lost | Measure-Object -Sum).Sum * 4) }
-Write-Host "Small packets lost while the line was full, in all rounds: $($lost[0]) of $(400 * $rounds) without Doorman, $($lost[1]) of $(400 * $rounds) with it"
-$losses | Sort-Object -Unique | ForEach-Object { Write-Host "Doorman's own losses: $($_ -replace "stopped\t")" }
-
-# Without traffic. What wakes the processor up is what costs a battery.
 $world.Kill()
 $world.WaitForExit()
 Start-Sleep 1
-$doorman = Start-Trial doorman (@('run') + $scope + '--mtu', $mtu, '--seconds', 200)
+
+# Without traffic. What wakes the processor up is what costs a battery.
+$doorman = Start-Trial doorman (@('run') + $scope + '--seconds', 200)
 Start-Sleep 10 # at first, it looks at the network more often
 $doorman.Refresh()
 $before = $doorman.TotalProcessorTime
@@ -96,6 +46,22 @@ $switches = & $count
 Start-Sleep 30
 $wakes = ((& $count) - $switches) / 30
 $doorman.Refresh()
-$share = ($doorman.TotalProcessorTime - $before).TotalSeconds / 30 / $env:NUMBER_OF_PROCESSORS * 100
-Write-Host ('Idle: {0:0.000} % of the whole processor, {1:0.0} wake-ups each second' -f $share, $wakes)
+$idle = ($doorman.TotalProcessorTime - $before).TotalSeconds / 30 / $env:NUMBER_OF_PROCESSORS * 100
 Stop-Doorman $doorman
+
+$windows = Get-CimInstance Win32_OperatingSystem
+$processor = @(Get-CimInstance Win32_Processor)[0].Name.Trim()
+New-Item "$PSScriptRoot/results" -ItemType Directory -Force | Out-Null
+$file = "$PSScriptRoot/results/$env:PROCESSOR_ARCHITECTURE-$speed-$delay.json"
+@{
+    machine = "$($windows.Caption -replace '^Microsoft ') ($($windows.Version)), $processor, $env:NUMBER_OF_PROCESSORS cores"
+    line = "$speed Mbit/s, $delay ms each way"
+    rounds = @($measured)
+    idle_processor = $idle
+    wakes = $wakes
+    processor = ($used.processor | Measure-Object -Average).Average
+    for_a_gigabyte = ($used.for_a_gigabyte | Measure-Object -Average).Average
+    memory = ($used.memory | Measure-Object -Maximum).Maximum
+} | ConvertTo-Json -Depth 8 | Set-Content $file
+& $trial report 'this computer alone' $file
+exit 0 # the report on all results decides

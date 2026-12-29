@@ -1,12 +1,12 @@
 //! Measures a network the way that apps feel it.
 
-use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::thread;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, ScopedJoinHandle};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use socket2::SockRef;
 
 use crate::server::{ECHO, WEB};
@@ -18,107 +18,147 @@ const CONNECTIONS_OF_A_PAGE: usize = 50;
 const RUN_UP: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(2);
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Measurement {
-    /// In Mbit/s.
-    pub download: f64,
-    pub upload: f64,
     pub idle: Delays,
-    pub under_load: Delays,
     /// Until a new connection is open.
     pub connecting: Delays,
     /// Until it has its first answer.
     pub new_connections: Delays,
-    /// Until each of the new connections has its first answer.
+    /// Until each connection of a page has its first answer.
     pub page: Delays,
+    pub download: Load,
+    pub upload: Load,
+    pub both: Load,
+    /// Both at once again, with a video call instead of small packets.
+    pub call: Load,
 }
 
-/// Takes about four times as long.
+/// What a full line leaves for something else, such as a game.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Load {
+    /// In Mbit/s.
+    pub download: f64,
+    pub upload: f64,
+    pub packets: Delays,
+}
+
+/// How long the answers took, in milliseconds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Delays {
+    pub median: f64,
+    /// So long at most for 95 percent of them.
+    pub slow: f64,
+    pub sent: usize,
+    pub lost: usize,
+}
+
+/// Takes about six times as long.
 pub fn measure(server: IpAddr, time: Duration) -> io::Result<Measurement> {
-    let idle = echo(server, time)?;
+    let idle = echo(server, &small_packets(time))?;
     let [connecting, new_connections] = connect(server, 100)?;
-    let download = download(server, time, || Ok(()))?.0;
-    let under_load = self::download(server, time, || echo(server, time - RUN_UP))?.1;
-    let upload = upload(server, time)?;
     let page = pages(server, 20)?;
-    Ok(Measurement { download, upload, idle, under_load, connecting, new_connections, page })
+    let (small, call) = (small_packets(time), video_call(time));
+    Ok(Measurement {
+        idle,
+        connecting,
+        new_connections,
+        page,
+        download: fill(server, CONNECTIONS, 0, &small)?,
+        upload: fill(server, 0, CONNECTIONS, &small)?,
+        both: fill(server, CONNECTIONS, CONNECTIONS, &small)?,
+        call: fill(server, CONNECTIONS, CONNECTIONS, &call)?,
+    })
 }
 
-/// Lets something else happen as soon as the line is full. Returns the speed, too.
-fn download<T>(server: IpAddr, time: Duration, meanwhile: impl FnOnce() -> io::Result<T>) -> io::Result<(f64, T)> {
-    let (is_over, received) = (AtomicBool::new(false), AtomicU64::new(0));
+/// When to send a packet of which size.
+type Plan = Vec<(Duration, usize)>;
+
+/// As in a game: a hundred each second.
+fn small_packets(time: Duration) -> Plan {
+    every(Duration::from_millis(10), time).map(|at| (at, 160)).collect()
+}
+
+/// Thirty pictures each second, of five packets each, and the sound.
+fn video_call(time: Duration) -> Plan {
+    let pictures = every(Duration::from_micros(33_333), time).flat_map(|at| [(at, 1200); 5]);
+    let mut plan: Plan = pictures.chain(every(Duration::from_millis(20), time).map(|at| (at, 200))).collect();
+    plan.sort();
+    plan
+}
+
+fn every(pause: Duration, time: Duration) -> impl Iterator<Item = Duration> {
+    (0..).map(move |number| pause * number).take_while(move |at| *at < time)
+}
+
+/// Fills the line with so many connections in each direction. Once it is full, the packets of the plan go over it, too.
+fn fill(server: IpAddr, downloads: usize, uploads: usize, plan: &Plan) -> io::Result<Load> {
+    let is_over = AtomicBool::new(false);
     thread::scope(|scope| {
-        let connection = || -> io::Result<()> {
-            let mut stream = TcpStream::connect((server, WEB))?;
-            stream.set_read_timeout(Some(LONGEST))?;
-            stream.write_all(b"GET /download HTTP/1.1\r\nHost: download.example\r\n\r\n")?;
-            let mut block = vec![0; 256 << 10];
-            while !is_over.load(Ordering::Relaxed) {
-                received.fetch_add(stream.read(&mut block)? as u64, Ordering::Relaxed);
-            }
-            Ok(())
-        };
-        let connections: Vec<_> = (0..CONNECTIONS).map(|_| scope.spawn(connection)).collect();
+        let downloads: Vec<_> = (0..downloads).map(|_| scope.spawn(|| download(server, &is_over))).collect();
+        let uploads: Vec<_> = (0..uploads).map(|_| scope.spawn(|| upload(server, &is_over))).collect();
         thread::sleep(RUN_UP);
-        let (start, before) = (Instant::now(), received.load(Ordering::Relaxed));
-        let result = meanwhile();
-        thread::sleep((time - RUN_UP).saturating_sub(start.elapsed()));
-        let speed = mbits(received.load(Ordering::Relaxed) - before, start.elapsed());
+        let packets = echo(server, plan);
         is_over.store(true, Ordering::Relaxed);
-        for connection in connections {
-            connection.join().expect("no part of this panics")?;
-        }
-        Ok((speed, result?))
+        let speed = |connections: Vec<ScopedJoinHandle<io::Result<f64>>>| -> io::Result<f64> {
+            connections.into_iter().map(|connection| connection.join().expect("no part of this panics")).sum()
+        };
+        Ok(Load { download: speed(downloads)?, upload: speed(uploads)?, packets: packets? })
     })
+}
+
+fn download(server: IpAddr, is_over: &AtomicBool) -> io::Result<f64> {
+    let mut stream = TcpStream::connect((server, WEB))?;
+    stream.set_read_timeout(Some(LONGEST))?;
+    stream.write_all(b"GET /download HTTP/1.1\r\nHost: download.example\r\n\r\n")?;
+    let (mut block, mut received, start) = (vec![0; 256 << 10], 0, Instant::now());
+    while !is_over.load(Ordering::Relaxed) {
+        received += stream.read(&mut block)? as u64;
+    }
+    Ok(mbits(received, start.elapsed()))
 }
 
 /// The server says how fast the data has come. Here, it would only be on its way.
-fn upload(server: IpAddr, time: Duration) -> io::Result<f64> {
-    let connection = || -> io::Result<f64> {
-        let mut stream = TcpStream::connect((server, WEB))?;
-        SockRef::from(&stream).set_send_buffer_size(4 << 20)?; // else this would be what limits the speed
-        stream.write_all(b"POST /upload HTTP/1.1\r\nHost: upload.example\r\n\r\n")?;
-        let (block, start) = (vec![b'x'; 256 << 10], Instant::now());
-        while start.elapsed() < time {
-            stream.write_all(&block)?;
-        }
-        stream.shutdown(Shutdown::Write)?;
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer)?;
-        let report = answer.rsplit("\r\n").next().unwrap_or_default();
-        let mut numbers = report.split(' ').filter_map(|word| word.parse::<u64>().ok());
-        match (numbers.next(), numbers.next()) {
-            (Some(bytes), Some(micros)) => Ok(mbits(bytes, Duration::from_micros(micros))),
-            _ => Err(io::Error::other(format!("the server has answered “{report}”"))),
-        }
-    };
-    thread::scope(|scope| {
-        let connections: Vec<_> = (0..CONNECTIONS).map(|_| scope.spawn(connection)).collect();
-        connections.into_iter().map(|connection| connection.join().expect("no part of this panics")).sum()
-    })
+fn upload(server: IpAddr, is_over: &AtomicBool) -> io::Result<f64> {
+    let mut stream = TcpStream::connect((server, WEB))?;
+    SockRef::from(&stream).set_send_buffer_size(4 << 20)?; // else this would be what limits the speed
+    stream.write_all(b"POST /upload HTTP/1.1\r\nHost: upload.example\r\n\r\n")?;
+    let block = vec![b'x'; 256 << 10];
+    while !is_over.load(Ordering::Relaxed) {
+        stream.write_all(&block)?;
+    }
+    stream.shutdown(Shutdown::Write)?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer)?;
+    let report = answer.rsplit("\r\n").next().unwrap_or_default();
+    let mut numbers = report.split(' ').filter_map(|word| word.parse::<u64>().ok());
+    match (numbers.next(), numbers.next()) {
+        (Some(bytes), Some(micros)) => Ok(mbits(bytes, Duration::from_micros(micros))),
+        _ => Err(io::Error::other(format!("the server has answered “{report}”"))),
+    }
 }
 
-/// Small packets, as in a call or a game: a hundred each second.
-fn echo(server: IpAddr, time: Duration) -> io::Result<Delays> {
-    const PAUSE: Duration = Duration::from_millis(10);
+/// Sends the packets of the plan. The server sends back each of them.
+fn echo(server: IpAddr, plan: &Plan) -> io::Result<Delays> {
     let any: IpAddr = if server.is_ipv4() { [0u8; 4].into() } else { [0u16; 8].into() };
     let socket = UdpSocket::bind((any, 0))?;
     socket.connect((server, ECHO))?;
     socket.set_read_timeout(Some(Duration::from_millis(500)))?;
-    let count = (time.as_millis() / PAUSE.as_millis()) as u32;
+    let time = plan.last().map_or(Duration::ZERO, |(at, _)| *at);
     let start = Instant::now();
     thread::scope(|scope| {
         let sending = scope.spawn(|| -> io::Result<()> {
-            for number in 0..count {
-                thread::sleep((PAUSE * number).saturating_sub(start.elapsed()));
-                let mut packet = [0; 160];
+            for (at, size) in plan {
+                thread::sleep(at.saturating_sub(start.elapsed()));
+                let mut packet = [0; 1500];
                 packet[..8].copy_from_slice(&(start.elapsed().as_nanos() as u64).to_be_bytes());
-                socket.send(&packet)?;
+                socket.send(&packet[..*size])?;
             }
             Ok(())
         });
         let mut delays = Vec::new();
         let mut packet = [0; 2048];
-        while delays.len() < count as usize {
+        while delays.len() < plan.len() {
             match socket.recv(&mut packet) {
                 Ok(_) => {
                     let sent = u64::from_be_bytes(*packet.first_chunk().expect("the packet is longer"));
@@ -129,7 +169,10 @@ fn echo(server: IpAddr, time: Duration) -> io::Result<Delays> {
             }
         }
         sending.join().expect("no part of this panics")?;
-        Ok(Delays::new(delays, count as usize))
+        if delays.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "no packet has come back"));
+        }
+        Ok(Delays::new(delays, plan.len()))
     })
 }
 
@@ -176,44 +219,13 @@ fn mbits(bytes: u64, time: Duration) -> f64 {
     bytes as f64 * 8.0 / 1e6 / time.as_secs_f64()
 }
 
-/// How long the answers took.
-pub struct Delays {
-    sorted: Vec<Duration>,
-    expected: usize,
-}
-
 impl Delays {
-    pub fn new(mut delays: Vec<Duration>, expected: usize) -> Self {
+    pub fn new(mut delays: Vec<Duration>, sent: usize) -> Self {
         delays.sort();
-        Self { sorted: delays, expected }
-    }
-
-    /// So many percent were at least as fast. In milliseconds.
-    pub fn percentile(&self, percent: usize) -> f64 {
-        let position = (self.sorted.len() * percent).div_ceil(100).max(1) - 1;
-        self.sorted.get(position).map_or(f64::NAN, |delay| delay.as_secs_f64() * 1e3)
-    }
-
-    /// In percent.
-    pub fn lost(&self) -> f64 {
-        (self.expected - self.sorted.len()) as f64 * 100.0 / self.expected as f64
-    }
-}
-
-/// JSON, for the scripts.
-impl fmt::Display for Measurement {
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, r#"{{"download":{:.1},"upload":{:.1}"#, self.download, self.upload)?;
-        for (name, delays) in [
-            ("idle", &self.idle),
-            ("under_load", &self.under_load),
-            ("connecting", &self.connecting),
-            ("new_connections", &self.new_connections),
-            ("page", &self.page),
-        ] {
-            let (median, slow, lost) = (delays.percentile(50), delays.percentile(95), delays.lost());
-            write!(formatter, r#","{name}":{median:.3},"{name}_95":{slow:.3},"{name}_lost":{lost:.2}"#)?;
-        }
-        write!(formatter, "}}")
+        let percentile = |percent: usize| {
+            let position = (delays.len() * percent).div_ceil(100).max(1) - 1;
+            delays.get(position).map_or(f64::INFINITY, |delay| delay.as_secs_f64() * 1e3)
+        };
+        Self { median: percentile(50), slow: percentile(95), sent, lost: sent - delays.len() }
     }
 }

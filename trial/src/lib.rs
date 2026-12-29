@@ -9,6 +9,7 @@ pub mod others;
 pub mod packet;
 pub mod ping;
 pub mod redirect;
+pub mod report;
 pub mod routes;
 pub mod rules;
 pub mod server;

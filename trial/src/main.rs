@@ -2,14 +2,16 @@ use std::error::Error;
 use std::io::Write;
 use std::net::{IpAddr, TcpStream};
 use std::process::Command;
-use std::thread;
 use std::time::Duration;
+use std::{fs, thread};
 
+use doorman_trial::report::{self, Results};
 use doorman_trial::{log, measure, server};
 
 const HELP: &str = "\
 trial serve <address>              the servers of the test network, for a real line
 trial measure <address> <seconds>  how fast the network to those servers is
+trial report <version> <file>...   compares what measure.ps1 has saved, and fails if a target is missed
 trial quick <address> <count>      so many programs that send something and quit at once
 
 Only on Windows, and only for administrators:
@@ -37,8 +39,16 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["serve", address] => Ok(tokio::runtime::Runtime::new()?.block_on(server::run(address.parse()?))?),
+        ["report", version, ref files @ ..] => {
+            let read = |file: &&str| -> Result<Results, Box<dyn Error>> {
+                Ok(serde_json::from_str(&fs::read_to_string(file)?)?)
+            };
+            let report = report::report(version, &files.iter().map(read).collect::<Result<Vec<_>, _>>()?);
+            println!("{}", report.text);
+            if report.missed.is_empty() { Ok(()) } else { Err("a target is missed".into()) }
+        }
         ["measure", address, time] => {
-            println!("{}", measure::measure(address.parse()?, seconds(time)?)?);
+            println!("{}", serde_json::to_string(&measure::measure(address.parse()?, seconds(time)?)?)?);
             Ok(())
         }
         ["quick", address, count] => {

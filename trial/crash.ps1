@@ -38,7 +38,7 @@ $without = foreach ($round in 1..3) {
     $back
     Start-Sleep 1
 }
-Check 'the network works within five seconds after each crash' { ($without | Measure-Object -Maximum).Maximum -lt 5000 }
+Check 'the network works within two seconds after each crash' { ($without | Measure-Object -Maximum).Maximum -lt 2000 }
 Check 'the service blocks the site again' { -not (Test-Site blocked.test) }
 Uninstall-Service
 Check 'without the service, the network works as before' { Test-Site blocked.test }

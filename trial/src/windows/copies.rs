@@ -249,7 +249,10 @@ fn bytes_of(condition: &FWPM_FILTER_CONDITION0) -> Vec<u8> {
                 let sid = value.Anonymous.sid.cast_const();
                 slice::from_raw_parts(sid.cast(), GetLengthSid(sid.cast_mut().cast()) as usize)
             }
-            // A number, or where something is. The same place holds the same.
+            FWP_UINT8 => slice::from_ref(&value.Anonymous.uint8),
+            FWP_UINT16 => &value.Anonymous.uint16.to_ne_bytes(),
+            FWP_UINT32 => &value.Anonymous.uint32.to_ne_bytes(),
+            // Where something is. The same place holds the same.
             _ => slice::from_raw_parts((&raw const value.Anonymous).cast(), mem::size_of_val(&value.Anonymous)),
         }
     };
