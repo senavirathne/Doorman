@@ -31,6 +31,8 @@ use crate::routes::Prefix;
 use crate::rules::Rules;
 
 const ADAPTER: u128 = 0x2c9e1b74_31d5_4c0e_8f0a_5b1f6d9a7e01;
+/// In bytes, for packets that wait in the adapter.
+const ROOM: u32 = 8 << 20;
 const STOP: &str = "Global\\DoormanTrialStop";
 
 /// The adapter's own addresses. The next one after each is the guest's.
@@ -60,7 +62,7 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     let start = Instant::now();
     Filters::take_place()?;
     let stop = Stop::new()?;
-    let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER)?);
+    let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER, ROOM)?);
     let version = adapter.driver_version();
     set_up(&adapter, ADDRESSES, settings.mtu)?;
     let ways = Arc::new(Ways::new(adapter.luid(), settings.only.clone(), settings.vpns.clone())?);
@@ -117,12 +119,8 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
             Ok(())
         })?;
         // From here on, apps connect without Doorman. All the rest can take a while.
-        let begin = Instant::now();
         guard.open()?;
-        log!("end\town filters are gone after {} ms", begin.elapsed().as_millis());
-        ways.set_access(Access::Aside)?;
-        log!("end\tthe routes are gone after {} ms", begin.elapsed().as_millis());
-        Ok(())
+        ways.set_access(Access::Aside)
     };
     thread::scope(|scope| {
         let packets = scope.spawn(|| relay.pass_packets());
@@ -132,16 +130,9 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
         adapter.stop();
         packets.join().expect("no part of this panics").and(result)
     })?;
-    let begin = Instant::now();
-    drop(watch);
-    log!("end\tthe watch is gone after {} ms", begin.elapsed().as_millis());
-    drop(changes);
-    log!("end\tthe watch for changes is gone after {} ms", begin.elapsed().as_millis());
+    drop((watch, changes));
     relay.calls.report_open();
     runtime.shutdown_timeout(Duration::from_millis(500));
-    log!("end\tthe relay is gone after {} ms", begin.elapsed().as_millis());
-    drop(guard);
-    log!("end\tthe copies are gone after {} ms", begin.elapsed().as_millis());
     log!(
         "stopped\t{} packets lost for want of room, {} of calls that Windows didn't take",
         adapter.refused(),

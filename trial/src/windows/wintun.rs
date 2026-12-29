@@ -23,8 +23,6 @@ use windows_sys::core::GUID;
 
 use super::wide;
 
-/// For packets that wait. It has to be a power of two.
-const CAPACITY: u32 = 8 << 20;
 const LONGEST_WAIT_FOR_ROOM: Duration = Duration::from_millis(10);
 /// Windows needs a moment to take apart the last adapter after its program has ended.
 const LONGEST_WAIT_FOR_ADAPTERS: Duration = Duration::from_secs(15);
@@ -125,8 +123,8 @@ unsafe impl Sync for Adapter {}
 
 impl Adapter {
     /// Installs the driver if this is the first time. The number is always the same for the same adapter, so that Windows
-    /// recognizes its network.
-    pub fn create(library: &Path, name: &str, number: u128) -> io::Result<Self> {
+    /// recognizes its network. The room is for packets that wait: a power of two, and 64 MB at most.
+    pub fn create(library: &Path, name: &str, number: u128, room: u32) -> io::Result<Self> {
         let library = Library::load(library)?;
         let (name, kind, guid) = (wide(name), wide("Doorman"), GUID::from_u128(number));
         // SAFETY: the texts end with a 0, and all of it lives longer than the call.
@@ -135,7 +133,7 @@ impl Adapter {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: the adapter is open.
-        let session = unsafe { (library.start_session)(adapter, CAPACITY) };
+        let session = unsafe { (library.start_session)(adapter, room) };
         // SAFETY: an event without a name.
         let stop = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
         if session.is_null() || stop.is_null() {

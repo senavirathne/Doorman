@@ -306,7 +306,7 @@ async fn copy(
     direction: &Direction,
     on_first: impl FnOnce(),
 ) -> io::Result<()> {
-    const MOST: usize = 256 << 10;
+    const MOST: usize = 64 << 10; // with more, an app would wait longer until it can go on
     let mut block = vec![0; 16 << 10];
     let mut on_first = Some(on_first);
     loop {

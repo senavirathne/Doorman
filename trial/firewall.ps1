@@ -156,7 +156,6 @@ function Measure-End([string]$what, [scriptblock]$end) {
     Write-Host "        everything is gone after $([int]$watch.ElapsedMilliseconds) ms"
 }
 Measure-End 'Doorman ends' { & $trial stop }
-Get-Log | Select-String '^end' | ForEach-Object { Write-Host "        $_" }
 $doorman = Start-Doorman
 Write-Host "        $((Get-Log | Select-String '^ready').Line)"
 Measure-End 'Doorman crashes' { $doorman.Kill() }
