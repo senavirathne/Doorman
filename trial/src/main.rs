@@ -74,7 +74,7 @@ mod on_windows {
     use doorman_trial::log;
     use doorman_trial::routes::Prefix;
     use doorman_trial::windows::filter::{Condition, Direction, Filters, Verdict, Watch, name_of};
-    use doorman_trial::windows::{run, service, world};
+    use doorman_trial::windows::{adapter_named, run, service, world};
 
     use super::{HELP, seconds};
 
@@ -130,6 +130,14 @@ mod on_windows {
             let mut value = || words.next().ok_or(HELP);
             match option.as_str() {
                 "--block-app" => filters.add(Verdict::Block, 1, Direction::Out, &[Condition::App(value()?.clone())])?,
+                // Both come before what is blocked.
+                "--permit-app" => {
+                    filters.add(Verdict::Permit, 2, Direction::Out, &[Condition::App(value()?.clone())])?
+                }
+                "--permit-through" => {
+                    let adapter = Condition::Through(adapter_named(value()?)?);
+                    filters.add(Verdict::Permit, 2, Direction::Out, &[adapter])?;
+                }
                 "--block-to" => {
                     let prefix = value()?.parse::<Prefix>()?;
                     filters.add(Verdict::Block, 1, Direction::Out, &[Condition::To(prefix)])?;

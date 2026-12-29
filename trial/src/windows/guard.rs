@@ -4,11 +4,12 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::{env, io};
 
-use super::filter::{Condition, Direction, Filters, Verdict};
+use super::copies::Others;
+use super::filter::{Condition, Direction, Filters, Place, Verdict};
 use super::network;
 use super::run::{Settings, nobody};
-use super::ways::WINDOWS_SERVICES;
 use crate::name_servers::QUESTIONS;
+use crate::others::Exit;
 use crate::routes::{Prefix, Route, on_their_own, own_networks};
 
 pub struct Guard<'a> {
@@ -27,20 +28,21 @@ struct Situation {
     vpn_servers: Vec<IpAddr>,
     /// Windows asks each of them through the adapter that it belongs to, such as one of a company's VPN.
     name_servers: Vec<IpAddr>,
-    /// Whether a kill switch blocks the way to Doorman.
-    is_shut_out: bool,
-    /// Whether nobody else's filters can block what Doorman permits for good.
+    /// The filters that others have, and the adapters that these are about, for IPv4 and IPv6.
+    others: Vec<u64>,
+    exits: [Vec<Exit>; 2],
     comes_first: bool,
+    /// Whether somebody blocks the way to Doorman.
+    is_shut_out: bool,
 }
 
 /// How apps get to Doorman.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
-    /// Others can still block it for an app, such as Windows' own firewall.
-    Normal,
-    /// Nobody can block it. That is only for while a kill switch is on, which still applies to what Doorman sends.
-    ForGood,
-    /// A kill switch came first. So Doorman steps aside, and the internet goes on through the VPN.
+    /// Each app that others let through.
+    Open,
+    /// Somebody blocks the way, such as a kill switch that came first. So Doorman steps aside, and only blocks apps. The
+    /// internet goes on as without it.
     Aside,
     /// The same in strict mode. Nothing gets out.
     Closed,
@@ -52,66 +54,78 @@ impl<'a> Guard<'a> {
         Self { settings, adapter, address, situation: Situation::default(), filters: None }
     }
 
-    pub fn update(&mut self, routes: &[Route], mut name_servers: Vec<IpAddr>) -> io::Result<Access> {
+    /// Without Doorman, connections would leave over these exits.
+    pub fn update(
+        &mut self,
+        routes: &[Route],
+        mut name_servers: Vec<IpAddr>,
+        exits: [Vec<Exit>; 2],
+    ) -> io::Result<Access> {
         name_servers.sort();
+        let comes_first = Filters::take_places()?;
+        let others = Others::read()?;
         let mut situation = Situation {
             own_networks: own_networks(routes),
             vpn_servers: on_their_own(routes),
             name_servers,
-            // Doorman's own filters only have a permission for this program that others can overrule. So they don't change
-            // the answer.
-            is_shut_out: network::is_refused(nobody(self.address), None),
-            comes_first: self.situation.comes_first,
+            others: others.numbers(),
+            exits,
+            comes_first,
+            is_shut_out: self.situation.is_shut_out,
         };
-        // Until Doorman has the first place, it tries again. The place gets free when a VPN ends.
-        if situation.comes_first && situation == self.situation {
-            return Ok(self.access(&situation));
+        self.adapt_to(&situation, &others)?;
+        situation.is_shut_out = network::is_refused(nobody(self.address));
+        self.adapt_to(&situation, &others)?;
+        Ok(self.access())
+    }
+
+    fn access(&self) -> Access {
+        match (self.situation.is_shut_out, self.settings.is_strict) {
+            (false, _) => Access::Open,
+            (true, false) => Access::Aside,
+            (true, true) => Access::Closed,
         }
-        let (mut filters, comes_first) = Filters::of_doorman()?;
-        situation.comes_first = comes_first;
-        let to_doorman = [Condition::Through(self.adapter), own_program()?];
-        filters.add(Verdict::PermitForGood, 15, Direction::In, &to_doorman)?;
-        self.fill(&mut filters, &situation, true)?;
+    }
+
+    fn adapt_to(&mut self, situation: &Situation, others: &Others) -> io::Result<()> {
+        if *situation == self.situation && self.filters.is_some() {
+            return Ok(());
+        }
+        self.situation = situation.clone();
+        let mut filters = Filters::of_doorman()?;
+        filters.go_to(Place::First);
+        // This is how Doorman finds out whether somebody who comes before it blocks the way.
+        let question = [Condition::Through(self.adapter), own_program()?];
+        filters.add(Verdict::PermitForGood, 15, Direction::Out, &question)?;
+        for app in &self.settings.rules.blocked_apps {
+            filters.add(Verdict::Block, 13, Direction::Out, &[Condition::App(app.clone())])?;
+        }
+        others.copy(&mut filters, self.adapter, &situation.exits)?;
+        filters.go_to(Place::Last);
+        filters.add(Verdict::PermitForGood, 15, Direction::In, &question)?;
+        // If Doorman can't copy all that others have, they keep the last word themselves.
+        let verdict = if others.can_be_copied() { Verdict::PermitForGood } else { Verdict::Permit };
+        filters.add(verdict, 15, Direction::Out, &[Condition::Through(self.adapter)])?;
+        self.fill(&mut filters, situation)?;
+        filters.commit()?;
         if self.settings.is_strict {
             // Without Doorman, nobody can use the address of a site, so nobody has to ask for it.
-            let situation = Situation { name_servers: Vec::new(), ..situation.clone() };
-            filters.replace_lasting(|filters| self.fill(filters, &situation, false))?;
+            let mut lasting = Filters::lasting()?;
+            self.fill(&mut lasting, &Situation { name_servers: Vec::new(), ..situation.clone() })?;
+            lasting.commit()?;
         }
         self.filters = Some(filters); // the old ones only end now
-        self.situation = situation;
-        Ok(self.access(&self.situation))
+        Ok(())
     }
 
-    fn access(&self, situation: &Situation) -> Access {
-        match (situation.is_shut_out, situation.comes_first) {
-            (false, _) => Access::Normal,
-            (true, true) => Access::ForGood,
-            (true, false) if self.settings.is_strict => Access::Closed,
-            (true, false) => Access::Aside,
-        }
-    }
-
-    /// While Doorman doesn't run, only the exceptions are left.
-    fn fill(&self, filters: &mut Filters, situation: &Situation, is_running: bool) -> io::Result<()> {
-        let access = self.access(situation);
+    /// Everything has to go through Doorman, except for this.
+    fn fill(&self, filters: &mut Filters, situation: &Situation) -> io::Result<()> {
         let mut add =
             |verdict, weight, conditions: &[Condition]| filters.add(verdict, weight, Direction::Out, conditions);
-        add(Verdict::Permit, 15, &[own_program()?])?;
-        add(Verdict::Permit, 14, &[Condition::WithinThisPc])?;
+        add(Verdict::Permit, 14, &[own_program()?])?;
+        add(Verdict::Permit, 13, &[Condition::WithinThisPc])?;
         for app in &self.settings.rules.blocked_apps {
-            add(Verdict::Block, 13, &[Condition::App(app.clone())])?;
-        }
-        if is_running {
-            let verdict = if access == Access::ForGood { Verdict::PermitForGood } else { Verdict::Permit };
-            add(verdict, 11, &[Condition::Through(self.adapter)])?;
-            // Some VPNs only block the questions for the addresses of sites, on all adapters but their own. Windows asks
-            // for all apps, and what Doorman then sends can still be blocked.
-            let windows = Condition::App(WINDOWS_SERVICES.to_string());
-            add(
-                Verdict::PermitForGood,
-                12,
-                &[Condition::Through(self.adapter), windows, Condition::ToPort(QUESTIONS)],
-            )?;
+            add(Verdict::Block, 12, &[Condition::App(app.clone())])?; // also for while Doorman doesn't run
         }
         for prefix in &self.settings.only {
             add(Verdict::Block, 1, &[Condition::To(*prefix)])?;
@@ -138,7 +152,7 @@ impl<'a> Guard<'a> {
             for server in &situation.name_servers {
                 add(Verdict::Permit, 10, &[Condition::To(Prefix::only(*server)), Condition::ToPort(QUESTIONS)])?;
             }
-            if access != Access::Aside {
+            if self.access() != Access::Aside {
                 add(Verdict::Block, 1, &[])?;
             }
         }

@@ -17,6 +17,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::calls::Calls;
+use super::copies::ChangeWatch;
 use super::filter::{Filters, Watch, name_of};
 use super::guard::Guard;
 use super::pings::Pings;
@@ -57,14 +58,14 @@ pub fn run(settings: &Settings) -> io::Result<()> {
 
 pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> {
     let start = Instant::now();
-    Filters::take_place()?;
+    Filters::take_places()?;
     let stop = Stop::new()?;
     let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER)?);
     let version = adapter.driver_version();
     set_up(&adapter, ADDRESSES, settings.mtu)?;
     let ways = Arc::new(Ways::new(adapter.luid(), settings.only.clone(), settings.vpns.clone())?);
     let mut guard = Guard::new(settings, adapter.luid(), ADDRESSES[0]);
-    ways.set_access(guard.update(&ways.others(), ways.name_servers())?)?;
+    ways.set_access(guard.update(&ways.others(), ways.name_servers(), ways.exits()?)?)?;
 
     let runtime = Runtime::new()?;
     let (listeners, redirects) = listen(&runtime, ADDRESSES)?;
@@ -83,18 +84,19 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     });
     let watching = relay.clone();
     let watch = Watch::new(move |decided| {
-        if !decided.is_allowed && ADDRESSES.contains(&decided.ends.source.ip()) {
-            match decided.filter.and_then(|filter| name_of(filter).ok()) {
-                Some(by) if by.starts_with("Doorman") => (), // an app that Doorman blocks
-                Some(by) if decided.ends.destination == nobody(ADDRESSES[0]) => watching.ways.tell_who_blocks(&by),
-                _ => watching.ways.doubt(),
-            }
+        if !decided.is_allowed
+            && decided.ends.destination == nobody(ADDRESSES[0])
+            && let Some(by) = decided.filter.and_then(|filter| name_of(filter).ok())
+        {
+            watching.ways.tell_who_blocks(&by);
         }
         let mut reported = watching.reported.lock().unwrap();
         if decided.is_allowed && ADDRESSES.contains(&decided.ends.source.ip()) && reported.len() < 100_000 {
             reported.insert(decided.ends, (decided.app, Instant::now()));
         }
     })?;
+    let looking = ways.clone();
+    let changes = ChangeWatch::new(move || looking.doubt())?;
     for listener in listeners {
         runtime.spawn(relay.clone().accept(listener));
     }
@@ -108,7 +110,7 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
             ways.announce_names()?;
         }
         let on_change = || {
-            ways.set_access(guard.update(&ways.others(), ways.name_servers())?)?;
+            ways.set_access(guard.update(&ways.others(), ways.name_servers(), ways.exits()?)?)?;
             relay.calls.move_over();
             Ok(())
         };
@@ -121,11 +123,11 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
         packets.join().expect("no part of this panics")?;
         following.join().expect("no part of this panics")
     })?;
-    drop(watch);
+    drop((watch, changes));
     relay.calls.report_open();
     runtime.shutdown_timeout(Duration::from_millis(500));
     if settings.is_strict {
-        Filters::remove_lasting()?; // someone has stopped Doorman, so the restrictions end too
+        Filters::lasting()?.commit()?; // someone has stopped Doorman, so the restrictions end too
     }
     log!(
         "stopped\t{} packets lost for want of room, {} of calls that Windows didn't take",

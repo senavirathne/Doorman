@@ -91,6 +91,19 @@ pub fn to_cover(routes: &[Route]) -> Vec<Prefix> {
     covered
 }
 
+/// The adapters over which what Doorman covers would leave without it, for IPv4 and IPv6.
+pub fn exits(routes: &[Route], covered: &[Prefix]) -> [Vec<u32>; 2] {
+    [true, false].map(|is_ipv4| {
+        let mut exits = Vec::new();
+        for prefix in covered.iter().filter(|prefix| prefix.address.is_ipv4() == is_ipv4) {
+            if let Some(exit) = way_to(routes, prefix.address).filter(|exit| !exits.contains(exit)) {
+                exits.push(exit);
+            }
+        }
+        exits
+    })
+}
+
 /// Where the devices around this PC are, such as printers and the router.
 pub fn own_networks(routes: &[Route]) -> Vec<Prefix> {
     let always = ["224.0.0.0/4", "255.255.255.255/32", "169.254.0.0/16", "ff00::/8", "fe80::/10"];

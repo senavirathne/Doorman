@@ -13,11 +13,11 @@ use std::time::{Duration, Instant};
 use socket2::{Domain, Socket, Type};
 use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXISTS};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry, DeleteIpForwardEntry2,
-    FreeMibTable, GetIpForwardTable2, GetIpInterfaceEntry, GetIpInterfaceTable, GetUnicastIpAddressTable,
-    InitializeIpForwardEntry, InitializeIpInterfaceEntry, InitializeUnicastIpAddressEntry, MIB_IPFORWARD_ROW2,
-    MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW, MIB_IPINTERFACE_TABLE, MIB_UNICASTIPADDRESS_ROW,
-    MIB_UNICASTIPADDRESS_TABLE, SetIpInterfaceEntry,
+    ConvertInterfaceAliasToLuid, ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
+    DeleteIpForwardEntry2, FreeMibTable, GetIfEntry2, GetIpForwardTable2, GetIpInterfaceEntry, GetIpInterfaceTable,
+    GetUnicastIpAddressTable, InitializeIpForwardEntry, InitializeIpInterfaceEntry, InitializeUnicastIpAddressEntry,
+    MIB_IF_ROW2, MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW, MIB_IPINTERFACE_TABLE,
+    MIB_UNICASTIPADDRESS_ROW, MIB_UNICASTIPADDRESS_TABLE, SetIpInterfaceEntry,
 };
 use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows_sys::Win32::Networking::WinSock::{
@@ -25,7 +25,9 @@ use windows_sys::Win32::Networking::WinSock::{
     IpDadStatePreferred, RouteProtocolLocal, RouterDiscoveryDisabled, SOCKADDR_INET, setsockopt,
 };
 
-use super::check;
+use super::filter::number;
+use super::{check, wide};
+use crate::others::Exit;
 use crate::routes::{Prefix, Route};
 
 /// Gives an adapter its addresses. Those it had before are gone, because it is new.
@@ -211,22 +213,35 @@ pub fn connect(server: SocketAddr, index: u32, first: &[u8]) -> io::Result<TcpSt
     Ok(connection)
 }
 
-/// Whether somebody blocks connections to this server, such as a kill switch. Then Windows refuses them at once, and nothing
-/// leaves this PC. Else the first router throws the packet away.
-pub fn is_refused(server: SocketAddr, interface: Option<u32>) -> bool {
-    let connect = || {
-        let socket = Socket::new(Domain::for_address(server), Type::STREAM, None)?;
-        if let Some(index) = interface {
-            use_interface(&socket, server.is_ipv4(), index)?;
-        }
-        if server.is_ipv4() {
-            socket.set_ttl_v4(1)?
-        } else {
-            socket.set_unicast_hops_v6(1)?
-        }
-        socket.connect_timeout(&server.into(), Duration::from_millis(10))
+/// What filters can ask about an adapter, and its own number (GUID). Which profile it has is still open.
+pub fn adapter(index: u32) -> io::Result<(Exit, u128)> {
+    // SAFETY: the empty row is valid. Windows finds the adapter by the index, and fills the rest.
+    let row = unsafe {
+        let mut row: MIB_IF_ROW2 = mem::zeroed();
+        row.InterfaceIndex = index;
+        check(GetIfEntry2(&mut row))?;
+        row
     };
-    matches!(connect(), Err(error) if error.kind() == io::ErrorKind::PermissionDenied)
+    // SAFETY: all of its members are the same number.
+    let luid = unsafe { row.InterfaceLuid.Value };
+    let exit = Exit { luid, index, kind: row.Type, tunnel: row.TunnelType as u32, profile: 0 };
+    Ok((exit, number(&row.InterfaceGuid)))
+}
+
+/// The number (LUID) of the adapter with this name.
+pub fn named(name: &str) -> io::Result<u64> {
+    let mut luid = NET_LUID_LH { Value: 0 };
+    // SAFETY: the name ends with a 0, and Windows fills the number.
+    unsafe {
+        check(ConvertInterfaceAliasToLuid(wide(name).as_ptr(), &mut luid))?;
+        Ok(luid.Value)
+    }
+}
+
+/// Whether somebody blocks connections to this server, such as a kill switch. Then Windows refuses them at once.
+pub fn is_refused(server: SocketAddr) -> bool {
+    let result = TcpStream::connect_timeout(&server, Duration::from_millis(10));
+    result.is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
 }
 
 fn to_windows(address: IpAddr) -> SOCKADDR_INET {

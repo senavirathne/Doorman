@@ -1,0 +1,102 @@
+# firewall.ps1: whatever decides about a connection without Doorman has to decide the same with it: the rules of Windows' own
+# firewall for each kind of network, the kill switch of a VPN, and other firewalls.
+. $PSScriptRoot/common.ps1
+$network = 'Doorman test network'
+$world = Start-Trial world 'world', 200, 5, 900
+
+# Each rule has an app of its own.
+$apps = [ordered]@{}
+function Add-App([string]$name, [hashtable]$rule) {
+    Copy-Item $curl "$out/$name.exe" -Force
+    $apps[$name] = (Resolve-Path "$out/$name.exe").Path
+    if ($rule) { New-NetFirewallRule -DisplayName "Trial: $name" -Direction Outbound -Program $apps[$name] @rule | Out-Null }
+}
+Add-App 'free'
+Add-App 'blocked' @{ Action = 'Block' }
+Add-App 'blocked in private networks' @{ Action = 'Block'; Profile = 'Private' }
+Add-App 'blocked in public networks' @{ Action = 'Block'; Profile = 'Public' }
+Add-App 'blocked at an address' @{ Action = 'Block'; RemoteAddress = '198.18.0.10' }
+Add-App 'blocked over IPv6' @{ Action = 'Block'; RemoteAddress = '2001:db8::/32' }
+Add-App 'blocked at port 80' @{ Action = 'Block'; Protocol = 'TCP'; RemotePort = 80 }
+Add-App 'blocked at port 443' @{ Action = 'Block'; Protocol = 'TCP'; RemotePort = 443 }
+Add-App 'blocked over Wi-Fi' @{ Action = 'Block'; InterfaceType = 'Wireless' }
+Add-App 'allowed' @{ Action = 'Allow' }
+# Doorman's installer makes such a rule. It counts where everything else is blocked.
+New-NetFirewallRule -DisplayName 'Trial: Doorman' -Direction Outbound -Program (Resolve-Path $trial).Path -Action Allow | Out-Null
+
+function Test-App([string]$name, [string]$address = '198.18.0.10') { (Get-Site open.test $address $apps[$name]) -match 'This is open' }
+
+# Where each app gets, one digit for each address.
+function Get-Answers {
+    foreach ($name in $apps.Keys) {
+        $reached = foreach ($address in '198.18.0.10', '198.18.0.11', '[2001:db8::10]') { [int][bool](Test-App $name $address) }
+        "$(-join $reached)  $name"
+    }
+}
+
+function Start-Doorman { Start-Trial doorman (@('run') + $scope + '--seconds', 300) }
+
+function Compare-Answers([string]$when) {
+    $without = Get-Answers
+    $doorman = Start-Doorman
+    $with = Get-Answers
+    Check "${when}: each app gets to the same places as without Doorman ($(@($without -match '^111').Count) of $($apps.Count) get everywhere)" { "$with" -eq "$without" }
+    if ("$with" -ne "$without") {
+        Compare-Object $without $with | ForEach-Object { Write-Host "        $(if ($_.SideIndicator -eq '<=') { 'without' } else { 'with   ' })  $($_.InputObject)" }
+        Get-Log | Select-Object -Last 5 | ForEach-Object { Write-Host "        $_" }
+    }
+    Stop-Doorman $doorman
+}
+
+Write-Host "== The rules of Windows' own firewall"
+foreach ($kind in 'Private', 'Public') {
+    Set-NetConnectionProfile -InterfaceAlias $network -NetworkCategory $kind
+    Compare-Answers "in a $($kind.ToLower()) network"
+}
+Set-NetConnectionProfile -InterfaceAlias $network -NetworkCategory Private
+Set-NetFirewallProfile -Profile Private -DefaultOutboundAction Block # GitHub's own connection is public
+Compare-Answers 'if it blocks everything that no rule allows'
+Set-NetFirewallProfile -Profile Private -DefaultOutboundAction Allow
+
+Write-Host '== The filters of others'
+$everything = '--block-to', '198.18.0.0/15', '--block-to', '2001:db8::/32', '--seconds', 300
+$others = [ordered]@{
+    'with the kill switch of a VPN that is on' = '--permit-through', $network
+    'with the kill switch of a VPN that is off' = @()
+    'with a firewall that only lets chosen apps through' = '--permit-app', $apps['free'], '--permit-app', $apps['blocked'], '--permit-app', (Resolve-Path $trial).Path
+}
+foreach ($when in $others.Keys) {
+    $filter = Start-Trial filter (@('filter') + $others[$when] + $everything)
+    Compare-Answers $when
+    $filter.Kill()
+    $filter.WaitForExit()
+}
+
+Write-Host '== Changes while Doorman runs'
+$doorman = Start-Doorman
+function Measure-Change([string]$what, [scriptblock]$change, [scriptblock]$test) {
+    & $change
+    $start = Get-Date
+    Check $what { Wait-Until 5 $test }
+    Write-Host "        after $([int]((Get-Date) - $start).TotalMilliseconds) ms"
+}
+$new = @{ DisplayName = 'Trial: new'; Direction = 'Outbound'; Action = 'Block'; Program = $apps['free'] }
+Check 'an app without a rule gets through' { Test-App 'free' }
+Measure-Change 'a new rule blocks it' { New-NetFirewallRule @new | Out-Null } { -not (Test-App 'free') }
+Measure-Change 'without the rule, it gets through again' { Remove-NetFirewallRule -DisplayName 'Trial: new' } { Test-App 'free' }
+Measure-Change 'in a public network, the rules for that count' { Set-NetConnectionProfile -InterfaceAlias $network -NetworkCategory Public } { -not (Test-App 'blocked in public networks') }
+Check 'and those for private networks no longer do' { Test-App 'blocked in private networks' }
+$filter = Start-Trial filter (@('filter') + $others[0] + $everything)
+Check 'the kill switch of a VPN goes on: apps still get through' { Wait-Until 5 { Test-App 'free' } }
+Check "an app that Windows' own firewall blocks doesn't" { -not (Test-App 'blocked') }
+Measure-Change 'a new rule blocks an app now, too' { New-NetFirewallRule @new | Out-Null } { -not (Test-App 'free') }
+Remove-NetFirewallRule -DisplayName 'Trial: new'
+$filter.Kill()
+$filter.WaitForExit()
+Check 'the kill switch goes off: apps get through' { Wait-Until 5 { Test-App 'free' } }
+Check "an app that Windows' own firewall blocks doesn't" { -not (Test-App 'blocked') }
+Stop-Doorman $doorman
+
+Remove-NetFirewallRule -DisplayName 'Trial: *'
+$world.Kill()
+exit $failed

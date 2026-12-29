@@ -2,11 +2,13 @@
 
 mod apps;
 mod calls;
+mod copies;
 pub mod filter;
 mod guard;
 mod names;
 mod network;
 mod pings;
+mod profiles;
 mod relay;
 pub mod run;
 pub mod service;
@@ -15,6 +17,8 @@ mod wintun;
 pub mod world;
 
 use std::io;
+
+pub use network::named as adapter_named;
 
 /// Text the way that Windows takes it.
 fn wide(text: &str) -> Vec<u16> {

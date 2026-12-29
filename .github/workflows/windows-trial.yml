@@ -49,6 +49,7 @@ jobs:
         part:
           - test
           - filter
+          - firewall
           - crash
           - policy
           - internet

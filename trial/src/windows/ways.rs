@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use std::{array, env, fs, io, mem};
+use std::{env, fs, io, mem};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -20,10 +20,11 @@ use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 
 use super::guard::Access;
-use super::{check, names, network};
+use super::{check, names, network, profiles};
 use crate::log;
 use crate::name_servers::NameServers;
-use crate::routes::{Prefix, Route, Way, to_cover, way_only_to, way_outside, way_to};
+use crate::others::Exit;
+use crate::routes::{Prefix, Route, Way, exits, to_cover, way_only_to, way_outside, way_to};
 
 /// One change often comes with others.
 const PAUSE: Duration = Duration::from_millis(20);
@@ -31,8 +32,6 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// again so often, with this many milliseconds in between.
 const MORE_LOOKS: u32 = 20;
 const TIME_BETWEEN: u32 = 250;
-/// Nothing tells when a kill switch ends without a change of network.
-const TIME_WITH_KILL_SWITCH: u32 = 2_000;
 /// What Windows returns if the second event has been set.
 const CHANGE: u32 = WAIT_OBJECT_0 + 1;
 /// Where Windows' own VPN (IKEv2) agrees on the keys with its server.
@@ -58,12 +57,10 @@ pub struct Ways {
     /// The DNS servers that Windows has for Doorman's adapter.
     announced: Mutex<Vec<IpAddr>>,
     access: Mutex<Access>,
-    /// The adapters over which a kill switch lets Doorman out, for IPv4 and IPv6.
-    open: Mutex<[Option<u32>; 2]>,
     /// Whether it is in the log who blocks this access.
     was_told: AtomicBool,
     changes: Changes,
-    /// Somebody has blocked an app on its way to Doorman.
+    /// Somebody has changed a filter.
     doubt: Event,
 }
 
@@ -78,8 +75,7 @@ impl Ways {
             others: RwLock::default(),
             names: RwLock::default(),
             announced: Mutex::default(),
-            access: Mutex::new(Access::Normal),
-            open: Mutex::default(),
+            access: Mutex::new(Access::Open),
             was_told: AtomicBool::new(false),
             changes: Changes::new()?,
             doubt: Event::new()?,
@@ -134,7 +130,6 @@ impl Ways {
         if mem::replace(&mut *self.access.lock().unwrap(), access) != access {
             log!("network\taccess to Doorman: {access:?}");
             self.was_told.store(false, Ordering::Relaxed);
-            *self.open.lock().unwrap() = [None; 2];
             self.update_routes()?;
         }
         Ok(())
@@ -143,9 +138,9 @@ impl Ways {
     /// Tells it once, if Doorman can't do anything about it.
     pub fn tell_who_blocks(&self, filter: &str) {
         let rest = match self.access() {
-            Access::Aside => "Doorman only blocks apps",
+            Access::Aside => "Doorman only blocks apps, and can't filter sites",
             Access::Closed => "nothing gets out",
-            Access::Normal | Access::ForGood => return,
+            Access::Open => return,
         };
         if !self.was_told.swap(true, Ordering::Relaxed) {
             log!("problem\t{filter} shuts Doorman out. Until that ends or Windows starts again, {rest}");
@@ -156,7 +151,7 @@ impl Ways {
         *self.access.lock().unwrap()
     }
 
-    /// Lets `follow` look once, because the access can have changed.
+    /// Lets `follow` look once, because somebody has changed a filter.
     pub fn doubt(&self) {
         self.doubt.set();
     }
@@ -190,12 +185,7 @@ impl Ways {
         let wanted = match self.access() {
             Access::Aside => Vec::new(),
             _ if !self.only.is_empty() => self.only.clone(),
-            Access::ForGood => {
-                let [ipv4, ipv6] = self.gets_out();
-                let gets_out = |route: &Route| if route.prefix.address().is_ipv4() { ipv4 } else { ipv6 };
-                to_cover(&others.into_iter().filter(gets_out).collect::<Vec<_>>())
-            }
-            Access::Normal | Access::Closed => to_cover(&others),
+            Access::Open | Access::Closed => to_cover(&others),
         };
         for prefix in &wanted {
             if !own.iter().any(|route| route.prefix == *prefix) {
@@ -209,18 +199,23 @@ impl Ways {
         Ok(())
     }
 
-    /// Whether a kill switch lets Doorman out over IPv4, and over IPv6. A VPN doesn't have to carry both. Then Doorman leaves
-    /// the other one alone, and apps notice at once that they can't use it.
-    fn gets_out(&self) -> [bool; 2] {
-        let mut open = self.open.lock().unwrap();
-        array::from_fn(|family| {
-            let way = self.to(SOMEWHERE[family]);
-            // As long as nobody blocks it, Doorman doesn't ask again on the same way.
-            if way.is_none() || open[family] != way {
-                open[family] = way.filter(|way| !network::is_refused(SOMEWHERE[family], Some(*way)));
+    /// The adapters over which connections would leave without Doorman, for IPv4 and IPv6. The filters of others are about
+    /// them. If nobody can say what kind of network one leads to, it counts as each of them.
+    pub fn exits(&self) -> io::Result<[Vec<Exit>; 2]> {
+        let others = self.others.read().unwrap();
+        let covered = if self.only.is_empty() { to_cover(&others) } else { self.only.clone() };
+        let [ipv4, ipv6] = exits(&others, &covered);
+        let profiles = profiles::read().inspect_err(|error| log!("problem\tcan’t tell the kinds of networks: {error}"));
+        let details = |adapters: Vec<u32>| -> io::Result<Vec<Exit>> {
+            let mut exits = Vec::new();
+            for (adapter, number) in adapters.into_iter().map(network::adapter).collect::<io::Result<Vec<_>>>()? {
+                let one = profiles.as_ref().map(|known| [known.get(&number).copied().unwrap_or(profiles::PUBLIC)]);
+                let possible: &[u32] = one.as_ref().map_or(&profiles::ALL, |one| one);
+                exits.extend(possible.iter().map(|&profile| Exit { profile, ..adapter }));
             }
-            open[family].is_some()
-        })
+            Ok(exits)
+        };
+        Ok([details(ipv4)?, details(ipv6)?])
     }
 
     /// The routes of Doorman's adapter, and those of the others.
@@ -281,13 +276,7 @@ impl Ways {
                 );
                 state = Some(now);
             }
-            let time = if looks > 0 {
-                TIME_BETWEEN
-            } else if self.access() != Access::Normal {
-                TIME_WITH_KILL_SWITCH
-            } else {
-                INFINITE
-            };
+            let time = if looks > 0 { TIME_BETWEEN } else { INFINITE };
             let events = [stop, self.changes.event.0, self.doubt.0];
             // SAFETY: all of them are open.
             match unsafe { WaitForMultipleObjects(3, events.as_ptr(), 0, time) } {

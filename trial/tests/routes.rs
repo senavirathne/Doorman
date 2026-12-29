@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
 use doorman_trial::routes::{
-    Prefix, Route, Way, on_their_own, own_networks, to_cover, way_only_to, way_outside, way_to,
+    Prefix, Route, Way, exits, on_their_own, own_networks, to_cover, way_only_to, way_outside, way_to,
 };
 
 const DOORMAN: u32 = 9;
@@ -218,4 +218,18 @@ fn a_way_that_windows_ignores_is_only_for_the_vpn() {
     assert_eq!(way(&routes[..3], "8.8.8.8"), None);
     assert_eq!(to_cover(&routes), prefixes(&["0.0.0.0/1", "128.0.0.0/1"]));
     assert_eq!(way_outside(&routes, "203.0.113.11".parse().unwrap()), way_over(WIFI, "192.168.2.1"));
+}
+
+/// Without Doorman, what it covers would leave over these adapters. The filters of others are about them.
+#[test]
+fn some_adapters_lead_out() {
+    let cable = over("192.168.1.1", route("0.0.0.0/0", ETHERNET, 25));
+    let around = [own_network("192.168.1.0/24", ETHERNET), over("192.168.2.1", route("0.0.0.0/0", WIFI, 50)), cable];
+    let exits = |routes: &[Route]| exits(routes, &to_cover(routes));
+    assert_eq!(exits(&around), [vec![ETHERNET], vec![]], "Windows doesn't use the other one");
+    let company = [&around[..], &[route("10.20.0.0/16", VPN, 5), route("fd20::/64", VPN, 5)]].concat();
+    assert_eq!(exits(&company), [vec![ETHERNET, VPN], vec![VPN]]);
+    let server = over("192.168.1.1", route("203.0.113.9/32", ETHERNET, 25));
+    let whole = [&around[..], &[server, route("0.0.0.0/1", VPN, 5), route("128.0.0.0/1", VPN, 5)]].concat();
+    assert_eq!(exits(&whole), [vec![VPN], vec![]], "only the VPN itself uses the cable");
 }
