@@ -743,6 +743,25 @@ async fn says_what_has_to_happen_nearby() {
     assert_eq!(setup.recent().await, ["block /usr/bin/ssh calls"]);
 }
 
+/// On Windows, every packet of a call comes here first. So a blocked app doesn't get out with a single one.
+#[tokio::test]
+async fn says_whether_a_call_may_begin() {
+    let setup = Setup::new("allow * *\nblock /usr/bin/curl *\nblock /usr/bin/ssh 203.0.113.0/24\n", None, &[]).await;
+    let may_begin = |app: &str, remote: &str| {
+        let (local, remote) = ("10.255.77.1:50000".parse().unwrap(), remote.parse().unwrap());
+        let flow = Flow { id: 0, interface: String::new(), local, remote, bytes: 0, counts: false };
+        setup.firewall.allows_call(&app.parse().unwrap(), &flow)
+    };
+    assert!(!may_begin("/usr/bin/curl", "198.51.100.7:3478") && !may_begin("/usr/bin/ssh", "203.0.113.7:3478"));
+    assert!(may_begin("/usr/bin/ssh", "198.51.100.7:3478") && may_begin("/bin/sh", "203.0.113.7:3478"));
+    assert!(may_begin("/usr/bin/curl", "198.51.100.7:53"), "a search for a host is no call");
+    let line = setup.log(2).await.pop().unwrap();
+    assert_eq!((line.address.port(), line.is_call, line.action), (3478, true, Action::Block));
+    assert_eq!(setup.recent().await.len(), 2, "only what was blocked");
+    setup.change("off").await.unwrap();
+    assert!(may_begin("/usr/bin/curl", "198.51.100.7:3478"));
+}
+
 /// On Windows, a plain connection of Doorman's own would come back to it.
 #[tokio::test]
 async fn leaves_every_connection_to_the_system() {

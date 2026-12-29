@@ -11,6 +11,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::iter;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -24,8 +25,9 @@ use doorman::{
 };
 use doorman_network::windows::filter::{Condition, Direction, Filters, Verdict};
 use sha2::{Digest, Sha256};
+use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
-use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
+use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, GetProcessTimes};
 
 const CURL: &str = r"C:\Windows\System32\curl.exe";
 const POWERSHELL: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
@@ -57,6 +59,16 @@ impl Doorman {
         let doorman = Self { log, _end: end_later(format!("PID eq {}", process.id())), process };
         doorman.expect("started");
         doorman
+    }
+
+    /// How long processors have worked for it since its start.
+    fn processor_time(&self) -> Duration {
+        const NEVER: FILETIME = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let [mut start, mut end, mut kernel, mut user] = [NEVER; 4];
+        // SAFETY: the handle is open, and Windows fills the times.
+        unsafe { GetProcessTimes(self.process.as_raw_handle(), &mut start, &mut end, &mut kernel, &mut user) };
+        let ticks = |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+        Duration::from_nanos(100 * (ticks(kernel) + ticks(user)))
     }
 
     /// Waits for a line in the log, skipping the ones about other apps.
@@ -342,6 +354,38 @@ fn uses_a_profile_on_its_network() {
     firewall.expect("uses the profile Office from now on");
     assert!(!loads_with_curl("https://example.com"));
     assert!(loads_with_dotnet("https://example.com"));
+}
+
+/// As someone feels it: how long a small page of a server nearby takes, and what Doorman uses while nothing happens. The rules
+/// are the ones that make the most work.
+#[test]
+#[ignore = "takes over the network"]
+fn is_fast_and_uses_little() {
+    const PAGES: usize = 300;
+    let measure = || {
+        let mut times: Vec<f64> = iter::repeat_with(|| {
+            let start = Instant::now();
+            request("1.1.1.1:80").map(|_| start.elapsed().as_secs_f64() * 1000.0)
+        })
+        .take(PAGES)
+        .map(Result::unwrap)
+        .collect();
+        times.sort_by(f64::total_cmp);
+        [times[PAGES / 2], times[PAGES * 95 / 100]]
+    };
+    let without = measure();
+    let doorman =
+        Doorman::start(&format!("block {CURL} *\nblock C:\\Program Files\\Nothing *\nblock * ads*.example.com"));
+    thread::sleep(Duration::from_secs(2));
+    let with = measure();
+    thread::sleep(Duration::from_secs(3));
+    let (start, before) = (Instant::now(), doorman.processor_time());
+    thread::sleep(Duration::from_secs(20));
+    let share = (doorman.processor_time() - before).as_secs_f64() / start.elapsed().as_secs_f64() * 100.0;
+    eprintln!("a page takes {with:.1?} ms (half of them, and 95 % of them), {without:.1?} ms without Doorman");
+    eprintln!("Doorman uses {share:.2} % of one core while little happens");
+    assert!(with[0] < without[0] + 10.0 && with[1] < without[1] + 20.0, "{with:?} {without:?}");
+    assert!(share < 0.5, "{share}");
 }
 
 /// The profiles of a test, which go with it.

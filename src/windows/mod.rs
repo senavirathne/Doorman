@@ -36,6 +36,8 @@ use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
 
+use self::processes::Running;
+
 /// The programs of VPNs that need help to reach their server. All others make a route to it themselves.
 const VPNS: [&str; 1] = [r"C:\Program Files\WireGuard\wireguard.exe"];
 /// As in most networks.
@@ -260,14 +262,24 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
             cut_off(&stopping, &stopped.borrow_and_update());
         }
     });
+    let deciding = firewall.clone();
+    network.on_call(move |program, ends| {
+        let app = program.cloned().and_then(app_of);
+        app.is_none_or(|app| deciding.allows_call(&app, &flow_between(ends)))
+    });
+    let (mut changes, asking) = (firewall.rule_changes(), network.clone());
+    runtime.spawn(async move {
+        while changes.changed().await.is_ok() {
+            asking.ask_again();
+        }
+    });
     let noting = firewall.clone();
     network.on_blocked(move |Blocked { app, ends, is_udp }| {
         let Ok(app) = app.parse::<AppPath>() else { return };
-        // Windows' filter writes the path in small letters. A process has it as people know it.
+        // Windows' filter writes the path in small letters. If the program still has the socket, that says more.
         let protocol = if is_udp { Protocol::Udp } else { Protocol::Tcp };
         let with_socket = Look::default().program_with(protocol, ends).and_then(app_of);
-        let known = with_socket.or_else(|| processes::programs().into_iter().find(|program| *program == app));
-        noting.note_blocked(known.unwrap_or(app), ends.destination, is_udp);
+        noting.note_blocked(with_socket.unwrap_or(app), ends.destination, is_udp);
     });
     runtime.spawn(restrict_direct(firewall.clone(), network.clone()));
     runtime.spawn(answer_requests(firewall.clone()));
@@ -293,25 +305,27 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
 /// Not everything passes Doorman, such as what goes to devices nearby. So Windows' own filter gets the rules for it: whenever
 /// they change, and also when another program starts that they could be about.
 async fn restrict_direct(firewall: Arc<Firewall<ThisPc>>, network: Arc<Network>) {
-    let mut changes = firewall.rule_changes();
+    let (mut changes, mut running, mut are_rules_new) = (firewall.rule_changes(), Running::default(), true);
     loop {
         changes.borrow_and_update();
         if !firewall.restricts_direct() {
             network.restrict_direct(Vec::new());
-            let _ = changes.changed().await;
+            are_rules_new = changes.changed().await.is_ok();
             continue;
         }
-        let running = spawn_blocking(|| (processes::programs(), processes::ports_of_web_views())).await;
-        let (programs, web_views) = running.unwrap_or_default();
-        let rules = firewall.direct_rules(&programs).into_iter();
-        network.restrict_direct(rules.flat_map(|rule| direct(rule, &web_views)).collect());
-        let _ = timeout(Duration::from_secs(1), changes.changed()).await;
+        let are_programs_new;
+        (are_programs_new, running) = spawn_blocking(|| (running.look(), running)).await.unwrap_or_default();
+        if are_rules_new || are_programs_new {
+            let rules = firewall.direct_rules(&running.programs()).into_iter();
+            network.restrict_direct(rules.flat_map(|rule| direct(rule, running.web_views())).collect());
+        }
+        are_rules_new = timeout(Duration::from_secs(1), changes.changed()).await.is_ok();
     }
 }
 
 /// Windows' filter knows only the program of a connection. All web views share one, so each app has them by the ports that
 /// they use in calls.
-fn direct(rule: DirectRule, web_views: &[(AppPath, u16)]) -> Vec<Direct> {
+fn direct(rule: DirectRule, web_views: &BTreeSet<(AppPath, u16)>) -> Vec<Direct> {
     let prefix = |range: Range| Prefix::new(range.start(), range.length());
     let Some(to) = rule.range.map_or(Some(None), |range| prefix(range).map(Some)) else { return Vec::new() };
     let is_about = |app: &AppPath| rule.programs.as_ref().is_some_and(|programs| programs.contains(app));

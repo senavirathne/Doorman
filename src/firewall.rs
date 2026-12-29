@@ -1197,15 +1197,7 @@ impl<S: System> Firewall<S> {
         let rules = self.rules_in_force().clone();
         let ways = self.ways(&rules);
         let block = |app: &AppPath, address: SocketAddr, is_call: bool| {
-            let connection = Connection { app: app.clone(), host: None, address, is_call };
-            if self.way(&ways, &connection, &[]).proxy.is_some() {
-                return Some((connection, None)); // it would go around it
-            }
-            let Decision { action, list } = self.decide_by(&rules, &connection, None)?;
-            // An allow list often lacks the parts of macOS that keep the Mac in its own network.
-            let is_spared =
-                connection.is_local() && app.is_part_of_system() && self.is_only_missing_on_the_list(&connection);
-            (action == Action::Block && !is_spared).then_some((connection, list))
+            self.block_unseen(&rules, &ways, Connection { app: app.clone(), host: None, address, is_call })
         };
         let mut stopped = Stopped { flows: last.flows, connections: HashSet::new() };
         for (app, flows) in &mut stopped.flows {
@@ -1234,6 +1226,34 @@ impl<S: System> Firewall<S> {
         }
         self.stopped.send_if_modified(|last| mem::replace(last, stopped) != *last);
         has_more
+    }
+
+    /// What Doorman says about a connection that it can't look into, such as a call. If it blocks it, this returns the
+    /// connection and the blocklist that wants that.
+    fn block_unseen(&self, rules: &Rules, ways: &Ways, connection: Connection) -> Option<(Connection, Option<String>)> {
+        if self.way(ways, &connection, &[]).proxy.is_some() {
+            return Some((connection, None)); // it would go around it
+        }
+        let Decision { action, list } = self.decide_by(rules, &connection, None)?;
+        // An allow list often lacks the parts of macOS that keep the Mac in its own network.
+        let is_spared = connection.is_local()
+            && connection.app.is_part_of_system()
+            && self.is_only_missing_on_the_list(&connection);
+        (action == Action::Block && !is_spared).then_some((connection, list))
+    }
+
+    /// Whether an app may begin this call or game, for a system where its first packet comes here. Notes it if not.
+    pub fn allows_call(&self, app: &AppPath, flow: &Flow) -> bool {
+        if !self.is_on() || flow.is_search() {
+            return true;
+        }
+        let rules = self.rules_in_force().clone();
+        let connection = Connection { app: app.clone(), host: None, address: flow.remote, is_call: true };
+        let blocked = self.block_unseen(&rules, &self.ways(&rules), connection);
+        if let Some((connection, list)) = &blocked {
+            self.note_stopped(connection, list.clone());
+        }
+        blocked.is_none()
     }
 
     fn note_stopped(&self, connection: &Connection, list: Option<String>) {

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use socket2::SockRef;
@@ -37,8 +37,36 @@ pub struct Calls {
     /// Refuses QUIC, so that apps use TCP instead, where Doorman sees the site. None to pass it on like the rest.
     refuser: Option<SocketAddr>,
     open: Arc<Mutex<HashMap<Key, Arc<Call>>>>,
+    permission: Arc<Permission>,
     /// So many packets Windows didn't take. They are lost.
     refused: AtomicU64,
+}
+
+type MayBegin = dyn Fn(Option<&Program>, Ends) -> bool + Send + Sync;
+
+/// Whom apps may talk to.
+#[derive(Default)]
+struct Permission {
+    may_begin: OnceLock<Box<MayBegin>>,
+    /// The ones that somebody has said no to, and when the last packet for them has come. The app's end is the source.
+    turned_away: Mutex<HashMap<Ends, Instant>>,
+}
+
+impl Permission {
+    /// Names have to be found before anybody knows whether a site is allowed.
+    fn allows(&self, app: Option<&Program>, ends: Ends) -> bool {
+        let is_allowed = ends.destination.port() == QUESTIONS || self.may_begin.get().is_none_or(|ask| ask(app, ends));
+        if !is_allowed {
+            let mut turned_away = self.turned_away.lock().unwrap();
+            turned_away.retain(|_, last| last.elapsed() < PARTNER_SILENCE);
+            turned_away.insert(ends, Instant::now());
+        }
+        is_allowed
+    }
+
+    fn has_turned_away(&self, ends: Ends) -> bool {
+        self.turned_away.lock().unwrap().get_mut(&ends).map(|last| *last = Instant::now()).is_some()
+    }
 }
 
 /// What an app exchanges with one address, such as in a call.
@@ -85,7 +113,16 @@ struct Partner {
 
 impl Calls {
     pub fn new(adapter: Arc<Adapter>, ways: Arc<Ways>, runtime: Handle, refuser: Option<SocketAddr>) -> Self {
-        Self { adapter, ways, runtime, refuser, open: Arc::default(), refused: AtomicU64::new(0) }
+        let (open, permission, refused) = Default::default();
+        Self { adapter, ways, runtime, refuser, open, permission, refused }
+    }
+
+    pub fn on_call(&self, may_begin: Box<MayBegin>) {
+        let _ = self.permission.may_begin.set(may_begin); // once is enough
+    }
+
+    pub fn ask_again(&self) {
+        self.permission.turned_away.lock().unwrap().clear();
     }
 
     /// What the apps exchange now. What Doorman refuses isn't there.
@@ -113,12 +150,17 @@ impl Calls {
         }
     }
 
-    /// Returns false if the call hasn't begun yet.
+    /// Returns false if somebody has to say first whether the app may talk to this one.
     pub fn send(&self, ends: Ends, payload: &[u8]) -> bool {
+        if self.permission.has_turned_away(ends) {
+            return true;
+        }
         let stand_in = self.stand_in(ends.destination);
         let key = Key { app: ends.source, instead_of: stand_in.map(|_| ends.destination) };
         let Some(call) = self.open.lock().unwrap().get(&key).cloned() else { return false };
-        call.note(ends, payload);
+        if !call.note(ends, payload) {
+            return false;
+        }
         if ends.destination.port() == QUESTIONS {
             *call.question.lock().unwrap() = payload.to_vec();
         }
@@ -193,6 +235,14 @@ impl Calls {
         let stand_in = self.stand_in(ends.destination);
         let server = stand_in.unwrap_or(ends.destination);
         let is_refused = self.refuser == Some(server);
+        if !is_refused && !self.permission.allows(app.as_ref(), ends) {
+            return Ok(());
+        }
+        let key = Key { app: ends.source, instead_of: stand_in.map(|_| ends.destination) };
+        if let Some(call) = self.open.lock().unwrap().get(&key) {
+            call.welcome(ends.destination);
+            return Ok(());
+        }
         let _inside = self.runtime.enter();
         let socket = std::net::UdpSocket::bind((any(server.is_ipv4()), 0))?;
         if !is_refused {
@@ -211,11 +261,11 @@ impl Calls {
             received: AtomicU64::new(0),
             partners: Mutex::default(),
         });
-        let key = Key { app: ends.source, instead_of: stand_in.map(|_| ends.destination) };
+        call.welcome(ends.destination);
         self.open.lock().unwrap().insert(key, call.clone());
-        let (adapter, open) = (self.adapter.clone(), self.open.clone());
+        let (adapter, open, permission) = (self.adapter.clone(), self.open.clone(), self.permission.clone());
         self.runtime.spawn(async move {
-            call.receive(&adapter, key).await;
+            call.receive(&adapter, key, &permission).await;
             open.lock().unwrap().remove(&key);
             call.report(key.app.port());
         });
@@ -224,14 +274,20 @@ impl Calls {
 }
 
 impl Call {
-    /// Counts a packet, in either direction. The app's end comes first.
-    fn note(&self, ends: Ends, payload: &[u8]) {
+    /// From now on, the app may talk to this one.
+    fn welcome(&self, partner: SocketAddr) {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let new = || Partner { id: NEXT.fetch_add(1, Ordering::Relaxed), bytes: 0, last: Instant::now() };
+        self.partners.lock().unwrap().entry(partner).or_insert_with(new);
+    }
+
+    /// Counts a packet, in either direction. The app's end comes first. Returns false if nobody has welcomed the other one.
+    fn note(&self, ends: Ends, payload: &[u8]) -> bool {
         let mut partners = self.partners.lock().unwrap();
-        let partner = partners.entry(ends.destination).or_insert_with(new);
+        let Some(partner) = partners.get_mut(&ends.destination) else { return false };
         partner.bytes += packet::udp_length(ends, payload.len()) as u64;
         partner.last = Instant::now();
+        true
     }
 
     fn report(&self, port: u16) {
@@ -246,7 +302,7 @@ impl Call {
     }
 
     /// Hands the answers to the app.
-    async fn receive(&self, adapter: &Adapter, key: Key) {
+    async fn receive(&self, adapter: &Adapter, key: Key, permission: &Permission) {
         let mut block = vec![0; 64 << 10];
         let mut sent = 0;
         loop {
@@ -254,7 +310,15 @@ impl Call {
                 Ok(Ok((length, from))) => {
                     let ends = Ends { source: key.instead_of.unwrap_or(from), destination: key.app };
                     let payload = &block[..length];
-                    self.note(ends.reversed(), payload);
+                    if !self.note(ends.reversed(), payload) {
+                        // Somebody else begins, such as the other phone in a call.
+                        let ends = ends.reversed();
+                        if permission.has_turned_away(ends) || !permission.allows(self.app.as_ref(), ends) {
+                            continue;
+                        }
+                        self.welcome(ends.destination);
+                        self.note(ends, payload);
+                    }
                     adapter.send(packet::udp_length(ends, length), |room| packet::write_udp(room, ends, payload));
                     self.received.fetch_add(length as u64, Ordering::Relaxed);
                 }

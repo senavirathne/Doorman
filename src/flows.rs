@@ -103,7 +103,7 @@ impl Flow {
 
     /// Whether it looks for a host, or for devices nearby. Every app needs that. One part of macOS does it for most of
     /// them, and shares its port with the others.
-    fn is_search(&self) -> bool {
+    pub(crate) fn is_search(&self) -> bool {
         const DNS: u16 = 53;
         const MULTICAST_DNS: u16 = 5353;
         let to = self.remote.ip();

@@ -64,9 +64,9 @@ impl Look {
         self.program(socket.process)
     }
 
-    /// The connections that apps have opened to others, past Doorman. Those that somebody else has opened to a program here
-    /// aren't there.
-    pub fn connections(&self) -> Vec<(Program, Ends)> {
+    /// The connections that apps have opened to others, past Doorman, each with its process. Those that somebody else has
+    /// opened to a program here aren't there.
+    pub fn connections(&self) -> Vec<(u32, Ends)> {
         let own = std::process::id();
         let sockets = || [false, true].into_iter().flat_map(|is_ipv6| self.sockets(Protocol::Tcp, is_ipv6));
         let listening: HashSet<u16> = sockets().filter(|it| it.is_listening()).map(|it| it.local.port()).collect();
@@ -75,10 +75,9 @@ impl Look {
                 socket.server.is_some_and(|server| server.ip().is_loopback() || server.ip() == socket.local.ip());
             socket.is_open && !stays_here && !listening.contains(&socket.local.port()) && socket.process != own
         };
-        let with_program = |socket: &Socket| {
-            Some((self.program(socket.process)?, Ends { source: socket.local, destination: socket.server? }))
-        };
-        sockets().filter(is_from_app).filter_map(with_program).collect()
+        let with_process =
+            |socket: &Socket| Some((socket.process, Ends { source: socket.local, destination: socket.server? }));
+        sockets().filter(is_from_app).filter_map(with_process).collect()
     }
 
     /// The program that accepts connections at one of this PC's own addresses.
@@ -96,7 +95,7 @@ impl Look {
         sockets.filter_map(|socket| Some((self.program(socket.process)?, socket.local.port()))).collect()
     }
 
-    fn program(&self, process: u32) -> Option<Program> {
+    pub fn program(&self, process: u32) -> Option<Program> {
         let path = self.paths.borrow_mut().entry(process).or_insert_with(|| path_of(process)).clone()?;
         Some(Program { process, path })
     }

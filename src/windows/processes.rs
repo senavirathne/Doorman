@@ -1,6 +1,6 @@
 //! What Windows knows about the running programs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::iter;
 use std::mem;
@@ -49,22 +49,21 @@ pub fn origin(opening: Opening) -> io::Result<Option<Origin>> {
 /// Many apps show a page with WebView2, which is a part of Edge. Each has processes of its own for that, and so their
 /// connections are the app's. Any other program is an app itself.
 pub fn app_behind(program: Program) -> Program {
-    if !is_web_view(&program) {
+    if !is_web_view(&program.path) {
         return program;
     }
     let parents = iter::successors(parent(program.process), |process| parent(*process)).map_while(Program::of);
-    parents.take(LONGEST_LINEAGE).find(|parent| !is_web_view(parent)).filter(|app| !is_starter(app)).unwrap_or(program)
+    let mut parents = parents.take(LONGEST_LINEAGE).take_while(|parent| !is_starter(parent));
+    parents.find(|parent| !is_web_view(&parent.path)).unwrap_or(program)
 }
 
-/// The ports that apps use for calls and the like in their web views.
-pub fn ports_of_web_views() -> Vec<(AppPath, u16)> {
-    let ports = Look::default().udp_ports().into_iter().filter(|(program, _)| is_web_view(program));
+fn ports_of_web_views() -> BTreeSet<(AppPath, u16)> {
+    let ports = Look::default().udp_ports().into_iter().filter(|(program, _)| is_web_view(&program.path));
     ports.filter_map(|(program, port)| Some((app_behind(program).path.parse().ok()?, port))).collect()
 }
 
-fn is_web_view(program: &Program) -> bool {
-    const WEB_VIEW: &str = r"\msedgewebview2.exe";
-    program.path.to_lowercase().ends_with(WEB_VIEW)
+fn is_web_view(path: &str) -> bool {
+    path.to_lowercase().ends_with(r"\msedgewebview2.exe")
 }
 
 /// The program itself, unless it is the `doorman` command, and those that led to it.
@@ -126,10 +125,43 @@ pub fn is_running(app: &AppPath) -> bool {
     all().into_iter().filter_map(Program::of).any(|program| is_of_app(program.path))
 }
 
-/// The programs that run right now.
-pub fn programs() -> Vec<AppPath> {
-    let programs: BTreeSet<String> = all().into_iter().filter_map(Program::of).map(|program| program.path).collect();
-    programs.into_iter().filter_map(|path| path.parse().ok()).collect()
+/// The programs that run. It looks closer only at the processes that are new since the last time.
+#[derive(Default)]
+pub struct Running {
+    /// By the process. None if Windows doesn't say what it is.
+    programs: HashMap<u32, Option<AppPath>>,
+    /// The ports that apps use for calls and the like in their web views.
+    web_views: BTreeSet<(AppPath, u16)>,
+}
+
+impl Running {
+    /// Returns whether anything has changed.
+    pub fn look(&mut self) -> bool {
+        let processes: HashSet<u32> = all().into_iter().collect();
+        let count = self.programs.len();
+        self.programs.retain(|process, _| processes.contains(process));
+        let mut has_changed = self.programs.len() < count;
+        for process in processes {
+            self.programs.entry(process).or_insert_with(|| {
+                has_changed = true;
+                Program::of(process)?.path.parse().ok()
+            });
+        }
+        let has_web_views = self.programs.values().flatten().any(|program| is_web_view(program.as_str()));
+        let web_views = if has_web_views { ports_of_web_views() } else { BTreeSet::new() };
+        has_changed |= web_views != self.web_views;
+        self.web_views = web_views;
+        has_changed
+    }
+
+    pub fn programs(&self) -> Vec<AppPath> {
+        let programs: BTreeSet<&AppPath> = self.programs.values().flatten().collect();
+        programs.into_iter().cloned().collect()
+    }
+
+    pub fn web_views(&self) -> &BTreeSet<(AppPath, u16)> {
+        &self.web_views
+    }
 }
 
 /// A process and those that led to it, the nearest first. Ends at what Windows starts everything else with.

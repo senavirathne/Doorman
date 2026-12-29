@@ -1,6 +1,6 @@
 //! Leads what all apps send here, through an adapter that every new connection has to use.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,7 +18,7 @@ use super::apps::{Look, Program};
 use super::calls::{Calls, Exchange};
 use super::copies::ChangeWatch;
 use super::filter::{Decided, Filters, Watch, name_of};
-use super::guard::{Access, Direct, Guard, Restrictions, UDP};
+use super::guard::{Access, Blocking, Direct, Guard, Restrictions, UDP};
 use super::interfaces;
 use super::pings::Pings;
 use super::stop::Stop;
@@ -60,8 +60,7 @@ pub struct Network {
     ways: Arc<Ways>,
     calls: Calls,
     wishes: Mutex<Wishes>,
-    /// The numbers of the filters that block something that goes directly, and who wants to hear of it.
-    blocking: Arc<Mutex<HashSet<u64>>>,
+    blocking: Arc<Blocking>,
     on_blocked: OnceLock<Box<OnBlocked>>,
     start: Instant,
 }
@@ -124,7 +123,18 @@ impl Network {
         self.calls.list()
     }
 
-    /// From now on, apps can send and get nothing through Doorman at these ports of UDP. They hear it at once.
+    /// Asks this before an app exchanges something with somebody new over UDP. The answer counts until `ask_again`, or until
+    /// nobody has said anything for a minute.
+    pub fn on_call(&self, may_begin: impl Fn(Option<&Program>, Ends) -> bool + Send + Sync + 'static) {
+        self.calls.on_call(Box::new(may_begin));
+    }
+
+    /// For everybody whom this has turned away.
+    pub fn ask_again(&self) {
+        self.calls.ask_again();
+    }
+
+    /// From now on, apps can send and get nothing through Doorman at these ports of UDP. This is for calls that have begun.
     pub fn stop_ports(&self, ports: BTreeSet<u16>) {
         self.wish(|wishes| wishes.restrictions.stopped_ports = ports);
     }
@@ -136,14 +146,15 @@ impl Network {
         if older.is_empty() {
             return Vec::new();
         }
-        let mut open = Look::default().connections();
+        let look = Look::default();
+        let mut open = look.connections();
         open.retain(|(_, ends)| older.contains(ends));
         let count = older.len();
         older.retain(|ends| open.iter().any(|(_, open)| open == ends));
         if older.len() < count {
             self.ways.doubt(); // nobody else should use the gap
         }
-        open
+        open.into_iter().filter_map(|(process, ends)| Some((look.program(process)?, ends))).collect()
     }
 
     /// Ends some of them. The app hears it with the next thing that it sends.
@@ -214,7 +225,7 @@ impl Network {
                 if let Ok(by) = name_of(filter) {
                     telling.ways.tell_who_blocks(&by);
                 }
-            } else if telling.blocking.lock().unwrap().contains(&filter) {
+            } else if telling.blocking.has(filter) {
                 telling.tell_about(&decided, &told);
             }
         })?;

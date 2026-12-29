@@ -51,19 +51,22 @@ jobs:
           Invoke-WebRequest $address -OutFile "$env:RUNNER_TEMP/xray.zip"
           Expand-Archive "$env:RUNNER_TEMP/xray.zip" "$env:RUNNER_TEMP/xray"
           "XRAY=$env:RUNNER_TEMP\xray\xray.exe" >> $env:GITHUB_ENV
-      - run: cargo test --test windows -- --ignored --test-threads 1 --nocapture
+      - run: cargo test --test windows -- --ignored --test-threads 1 --nocapture --skip is_fast
         timeout-minutes: 15
 
   speed:
-    name: ${{ matrix.name }}, many rules
+    name: ${{ matrix.name }}, speed
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Intel/AMD, machine: windows-2025 }
-          - { name: ARM, machine: windows-11-arm }
+          - { name: Intel/AMD, machine: windows-2025, wintun: amd64 }
+          - { name: ARM, machine: windows-11-arm, wintun: arm64 }
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - run: cargo test --release --test many_rules -- --ignored --nocapture
+      - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/release/
+      - run: cargo test --release --test windows -- --ignored --nocapture is_fast
+        timeout-minutes: 5

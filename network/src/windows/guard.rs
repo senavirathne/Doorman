@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use std::{env, io};
+use std::{env, io, mem};
 
 use super::copies::{Copies, Others};
 use super::filter::{Condition, Direction, Filters, Verdict};
@@ -50,8 +50,19 @@ pub struct Guard<'a> {
     own: Option<(Situation, Filters)>,
     /// Whether nothing restricts apps for sure. After a crash in strict mode, there can be filters from before.
     is_open: bool,
-    /// The numbers of the filters that block something that goes directly.
-    blocking: Arc<Mutex<HashSet<u64>>>,
+    blocking: Arc<Blocking>,
+}
+
+/// The numbers of the filters that block something that goes directly: those of now, and the ones before, which can still have
+/// blocked something.
+#[derive(Default)]
+pub struct Blocking(Mutex<[HashSet<u64>; 2]>);
+
+impl Blocking {
+    /// While Doorman changes its filters, this waits until it has all numbers.
+    pub fn has(&self, filter: u64) -> bool {
+        self.0.lock().unwrap().iter().any(|filters| filters.contains(&filter))
+    }
 }
 
 /// What Doorman wants to restrict right now.
@@ -120,7 +131,7 @@ mod level {
 
 impl<'a> Guard<'a> {
     /// The adapter has this address. The last one gets the numbers of the filters that block something that goes directly.
-    pub fn new(settings: &'a Settings, adapter: u64, address: IpAddr, blocking: Arc<Mutex<HashSet<u64>>>) -> Self {
+    pub fn new(settings: &'a Settings, adapter: u64, address: IpAddr, blocking: Arc<Blocking>) -> Self {
         Self { settings, adapter, address, copies: None, question: None, own: None, is_open: false, blocking }
     }
 
@@ -200,15 +211,16 @@ impl<'a> Guard<'a> {
             return Ok(());
         }
         self.is_open = false;
-        self.blocking.lock().unwrap().clear();
+        let mut blocking = self.blocking.0.lock().unwrap();
         let filters = Filters::of_doorman(situation.group, self.own.as_ref().map(|(_, filters)| filters))?;
-        self.fill(&filters, &situation)?;
+        let new = self.fill(&filters, &situation)?;
+        blocking[1] = mem::replace(&mut blocking[0], new);
         if self.settings.is_strict {
             // Without Doorman, nobody can use the address of a site, so nobody has to ask for it.
             let (older, stopped_ports) = Default::default();
             let restrictions = Restrictions { older, stopped_ports, ..situation.restrictions.clone() };
             let lasting = Situation { name_servers: Vec::new(), restrictions, ..situation.clone() };
-            Filters::replace_lasting(situation.group, |filters| self.fill(filters, &lasting))?;
+            Filters::replace_lasting(situation.group, |filters| self.fill(filters, &lasting).map(drop))?;
         } else if self.own.is_none() {
             Filters::remove_lasting()?; // it could have been strict before
         }
@@ -216,8 +228,10 @@ impl<'a> Guard<'a> {
         Ok(())
     }
 
-    /// Everything has to go through Doorman, except for this.
-    fn fill(&self, filters: &Filters, situation: &Situation) -> io::Result<()> {
+    /// Everything has to go through Doorman, except for this. Returns the numbers of the filters that block something that goes
+    /// directly.
+    fn fill(&self, filters: &Filters, situation: &Situation) -> io::Result<HashSet<u64>> {
+        let mut blocking = HashSet::new();
         let add = |verdict, level, conditions: &[Condition]| filters.add(verdict, level, Direction::Out, conditions);
         let except = |conditions: &[Condition]| add(Verdict::Permit, level::EXCEPTIONS, conditions);
         add(Verdict::Permit, level::WITHIN_THIS_PC, &[Condition::WithinThisPc])?;
@@ -242,7 +256,7 @@ impl<'a> Guard<'a> {
             for port in [67, 547] {
                 except(&[Condition::Protocol(UDP), Condition::ToPort(port)])?; // the own address (DHCP)
             }
-            self.fill_direct(filters, situation)?;
+            blocking = self.fill_direct(filters, situation)?;
             for network in &situation.own_networks {
                 except(&[Condition::To(*network)])?;
             }
@@ -266,14 +280,14 @@ impl<'a> Guard<'a> {
                 add(Verdict::Block, level::ALL_THE_REST, &[])?;
             }
         }
-        Ok(())
+        Ok(blocking)
     }
 }
 
 impl Guard<'_> {
     /// Those for many devices at once stay out of it. Apps look for others there, and every app needs that. So it is with the
     /// questions for the addresses of sites.
-    fn fill_direct(&self, filters: &Filters, situation: &Situation) -> io::Result<()> {
+    fn fill_direct(&self, filters: &Filters, situation: &Situation) -> io::Result<HashSet<u64>> {
         const SEARCH: u16 = 5353; // for the names of devices nearby
         let nearby: Vec<Prefix> = situation.own_networks.iter().filter(|it| !it.is_for_all()).copied().collect();
         let everywhere = if situation.access == Access::Aside { single_devices() } else { nearby.clone() };
@@ -314,8 +328,7 @@ impl Guard<'_> {
                 blocking.extend(numbers.into_iter().filter(|_| rule.blocks));
             }
         }
-        self.blocking.lock().unwrap().extend(blocking);
-        Ok(())
+        Ok(blocking)
     }
 }
 
