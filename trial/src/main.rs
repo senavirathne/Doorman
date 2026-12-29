@@ -5,8 +5,9 @@ use std::process::Command;
 use std::time::Duration;
 use std::{fs, thread};
 
+use doorman_network::log;
 use doorman_trial::report::{self, Results};
-use doorman_trial::{log, measure, server};
+use doorman_trial::{measure, server};
 
 const HELP: &str = "\
 trial serve <address>              the servers of the test network, for a real line
@@ -120,10 +121,11 @@ mod on_windows {
     use std::error::Error;
     use std::{process, thread};
 
-    use doorman_trial::log;
-    use doorman_trial::routes::Prefix;
-    use doorman_trial::windows::filter::{Condition, Direction, Filters, Verdict, Watch, groups, name_of};
-    use doorman_trial::windows::{adapter_named, contained, run, service, world};
+    use doorman_network::log;
+    use doorman_network::routes::Prefix;
+    use doorman_network::windows::filter::{Condition, Direction, Filters, Verdict, Watch, groups, name_of};
+    use doorman_network::windows::{interfaces, remove_driver};
+    use doorman_trial::windows::{contained, firewall, service, world};
 
     use super::{HELP, seconds};
 
@@ -131,9 +133,9 @@ mod on_windows {
 
     pub fn run(command: &str, words: &[String]) -> Result<(), Box<dyn Error>> {
         match command {
-            "run" => Ok(run::run(&settings(words)?)?),
+            "run" => Ok(firewall::run(settings(words)?, || ())?),
             "service" => Ok(service::run(settings(words)?)?),
-            "stop" => Ok(run::stop()?),
+            "stop" => Ok(firewall::stop()?),
             "filter" => filter(words),
             "forget" => Ok(Filters::forget()?),
             "contained" => {
@@ -145,7 +147,7 @@ mod on_windows {
                 print!("{}", groups()?);
                 Ok(())
             }
-            "remove-driver" => Ok(run::remove_driver()?),
+            "remove-driver" => Ok(remove_driver()?),
             "world" => {
                 let [speed, delay, time] = words else { return Err(HELP.into()) };
                 Ok(world::run(&world::Settings {
@@ -158,21 +160,22 @@ mod on_windows {
         }
     }
 
-    fn settings(words: &[String]) -> Result<run::Settings, Box<dyn Error>> {
-        let mut settings = run::Settings { mtu: 1500, ..Default::default() };
+    fn settings(words: &[String]) -> Result<firewall::Settings, Box<dyn Error>> {
+        let mut settings = firewall::Settings::default();
+        settings.network.mtu = 1500;
         let mut words = words.iter();
         while let Some(option) = words.next() {
             let mut value = || words.next().ok_or(HELP);
             match option.as_str() {
-                "--only" => settings.only.push(value()?.parse()?),
-                "--block-app" => settings.rules.blocked_apps.push(value()?.clone()),
+                "--only" => settings.network.only.push(value()?.parse()?),
+                "--block-app" => settings.network.blocked_apps.push(value()?.clone()),
                 "--block-site" => settings.rules.blocked_sites.push(value()?.clone()),
                 "--limit" => settings.rules.limits.push(value()?.parse()?),
-                "--vpn" => settings.vpns.push(value()?.clone()),
-                "--mtu" => settings.mtu = value()?.parse()?,
+                "--vpn" => settings.network.vpns.push(value()?.clone()),
+                "--mtu" => settings.network.mtu = value()?.parse()?,
                 "--seconds" => settings.time = Some(seconds(value()?)?),
                 "--log" => log::to_file(value()?.as_ref())?,
-                "--strict" => settings.is_strict = true,
+                "--strict" => settings.network.is_strict = true,
                 "--refuse-quic" => settings.refuses_quic = true,
                 "--block-unknown" => settings.rules.blocks_unknown = true,
                 _ => return Err(HELP.into()),
@@ -193,7 +196,7 @@ mod on_windows {
                     filters.add(Verdict::Permit, 2, Direction::Out, &[Condition::App(value()?.clone())])?
                 }
                 "--permit-through" => {
-                    let adapter = Condition::Through(adapter_named(value()?)?);
+                    let adapter = Condition::Through(interfaces::named(value()?)?);
                     filters.add(Verdict::Permit, 2, Direction::Out, &[adapter])?;
                 }
                 "--block-to" => {

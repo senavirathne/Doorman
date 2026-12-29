@@ -1,6 +1,6 @@
 //! Which filters of others count for connections through Doorman.
 
-use doorman_trial::others::{Combined, Condition, Exit, Property, Question, Rule, Values, combine, counts};
+use doorman_network::others::{Combined, Condition, Exit, Property, Question, Rule, Values, combine, counts};
 
 const WIFI: Exit = Exit { luid: 71, index: 5, kind: 71, tunnel: 0, profile: 2 };
 const VPN: Exit = Exit { luid: 53, index: 9, kind: 53, tunnel: 0, profile: 1 };

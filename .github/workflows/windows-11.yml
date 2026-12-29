@@ -5,7 +5,7 @@ name: Windows 11
 on:
   push:
     branches: [windows]
-    paths: ["trial/src/**", "trial/vm/**", "trial/Cargo.*", ".github/workflows/windows-11.yml"]
+    paths: ["network/src/**", "network/Cargo.*", "trial/src/**", "trial/vm/**", "trial/Cargo.*", ".github/workflows/windows-11.yml"]
 
 permissions:
   contents: read

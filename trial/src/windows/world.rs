@@ -7,6 +7,11 @@ use std::ptr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use doorman_network::packet::{Packet, Protocol};
+use doorman_network::redirect::Redirect;
+use doorman_network::windows::filter::{Condition, Direction, Filters, Verdict};
+use doorman_network::windows::wintun::Adapter;
+use doorman_network::windows::{interfaces, library, listen, set_up};
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
@@ -14,12 +19,7 @@ use windows_sys::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimer, TIMER_ALL_ACCESS,
 };
 
-use super::filter::{Condition, Direction, Filters, Verdict};
-use super::wintun::Adapter;
-use super::{network, run};
 use crate::line::Line;
-use crate::packet::{Packet, Protocol};
-use crate::redirect::Redirect;
 use crate::server;
 
 const ADAPTER: u128 = 0x2c9e1b74_31d5_4c0e_8f0a_5b1f6d9a7e02;
@@ -41,19 +41,19 @@ pub struct Settings {
 }
 
 pub fn run(settings: &Settings) -> io::Result<()> {
-    let adapter = Arc::new(Adapter::create(&run::library()?, "Doorman test network", ADAPTER, ROOM)?);
-    run::set_up(&adapter, ADDRESSES, MTU)?;
+    let adapter = Arc::new(Adapter::create(&library()?, "Doorman test network", ADAPTER, ROOM)?);
+    set_up(&adapter, ADDRESSES, MTU)?;
     let filters = Filters::while_running(FILTERS)?;
     filters.add(Verdict::PermitForGood, 15, Direction::In, &[Condition::Through(adapter.luid())])?;
 
     let runtime = Runtime::new()?;
-    let (listeners, redirects) = run::listen(&runtime, ADDRESSES)?;
+    let (listeners, redirects) = listen(runtime.handle(), ADDRESSES)?;
     let redirects = Arc::new(redirects);
     for (listener, number) in listeners.into_iter().zip(0..) {
         runtime.spawn(accept(listener, redirects.clone(), number));
     }
     for prefix in NETWORKS {
-        network::add_route(prefix.parse().expect("this is a prefix"), network::index(adapter.luid())?, None)?;
+        interfaces::add_route(prefix.parse().expect("this is a prefix"), interfaces::index(adapter.luid())?, None)?;
     }
     println!("ready");
 

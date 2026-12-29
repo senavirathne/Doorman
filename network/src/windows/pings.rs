@@ -13,9 +13,10 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
     Icmp6SendEcho2, IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho2Ex,
 };
 
+use super::interfaces;
+use super::network::any;
 use super::ways::Ways;
 use super::wintun::Adapter;
-use super::{network, relay};
 use crate::log;
 use crate::ping::Ping;
 
@@ -104,8 +105,8 @@ fn send(ping: &Ping, ways: &Ways) -> io::Result<Option<(u32, IpAddr)>> {
 /// The one that this PC has on the way there.
 fn own_address(destination: IpAddr, ways: &Ways) -> io::Result<IpAddr> {
     let way = ways.to(SocketAddr::new(destination, 0)).ok_or(io::ErrorKind::NetworkUnreachable)?;
-    let socket = UdpSocket::bind((relay::any(destination.is_ipv4()), 0))?;
-    network::use_interface(&socket, destination.is_ipv4(), way)?;
+    let socket = UdpSocket::bind((any(destination.is_ipv4()), 0))?;
+    interfaces::use_interface(&socket, destination.is_ipv4(), way)?;
     socket.connect((destination, 1))?; // this sends nothing
     Ok(socket.local_addr()?.ip())
 }

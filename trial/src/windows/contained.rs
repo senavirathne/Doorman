@@ -5,6 +5,7 @@ use std::io;
 use std::mem;
 use std::ptr;
 
+use doorman_network::windows::wide;
 use windows_sys::Win32::Foundation::{CloseHandle, S_OK, TRUE};
 use windows_sys::Win32::Security::Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName};
 use windows_sys::Win32::Security::{
@@ -17,8 +18,6 @@ use windows_sys::Win32::System::Threading::{
     InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
     STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
 };
-
-use super::wide;
 
 const MOST_BYTES_OF_A_SID: usize = 68;
 

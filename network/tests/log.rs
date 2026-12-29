@@ -1,6 +1,6 @@
 use std::{env, fs, process, thread};
 
-use doorman_trial::log;
+use doorman_network::log;
 
 #[test]
 fn all_lines_are_there_when_a_program_ends() {

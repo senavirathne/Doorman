@@ -7,8 +7,8 @@ use std::{env, io};
 
 use super::copies::{Copies, Others};
 use super::filter::{Condition, Direction, Filters, Verdict};
-use super::network;
-use super::run::{Settings, nobody};
+use super::interfaces;
+use super::network::{Settings, nobody};
 use crate::log;
 use crate::name_servers::QUESTIONS;
 use crate::others::Exit;
@@ -100,7 +100,7 @@ impl<'a> Guard<'a> {
             is_shut_out: self.own.as_ref().is_some_and(|(before, _)| before.is_shut_out),
         };
         self.adapt_to(&situation)?;
-        situation.is_shut_out = network::is_refused(nobody(self.address));
+        situation.is_shut_out = interfaces::is_refused(nobody(self.address));
         self.adapt_to(&situation)?;
         Ok(self.access(&situation))
     }
@@ -144,7 +144,7 @@ impl<'a> Guard<'a> {
         let add = |verdict, level, conditions: &[Condition]| filters.add(verdict, level, Direction::Out, conditions);
         let except = |conditions: &[Condition]| add(Verdict::Permit, level::EXCEPTIONS, conditions);
         add(Verdict::Permit, level::WITHIN_THIS_PC, &[Condition::WithinThisPc])?;
-        for app in &self.settings.rules.blocked_apps {
+        for app in &self.settings.blocked_apps {
             add(Verdict::Block, level::BLOCKED_APPS, &[Condition::App(app.clone())])?;
         }
         except(&[own_program()?])?;

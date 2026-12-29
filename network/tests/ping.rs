@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use doorman_trial::ping::Ping;
+use doorman_network::ping::Ping;
 
 fn checksum_is_right(packet: &[u8]) -> bool {
     let sum = |bytes: &[u8]| -> u32 {

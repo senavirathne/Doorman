@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use doorman_trial::routes::{
+use doorman_network::routes::{
     Prefix, Route, Way, exits, on_their_own, own_networks, to_cover, way_only_to, way_outside, way_to,
 };
 

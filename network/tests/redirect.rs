@@ -1,8 +1,8 @@
 use std::net::SocketAddr;
 use std::time::Instant;
 
-use doorman_trial::packet::Ends;
-use doorman_trial::redirect::Redirect;
+use doorman_network::packet::Ends;
+use doorman_network::redirect::Redirect;
 
 fn ends(source: SocketAddr, destination: SocketAddr) -> Ends {
     Ends { source, destination }

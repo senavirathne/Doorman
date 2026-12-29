@@ -1,6 +1,6 @@
 use std::net::{IpAddr, SocketAddr};
 
-use doorman_trial::name_servers::NameServers;
+use doorman_network::name_servers::NameServers;
 
 fn servers(texts: &[&str]) -> Vec<SocketAddr> {
     texts.iter().map(|text| text.parse().unwrap()).collect()

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,10 +13,10 @@ use tokio::runtime::Handle;
 use tokio::time::timeout;
 
 use super::apps::Look;
+use super::interfaces;
+use super::network::any;
 use super::ways::Ways;
 use super::wintun::Adapter;
-use super::{network, relay};
-use crate::doorman::quic::refuse_quic;
 use crate::log;
 use crate::name_servers::QUESTIONS;
 use crate::packet::{self, Ends, Protocol};
@@ -58,18 +58,8 @@ struct Call {
 }
 
 impl Calls {
-    pub fn new(adapter: Arc<Adapter>, ways: Arc<Ways>, runtime: Handle, refuses_quic: bool) -> io::Result<Self> {
-        let refuser = if refuses_quic {
-            let _inside = runtime.enter();
-            let socket = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
-            socket.set_nonblocking(true)?;
-            let address = socket.local_addr()?;
-            runtime.spawn(refuse_quic(UdpSocket::from_std(socket)?));
-            Some(address)
-        } else {
-            None
-        };
-        Ok(Self { adapter, ways, runtime, refuser, open: Arc::default(), refused: AtomicU64::new(0) })
+    pub fn new(adapter: Arc<Adapter>, ways: Arc<Ways>, runtime: Handle, refuser: Option<SocketAddr>) -> Self {
+        Self { adapter, ways, runtime, refuser, open: Arc::default(), refused: AtomicU64::new(0) }
     }
 
     /// Passes on what an app sends. If this is the first of it, a call begins.
@@ -103,7 +93,7 @@ impl Calls {
         for (key, call) in open.into_iter().filter(|(_, call)| !call.is_refused) {
             let server = call.first_server;
             if let Some(way) = self.ways.to(server) {
-                let _ = network::use_interface(&call.socket, server.is_ipv4(), way); // if not, this call is lost
+                let _ = interfaces::use_interface(&call.socket, server.is_ipv4(), way); // if not, this call is lost
             }
             let is_open = call.received.load(Ordering::Relaxed) == 0 && call.begin.elapsed() < LONGEST_WAIT;
             let question = call.question.lock().unwrap().clone();
@@ -148,10 +138,10 @@ impl Calls {
         let server = stand_in.unwrap_or(ends.destination);
         let is_refused = self.refuser == Some(server);
         let _inside = self.runtime.enter();
-        let socket = std::net::UdpSocket::bind((relay::any(server.is_ipv4()), 0))?;
+        let socket = std::net::UdpSocket::bind((any(server.is_ipv4()), 0))?;
         if !is_refused {
             let way = self.ways.to(server).ok_or(io::ErrorKind::NetworkUnreachable)?;
-            network::use_interface(&socket, server.is_ipv4(), way)?;
+            interfaces::use_interface(&socket, server.is_ipv4(), way)?;
         }
         socket.set_nonblocking(true)?;
         let call = Arc::new(Call {

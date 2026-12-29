@@ -1,19 +1,12 @@
-//! Shows whether and how Doorman can work on Windows. What proves itself here moves into the app.
+//! Shows whether and how Doorman can work on Windows. `doorman-network` leads the connections here, and this decides about them
+//! with a few rules of its own. The rest is a test network with its servers, and what measures how fast they are.
 
 pub mod doorman;
 pub mod line;
-pub mod log;
 pub mod measure;
-pub mod name_servers;
-pub mod others;
-pub mod packet;
-pub mod ping;
-pub mod redirect;
 pub mod report;
-pub mod routes;
 pub mod rules;
 pub mod server;
-pub mod translation;
 #[cfg(windows)]
 pub mod windows;
 

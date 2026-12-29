@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 
-use doorman_trial::packet::{self, Ends, Packet, Protocol};
+use doorman_network::packet::{self, Ends, Packet, Protocol};
 
 /// The first packet of a connection, from an app at 10.0.0.1 to a server.
 const TO_SERVER: &str =

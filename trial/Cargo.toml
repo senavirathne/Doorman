@@ -7,6 +7,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+doorman-network = { path = "../network" }
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 hkdf = "0.13"
 serde = { version = "1", features = ["derive"] }
@@ -15,22 +16,13 @@ sha2 = "0.11"
 socket2 = "0.6"
 tokio = { version = "1.55", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 
-[target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Networking_NetworkListManager", "Win32_System_Com"] }
-
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.61"
 features = [
     "Win32_Foundation",
-    "Win32_Networking_WinSock",
-    "Win32_NetworkManagement_IpHelper",
-    "Win32_NetworkManagement_Ndis",
-    "Win32_NetworkManagement_WindowsFilteringPlatform",
     "Win32_Security",
     "Win32_Security_Isolation",
     "Win32_System_Console",
-    "Win32_System_LibraryLoader",
-    "Win32_System_Rpc",
     "Win32_System_Services",
     "Win32_System_SystemServices",
     "Win32_System_Threading",

@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
-use doorman_trial::packet::Ends;
-use doorman_trial::translation::Translation;
+use doorman_network::packet::Ends;
+use doorman_network::translation::Translation;
 
 fn ends(source: &str, destination: &str) -> Ends {
     Ends { source: source.parse().unwrap(), destination: destination.parse().unwrap() }

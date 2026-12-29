@@ -12,8 +12,6 @@ pub fn known(site: Option<Hostname>) -> Option<Hostname> {
 
 #[derive(Clone, Debug, Default)]
 pub struct Rules {
-    /// The paths of programs.
-    pub blocked_apps: Vec<String>,
     pub blocked_sites: Vec<String>,
     /// For connections that don't say which site they want.
     pub blocks_unknown: bool,

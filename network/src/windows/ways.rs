@@ -20,7 +20,7 @@ use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 
 use super::guard::Access;
-use super::{check, names, network, profiles};
+use super::{check, interfaces, names, profiles};
 use crate::log;
 use crate::name_servers::NameServers;
 use crate::others::Exit;
@@ -68,7 +68,7 @@ impl Ways {
     pub fn new(luid: u64, only: Vec<Prefix>, vpns: Vec<String>) -> io::Result<Self> {
         let ways = Self {
             luid,
-            index: network::index(luid)?,
+            index: interfaces::index(luid)?,
             only,
             vpns,
             vpn_servers: Mutex::new(known_servers()?.into_iter().map(|server| (server, None)).collect()),
@@ -177,7 +177,7 @@ impl Ways {
                     remove_way(server, old)?;
                 }
                 if let Some(new) = wanted {
-                    network::add_route(Prefix::only(server), new.interface, Some(new.router))?;
+                    interfaces::add_route(Prefix::only(server), new.interface, Some(new.router))?;
                 }
                 *made = wanted;
             }
@@ -189,12 +189,12 @@ impl Ways {
         };
         for prefix in &wanted {
             if !own.iter().any(|route| route.prefix == *prefix) {
-                network::add_route(*prefix, self.index, None)?;
+                interfaces::add_route(*prefix, self.index, None)?;
             }
         }
         // Such as when a VPN ends, or a network has no IPv6 any more.
         for route in own.iter().filter(|route| !route.is_own_network && !wanted.contains(&route.prefix)) {
-            network::remove_route(route.prefix, self.index, None)?;
+            interfaces::remove_route(route.prefix, self.index, None)?;
         }
         Ok(())
     }
@@ -208,7 +208,7 @@ impl Ways {
         let profiles = profiles::read().inspect_err(|error| log!("problem\tcan’t tell the kinds of networks: {error}"));
         let details = |adapters: Vec<u32>| -> io::Result<Vec<Exit>> {
             let mut exits = Vec::new();
-            for (adapter, number) in adapters.into_iter().map(network::adapter).collect::<io::Result<Vec<_>>>()? {
+            for (adapter, number) in adapters.into_iter().map(interfaces::adapter).collect::<io::Result<Vec<_>>>()? {
                 let one = profiles.as_ref().map(|known| [known.get(&number).copied().unwrap_or(profiles::PUBLIC)]);
                 let possible: &[u32] = one.as_ref().map_or(&profiles::ALL, |one| one);
                 exits.extend(possible.iter().map(|&profile| Exit { profile, ..adapter }));
@@ -220,13 +220,13 @@ impl Ways {
 
     /// The routes of Doorman's adapter, and those of the others.
     fn read(&self) -> io::Result<(Vec<Route>, Vec<Route>)> {
-        Ok(network::routes()?.into_iter().partition(|route| route.interface == self.index))
+        Ok(interfaces::routes()?.into_iter().partition(|route| route.interface == self.index))
     }
 
     fn update_names(&self) -> io::Result<()> {
         let mut all = names::servers()?;
         all.remove(&self.index);
-        let adapters = network::adapters()?;
+        let adapters = interfaces::adapters()?;
         let metric = |index: u32| [true, false].iter().filter_map(|it| Some(adapters.get(&(index, *it))?.metric)).min();
         // Windows prefers the servers of the adapter that it likes best. For a company's VPN, that isn't the one to the
         // internet, but only its servers know the company's names.
@@ -307,7 +307,7 @@ impl Ways {
 }
 
 fn remove_way(server: IpAddr, way: Way) -> io::Result<()> {
-    network::remove_route(Prefix::only(server), way.interface, Some(way.router))
+    interfaces::remove_route(Prefix::only(server), way.interface, Some(way.router))
 }
 
 /// The servers of VPNs, one on each line. When Doorman doesn't know a server yet, the first packet to it gets lost, and a

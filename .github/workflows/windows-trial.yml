@@ -4,7 +4,7 @@ name: Windows trial
 on:
   push:
     branches: [windows]
-    paths: ["trial/**", "!trial/vm/**", ".github/workflows/windows-trial.yml"]
+    paths: ["network/**", "trial/**", "!trial/vm/**", ".github/workflows/windows-trial.yml"]
 
 permissions:
   contents: read
@@ -32,6 +32,8 @@ jobs:
       - uses: actions/checkout@v6
       - run: cargo build --release
       - run: cargo test --release
+      - run: cargo test --release
+        working-directory: network
       - run: ./facts.ps1
       - uses: actions/upload-artifact@v7
         with:
