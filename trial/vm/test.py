@@ -293,6 +293,7 @@ def test_power():
 
 # It runs while Windows sleeps. The clock tells when that is over.
 WAKING_UP = COMMON + r"""
+Set-Content C:\trial\ready.txt ''
 $last = Get-Date
 while (((Get-Date) - $last).TotalSeconds -lt 10) { $last = Get-Date; Start-Sleep -Milliseconds 20 }
 Milliseconds 30 { (Site open.test @('--ipv4', '--max-time', '2')) -match 'This is' } | Set-Content C:\trial\awake.txt
@@ -302,9 +303,10 @@ Milliseconds 30 { (Site open.test @('--ipv4', '--max-time', '2')) -match 'This i
 def sleep():
     """Lets Windows hibernate, and wakes it up. Returns how many milliseconds it takes then until a site answers."""
     run(f"""
-    Remove-Item C:\\trial\\awake.txt -ErrorAction SilentlyContinue
+    Remove-Item C:\\trial\\ready.txt, C:\\trial\\awake.txt -ErrorAction SilentlyContinue
     Set-Content C:\\trial\\waking-up.ps1 @'\n{WAKING_UP}\n'@
     Start-Process powershell.exe '-NoProfile -ExecutionPolicy Bypass -File C:\\trial\\waking-up.ps1' -WindowStyle Hidden
+    $null = Milliseconds 60 {{ Test-Path C:\\trial\\ready.txt }}
     schtasks.exe /run /tn Sleep | Out-Null
     """, quiet=True)
     machine.process.wait(240)  # it has written its memory to the disk
