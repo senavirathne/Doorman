@@ -70,3 +70,28 @@ jobs:
       - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/release/
       - run: cargo test --release --test windows -- --ignored --nocapture is_fast
         timeout-minutes: 5
+
+  # The measurements of the trial, with the firewall itself.
+  measure:
+    name: ${{ matrix.name }}, ${{ matrix.line.speed }} Mbit/s
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [Intel/AMD, ARM]
+        line:
+          - { speed: 300, delay: 5 }
+          - { speed: 1000, delay: 2 }
+        include:
+          - { name: Intel/AMD, machine: windows-2025, wintun: amd64 }
+          - { name: ARM, machine: windows-11-arm, wintun: arm64 }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo build --release --bins
+      - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/release/
+      - run: cargo build --release
+        working-directory: trial
+      - run: trial/get-wintun.ps1 ${{ matrix.wintun }}
+      - run: trial/measure.ps1 ${{ matrix.line.speed }} ${{ matrix.line.delay }} 4 target/release/doorman.exe
+      - run: trial/target/release/doorman-trial.exe report 'the firewall itself' (Get-Item trial/results/*.json).FullName
