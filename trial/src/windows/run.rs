@@ -58,7 +58,7 @@ pub fn run(settings: &Settings) -> io::Result<()> {
 
 pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> {
     let start = Instant::now();
-    Filters::take_places()?;
+    Filters::take_place()?;
     let stop = Stop::new()?;
     let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER)?);
     let version = adapter.driver_version();

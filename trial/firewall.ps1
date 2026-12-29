@@ -48,7 +48,8 @@ function Compare-Answers([string]$when) {
         $null = Get-Answers
         $null = $watch.WaitForExit(8000)
         Get-Content "$out/watch.txt" | Select-String '^blocked' | ForEach-Object { "        $(($_ -split "`t")[1] -replace '.*\\') $(($_ -split "`t")[4..5] -join ' ')" } | Sort-Object -Unique | Select-Object -First 12 | Write-Host
-        & $trial groups | Write-Host
+        Get-Log | Select-String '^rules of others' | Select-Object -Last 1 | ForEach-Object { "        $_" } | Write-Host
+        & $trial groups | ForEach-Object { "        $_" } | Write-Host
     }
     Stop-Doorman $doorman
 }
@@ -73,6 +74,11 @@ $others = [ordered]@{
 foreach ($when in $others.Keys) {
     $filter = Start-Trial filter (@('filter') + $others[$when] + $everything)
     Compare-Answers $when
+    if ($when -match 'is on$') {
+        Set-NetFirewallProfile -Profile Private -DefaultOutboundAction Block
+        Compare-Answers 'the same if Windows blocks everything that no rule allows'
+        Set-NetFirewallProfile -Profile Private -DefaultOutboundAction Allow
+    }
     $filter.Kill()
     $filter.WaitForExit()
 }

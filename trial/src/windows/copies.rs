@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
+use std::fmt;
 use std::io;
 use std::mem;
 use std::ptr;
@@ -10,25 +11,29 @@ use std::slice;
 
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
-    FWP_ACTION_BLOCK, FWP_ACTION_CALLOUT_TERMINATING, FWP_ACTION_CALLOUT_UNKNOWN, FWP_ACTION_PERMIT,
-    FWP_FILTER_ENUM_OVERLAPPING, FWP_MATCH_EQUAL, FWP_MATCH_NOT_EQUAL, FWP_UINT32, FWP_UINT64,
-    FWPM_CONDITION_CURRENT_PROFILE_ID, FWPM_CONDITION_INTERFACE_INDEX, FWPM_CONDITION_INTERFACE_TYPE,
-    FWPM_CONDITION_IP_LOCAL_ADDRESS, FWPM_CONDITION_IP_LOCAL_INTERFACE, FWPM_CONDITION_IP_NEXTHOP_INTERFACE,
-    FWPM_CONDITION_LOCAL_INTERFACE_PROFILE_ID, FWPM_CONDITION_NEXTHOP_INTERFACE_INDEX,
-    FWPM_CONDITION_NEXTHOP_INTERFACE_PROFILE_ID, FWPM_CONDITION_NEXTHOP_INTERFACE_TYPE,
-    FWPM_CONDITION_NEXTHOP_SUB_INTERFACE_INDEX, FWPM_CONDITION_NEXTHOP_TUNNEL_TYPE, FWPM_CONDITION_ORIGINAL_PROFILE_ID,
-    FWPM_CONDITION_SUB_INTERFACE_INDEX, FWPM_CONDITION_TUNNEL_TYPE, FWPM_FILTER_CHANGE0, FWPM_FILTER_CONDITION0,
-    FWPM_FILTER_ENUM_TEMPLATE0, FWPM_FILTER_FLAG_BOOTTIME, FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
-    FWPM_FILTER_FLAG_DISABLED, FWPM_FILTER_FLAG_INDEXED, FWPM_FILTER_SUBSCRIPTION0, FWPM_FILTER0,
+    FWP_ACTION_BLOCK, FWP_ACTION_CALLOUT_TERMINATING, FWP_ACTION_CALLOUT_UNKNOWN, FWP_ACTION_PERMIT, FWP_BYTE_ARRAY16,
+    FWP_BYTE_ARRAY16_TYPE, FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE, FWP_CONDITION_FLAG_IS_LOOPBACK, FWP_CONDITION_VALUE0,
+    FWP_DATA_TYPE, FWP_FILTER_ENUM_OVERLAPPING, FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_ALL_SET, FWP_MATCH_FLAGS_ANY_SET,
+    FWP_MATCH_NOT_EQUAL, FWP_MATCH_RANGE, FWP_RANGE_TYPE, FWP_RANGE0, FWP_SECURITY_DESCRIPTOR_TYPE, FWP_SID, FWP_UINT8,
+    FWP_UINT16, FWP_UINT32, FWP_UINT64, FWP_V4_ADDR_AND_MASK, FWP_V4_ADDR_MASK, FWP_V6_ADDR_AND_MASK, FWP_V6_ADDR_MASK,
+    FWP_VALUE0, FWPM_CONDITION_CURRENT_PROFILE_ID, FWPM_CONDITION_FLAGS, FWPM_CONDITION_INTERFACE_INDEX,
+    FWPM_CONDITION_INTERFACE_TYPE, FWPM_CONDITION_IP_LOCAL_ADDRESS, FWPM_CONDITION_IP_LOCAL_INTERFACE,
+    FWPM_CONDITION_IP_NEXTHOP_INTERFACE, FWPM_CONDITION_LOCAL_INTERFACE_PROFILE_ID,
+    FWPM_CONDITION_NEXTHOP_INTERFACE_INDEX, FWPM_CONDITION_NEXTHOP_INTERFACE_PROFILE_ID,
+    FWPM_CONDITION_NEXTHOP_INTERFACE_TYPE, FWPM_CONDITION_NEXTHOP_SUB_INTERFACE_INDEX,
+    FWPM_CONDITION_NEXTHOP_TUNNEL_TYPE, FWPM_CONDITION_ORIGINAL_PROFILE_ID, FWPM_CONDITION_SUB_INTERFACE_INDEX,
+    FWPM_CONDITION_TUNNEL_TYPE, FWPM_FILTER_CHANGE0, FWPM_FILTER_CONDITION0, FWPM_FILTER_ENUM_TEMPLATE0,
+    FWPM_FILTER_FLAG_BOOTTIME, FWPM_FILTER_FLAG_DISABLED, FWPM_FILTER_SUBSCRIPTION0, FWPM_FILTER0,
     FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6, FWPM_PROVIDER_MPSSVC_APP_ISOLATION,
     FWPM_PROVIDER_MPSSVC_WF, FWPM_PROVIDER_MPSSVC_WSH, FWPM_SUBSCRIPTION_FLAG_NOTIFY_ON_ADD,
     FWPM_SUBSCRIPTION_FLAG_NOTIFY_ON_DELETE, FwpmFilterSubscribeChanges0, FwpmFilterUnsubscribeChanges0,
 };
+use windows_sys::Win32::Security::GetLengthSid;
 use windows_sys::core::GUID;
 
-use super::check;
-use super::filter::{Condition, Engine, Filters, Found, Place, Value, is_own, number};
-use crate::others::{Exit, Property, Question, counts};
+use super::filter::{Condition, Engine, Filters, Found, Value, Verdict, is_own, number};
+use super::{check, text};
+use crate::others::{self, Combined, Exit, Property, Question, Rule, Values, combine, counts};
 
 const LAYERS: [GUID; 2] = [FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6];
 /// Of Windows' own firewall. What code it has in the filter only looks, such as at FTP.
@@ -48,77 +53,252 @@ impl Others {
         Ok(Self { found: [engine.filters(LAYERS[0])?, engine.filters(LAYERS[1])?], places: engine.groups()? })
     }
 
-    /// Each with its family: 0 is IPv4, and 1 is IPv6.
-    fn iter(&self) -> impl Iterator<Item = (usize, &FWPM_FILTER0)> {
+    fn iter(&self, family: usize) -> impl Iterator<Item = &FWPM_FILTER0> {
         const OFF: u32 = FWPM_FILTER_FLAG_DISABLED | FWPM_FILTER_FLAG_BOOTTIME;
-        let all = |family: usize| self.found[family].iter().map(move |filter| (family, filter));
-        let all = all(0).chain(all(1));
-        all.filter(|(_, filter)| filter.flags & OFF == 0 && !is_own(number(&filter.subLayerKey)))
+        self.found[family].iter().filter(|filter| filter.flags & OFF == 0 && !is_own(filter))
     }
 
     /// The numbers of all filters. Windows gives a new one to each, also if somebody only changes it.
     pub fn numbers(&self) -> Vec<u64> {
-        self.iter().map(|(_, filter)| filter.filterId).collect()
+        self.iter(0).chain(self.iter(1)).map(|filter| filter.filterId).collect()
     }
 
-    /// Whether copies can do all that they do. Another program can also have code of its own in the filter.
-    pub fn can_be_copied(&self) -> bool {
-        let mut code = self.iter().filter(|(_, filter)| {
-            // SAFETY: the provider is there as long as the filter.
-            let by = unsafe { filter.providerKey.as_ref() }.map(number);
-            let is_of_windows = OF_WINDOWS.iter().any(|provider| Some(number(provider)) == by);
-            [FWP_ACTION_CALLOUT_TERMINATING, FWP_ACTION_CALLOUT_UNKNOWN].contains(&filter.action.r#type)
-                && !is_of_windows
-        });
-        code.next().is_none() && self.blocking_groups().count() <= Place::COPIES
+    /// What they say about connections that would leave over these exits.
+    pub fn rules(&self, exits: &[Vec<Exit>; 2]) -> Rules<'_> {
+        let code = self.iter(0).chain(self.iter(1)).find(|filter| is_foreign_code(filter));
+        Rules { lists: [0, 1].map(|family| self.list(family, &exits[family])), code: code.map(name) }
     }
 
-    /// Those that can block something, the first one first.
-    fn blocking_groups(&self) -> impl Iterator<Item = Vec<(usize, &FWPM_FILTER0)>> {
-        let mut groups: BTreeMap<Reverse<u16>, Vec<_>> = BTreeMap::new();
-        for (family, filter) in self.iter() {
-            let place = self.places.get(&number(&filter.subLayerKey)).copied().unwrap_or_default();
-            groups.entry(Reverse(place)).or_default().push((family, filter));
+    fn list(&self, family: usize, exits: &[Exit]) -> Combined<&FWPM_FILTER_CONDITION0> {
+        let mut filters: Vec<_> = self.iter(family).collect();
+        // If two have the same weight, then the strict one first. Windows makes no promise about that.
+        // SAFETY: Windows always tells the weight that a filter has got, as a number.
+        filters.sort_by_key(|it| (Reverse(unsafe { *it.effectiveWeight.Anonymous.uint64 }), !blocks(it)));
+        let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for filter in filters {
+            let group = number(&filter.subLayerKey);
+            let place = self.places.get(&group).copied().unwrap_or_default();
+            groups.entry((Reverse(place), group)).or_default().extend(rule(filter, exits));
         }
-        groups.into_values().filter(|group| group.iter().any(|(_, filter)| blocks(filter)))
+        combine(groups.into_values().collect())
+    }
+}
+
+/// One list for IPv4, and one for IPv6.
+pub struct Rules<'a> {
+    lists: [Combined<&'a FWPM_FILTER_CONDITION0>; 2],
+    /// The name of a filter that runs code of another program. Nobody can tell what that would say.
+    code: Option<String>,
+}
+
+impl Rules<'_> {
+    /// If Doorman doesn't know all that others block, they have to keep the last word themselves.
+    pub fn are_complete(&self) -> bool {
+        self.code.is_none() && self.lists.iter().all(|list| list.is_exact)
     }
 
-    /// Everybody else decides about connections through this adapter as if they left over these exits.
-    pub fn copy(&self, filters: &mut Filters, adapter: u64, exits: &[Vec<Exit>; 2]) -> io::Result<()> {
+    /// For the connections through this adapter. The weight goes from 0 to 15.
+    pub fn add_to(&self, filters: &Filters, weight: u8, adapter: u64) -> io::Result<()> {
         let through_adapter = Value::of(&Condition::Through(adapter))?;
-        for (place, group) in self.blocking_groups().take(Place::COPIES).enumerate() {
-            filters.go_to(Place::Copy(place));
-            for (family, filter) in group {
-                let questions: Vec<_> = conditions(filter).iter().filter_map(question).collect();
-                let decides = blocks(filter) || filter.action.r#type == FWP_ACTION_PERMIT;
-                if decides && counts(blocks(filter), &questions, &exits[family]) {
-                    let others = conditions(filter).iter().filter(|condition| question(condition).is_none());
-                    let mut conditions: Vec<_> = others.copied().chain([through_adapter.condition()]).collect();
-                    filters.engine.add(&copy_of(filter, filters.group, &mut conditions))?;
-                }
+        let permit = if self.are_complete() { Verdict::PermitForGood } else { Verdict::Permit };
+        for (list, layer) in self.lists.iter().zip(LAYERS) {
+            for (rule, after) in list.rules.iter().rev().zip(0..) {
+                let mut weight = u64::from(weight) << 60 | after;
+                // SAFETY: the empty value is valid, and the number stays during the call.
+                let mut place: FWP_VALUE0 = unsafe { mem::zeroed() };
+                place.r#type = FWP_UINT64;
+                place.Anonymous.uint64 = &mut weight;
+                let narrowed: Vec<_> = rule.conditions.iter().map(Narrowed::of).collect();
+                let conditions = rule.conditions.iter().zip(&narrowed);
+                let conditions = conditions.map(|(it, part)| part.as_ref().map_or(*it.original, |it| it.condition()));
+                let mut conditions: Vec<_> = conditions.chain([through_adapter.condition()]).collect();
+                let (name, verdict) = if rule.blocks { (&*rule.name, Verdict::Block) } else { ("Doorman", permit) };
+                filters.add_with(name, verdict, place, layer, 0, &mut conditions)?;
             }
         }
         Ok(())
     }
 }
 
+impl fmt::Display for Rules<'_> {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        let [ipv4, ipv6] = &self.lists;
+        write!(to, "{} for IPv4, {} for IPv6", ipv4.rules.len(), ipv6.rules.len())?;
+        match &self.code {
+            Some(name) => write!(to, ", and code of another program: {name}"),
+            None if !self.are_complete() => write!(to, ", and some that Doorman can’t combine"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// What a filter says about connections that would leave over these exits, if it says anything.
+fn rule<'a>(filter: &'a FWPM_FILTER0, exits: &[Exit]) -> Option<Rule<&'a FWPM_FILTER_CONDITION0>> {
+    let (blocks, conditions) = (blocks(filter), conditions(filter));
+    let questions: Vec<_> = conditions.iter().filter_map(question).collect();
+    if !blocks && filter.action.r#type != FWP_ACTION_PERMIT
+        || conditions.iter().any(is_within_this_pc)
+        || !counts(blocks, &questions, exits)
+    {
+        return None;
+    }
+    let others = conditions.iter().filter(|condition| question(condition).is_none());
+    let conditions = others.map(|original| others::Condition {
+        field: number(&original.fieldKey),
+        values: values(original),
+        original,
+    });
+    Some(Rule { name: name(filter), blocks, conditions: conditions.collect() })
+}
+
 fn blocks(filter: &FWPM_FILTER0) -> bool {
     filter.action.r#type == FWP_ACTION_BLOCK
 }
 
-/// The same for Doorman's group, with these conditions.
-fn copy_of(filter: &FWPM_FILTER0, group: GUID, conditions: &mut [FWPM_FILTER_CONDITION0]) -> FWPM_FILTER0 {
-    // SAFETY: the empty structure is valid.
-    let mut copy: FWPM_FILTER0 = unsafe { mem::zeroed() };
-    copy.displayData.name = filter.displayData.name;
-    copy.layerKey = filter.layerKey;
-    copy.subLayerKey = group;
-    copy.weight = filter.effectiveWeight;
-    copy.flags = filter.flags & (FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT | FWPM_FILTER_FLAG_INDEXED);
-    copy.action.r#type = filter.action.r#type;
-    copy.numFilterConditions = conditions.len() as u32;
-    copy.filterCondition = conditions.as_mut_ptr();
-    copy
+/// Connections through an adapter never are.
+fn is_within_this_pc(condition: &FWPM_FILTER_CONDITION0) -> bool {
+    // SAFETY: flags are always a number of 32 bits.
+    let flags = || unsafe { condition.conditionValue.Anonymous.uint32 };
+    number(&condition.fieldKey) == number(&FWPM_CONDITION_FLAGS)
+        && match condition.matchType {
+            FWP_MATCH_FLAGS_ALL_SET => flags() & FWP_CONDITION_FLAG_IS_LOOPBACK != 0,
+            FWP_MATCH_FLAGS_ANY_SET => flags() == FWP_CONDITION_FLAG_IS_LOOPBACK,
+            _ => false,
+        }
+}
+
+/// Code in the filter that can block a connection. What Windows' own firewall has there only looks, such as at FTP.
+fn is_foreign_code(filter: &FWPM_FILTER0) -> bool {
+    // SAFETY: the provider is there as long as the filter.
+    let by = unsafe { filter.providerKey.as_ref() }.map(number);
+    [FWP_ACTION_CALLOUT_TERMINATING, FWP_ACTION_CALLOUT_UNKNOWN].contains(&filter.action.r#type)
+        && !OF_WINDOWS.iter().any(|provider| Some(number(provider)) == by)
+}
+
+fn name(filter: &FWPM_FILTER0) -> String {
+    // SAFETY: the name ends with a 0, and stays as long as the filter.
+    unsafe { text(filter.displayData.name) }
+}
+
+/// The values for which a condition holds.
+fn values(condition: &FWPM_FILTER_CONDITION0) -> Values {
+    let value = &condition.conditionValue;
+    let only = |number: u128| Values::Range(number, number);
+    // SAFETY: the type says which member it is, and what it points to stays as long as the filter.
+    unsafe {
+        let of = &value.Anonymous;
+        match (condition.matchType, value.r#type) {
+            (FWP_MATCH_EQUAL, FWP_UINT8) => only(of.uint8.into()),
+            (FWP_MATCH_EQUAL, FWP_UINT16) => only(of.uint16.into()),
+            (FWP_MATCH_EQUAL, FWP_UINT32) => only(of.uint32.into()),
+            (FWP_MATCH_EQUAL, FWP_BYTE_ARRAY16_TYPE) => only(u128::from_be_bytes((*of.byteArray16).byteArray16)),
+            (FWP_MATCH_EQUAL, FWP_V4_ADDR_MASK) if is_prefix((*of.v4AddrMask).mask) => {
+                let FWP_V4_ADDR_AND_MASK { addr, mask } = *of.v4AddrMask;
+                Values::Range((addr & mask).into(), (addr | !mask).into())
+            }
+            (FWP_MATCH_EQUAL, FWP_V6_ADDR_MASK) => {
+                let FWP_V6_ADDR_AND_MASK { addr, prefixLength } = *of.v6AddrMask;
+                let (address, rest) =
+                    (u128::from_be_bytes(addr), u128::MAX.checked_shr(prefixLength.into()).unwrap_or(0));
+                Values::Range(address & !rest, address | rest)
+            }
+            (FWP_MATCH_RANGE, FWP_RANGE_TYPE) => {
+                let FWP_RANGE0 { valueLow, valueHigh } = &*of.rangeValue;
+                match (number_of(valueLow), number_of(valueHigh)) {
+                    (Some(from), Some(to)) => Values::Range(from, to),
+                    _ => Values::Unclear(bytes_of(condition)),
+                }
+            }
+            (FWP_MATCH_EQUAL, FWP_BYTE_BLOB_TYPE) => Values::One(bytes_of(condition)),
+            _ => Values::Unclear(bytes_of(condition)),
+        }
+    }
+}
+
+fn is_prefix(mask: u32) -> bool {
+    mask.leading_ones() + mask.trailing_zeros() == 32
+}
+
+/// The end of a range.
+unsafe fn number_of(value: &FWP_VALUE0) -> Option<u128> {
+    // SAFETY: the caller makes sure that what it points to is there. The type says which member it is.
+    unsafe {
+        match value.r#type {
+            FWP_UINT8 => Some(value.Anonymous.uint8.into()),
+            FWP_UINT16 => Some(value.Anonymous.uint16.into()),
+            FWP_UINT32 => Some(value.Anonymous.uint32.into()),
+            FWP_BYTE_ARRAY16_TYPE => Some(u128::from_be_bytes((*value.Anonymous.byteArray16).byteArray16)),
+            _ => None,
+        }
+    }
+}
+
+/// The same for the same condition.
+fn bytes_of(condition: &FWPM_FILTER_CONDITION0) -> Vec<u8> {
+    let value = &condition.conditionValue;
+    // SAFETY: the type says which member it is, and what it points to stays as long as the filter.
+    let bytes = unsafe {
+        match value.r#type {
+            FWP_BYTE_BLOB_TYPE | FWP_SECURITY_DESCRIPTOR_TYPE => {
+                let FWP_BYTE_BLOB { size, data } = *value.Anonymous.byteBlob;
+                slice::from_raw_parts(data, size as usize)
+            }
+            FWP_SID => {
+                let sid = value.Anonymous.sid.cast_const();
+                slice::from_raw_parts(sid.cast(), GetLengthSid(sid.cast_mut().cast()) as usize)
+            }
+            // A number, or where something is. The same place holds the same.
+            _ => slice::from_raw_parts((&raw const value.Anonymous).cast(), mem::size_of_val(&value.Anonymous)),
+        }
+    };
+    [&condition.matchType.to_ne_bytes(), bytes].concat()
+}
+
+/// A range that is only a part of what a condition has, in memory that stays where it is.
+struct Narrowed(Box<(FWP_RANGE0, [FWP_BYTE_ARRAY16; 2])>, GUID);
+
+impl Narrowed {
+    fn of(condition: &others::Condition<&FWPM_FILTER_CONDITION0>) -> Option<Self> {
+        let Values::Range(from, to) = condition.values else { return None };
+        if values(condition.original) == condition.values {
+            return None;
+        }
+        let ends = [from, to].map(|end| FWP_BYTE_ARRAY16 { byteArray16: end.to_be_bytes() });
+        // SAFETY: the empty range is valid.
+        let mut part = Box::new((unsafe { mem::zeroed::<FWP_RANGE0>() }, ends));
+        let kind = kind_of_number(&condition.original.conditionValue);
+        let (range, ends) = &mut *part;
+        for ((to, end), bytes) in [&mut range.valueLow, &mut range.valueHigh].into_iter().zip([from, to]).zip(ends) {
+            to.r#type = kind;
+            match kind {
+                FWP_UINT8 => to.Anonymous.uint8 = end as u8,
+                FWP_UINT16 => to.Anonymous.uint16 = end as u16,
+                FWP_UINT32 => to.Anonymous.uint32 = end as u32,
+                _ => to.Anonymous.byteArray16 = bytes,
+            }
+        }
+        Some(Self(part, condition.original.fieldKey))
+    }
+
+    /// It points into this value.
+    fn condition(&self) -> FWPM_FILTER_CONDITION0 {
+        // SAFETY: the empty value is valid.
+        let mut value: FWP_CONDITION_VALUE0 = unsafe { mem::zeroed() };
+        value.r#type = FWP_RANGE_TYPE;
+        value.Anonymous.rangeValue = (&raw const self.0.0).cast_mut();
+        FWPM_FILTER_CONDITION0 { fieldKey: self.1, matchType: FWP_MATCH_RANGE, conditionValue: value }
+    }
+}
+
+/// How Windows writes the numbers of a field.
+fn kind_of_number(value: &FWP_CONDITION_VALUE0) -> FWP_DATA_TYPE {
+    match value.r#type {
+        FWP_V4_ADDR_MASK => FWP_UINT32,
+        FWP_V6_ADDR_MASK => FWP_BYTE_ARRAY16_TYPE,
+        // SAFETY: the range stays as long as the filter.
+        FWP_RANGE_TYPE => unsafe { (*value.Anonymous.rangeValue).valueLow.r#type },
+        kind => kind,
+    }
 }
 
 fn conditions(filter: &FWPM_FILTER0) -> &[FWPM_FILTER_CONDITION0] {
@@ -165,7 +345,7 @@ fn question(condition: &FWPM_FILTER_CONDITION0) -> Option<Option<Question>> {
         _ => None,
     };
     let known = property.zip(expected).zip(is_negated);
-    Some(known.map(|((property, expected), is_negated)| Question { property, expected, is_negated }))
+    Some(known.map(|((property, expected), is_negated)| Question { field, property, expected, is_negated }))
 }
 
 type Tell = dyn Fn() + Send + Sync;

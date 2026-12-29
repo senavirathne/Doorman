@@ -5,9 +5,10 @@ use std::path::Path;
 use std::{env, io};
 
 use super::copies::Others;
-use super::filter::{Condition, Direction, Filters, Place, Verdict};
+use super::filter::{Condition, Direction, Filters, Verdict};
 use super::network;
 use super::run::{Settings, nobody};
+use crate::log;
 use crate::name_servers::QUESTIONS;
 use crate::others::Exit;
 use crate::routes::{Prefix, Route, on_their_own, own_networks};
@@ -62,7 +63,7 @@ impl<'a> Guard<'a> {
         exits: [Vec<Exit>; 2],
     ) -> io::Result<Access> {
         name_servers.sort();
-        let comes_first = Filters::take_places()?;
+        let comes_first = Filters::take_place()?;
         let others = Others::read()?;
         let mut situation = Situation {
             own_networks: own_networks(routes),
@@ -93,19 +94,13 @@ impl<'a> Guard<'a> {
         }
         self.situation = situation.clone();
         let mut filters = Filters::of_doorman()?;
-        filters.go_to(Place::First);
-        // This is how Doorman finds out whether somebody who comes before it blocks the way.
+        let rules = others.rules(&situation.exits);
+        rules.add_to(&filters, 12, self.adapter)?;
+        // This is how Doorman finds out whether somebody else blocks the way.
         let question = [Condition::Through(self.adapter), own_program()?];
-        filters.add(Verdict::PermitForGood, 15, Direction::Out, &question)?;
-        for app in &self.settings.rules.blocked_apps {
-            filters.add(Verdict::Block, 13, Direction::Out, &[Condition::App(app.clone())])?;
-        }
-        others.copy(&mut filters, self.adapter, &situation.exits)?;
-        filters.go_to(Place::Last);
+        let permit = if rules.are_complete() { Verdict::PermitForGood } else { Verdict::Permit };
+        filters.add(permit, 15, Direction::Out, &question)?;
         filters.add(Verdict::PermitForGood, 15, Direction::In, &question)?;
-        // If Doorman can't copy all that others have, they keep the last word themselves.
-        let verdict = if others.can_be_copied() { Verdict::PermitForGood } else { Verdict::Permit };
-        filters.add(verdict, 15, Direction::Out, &[Condition::Through(self.adapter)])?;
         self.fill(&mut filters, situation)?;
         filters.commit()?;
         if self.settings.is_strict {
@@ -115,6 +110,7 @@ impl<'a> Guard<'a> {
             lasting.commit()?;
         }
         self.filters = Some(filters); // the old ones only end now
+        log!("rules of others\t{rules}");
         Ok(())
     }
 
@@ -122,11 +118,11 @@ impl<'a> Guard<'a> {
     fn fill(&self, filters: &mut Filters, situation: &Situation) -> io::Result<()> {
         let mut add =
             |verdict, weight, conditions: &[Condition]| filters.add(verdict, weight, Direction::Out, conditions);
-        add(Verdict::Permit, 14, &[own_program()?])?;
-        add(Verdict::Permit, 13, &[Condition::WithinThisPc])?;
+        add(Verdict::Permit, 14, &[Condition::WithinThisPc])?;
         for app in &self.settings.rules.blocked_apps {
-            add(Verdict::Block, 12, &[Condition::App(app.clone())])?; // also for while Doorman doesn't run
+            add(Verdict::Block, 13, &[Condition::App(app.clone())])?;
         }
+        add(Verdict::Permit, 11, &[own_program()?])?;
         for prefix in &self.settings.only {
             add(Verdict::Block, 1, &[Condition::To(*prefix)])?;
         }
