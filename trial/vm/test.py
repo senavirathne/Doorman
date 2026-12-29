@@ -91,9 +91,15 @@ def blocked(name="blocked.test"):
     return "This is" not in output
 
 
-def until_sites_answer(seconds, name="open.test"):
-    """How many milliseconds that takes, or "never"."""
-    return run(f"Milliseconds {seconds} {{ (Site {name} @('--ipv4', '--max-time', '2')) -match 'This is' }}", quiet=True)
+def until_sites_answer(seconds, name="open.test", after=""):
+    """How many milliseconds that takes, or "never". If something has to be done before, its time counts too."""
+    output = run(f"""
+    $begin = [Diagnostics.Stopwatch]::StartNew()
+    {after}
+    $time = Milliseconds {seconds} {{ (Site {name} @('--ipv4', '--max-time', '2')) -match 'This is' }}
+    if ($time -eq 'never') {{ $time }} else {{ [int]$begin.ElapsedMilliseconds }}
+    """, quiet=True)
+    return output.splitlines()[-1].strip() if output else "never"
 
 
 BLOCKED_APP = r"C:\trial\blocked.exe"  # a copy of curl.exe
@@ -430,8 +436,8 @@ def check_vpn(what, is_right):
         """)
 
 
-def check_through_vpn(when):
-    time_needed = until_sites_answer(25, "only-vpn.test")
+def check_through_vpn(when, after=""):
+    time_needed = until_sites_answer(25, "only-vpn.test", after)
     check_vpn(f"{when}: sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
     check("the blocked site doesn't", not answers("blocked.test"))
     check_no_leaks()
@@ -490,9 +496,8 @@ def test_vpn():
     ]
     for name, (up, down), options in vpns:
         title(name)
-        run(up)
-        time_needed = until_sites_answer(25, "only-vpn.test")
-        check_vpn(f"without Doorman, sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
+        time_needed = until_sites_answer(25, "only-vpn.test", after=up)
+        check_vpn(f"without Doorman, the VPN connects: sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
         run(doorman(options))
         if name == "WireGuard with its kill switch":
             check_aside(options)
@@ -502,19 +507,19 @@ def test_vpn():
         time_needed = until_sites_answer(30)
         check_vpn(f"the VPN ends: sites answer after {time_needed} ms", time_needed.isdigit())
         check("the blocked site doesn't", not answers("blocked.test"))
-        run(up)
-        check_through_vpn("the VPN starts while Doorman is on")
+        run("Restart-Service DoormanTrial; Start-Sleep 2")  # so that it doesn't know the server of the VPN yet
+        check_through_vpn("the VPN connects while Doorman is on", after=up)
         run("Restart-Service DoormanTrial")
         check_through_vpn("Doorman starts again while the VPN is on")
         run(down + "; Uninstall")
 
     title("WireGuard, only for the network of a company")
     up, down = wireguard("company")
-    run(up)
-    print(f"        without Doorman, a server of the company answers after {until_sites_answer(20, 'office.test')} ms")
+    print(f"        without Doorman, a server of the company answers after {until_sites_answer(20, 'office.test', after=up)} ms")
+    run(down)
     run(doorman(f"{knows_wireguard} --block-site secret.office.test"))
-    time_needed = until_sites_answer(20, "office.test")
-    check_vpn(f"a server of the company answers after {time_needed} ms", time_needed.isdigit())
+    time_needed = until_sites_answer(20, "office.test", after=up)
+    check_vpn(f"the VPN connects while Doorman is on: a server of the company answers after {time_needed} ms", time_needed.isdigit())
     check("another site answers", answers("open.test"))
     check("a blocked one of the company doesn't", not answers("secret.office.test"))
     run(down + "; Uninstall")
@@ -560,9 +565,14 @@ def test_vpn_app():
     Vpn 'lockdown-mode set off'
     Vpn 'relay set custom --v4-gateway 10.9.0.1 203.0.113.11 51820 {server} 10.9.0.2'
     """, 330)
-    run(up)
-    time_needed = until_sites_answer(30, "only-vpn.test")
-    check(f"without Doorman, sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
+    kill_switch_on = MULLVAD + "Vpn 'lockdown-mode set on'; Vpn disconnect; Start-Sleep 2"
+    kill_switch_off = MULLVAD + "Vpn 'lockdown-mode set off'"
+    run(kill_switch_on)
+    check("without Doorman, its kill switch works", not answers("open.test"))
+    time_needed = until_sites_answer(30, after=kill_switch_off)
+    check(f"it is off: sites answer after {time_needed} ms", time_needed.isdigit())
+    time_needed = until_sites_answer(30, "only-vpn.test", after=up)
+    check(f"without Doorman, the VPN connects: sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
     run(doorman(options))
     run(GROUPS)
     check_aside(options)
@@ -570,8 +580,7 @@ def test_vpn_app():
     time_needed = until_sites_answer(30)
     check_vpn(f"the VPN ends: sites answer after {time_needed} ms", time_needed.isdigit())
     check("the blocked site doesn't", not answers("blocked.test"))
-    run(up)
-    time_needed = until_sites_answer(30, "only-vpn.test")
+    time_needed = until_sites_answer(30, "only-vpn.test", after=up)
     check_vpn(f"the VPN connects again: sites answer through it after {time_needed} ms", time_needed.isdigit())
     check("the blocked app gets nowhere", not answers("open.test", BLOCKED_APP))
 
@@ -586,22 +595,19 @@ def test_vpn_app():
     Get-Content 'C:\ProgramData\Mullvad VPN\daemon.log' | Select-String 'Tunnel state|state:|route|Connect|Error|WARN|handshake|timeout|offline' | Select-Object -Last 45 | ForEach-Object { "$_".Substring(0, [Math]::Min(200, "$_".Length)) }
     Get-Content $log -Tail 14
     """
-    run(up)
-    check_through_vpn("the VPN connects")
+    check_through_vpn("the VPN connects", after=up)
     run(logs)
     run("Get-Date -Format HH:mm:ss.fff; Restart-Service DoormanTrial")
     check_through_vpn("Doorman starts again while the VPN is on")
     run(logs)
-    run(MULLVAD + "Vpn 'lockdown-mode set on'; Vpn disconnect; Start-Sleep 2")
+    run(kill_switch_on)
     check("the kill switch is on without the VPN: nothing gets out", not answers("open.test"))
     check_no_leaks()
-    run(MULLVAD + "Vpn 'lockdown-mode set off'")
-    time_needed = until_sites_answer(30)
+    time_needed = until_sites_answer(30, after=kill_switch_off)
     check_vpn(f"the kill switch is off: sites answer after {time_needed} ms", time_needed.isdigit())
     check("the blocked site doesn't", not answers("blocked.test"))
     run("Uninstall")
-    run(up)
-    time_needed = until_sites_answer(30, "only-vpn.test")
+    time_needed = until_sites_answer(30, "only-vpn.test", after=up)
     check(f"without Doorman, the VPN works as before, after {time_needed} ms", time_needed.isdigit())
     run(down)
 
@@ -615,7 +621,7 @@ if machine.is_running():
     clean_up()
 else:
     set_up()
-{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity, "commercial": test_vpn_app}[part]()
+{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity, "commercial": lambda: (test_vpn_app(), test_vpn())}[part]()
 print(f"\n{len(failed)} failed")
 for what in failed:
     print(f"        {what}")

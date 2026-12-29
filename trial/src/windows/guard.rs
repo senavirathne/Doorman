@@ -1,6 +1,7 @@
 //! Lets nothing go around Doorman, except for what a PC needs for its own network and for its VPNs.
 
 use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::path::Path;
 use std::time::Duration;
 use std::{env, io};
 
@@ -91,6 +92,11 @@ impl<'a> Guard<'a> {
             }
             for network in &exceptions.own_networks {
                 add(Verdict::Permit, 10, &[Condition::To(*network)])?;
+            }
+            // From the start, because Windows doesn't tell a program when its packet gets blocked. A VPN then waits for
+            // seconds until it sends the next one.
+            for vpn in self.settings.vpns.iter().filter(|vpn| Path::new(vpn).exists()) {
+                add(Verdict::Permit, 10, &[Condition::App(vpn.clone())])?;
             }
             for server in &exceptions.vpn_servers {
                 add(Verdict::Permit, 10, &[Condition::To(Prefix::only(*server))])?;
