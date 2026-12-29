@@ -58,7 +58,7 @@ pub struct Ways {
     /// The DNS servers that Windows has for Doorman's adapter.
     announced: Mutex<Vec<IpAddr>>,
     access: Mutex<Access>,
-    /// Who blocks the way to Doorman.
+    /// Whether it is in the log who blocks this access.
     was_told: AtomicBool,
     changes: Changes,
     /// Somebody has blocked an app on its way to Doorman.
@@ -288,8 +288,11 @@ impl Ways {
     /// Doorman's own adapter goes with all of its routes, but those to the servers of VPNs are on others.
     fn remove_ways(&self) -> io::Result<()> {
         let mut vpn_servers = self.vpn_servers.lock().unwrap();
-        remember(vpn_servers.keys())?;
-        vpn_servers.drain().try_for_each(|(server, made)| made.map_or(Ok(()), |way| remove_way(server, way)))
+        let result = remember(vpn_servers.keys());
+        for (server, way) in vpn_servers.drain().filter_map(|(server, made)| Some((server, made?))) {
+            remove_way(server, way)?;
+        }
+        result
     }
 }
 
