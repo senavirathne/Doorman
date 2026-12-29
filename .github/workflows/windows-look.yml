@@ -1,0 +1,23 @@
+# Temporary: how Windows' own filter decides.
+name: Windows look
+
+on:
+  push:
+    branches: [windows]
+    paths: [".github/look/**", ".github/workflows/windows-look.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo run
+        working-directory: .github/look
