@@ -126,11 +126,11 @@ Check 'the kill switch goes off: apps get through' { Wait-Until 5 { Test-App 'fr
 Check "an app that Windows' own firewall blocks doesn't" { -not (Test-App 'blocked') }
 Stop-Doorman $doorman
 
-Write-Host "== A thousand more rules in Windows' own firewall"
+Write-Host "== Three thousand more rules in Windows' own firewall"
 Set-Network Private
 $policy = New-Object -ComObject HNetCfg.FwPolicy2
 $outward, $block, $allow = 2, 0, 1
-foreach ($number in 1..1000) {
+foreach ($number in 1..3000) {
     $rule = New-Object -ComObject HNetCfg.FWRule
     $rule.Name, $rule.ApplicationName, $rule.Direction = "Trial: many $number", "C:\many\$number.exe", $outward
     $rule.Action, $rule.Enabled = $(if ($number % 2) { $block } else { $allow }), $true
@@ -144,11 +144,22 @@ Measure-Change 'everything gets blocked that no rule allows' { Set-Default Block
 Check 'an app with a rule still gets through' { Wait-Until 5 { Test-App 'allowed' } }
 Start-Sleep 3
 Get-Log | Select-String '^rules of others' | ForEach-Object { Write-Host "        $_" }
-$start = Get-Date
-& $trial stop
-Check 'when Doorman ends, apps get out at once' { Start-Sleep 1; Test-App 'allowed' }
-$null = $doorman.WaitForExit(60000)
-Write-Host "        Doorman has cleaned up after $([int]((Get-Date) - $start).TotalSeconds) s"
+
+# Windows needs a while to remove thousands of filters. The network has to be back before that.
+function Measure-End([string]$what, [scriptblock]$end) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    & $end
+    $null = Wait-Until 60 { (& $apps['allowed'] --silent --max-time 1 --resolve open.test:80:198.18.0.10 http://open.test/) -match 'This is open' }
+    $back = [int]$watch.ElapsedMilliseconds
+    $null = $doorman.WaitForExit(60000)
+    Check "${what}: apps get out after $back ms" { $back -lt 2000 }
+    Write-Host "        everything is gone after $([int]$watch.ElapsedMilliseconds) ms"
+}
+Measure-End 'Doorman ends' { & $trial stop }
+Get-Log | Select-String '^end' | ForEach-Object { Write-Host "        $_" }
+$doorman = Start-Doorman
+Write-Host "        $((Get-Log | Select-String '^ready').Line)"
+Measure-End 'Doorman crashes' { $doorman.Kill() }
 
 $world.Kill()
 exit $failed

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{
     CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent, WaitForSingleObject,
 };
@@ -19,7 +19,7 @@ use windows_sys::Win32::System::Threading::{
 use super::calls::Calls;
 use super::copies::ChangeWatch;
 use super::filter::{Filters, Watch, name_of};
-use super::guard::Guard;
+use super::guard::{Access, Guard};
 use super::pings::Pings;
 use super::relay::Relay;
 use super::ways::Ways;
@@ -103,32 +103,45 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
 
     let welcoming = relay.clone();
     thread::spawn(move || welcoming.welcome(welcomed)); // it ends with this program
-    thread::scope(|scope| {
-        let packets = scope.spawn(|| relay.pass_packets());
+    // Leads apps to Doorman until somebody stops it.
+    let lead = || {
         ways.update()?;
         if settings.only.is_empty() {
             ways.announce_names()?;
         }
-        let on_change = || {
+        log!("ready\t{} ms\tWintun {version}", start.elapsed().as_millis());
+        on_ready();
+        ways.follow(stop.handle(), || {
             ways.set_access(guard.update(&ways.others(), ways.name_servers(), ways.exits()?)?)?;
             relay.calls.move_over();
             Ok(())
-        };
-        let following = scope.spawn(|| ways.follow(stop.handle(), on_change));
-        log!("ready\t{} ms\tWintun {version}", start.elapsed().as_millis());
-        on_ready();
-        stop.wait(settings.time)?;
+        })?;
+        // From here on, apps connect without Doorman. All the rest can take a while.
+        let begin = Instant::now();
+        guard.open()?;
+        log!("end\town filters are gone after {} ms", begin.elapsed().as_millis());
+        ways.set_access(Access::Aside)?;
+        log!("end\tthe routes are gone after {} ms", begin.elapsed().as_millis());
+        Ok(())
+    };
+    thread::scope(|scope| {
+        let packets = scope.spawn(|| relay.pass_packets());
+        scope.spawn(|| stop.set_after(settings.time));
+        let result = lead();
         stop.set();
         adapter.stop();
-        packets.join().expect("no part of this panics")?;
-        following.join().expect("no part of this panics")
+        packets.join().expect("no part of this panics").and(result)
     })?;
-    drop((watch, changes));
+    let begin = Instant::now();
+    drop(watch);
+    log!("end\tthe watch is gone after {} ms", begin.elapsed().as_millis());
+    drop(changes);
+    log!("end\tthe watch for changes is gone after {} ms", begin.elapsed().as_millis());
     relay.calls.report_open();
     runtime.shutdown_timeout(Duration::from_millis(500));
-    if settings.is_strict {
-        Filters::remove_lasting()?; // someone has stopped Doorman, so the restrictions end too
-    }
+    log!("end\tthe relay is gone after {} ms", begin.elapsed().as_millis());
+    drop(guard);
+    log!("end\tthe copies are gone after {} ms", begin.elapsed().as_millis());
     log!(
         "stopped\t{} packets lost for want of room, {} of calls that Windows didn't take",
         adapter.refused(),
@@ -219,13 +232,12 @@ impl Stop {
         unsafe { SetEvent(self.0) };
     }
 
-    fn wait(&self, time: Option<Duration>) -> io::Result<()> {
+    /// Waits until somebody else sets it, or for so long.
+    fn set_after(&self, time: Option<Duration>) {
         let time = time.map_or(INFINITE, |time| time.as_millis() as u32);
         // SAFETY: the event is open.
-        match unsafe { WaitForSingleObject(self.0, time) } {
-            WAIT_OBJECT_0 | WAIT_TIMEOUT => Ok(()),
-            _ => Err(io::Error::last_os_error()),
-        }
+        unsafe { WaitForSingleObject(self.0, time) };
+        self.set();
     }
 }
 

@@ -18,11 +18,10 @@ pub struct Guard<'a> {
     settings: &'a Settings,
     adapter: u64,
     address: IpAddr,
-    /// All filters except for the copies, and what they were made from. At the end, they go first, so that apps get out again at
-    /// once. With thousands of copies, Windows needs seconds to remove those.
-    own: Option<(Situation, Filters)>,
     /// What others say about connections through Doorman.
     copies: Option<Copies>,
+    /// All other filters, and what they were made from.
+    own: Option<(Situation, Filters)>,
 }
 
 /// What the other filters depend on.
@@ -104,6 +103,13 @@ impl<'a> Guard<'a> {
         situation.is_shut_out = network::is_refused(nobody(self.address));
         self.adapt_to(&situation)?;
         Ok(self.access(&situation))
+    }
+
+    /// Someone stops Doorman, so its restrictions end. The copies stay until this is dropped, because Windows can need seconds
+    /// to remove them. They are only for connections through Doorman.
+    pub fn open(&mut self) -> io::Result<()> {
+        self.own = None;
+        if self.settings.is_strict { Filters::remove_lasting() } else { Ok(()) }
     }
 
     fn access(&self, situation: &Situation) -> Access {
