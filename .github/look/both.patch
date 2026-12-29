@@ -1,0 +1,127 @@
+diff --git a/trial/both.ps1 b/trial/both.ps1
+new file mode 100644
+index 0000000..61719a7
+--- /dev/null
++++ b/trial/both.ps1
+@@ -0,0 +1,36 @@
++# Temporary: which setting changes the speed in both directions at once?
++param([int]$delay, [int]$seed)
++. $PSScriptRoot/common.ps1
++$measure = "$out/Measure.exe"
++Copy-Item $trial $measure -Force
++$world = Start-Trial world 'world', 100, $delay, 2400
++$variants = [ordered]@{
++    'without'         = $null
++    'as it is'        = @{}
++    'block 32'        = @{ TRY_BLOCK = 32 }
++    'send 1024'       = @{ TRY_SEND = 1024 }
++    'send 4096'       = @{ TRY_SEND = 4096 }
++    'receive 4096'    = @{ TRY_RECEIVE = 4096 }
++    'unread no limit' = @{ TRY_UNREAD = 0 }
++}
++$results = @{}
++$random = [Random]::new($seed)
++foreach ($round in 1..9) {
++    foreach ($name in $variants.Keys | Sort-Object { $random.Next() }) {
++        $doorman = $null
++        if ($null -ne $variants[$name]) {
++            foreach ($key in $variants[$name].Keys) { Set-Item "env:$key" $variants[$name][$key] }
++            $doorman = Start-Trial doorman (@('run') + $scope + '--seconds', 200)
++            foreach ($key in $variants[$name].Keys) { Remove-Item "env:$key" }
++        }
++        $result = & $measure both 198.18.0.10 6 | ConvertFrom-Json
++        if ($doorman) { Stop-Doorman $doorman }
++        $results[$name] += , $result
++    }
++}
++foreach ($name in $variants.Keys) {
++    $down, $up, $slow = 'download', 'upload', 'slow' | ForEach-Object { $what = $_; $all = @($results[$name] | ForEach-Object { if ($what -eq 'slow') { $_.packets.slow } else { $_.$what } } | Sort-Object); , $all }
++    $mean = { param($all) ($all | Measure-Object -Average).Average }
++    Write-Host ("== {0,-16} down {1:0.0} up {2:0.0} sum {3:0.0} | small packets {4:0.0} ms | down each: {5}" -f $name, (& $mean $down), (& $mean $up), ((& $mean $down) + (& $mean $up)), (& $mean $slow), (($results[$name] | ForEach-Object { '{0:0}' -f $_.download }) -join ' '))
++}
++$world.Kill()
+diff --git a/trial/src/main.rs b/trial/src/main.rs
+index ddee69a..0e278fb 100644
+--- a/trial/src/main.rs
++++ b/trial/src/main.rs
+@@ -64,6 +64,10 @@ fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
+             println!("{}", serde_json::to_string(&measure::measure(address.parse()?, seconds(time)?, has_both)?)?);
+             Ok(())
+         }
++        ["both", address, time] => {
++            println!("{}", serde_json::to_string(&measure::both(address.parse()?, seconds(time)?)?)?);
++            Ok(())
++        }
+         ["answers", address, time] => {
+             println!("{}", serde_json::to_string(&measure::answers(address.parse()?, seconds(time)?)?)?);
+             Ok(())
+diff --git a/trial/src/measure.rs b/trial/src/measure.rs
+index 0f01c36..72e98f3 100644
+--- a/trial/src/measure.rs
++++ b/trial/src/measure.rs
+@@ -92,6 +92,11 @@ fn with_busy_processor<T>(work: impl FnOnce() -> T) -> T {
+     })
+ }
+ 
++/// Only both directions at once.
++pub fn both(server: IpAddr, time: Duration) -> io::Result<Load> {
++    fill(server, CONNECTIONS, CONNECTIONS, &small_packets(time))
++}
++
+ /// An error should say what was going on.
+ fn named<T>(what: &str, result: io::Result<T>) -> io::Result<T> {
+     result.map_err(|error| io::Error::new(error.kind(), format!("{what}: {error}")))
+diff --git a/trial/src/windows/network.rs b/trial/src/windows/network.rs
+index 8ff9afa..89e9b34 100644
+--- a/trial/src/windows/network.rs
++++ b/trial/src/windows/network.rs
+@@ -207,6 +207,12 @@ pub fn use_interface(socket: &impl AsSocket, is_ipv4: bool, index: u32) -> io::R
+ pub fn connect(server: SocketAddr, index: u32, first: &[u8]) -> io::Result<TcpStream> {
+     let socket = Socket::new(Domain::for_address(server), Type::STREAM, None)?;
+     use_interface(&socket, server.is_ipv4(), index)?;
++    if let Ok(size) = std::env::var("TRY_SEND") {
++        socket.set_send_buffer_size(size.parse::<usize>().unwrap() << 10)?;
++    }
++    if let Ok(size) = std::env::var("TRY_RECEIVE") {
++        socket.set_recv_buffer_size(size.parse::<usize>().unwrap() << 10)?;
++    }
+     socket.connect(&server.into())?;
+     socket.set_tcp_nodelay(true)?; // the app has its own way to collect small amounts
+     let mut connection = TcpStream::from(socket);
+diff --git a/trial/src/windows/relay.rs b/trial/src/windows/relay.rs
+index 0bc4495..071bbd7 100644
+--- a/trial/src/windows/relay.rs
++++ b/trial/src/windows/relay.rs
+@@ -310,7 +310,7 @@ async fn copy(
+     direction: &Direction,
+     on_first: impl FnOnce(),
+ ) -> io::Result<()> {
+-    const MOST: usize = 256 << 10;
++    let most = std::env::var("TRY_BLOCK").map_or(256, |it| it.parse::<usize>().unwrap()) << 10;
+     let mut block = vec![0; 16 << 10];
+     let mut on_first = Some(on_first);
+     loop {
+@@ -330,7 +330,7 @@ async fn copy(
+         to.write_all(&block[..length]).await?;
+         direction.longest_wait.fetch_max(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+         direction.passed(length);
+-        if length == block.len() && length < MOST {
++        if length == block.len() && length < most {
+             block = vec![0; length * 2]; // most connections never need so much
+         }
+     }
+diff --git a/trial/src/windows/run.rs b/trial/src/windows/run.rs
+index 9957642..fecf59a 100644
+--- a/trial/src/windows/run.rs
++++ b/trial/src/windows/run.rs
+@@ -195,6 +195,10 @@ pub(super) fn listen(
+ 
+ fn listener_at(address: IpAddr, most_unread: Option<u32>) -> io::Result<TcpListener> {
+     let socket = if address.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() }?;
++    let most_unread = match std::env::var("TRY_UNREAD") {
++        Ok(size) if most_unread.is_some() => size.parse::<u32>().ok().filter(|size| *size > 0).map(|size| size << 10),
++        _ => most_unread,
++    };
+     if let Some(bytes) = most_unread {
+         socket.set_recv_buffer_size(bytes)?;
+     }

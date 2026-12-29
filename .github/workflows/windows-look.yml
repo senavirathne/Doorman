@@ -1,0 +1,33 @@
+# Temporary: which setting changes the speed in both directions at once?
+name: Windows look
+
+on:
+  push:
+    branches: [windows]
+    paths: [".github/look/**", ".github/workflows/windows-look.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        delay: [10, 60]
+        seed: [1, 2]
+        machine:
+          - { runner: windows-2025, wintun: amd64 }
+          - { runner: windows-11-arm, wintun: arm64 }
+    name: ${{ matrix.machine.runner }} ${{ matrix.delay }} ms ${{ matrix.seed }}
+    runs-on: ${{ matrix.machine.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: git apply .github/look/both.patch
+      - run: cargo build --release
+        working-directory: trial
+      - run: ./get-wintun.ps1 ${{ matrix.machine.wintun }}
+        working-directory: trial
+      - run: ./both.ps1 ${{ matrix.delay }} ${{ matrix.seed }}
+        working-directory: trial
