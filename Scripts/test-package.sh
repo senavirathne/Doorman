@@ -420,7 +420,8 @@ sudo /usr/bin/python3 tests/vpn.py 10.99.0.1 & vpn=$!
 check "a VPN starts" within 10 shows "interface: utun42" route -n get 203.0.113.8
 check "an app can call through it" call 203.0.113.8
 sudo kill $vpn
-check "its tunnel doesn't count twice" within 5 shows " 2[.]1 MB today .*  Calls, games etc[.]  /" doorman data hosts
+# Both calls have 2.06 MB. A slow Mac can miss the last packets when the VPN ends.
+check "its tunnel doesn't count twice" within 5 shows " 2[.][01] MB today .*  Calls, games etc[.]  /" doorman data hosts
 caller=$(doorman data hosts | sed -n 's/.*  Calls, games etc[.]  //p' | head -1)
 echo "the calls came from $caller"
 sudo doorman block "$caller"
