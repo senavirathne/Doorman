@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
 use doorman_network::routes::{
-    Prefix, Route, Way, exits, on_their_own, own_networks, to_cover, way_only_to, way_outside, way_to,
+    Prefix, Route, Way, exits, last_resort, on_their_own, own_networks, to_cover, way_only_to, way_outside, way_to,
 };
 
 const DOORMAN: u32 = 9;
@@ -232,4 +232,22 @@ fn some_adapters_lead_out() {
     let server = over("192.168.1.1", route("203.0.113.9/32", ETHERNET, 25));
     let whole = [&around[..], &[server, route("0.0.0.0/1", VPN, 5), route("128.0.0.0/1", VPN, 5)]].concat();
     assert_eq!(exits(&whole), [vec![VPN], vec![]], "only the VPN itself uses the cable");
+}
+
+/// The connections that are open when somebody switches Doorman off still go through its adapter, because they have its
+/// address. New ones take any other way, and this one only if there is no other.
+#[test]
+fn a_last_resort_leaves_every_other_way_first() {
+    let doorman = |stay| {
+        last_resort(stay).into_iter().map(|prefix| Route { interface: DOORMAN, ..route(&prefix.to_string(), 0, 9_999) })
+    };
+    assert_eq!(last_resort([true, false]), prefixes(&["0.0.0.0/0"]));
+    assert_eq!(last_resort([true, true]), prefixes(&["0.0.0.0/0", "::/0"]));
+    assert_eq!(last_resort([false, false]), []);
+    let routes: Vec<Route> = [route("0.0.0.0/0", WIFI, 50)].into_iter().chain(doorman([true, true])).collect();
+    assert_eq!((way(&routes, "8.8.8.8"), way(&routes, "2001:db8::1")), (Some(WIFI), Some(DOORMAN)));
+    assert!(
+        to_cover(&routes[..1]).iter().all(|prefix| !last_resort([true, true]).contains(prefix)),
+        "both can be there"
+    );
 }

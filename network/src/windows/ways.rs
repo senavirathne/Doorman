@@ -3,13 +3,13 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use std::{env, fs, io, mem};
+use std::{fs, io, mem};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -19,12 +19,14 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 
+use super::apps::Program;
 use super::guard::Access;
 use super::{check, interfaces, names, profiles};
 use crate::log;
+use crate::log::problem;
 use crate::name_servers::NameServers;
 use crate::others::Exit;
-use crate::routes::{Prefix, Route, Way, exits, to_cover, way_only_to, way_outside, way_to};
+use crate::routes::{Prefix, Route, Way, exits, last_resort, to_cover, way_only_to, way_outside, way_to};
 
 /// One change often comes with others.
 const PAUSE: Duration = Duration::from_millis(20);
@@ -37,6 +39,8 @@ const CHANGE: u32 = WAIT_OBJECT_0 + 1;
 /// Where Windows' own VPN (IKEv2) agrees on the keys with its server.
 const KEYS: [u16; 2] = [500, 4500];
 pub const WINDOWS_SERVICES: &str = r"C:\Windows\System32\svchost.exe";
+/// More than any other route has. The metric of the adapter comes on top of it.
+const LAST: u32 = 9_999;
 /// Nobody has these addresses. The way to them is the one to the internet.
 const SOMEWHERE: [SocketAddr; 2] = [
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 443),
@@ -52,6 +56,9 @@ pub struct Ways {
     vpns: Vec<String>,
     /// The servers of these VPNs, and the ways that Doorman has made to them. A VPN can also do that itself.
     vpn_servers: Mutex<HashMap<IpAddr, Option<Way>>>,
+    /// Has the servers of VPNs, one on each line. When Doorman doesn't know a server yet, the first packet to it gets lost,
+    /// and a VPN can wait for seconds until it sends the next one. So this only happens once.
+    file: PathBuf,
     others: RwLock<Vec<Route>>,
     names: RwLock<NameServers>,
     /// The DNS servers that Windows has for Doorman's adapter.
@@ -65,13 +72,15 @@ pub struct Ways {
 }
 
 impl Ways {
-    pub fn new(luid: u64, only: Vec<Prefix>, vpns: Vec<String>) -> io::Result<Self> {
+    pub fn new(luid: u64, only: Vec<Prefix>, vpns: Vec<String>, folder: &Path) -> io::Result<Self> {
+        let file = folder.join("vpn-servers.txt");
         let ways = Self {
             luid,
             index: interfaces::index(luid)?,
             only,
             vpns,
-            vpn_servers: Mutex::new(known_servers()?.into_iter().map(|server| (server, None)).collect()),
+            vpn_servers: Mutex::new(read_servers(&file)?.into_iter().map(|server| (server, None)).collect()),
+            file,
             others: RwLock::default(),
             names: RwLock::default(),
             announced: Mutex::default(),
@@ -110,8 +119,8 @@ impl Ways {
 
     /// Whether this is the program of a VPN. Then its server gets a way of its own, and Doorman lets this packet go: the
     /// VPN sends it again. If Doorman passed it on, it would send it into the VPN once more.
-    pub fn leaves_alone(&self, app: Option<&str>, server: SocketAddr) -> bool {
-        let is = |program: &str| app.is_some_and(|app| app.eq_ignore_ascii_case(program));
+    pub fn leaves_alone(&self, app: Option<&Program>, server: SocketAddr) -> bool {
+        let is = |path: &str| app.is_some_and(|app| app.path.eq_ignore_ascii_case(path));
         let is_vpn = self.vpns.iter().any(|vpn| is(vpn)) || KEYS.contains(&server.port()) && is(WINDOWS_SERVICES);
         let server = server.ip();
         if is_vpn {
@@ -120,7 +129,7 @@ impl Ways {
                 None
             });
             if let Err(error) = self.update_routes() {
-                log!("problem\tcan’t lead to the server of a VPN: {error}");
+                problem("can’t lead to the server of a VPN", error);
             }
         }
         is_vpn
@@ -140,10 +149,13 @@ impl Ways {
         let rest = match self.access() {
             Access::Aside => "Doorman only blocks apps, and can't filter sites",
             Access::Closed => "nothing gets out",
-            Access::Open => return,
+            Access::Open | Access::Off { .. } => return,
         };
         if !self.was_told.swap(true, Ordering::Relaxed) {
-            log!("problem\t{filter} shuts Doorman out. Until that ends or Windows starts again, {rest}");
+            problem(
+                &format!("another program shuts Doorman out. Until that ends or Windows starts again, {rest}"),
+                filter,
+            );
         }
     }
 
@@ -151,7 +163,7 @@ impl Ways {
         *self.access.lock().unwrap()
     }
 
-    /// Lets `follow` look once, because somebody has changed a filter.
+    /// Lets `follow` look once, because somebody has changed a filter, or wants something else from Doorman.
     pub fn doubt(&self) {
         self.doubt.set();
     }
@@ -177,19 +189,20 @@ impl Ways {
                     remove_way(server, old)?;
                 }
                 if let Some(new) = wanted {
-                    interfaces::add_route(Prefix::only(server), new.interface, Some(new.router))?;
+                    interfaces::add_route(Prefix::only(server), new.interface, Some(new.router), 0)?;
                 }
                 *made = wanted;
             }
         }
-        let wanted = match self.access() {
-            Access::Aside => Vec::new(),
-            _ if !self.only.is_empty() => self.only.clone(),
-            Access::Open | Access::Closed => to_cover(&others),
+        let (wanted, metric) = match self.access() {
+            Access::Aside => (Vec::new(), 0),
+            Access::Off { stay } => (last_resort(stay), LAST),
+            _ if !self.only.is_empty() => (self.only.clone(), 0),
+            Access::Open | Access::Closed => (to_cover(&others), 0),
         };
         for prefix in &wanted {
             if !own.iter().any(|route| route.prefix == *prefix) {
-                interfaces::add_route(*prefix, self.index, None)?;
+                interfaces::add_route(*prefix, self.index, None, metric)?;
             }
         }
         // Such as when a VPN ends, or a network has no IPv6 any more.
@@ -205,7 +218,7 @@ impl Ways {
         let others = self.others.read().unwrap();
         let covered = if self.only.is_empty() { to_cover(&others) } else { self.only.clone() };
         let [ipv4, ipv6] = exits(&others, &covered);
-        let profiles = profiles::read().inspect_err(|error| log!("problem\tcan’t tell the kinds of networks: {error}"));
+        let profiles = profiles::read().inspect_err(|error| problem("can’t tell the kinds of networks", error));
         let details = |adapters: Vec<u32>| -> io::Result<Vec<Exit>> {
             let mut exits = Vec::new();
             for (adapter, number) in adapters.into_iter().map(interfaces::adapter).collect::<io::Result<Vec<_>>>()? {
@@ -241,10 +254,9 @@ impl Ways {
 
     /// Tells Windows which DNS servers Doorman's adapter has. This can take a while.
     pub fn announce_names(&self) -> io::Result<()> {
-        let servers: Vec<IpAddr> = if self.access() == Access::Aside {
-            Vec::new()
-        } else {
-            self.names.read().unwrap().now().iter().map(SocketAddr::ip).collect()
+        let servers: Vec<IpAddr> = match self.access() {
+            Access::Open | Access::Closed => self.names.read().unwrap().now().iter().map(SocketAddr::ip).collect(),
+            Access::Aside | Access::Off { .. } => Vec::new(),
         };
         let mut announced = self.announced.lock().unwrap();
         if *announced != servers {
@@ -263,7 +275,7 @@ impl Ways {
             let adapted = start.elapsed();
             if let Err(error) = result.and_then(|()| self.announce_names()) {
                 // In the middle of a change, a route can be gone again before Doorman has used it.
-                log!("problem\tcan’t follow the networks: {error}");
+                problem("can’t follow the networks", error);
                 looks = looks.max(1);
             }
             let now = (self.to(SOMEWHERE[0]), self.names.read().unwrap().now().to_vec());
@@ -282,7 +294,7 @@ impl Ways {
             match unsafe { WaitForMultipleObjects(3, events.as_ptr(), 0, time) } {
                 WAIT_OBJECT_0 => {
                     if let Err(error) = self.remove_ways() {
-                        log!("problem\tcan’t leave the ways as they were: {error}");
+                        problem("can’t leave the ways as they were", error);
                     }
                     return Ok(());
                 }
@@ -298,7 +310,8 @@ impl Ways {
     /// Doorman's own adapter goes with all of its routes, but those to the servers of VPNs are on others.
     fn remove_ways(&self) -> io::Result<()> {
         let mut vpn_servers = self.vpn_servers.lock().unwrap();
-        let result = remember(vpn_servers.keys());
+        let servers = vpn_servers.keys().map(|server| format!("{server}\n")).collect::<String>();
+        let result = fs::write(&self.file, servers);
         for (server, way) in vpn_servers.drain().filter_map(|(server, made)| Some((server, made?))) {
             remove_way(server, way)?;
         }
@@ -310,22 +323,12 @@ fn remove_way(server: IpAddr, way: Way) -> io::Result<()> {
     interfaces::remove_route(Prefix::only(server), way.interface, Some(way.router))
 }
 
-/// The servers of VPNs, one on each line. When Doorman doesn't know a server yet, the first packet to it gets lost, and a
-/// VPN can wait for seconds until it sends the next one. So this only happens once.
-fn file_of_servers() -> io::Result<PathBuf> {
-    Ok(env::current_exe()?.with_file_name("vpn-servers.txt"))
-}
-
-fn known_servers() -> io::Result<Vec<IpAddr>> {
-    match fs::read_to_string(file_of_servers()?) {
+fn read_servers(file: &Path) -> io::Result<Vec<IpAddr>> {
+    match fs::read_to_string(file) {
         Ok(text) => Ok(text.lines().filter_map(|line| line.parse().ok()).collect()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }
-}
-
-fn remember<'a>(servers: impl Iterator<Item = &'a IpAddr>) -> io::Result<()> {
-    fs::write(file_of_servers()?, servers.map(|server| format!("{server}\n")).collect::<String>())
 }
 
 /// It is set until somebody has waited for it.

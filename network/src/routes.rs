@@ -91,6 +91,13 @@ pub fn to_cover(routes: &[Route]) -> Vec<Prefix> {
     covered
 }
 
+/// The routes that an adapter needs so that connections with its own address still find a way over it, for IPv4 and IPv6.
+/// With the highest metric, nothing else goes there.
+pub fn last_resort(stay: [bool; 2]) -> Vec<Prefix> {
+    let everything = [[0; 4].into(), [0; 16].into()].map(|address| Prefix { address, length: 0 });
+    everything.into_iter().zip(stay).filter_map(|(prefix, stays)| stays.then_some(prefix)).collect()
+}
+
 /// The adapters over which what Doorman covers would leave without it, for IPv4 and IPv6.
 pub fn exits(routes: &[Route], covered: &[Prefix]) -> [Vec<u32>; 2] {
     [true, false].map(|is_ipv4| {

@@ -59,5 +59,32 @@ Check 'the network works again within five seconds' { Wait-Until 5 { (Get-Site d
 Write-Host "        after $([int]((Get-Date) - $start).TotalMilliseconds) ms"
 Check 'its adapter is gone' { -not (Get-NetAdapter -IncludeHidden -Name Doorman -ErrorAction SilentlyContinue) }
 
+Write-Host '== Off and on again, every eight seconds'
+$doorman = Start-Trial doorman (@('run') + $scope + '--block-site', 'blocked.test', '--turns', 8, '--seconds', 120)
+$file = "$out/long.bin"
+$download = Start-Process $curl '--silent', '--max-time', 30, '--limit-rate', '2M', '--output', $file, '--resolve', 'long.test:80:198.18.0.10', 'http://long.test/download' -PassThru -NoNewWindow
+$packets = Start-Process $trial 'answers', '198.18.0.10', 27 -RedirectStandardOutput "$out/packets.txt" -PassThru -NoNewWindow
+$null = $download.Handle, $packets.Handle # so that their exit codes stay known
+function Get-Size {
+    $open = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
+    try { $open.Length } finally { $open.Dispose() }
+}
+function Wait-Turn([string]$to, [int]$count) { Wait-Until 12 { @(Get-Log | Select-String "access to Doorman: $to").Count -ge $count } }
+Check 'on: the site is blocked' { (Get-Site blocked.test) -match 'reset|Recv failure' }
+Check 'off: the site opens' { (Wait-Turn Off 1) -and (Get-Site blocked.test) -eq 'This is blocked.test.' }
+Check 'the open download goes on' { $before = Get-Size; Start-Sleep 2; (Get-Size) -gt $before }
+Check 'on: the site is blocked again' { (Wait-Turn Open 1) -and (Get-Site blocked.test) -match 'reset|Recv failure' }
+Check 'the open download goes on' { $before = Get-Size; Start-Sleep 2; (Get-Size) -gt $before }
+$download.WaitForExit()
+$packets.WaitForExit()
+Check "nothing has cut off the download ($($download.ExitCode))" { $download.ExitCode -eq 28 } # only its time was over
+$answers = Get-Content "$out/packets.txt" | ConvertFrom-Json
+Check "a call goes on: $($answers.lost) of $($answers.sent) packets are lost" { $answers.lost -lt 5 }
+Check 'off: nothing leads to Doorman once nobody needs it' {
+    (Wait-Turn Off 3) -and (Wait-Until 5 { -not (Get-NetRoute -InterfaceAlias Doorman -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue) })
+}
+Get-Log | Select-String -NotMatch '^udp' | Write-Host
+Stop-Doorman $doorman
+
 $world.Kill()
 exit $script:failed

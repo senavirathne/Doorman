@@ -27,8 +27,8 @@ trial world <Mbit/s> <delay in ms> <seconds>
     a network with these servers, for 198.18.0.0/15 and 2001:db8::/32
 trial run [--only <prefix>] [--block-app <path>] [--block-site <name>] [--limit <name or path>=<Mbit/s>]
           [--vpn <path>] [--block-unknown] [--strict] [--refuse-quic] [--mtu <bytes>] [--log <file>]
-          [--seconds <number>]
-    Doorman with Wintun
+          [--turns <seconds>] [--seconds <number>]
+    Doorman with Wintun, which is on and off in turns if somebody wants that
 trial service [the same options]
     the same as a service, which only Windows can start
 trial stop
@@ -119,7 +119,7 @@ fn seconds(text: &str) -> Result<Duration, Box<dyn Error>> {
 #[cfg(windows)]
 mod on_windows {
     use std::error::Error;
-    use std::{process, thread};
+    use std::{env, process, thread};
 
     use doorman_network::log;
     use doorman_network::routes::Prefix;
@@ -163,17 +163,19 @@ mod on_windows {
     fn settings(words: &[String]) -> Result<firewall::Settings, Box<dyn Error>> {
         let mut settings = firewall::Settings::default();
         settings.network.mtu = 1500;
+        settings.network.folder = env::current_exe()?.with_file_name("");
         let mut words = words.iter();
         while let Some(option) = words.next() {
             let mut value = || words.next().ok_or(HELP);
             match option.as_str() {
                 "--only" => settings.network.only.push(value()?.parse()?),
-                "--block-app" => settings.network.blocked_apps.push(value()?.clone()),
+                "--block-app" => drop(settings.blocked_apps.insert(value()?.clone())),
                 "--block-site" => settings.rules.blocked_sites.push(value()?.clone()),
                 "--limit" => settings.rules.limits.push(value()?.parse()?),
                 "--vpn" => settings.network.vpns.push(value()?.clone()),
                 "--mtu" => settings.network.mtu = value()?.parse()?,
                 "--seconds" => settings.time = Some(seconds(value()?)?),
+                "--turns" => settings.turns = Some(seconds(value()?)?),
                 "--log" => log::to_file(value()?.as_ref())?,
                 "--strict" => settings.network.is_strict = true,
                 "--refuse-quic" => settings.refuses_quic = true,
@@ -205,7 +207,7 @@ mod on_windows {
                 }
                 "--seconds" => time = Some(seconds(value()?)?),
                 "--watch" => {
-                    watch = Some(Watch::new(|it| {
+                    watch = Some(Watch::new(true, |it| {
                         let result = if it.is_allowed { "allowed" } else { "blocked" };
                         let by = it.filter.map(|filter| name_of(filter).unwrap_or_else(|error| error.to_string()));
                         let (from, to, by) = (it.ends.source, it.ends.destination, by.unwrap_or_default());

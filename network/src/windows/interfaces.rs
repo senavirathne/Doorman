@@ -79,9 +79,11 @@ fn set_up_family(luid: u64, is_ipv4: bool, mtu: u32) -> io::Result<()> {
 }
 
 /// Leads there through an adapter, and through a router if there is one. The route is there as long as the adapter.
-pub fn add_route(prefix: Prefix, interface: u32, router: Option<IpAddr>) -> io::Result<()> {
+pub fn add_route(prefix: Prefix, interface: u32, router: Option<IpAddr>, metric: u32) -> io::Result<()> {
+    let mut row = row(prefix, interface, router);
+    row.Metric = metric;
     // SAFETY: Windows only reads the row.
-    let result = unsafe { CreateIpForwardEntry2(&row(prefix, interface, router)) };
+    let result = unsafe { CreateIpForwardEntry2(&row) };
     if result == ERROR_OBJECT_ALREADY_EXISTS { Ok(()) } else { check(result) }
 }
 
@@ -103,7 +105,6 @@ fn row(prefix: Prefix, interface: u32, router: Option<IpAddr>) -> MIB_IPFORWARD_
             Some(router) => row.NextHop = to_windows(router),
             None => row.NextHop.si_family = row.DestinationPrefix.Prefix.si_family,
         }
-        row.Metric = 0;
         row
     }
 }

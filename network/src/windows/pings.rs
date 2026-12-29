@@ -17,7 +17,7 @@ use super::interfaces;
 use super::network::any;
 use super::ways::Ways;
 use super::wintun::Adapter;
-use crate::log;
+use crate::log::problem;
 use crate::ping::Ping;
 
 const LONGEST: u32 = 5_000; // milliseconds, longer than any program waits
@@ -35,7 +35,7 @@ impl Pings {
             Ok(Some((IP_SUCCESS, _))) => hand_over(&adapter, &ping.answer()),
             Ok(Some((IP_TTL_EXPIRED_TRANSIT, router))) => hand_over(&adapter, &ping.expired(router)),
             Ok(_) => (), // the app notices that there is no answer
-            Err(error) => log!("problem\tcan’t ping {}: {error}", ping.destination),
+            Err(error) => problem("can’t ping", format_args!("{}: {error}", ping.destination)),
         });
     }
 }

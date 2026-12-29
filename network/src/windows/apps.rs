@@ -23,6 +23,14 @@ use windows_sys::Win32::System::Threading::{
 use super::check;
 use crate::packet::{Ends, Protocol};
 
+/// A running program.
+#[derive(Clone, Debug)]
+pub struct Program {
+    pub process: u32,
+    /// Such as `C:\\Windows\\System32\\curl.exe`. Windows' own kernel isn't a file, and has only a name.
+    pub path: String,
+}
+
 /// One look at the sockets of this PC. Windows doesn't tell about a single one, and with thousands of them, its answer takes
 /// milliseconds. So one look is for all that wait for an answer.
 #[derive(Default)]
@@ -42,7 +50,7 @@ struct Socket {
 
 impl Look {
     /// The program that has this end of a connection. None if Windows doesn't say, or if it is gone.
-    pub fn app_with(&self, protocol: Protocol, ends: Ends) -> Option<String> {
+    pub fn program_with(&self, protocol: Protocol, ends: Ends) -> Option<Program> {
         let is_ipv6 = ends.source.is_ipv6();
         let server = (protocol == Protocol::Tcp).then_some(ends.destination);
         let find = |is_ipv6| {
@@ -51,7 +59,9 @@ impl Look {
         };
         // For UDP, one for IPv6 can also send over IPv4.
         let socket = find(is_ipv6).or_else(|| if protocol == Protocol::Udp { find(true) } else { None })?;
-        self.paths.borrow_mut().entry(socket.process).or_insert_with(|| path_of(socket.process)).clone()
+        let process = socket.process;
+        let path = self.paths.borrow_mut().entry(process).or_insert_with(|| path_of(process)).clone()?;
+        Some(Program { process, path })
     }
 
     fn sockets(&self, protocol: Protocol, is_ipv6: bool) -> &[Socket] {
@@ -97,7 +107,7 @@ impl From<&MIB_UDP6ROW_OWNER_PID> for Socket {
     }
 }
 
-/// None if the process is gone. Windows' own kernel isn't a file, and has only a name.
+/// None if the process is gone.
 fn path_of(process: u32) -> Option<String> {
     const KERNEL: u32 = 4;
     if process == KERNEL {

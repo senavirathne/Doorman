@@ -17,13 +17,14 @@ use std::net::{IpAddr, SocketAddr};
 use std::ptr;
 use std::slice;
 
-use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::Foundation::{HANDLE, LocalFree};
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE, FWP_CONDITION_FLAG_IS_LOOPBACK,
     FWP_CONDITION_VALUE0, FWP_FILTER_ENUM_FLAG_INCLUDE_BOOTTIME, FWP_FILTER_ENUM_FLAG_INCLUDE_DISABLED,
-    FWP_FILTER_ENUM_OVERLAPPING, FWP_IP_VERSION_V4, FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_ALL_SET, FWP_UINT8, FWP_UINT16,
-    FWP_UINT32, FWP_UINT64, FWP_V4_ADDR_AND_MASK, FWP_V4_ADDR_MASK, FWP_V6_ADDR_AND_MASK, FWP_V6_ADDR_MASK, FWP_VALUE0,
-    FWPM_CONDITION_ALE_APP_ID, FWPM_CONDITION_FLAGS, FWPM_CONDITION_IP_LOCAL_INTERFACE, FWPM_CONDITION_IP_PROTOCOL,
+    FWP_FILTER_ENUM_OVERLAPPING, FWP_IP_VERSION_V4, FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_ALL_SET,
+    FWP_SECURITY_DESCRIPTOR_TYPE, FWP_UINT8, FWP_UINT16, FWP_UINT32, FWP_UINT64, FWP_V4_ADDR_AND_MASK,
+    FWP_V4_ADDR_MASK, FWP_V6_ADDR_AND_MASK, FWP_V6_ADDR_MASK, FWP_VALUE0, FWPM_CONDITION_ALE_APP_ID,
+    FWPM_CONDITION_ALE_USER_ID, FWPM_CONDITION_FLAGS, FWPM_CONDITION_IP_LOCAL_INTERFACE, FWPM_CONDITION_IP_PROTOCOL,
     FWPM_CONDITION_IP_REMOTE_ADDRESS, FWPM_CONDITION_IP_REMOTE_PORT, FWPM_ENGINE_COLLECT_NET_EVENTS,
     FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS, FWPM_FILTER_CONDITION0, FWPM_FILTER_ENUM_TEMPLATE0,
     FWPM_FILTER_FLAG_BOOTTIME, FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT, FWPM_FILTER_FLAG_PERSISTENT, FWPM_FILTER0,
@@ -35,6 +36,9 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FwpmFilterDestroyEnumHandle0, FwpmFilterEnum0, FwpmFilterGetById0, FwpmFreeMemory0, FwpmGetAppIdFromFileName0,
     FwpmNetEventSubscribe4, FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0, FwpmSubLayerCreateEnumHandle0,
     FwpmSubLayerDeleteByKey0, FwpmSubLayerDestroyEnumHandle0, FwpmSubLayerEnum0, FwpmSubLayerGetByKey0,
+};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
 use windows_sys::core::GUID;
@@ -78,6 +82,8 @@ pub enum Direction {
 #[derive(Clone)]
 pub enum Condition {
     App(String),
+    /// This one runs the program. It is the text of an identifier, such as `S-1-5-18` for Windows itself.
+    User(String),
     /// Through this adapter.
     Through(u64),
     WithinThisPc,
@@ -219,6 +225,7 @@ impl Filters {
 /// The value of a condition, in memory that stays where it is.
 pub(super) enum Value {
     App(AppId),
+    User(Rights),
     Through(Box<u64>),
     WithinThisPc,
     ToIpv4(Box<FWP_V4_ADDR_AND_MASK>),
@@ -231,6 +238,10 @@ impl Value {
     pub(super) fn of(condition: &Condition) -> io::Result<Self> {
         Ok(match condition {
             Condition::App(path) => Self::App(AppId::of(path)?),
+            Condition::User(user) => {
+                // The condition is true for those who have the right to match the filter (CC).
+                Self::User(Rights::of(&format!("O:SYG:SYD:(A;;CC;;;{user})"))?)
+            }
             Condition::Through(luid) => Self::Through(Box::new(*luid)),
             Condition::WithinThisPc => Self::WithinThisPc,
             Condition::To(prefix) => match prefix.address() {
@@ -258,6 +269,10 @@ impl Value {
                 Self::App(id) => {
                     to.byteBlob = id.0;
                     (FWPM_CONDITION_ALE_APP_ID, FWP_MATCH_EQUAL, FWP_BYTE_BLOB_TYPE)
+                }
+                Self::User(rights) => {
+                    to.sd = (&raw const *rights.0).cast_mut();
+                    (FWPM_CONDITION_ALE_USER_ID, FWP_MATCH_EQUAL, FWP_SECURITY_DESCRIPTOR_TYPE)
                 }
                 Self::Through(luid) => {
                     to.uint64 = (&raw const **luid).cast_mut();
@@ -306,6 +321,35 @@ impl Drop for AppId {
     fn drop(&mut self) {
         // SAFETY: Windows has handed over this memory, and takes it back once.
         unsafe { FwpmFreeMemory0((&raw mut self.0).cast()) };
+    }
+}
+
+/// Who may do what, in the way that Windows has it.
+pub(super) struct Rights(Box<FWP_BYTE_BLOB>);
+
+impl Rights {
+    fn of(text: &str) -> io::Result<Self> {
+        let (text, mut descriptor, mut size) = (wide(text), ptr::null_mut(), 0);
+        // SAFETY: the text ends with a 0, and Windows hands over the rights.
+        let result = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                &mut size,
+            )
+        };
+        if result == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(Box::new(FWP_BYTE_BLOB { size, data: descriptor.cast() })))
+    }
+}
+
+impl Drop for Rights {
+    fn drop(&mut self) {
+        // SAFETY: Windows has handed over this memory, and takes it back once.
+        unsafe { LocalFree(self.0.data.cast()) };
     }
 }
 
@@ -506,7 +550,7 @@ pub fn name_of(filter: u64) -> io::Result<String> {
 
 type Report = dyn Fn(Decided) + Send + Sync;
 
-/// Tells about each connection as long as this value is there.
+/// Tells about new connections as long as this value is there.
 pub struct Watch {
     engine: Engine,
     events: HANDLE,
@@ -514,7 +558,8 @@ pub struct Watch {
 }
 
 impl Watch {
-    pub fn new(report: impl Fn(Decided) + Send + Sync + 'static) -> io::Result<Self> {
+    /// Tells what gets blocked, and also what is allowed if somebody wants to know that.
+    pub fn new(with_allowed: bool, report: impl Fn(Decided) + Send + Sync + 'static) -> io::Result<Self> {
         let engine = Engine::open(0)?;
         let report: Box<Report> = Box::new(report);
         let mut watch = Self { engine, events: ptr::null_mut(), report: Box::into_raw(Box::new(report)) };
@@ -524,8 +569,10 @@ impl Watch {
             value.r#type = FWP_UINT32;
             value.Anonymous.uint32 = 1;
             check(FwpmEngineSetOption0(watch.engine.0, FWPM_ENGINE_COLLECT_NET_EVENTS, &value))?;
-            value.Anonymous.uint32 = FWPM_NET_EVENT_KEYWORD_CLASSIFY_ALLOW;
-            check(FwpmEngineSetOption0(watch.engine.0, FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS, &value))?;
+            if with_allowed {
+                value.Anonymous.uint32 = FWPM_NET_EVENT_KEYWORD_CLASSIFY_ALLOW;
+                check(FwpmEngineSetOption0(watch.engine.0, FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS, &value))?;
+            }
             let subscription: FWPM_NET_EVENT_SUBSCRIPTION0 = mem::zeroed();
             check(FwpmNetEventSubscribe4(
                 watch.engine.0,

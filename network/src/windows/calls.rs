@@ -12,12 +12,13 @@ use tokio::net::UdpSocket;
 use tokio::runtime::Handle;
 use tokio::time::timeout;
 
-use super::apps::Look;
+use super::apps::{Look, Program};
 use super::interfaces;
 use super::network::any;
 use super::ways::Ways;
 use super::wintun::Adapter;
 use crate::log;
+use crate::log::problem;
 use crate::name_servers::QUESTIONS;
 use crate::packet::{self, Ends, Protocol};
 
@@ -47,7 +48,7 @@ struct Key {
 
 struct Call {
     socket: UdpSocket,
-    app: Option<String>,
+    app: Option<Program>,
     first_server: SocketAddr,
     is_refused: bool,
     begin: Instant,
@@ -118,6 +119,12 @@ impl Calls {
         }
     }
 
+    /// Whether any are open, for IPv4 and IPv6.
+    pub fn are_open(&self) -> [bool; 2] {
+        let open = self.open.lock().unwrap();
+        [true, false].map(|is_ipv4| open.keys().any(|key| key.app.is_ipv4() == is_ipv4))
+    }
+
     /// How many packets Windows didn't take. They are lost.
     pub fn refused(&self) -> u64 {
         self.refused.load(Ordering::Relaxed)
@@ -125,13 +132,13 @@ impl Calls {
 
     fn begin(&self, ends: Ends, look: &Look) {
         if let Err(error) = self.try_to_begin(ends, look) {
-            log!("problem\tcan’t pass on UDP to {}: {error}", ends.destination);
+            problem("can’t pass on UDP", format_args!("to {}: {error}", ends.destination));
         }
     }
 
     fn try_to_begin(&self, ends: Ends, look: &Look) -> io::Result<()> {
-        let app = look.app_with(Protocol::Udp, ends);
-        if self.ways.leaves_alone(app.as_deref(), ends.destination) {
+        let app = look.program_with(Protocol::Udp, ends);
+        if self.ways.leaves_alone(app.as_ref(), ends.destination) {
             return Ok(());
         }
         let stand_in = self.stand_in(ends.destination);
@@ -170,7 +177,7 @@ impl Call {
     fn report(&self, port: u16) {
         log!(
             "udp\t{}\t{}\t{}\t{}\t{}\tfrom port {port}",
-            self.app.as_deref().unwrap_or("?"),
+            self.app.as_ref().map_or("?", |app| &app.path),
             self.first_server,
             if self.is_refused { "refused" } else { "allowed" },
             self.sent.load(Ordering::Relaxed),

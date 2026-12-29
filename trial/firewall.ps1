@@ -2,7 +2,7 @@
 # firewall for each kind of network, the kill switch of a VPN, and other firewalls.
 . $PSScriptRoot/common.ps1
 $network = 'Doorman test network'
-$world = Start-Trial world 'world', 200, 5, 900
+$world = Start-Trial world 'world', 200, 5, 1200
 
 # Each rule has an app of its own. Some of them make calls (UDP), and all others load a site.
 $apps = [ordered]@{}
@@ -134,6 +134,36 @@ $filter.Kill()
 $filter.WaitForExit()
 Check 'the kill switch goes off: apps get through' { Wait-Until 5 { Test-App 'free' } }
 Check "an app that Windows' own firewall blocks doesn't" { -not (Test-App 'blocked') }
+Stop-Doorman $doorman
+
+Write-Host '== Open connections during such changes'
+# A download and an upload of the same app, while others get rules and the network becomes another kind. Both only end because
+# their time is over (28).
+$upload = "$out/upload.bin"
+$null = fsutil.exe file createnew $upload 1GB
+function Get-Ends {
+    $words = '--silent', '--max-time', 14, '--output', 'NUL', '--resolve', 'open.test:80:198.18.0.10'
+    $programs = @(
+        Start-Process $apps['free'] ($words + 'http://open.test/download') -PassThru -NoNewWindow
+        Start-Process $apps['free'] ($words + '--upload-file', $upload, 'http://open.test/upload') -PassThru -NoNewWindow
+    )
+    $null = $programs.Handle
+    Start-Sleep 2
+    foreach ($round in 1..3) {
+        New-NetFirewallRule -DisplayName 'Trial: other' -Direction Outbound -Action Block -Program 'C:\other.exe' | Out-Null
+        Set-NetConnectionProfile -InterfaceAlias $network -NetworkCategory $(if ($round % 2) { 'Public' } else { 'Private' })
+        Start-Sleep 1
+        Remove-NetFirewallRule -DisplayName 'Trial: other'
+        Start-Sleep 1
+    }
+    $programs | ForEach-Object { $_.WaitForExit(); $_.ExitCode }
+}
+$ends = Get-Ends
+Write-Host "        without Doorman: $ends"
+$doorman = Start-Doorman
+$ends = Get-Ends
+Check "with Doorman, they stay open: $ends" { "$ends" -eq '28 28' }
+Get-Log | Select-String '^(rules|network|problem)' | ForEach-Object { Write-Host "        $_" }
 Stop-Doorman $doorman
 
 Write-Host "== Three thousand more rules in Windows' own firewall, and a list of 20,000 blocked addresses"

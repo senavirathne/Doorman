@@ -53,7 +53,7 @@ pub fn run(settings: &Settings) -> io::Result<()> {
         runtime.spawn(accept(listener, redirects.clone(), number));
     }
     for prefix in NETWORKS {
-        interfaces::add_route(prefix.parse().expect("this is a prefix"), interfaces::index(adapter.luid())?, None)?;
+        interfaces::add_route(prefix.parse().expect("this is a prefix"), interfaces::index(adapter.luid())?, None, 0)?;
     }
     println!("ready");
 

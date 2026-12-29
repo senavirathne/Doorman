@@ -1,18 +1,20 @@
 //! Leads what all apps send here, through an adapter that every new connection has to use.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use std::{env, io, iter, thread};
+use std::{env, io, iter, process, thread};
 
+use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Handle;
 use tokio::task::spawn_blocking;
 
-use super::apps::Look;
+use super::apps::{Look, Program};
 use super::calls::Calls;
 use super::copies::ChangeWatch;
 use super::filter::{Filters, Watch, name_of};
@@ -23,6 +25,7 @@ use super::stop::Stop;
 use super::ways::Ways;
 use super::wintun::{self, Adapter};
 use crate::log;
+use crate::log::problem;
 use crate::packet::{Ends, Packet, Protocol};
 use crate::ping::Ping;
 use crate::redirect::Redirect;
@@ -34,45 +37,42 @@ const ROOM: u32 = 8 << 20;
 /// The adapter's own addresses. The next one after each is the guest's.
 const ADDRESSES: [IpAddr; 2] =
     [IpAddr::V4(Ipv4Addr::new(10, 255, 77, 1)), IpAddr::V6(Ipv6Addr::new(0xfd6f, 0x1c0a, 0x527e, 0x77, 0, 0, 0, 1))];
-/// Of the programs that Windows' filter has reported, until somebody asks for them.
-const MOST_REPORTS: usize = 100_000;
-
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
     /// Only what goes there passes Doorman, for tests next to other traffic. Everything does if this is empty.
     pub only: Vec<Prefix>,
     /// The programs of VPNs that make no route to their server themselves, such as WireGuard.
     pub vpns: Vec<String>,
-    /// The paths of programs that may not use the network at all.
-    pub blocked_apps: Vec<String>,
     /// The restrictions stay when Doorman ends in an unexpected way.
     pub is_strict: bool,
     /// Gets what apps send over QUIC, and refuses it. So they use TCP instead, where Doorman sees the site.
     pub quic_refuser: Option<SocketAddr>,
     pub mtu: u32,
+    /// Where Doorman keeps what it has to remember. Only administrators may change anything there.
+    pub folder: PathBuf,
 }
 
-/// The network of this PC, as long as it leads here.
+/// Doorman's own network on this PC. Apps come to it when `run` leads them here.
 pub struct Network {
+    settings: Settings,
     adapter: Arc<Adapter>,
     ways: Arc<Ways>,
-    calls: Calls,
-    pings: Pings,
-    /// For IPv4 and IPv6.
-    redirects: Vec<Redirect>,
-    /// The program of each new connection, as Windows' filter has reported it, and when.
-    reported: Mutex<HashMap<Ends, (String, Instant)>>,
-    /// New connections that the listener hasn't got yet.
-    begun: Mutex<HashMap<Ends, Opening>>,
-    /// First packets on their way to `welcome`, and when they came.
-    newcomers: Sender<(Instant, Vec<u8>)>,
+    wishes: Mutex<Wishes>,
+    start: Instant,
+}
+
+/// What Doorman wants right now.
+#[derive(Clone, Default)]
+struct Wishes {
+    is_off: bool,
+    blocked_apps: BTreeSet<String>,
 }
 
 /// A TCP connection that an app has opened.
 pub struct Opening {
     pub ends: Ends,
-    /// The path of the program. None if Windows doesn't say.
-    pub app: Option<String>,
+    /// None if Windows doesn't say who it is.
+    pub app: Option<Program>,
     /// When its first packet came.
     pub start: Instant,
     /// How long it took to find the program.
@@ -80,71 +80,87 @@ pub struct Opening {
 }
 
 impl Network {
+    /// Makes the adapter. It leads nobody here yet.
+    pub fn new(settings: Settings) -> io::Result<Self> {
+        let start = Instant::now();
+        Filters::take_place()?;
+        let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER, ROOM)?);
+        set_up(&adapter, ADDRESSES, settings.mtu)?;
+        let ways = Ways::new(adapter.luid(), settings.only.clone(), settings.vpns.clone(), &settings.folder)?;
+        Ok(Self { settings, adapter, ways: Arc::new(ways), wishes: Mutex::default(), start })
+    }
+
+    /// Whether Doorman wants to decide about new connections. The open ones stay here, either way.
+    pub fn turn(&self, is_on: bool) {
+        self.wish(|wishes| wishes.is_off = !is_on);
+    }
+
+    /// The paths of the programs that may not use the network at all, also while somebody shuts Doorman out.
+    pub fn block(&self, apps: BTreeSet<String>) {
+        self.wish(|wishes| wishes.blocked_apps = apps);
+    }
+
+    fn wish(&self, change: impl FnOnce(&mut Wishes)) {
+        change(&mut self.wishes.lock().unwrap());
+        self.ways.doubt();
+    }
+
     /// Leads everything here until somebody sets `stop`. Each TCP connection of an app goes to `pass`, which passes it on, or
     /// not. Once that has ended, so has the connection.
     pub fn run<Passing>(
-        settings: &Settings,
+        self: &Arc<Self>,
         runtime: &Handle,
         stop: &Stop,
         on_ready: impl FnOnce(),
-        pass: impl Fn(Arc<Self>, TcpStream, Opening) -> Passing + Clone + Send + 'static,
+        pass: impl Fn(TcpStream, Opening) -> Passing + Clone + Send + 'static,
     ) -> io::Result<()>
     where
         Passing: Future<Output = ()> + Send + 'static,
     {
-        let start = Instant::now();
-        Filters::take_place()?;
-        let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER, ROOM)?);
-        let version = adapter.driver_version();
-        set_up(&adapter, ADDRESSES, settings.mtu)?;
-        let ways = Arc::new(Ways::new(adapter.luid(), settings.only.clone(), settings.vpns.clone())?);
-        let mut guard = Guard::new(settings, adapter.luid(), ADDRESSES[0]);
-        ways.set_access(guard.update(&ways.others(), ways.name_servers(), ways.exits()?)?)?;
-
+        let ways = &self.ways;
+        let mut guard = Guard::new(&self.settings, self.adapter.luid(), ADDRESSES[0]);
         let (listeners, redirects) = listen(runtime, ADDRESSES)?;
         let (newcomers, welcomed) = channel();
-        let network = Arc::new(Self {
-            adapter: adapter.clone(),
-            ways: ways.clone(),
-            calls: Calls::new(adapter.clone(), ways.clone(), runtime.clone(), settings.quic_refuser),
-            pings: Pings { adapter: adapter.clone(), ways: ways.clone(), runtime: runtime.clone() },
-            redirects,
-            reported: Mutex::default(),
-            begun: Mutex::default(),
-            newcomers,
-        });
-        let watching = network.clone();
-        let watch = Watch::new(move |decided| {
-            if !decided.is_allowed
-                && decided.ends.destination == nobody(ADDRESSES[0])
+        let relay = Arc::new(Relay::new(self.clone(), runtime, redirects, newcomers));
+        let adapt = |guard: &mut Guard| {
+            let Wishes { is_off, blocked_apps } = self.wishes.lock().unwrap().clone();
+            let access = if is_off {
+                guard.rest(ways.exits()?)?;
+                Access::Off { stay: relay.are_open() }
+            } else {
+                guard.update(blocked_apps, &ways.others(), ways.name_servers(), ways.exits()?)?
+            };
+            ways.set_access(access)
+        };
+        adapt(&mut guard)?;
+
+        let telling = ways.clone();
+        let watch = Watch::new(false, move |decided| {
+            if decided.ends.destination == nobody(ADDRESSES[0])
                 && let Some(by) = decided.filter.and_then(|filter| name_of(filter).ok())
             {
-                watching.ways.tell_who_blocks(&by);
-            }
-            let mut reported = watching.reported.lock().unwrap();
-            if decided.is_allowed && ADDRESSES.contains(&decided.ends.source.ip()) && reported.len() < MOST_REPORTS {
-                reported.insert(decided.ends, (decided.app, Instant::now()));
+                telling.tell_who_blocks(&by);
             }
         })?;
-        let looking = ways.clone();
-        let changes = ChangeWatch::new(move || looking.doubt())?;
+        let doubting = ways.clone();
+        let changes = ChangeWatch::new(move || doubting.doubt())?;
         for listener in listeners {
-            runtime.spawn(network.clone().accept(listener, pass.clone()));
+            runtime.spawn(relay.clone().accept(listener, pass.clone()));
         }
-
-        let welcoming = network.clone();
+        let welcoming = relay.clone();
         thread::spawn(move || welcoming.welcome(welcomed)); // it ends with this program
+
         // Leads apps here until somebody stops it.
         let lead = || {
             ways.update()?;
-            if settings.only.is_empty() {
+            if self.settings.only.is_empty() {
                 ways.announce_names()?;
             }
-            log!("ready\t{} ms\tWintun {version}", start.elapsed().as_millis());
+            log!("ready\t{} ms\tWintun {}", self.start.elapsed().as_millis(), self.adapter.driver_version());
             on_ready();
             ways.follow(stop.handle(), || {
-                ways.set_access(guard.update(&ways.others(), ways.name_servers(), ways.exits()?)?)?;
-                network.calls.move_over();
+                adapt(&mut guard)?;
+                relay.calls.move_over();
                 Ok(())
             })?;
             // From here on, apps connect without Doorman. All the rest can take a while.
@@ -152,18 +168,18 @@ impl Network {
             ways.set_access(Access::Aside)
         };
         thread::scope(|scope| {
-            let packets = scope.spawn(|| network.pass_packets());
+            let packets = scope.spawn(|| relay.pass_packets());
             let result = lead();
             stop.set();
-            adapter.stop();
+            self.adapter.stop();
             packets.join().expect("no part of this panics").and(result)
         })?;
         drop((watch, changes));
-        network.calls.report_open();
+        relay.calls.report_open();
         log!(
             "stopped\t{} packets lost for want of room, {} of calls that Windows didn't take",
-            adapter.refused(),
-            network.calls.refused()
+            self.adapter.refused(),
+            relay.calls.refused()
         );
         Ok(())
     }
@@ -171,7 +187,7 @@ impl Network {
     /// Connects to a server as if Doorman weren't there, and sends what the app has already said.
     pub async fn connect(&self, server: SocketAddr, first: Vec<u8>) -> io::Result<TcpStream> {
         let server = self.ways.instead_of(server).unwrap_or(server);
-        let way = self.ways.to(server).ok_or(io::ErrorKind::NetworkUnreachable)?;
+        let way = self.way_to(server).ok_or(io::ErrorKind::NetworkUnreachable)?;
         // On a thread of its own, because with tokio, both of these can lose a tick of Windows' clock.
         let connecting = spawn_blocking(move || interfaces::connect(server, way, &first));
         let connection = connecting.await.expect("no part of this panics")?;
@@ -179,23 +195,55 @@ impl Network {
         TcpStream::from_std(connection)
     }
 
-    /// The program that Windows' filter has reported for a connection, and when. It can take more than a second, so this waits
-    /// for up to five.
-    pub async fn report(&self, ends: &Ends) -> Option<(String, Instant)> {
-        const LONGEST: Duration = Duration::from_secs(5);
-        let end = Instant::now() + LONGEST;
-        loop {
-            let report = self.reported.lock().unwrap().remove(ends);
-            if report.is_some() || Instant::now() > end {
-                return report;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+    /// The number of the adapter that leads to a server without Doorman. None if there is no way.
+    pub fn way_to(&self, server: SocketAddr) -> Option<u32> {
+        self.ways.to(server)
+    }
+}
+
+/// What the adapter gets goes to Doorman, and the answers back to the apps.
+struct Relay {
+    network: Arc<Network>,
+    calls: Calls,
+    pings: Pings,
+    /// For IPv4 and IPv6.
+    redirects: Vec<Redirect>,
+    /// So many TCP connections are open, for IPv4 and IPv6.
+    open: [AtomicUsize; 2],
+    /// New connections that the listener hasn't got yet.
+    begun: Mutex<HashMap<Ends, Opening>>,
+    /// First packets on their way to `welcome`, and when they came.
+    newcomers: Sender<(Instant, Vec<u8>)>,
+}
+
+impl Relay {
+    fn new(
+        network: Arc<Network>,
+        runtime: &Handle,
+        redirects: Vec<Redirect>,
+        newcomers: Sender<(Instant, Vec<u8>)>,
+    ) -> Self {
+        let (adapter, ways) = (&network.adapter, &network.ways);
+        Self {
+            calls: Calls::new(adapter.clone(), ways.clone(), runtime.clone(), network.settings.quic_refuser),
+            pings: Pings { adapter: adapter.clone(), ways: ways.clone(), runtime: runtime.clone() },
+            redirects,
+            open: Default::default(),
+            begun: Mutex::default(),
+            newcomers,
+            network,
         }
+    }
+
+    /// Whether anything goes through here, for IPv4 and IPv6.
+    fn are_open(&self) -> [bool; 2] {
+        let calls = self.calls.are_open();
+        [0, 1].map(|family| calls[family] || self.open[family].load(Ordering::Relaxed) > 0)
     }
 
     /// Handles the packets of the adapter until it stops.
     fn pass_packets(&self) -> io::Result<()> {
-        while let Some(mut bytes) = self.adapter.receive()? {
+        while let Some(mut bytes) = self.network.adapter.receive()? {
             let Some(mut packet) = Packet::read(&mut bytes) else {
                 if let Some(ping) = Ping::read(&bytes) {
                     self.pings.pass_on(ping);
@@ -206,7 +254,7 @@ impl Network {
             if ends.destination.ip().is_multicast() {
                 continue; // Windows sends these through all adapters
             }
-            if self.redirect(ends.source.is_ipv4()).is_for_nobody(ends) {
+            if self.redirect(ends.source).is_for_nobody(ends) {
                 continue; // Doorman only wants to know whether it can send this
             }
             let is_new = match packet.protocol() {
@@ -235,8 +283,8 @@ impl Network {
                 match packet.protocol() {
                     Protocol::Tcp => {
                         if !self.begun.lock().unwrap().contains_key(&ends) {
-                            let app = look.app_with(Protocol::Tcp, ends);
-                            if self.ways.leaves_alone(app.as_deref(), ends.destination) {
+                            let app = look.program_with(Protocol::Tcp, ends);
+                            if self.network.ways.leaves_alone(app.as_ref(), ends.destination) {
                                 continue;
                             }
                             let opening = Opening { ends, app, start, search: start.elapsed() };
@@ -252,40 +300,60 @@ impl Network {
 
     fn redirect_packet(&self, packet: &mut Packet) {
         let ends = packet.ends();
-        if let Some(ends) = self.redirect(ends.source.is_ipv4()).new_ends(ends, packet.is_first(), Instant::now()) {
+        if let Some(ends) = self.redirect(ends.source).new_ends(ends, packet.is_first(), Instant::now()) {
             packet.readdress(ends);
-            self.adapter.send(packet.bytes().len(), |room| room.copy_from_slice(packet.bytes()));
+            self.network.adapter.send(packet.bytes().len(), |room| room.copy_from_slice(packet.bytes()));
         }
     }
 
-    fn redirect(&self, is_ipv4: bool) -> &Redirect {
-        &self.redirects[usize::from(!is_ipv4)]
+    fn redirect(&self, end: SocketAddr) -> &Redirect {
+        &self.redirects[family(end)]
     }
 
     async fn accept<Passing>(
         self: Arc<Self>,
         listener: TcpListener,
-        pass: impl Fn(Arc<Self>, TcpStream, Opening) -> Passing + Clone + Send + 'static,
+        pass: impl Fn(TcpStream, Opening) -> Passing + Clone + Send + 'static,
     ) where
         Passing: Future<Output = ()> + Send + 'static,
     {
         loop {
             match listener.accept().await {
                 Ok((app, other_end)) => {
-                    let redirect = self.redirect(other_end.is_ipv4());
-                    let opening =
-                        redirect.original(other_end).and_then(|ends| self.begun.lock().unwrap().remove(&ends));
+                    let opening = self.redirect(other_end).original(other_end);
+                    let opening = opening.and_then(|ends| self.begun.lock().unwrap().remove(&ends));
                     let Some(opening) = opening else { continue };
-                    let (network, passing) = (self.clone(), pass(self.clone(), app, opening));
+                    let (relay, pass) = (self.clone(), pass.clone());
                     tokio::spawn(async move {
-                        passing.await;
-                        network.redirect(other_end.is_ipv4()).end(other_end);
+                        relay.open[family(other_end)].fetch_add(1, Ordering::Relaxed);
+                        if opening.app.as_ref().is_some_and(|app| app.process == process::id()) {
+                            let _ = relay.pass_own(app, opening.ends.destination).await; // the other part of Doorman hears of it
+                        } else {
+                            pass(app, opening).await;
+                        }
+                        relay.redirect(other_end).end(other_end);
+                        relay.open[family(other_end)].fetch_sub(1, Ordering::Relaxed);
+                        if relay.network.wishes.lock().unwrap().is_off {
+                            relay.network.ways.doubt(); // maybe nobody needs the adapter any more
+                        }
                     });
                 }
-                Err(error) => log!("problem\tcan’t accept a connection: {error}"),
+                Err(error) => problem("can’t accept a connection", error),
             }
         }
     }
+
+    /// Doorman has connections of its own, such as for blocklists. Windows leads them here like all others.
+    async fn pass_own(&self, mut own: TcpStream, server: SocketAddr) -> io::Result<()> {
+        let mut server = self.network.connect(server, Vec::new()).await?;
+        own.set_nodelay(true)?;
+        copy_bidirectional(&mut own, &mut server).await.map(drop)
+    }
+}
+
+/// The place of an address in a pair for IPv4 and IPv6.
+fn family(end: SocketAddr) -> usize {
+    usize::from(end.is_ipv6())
 }
 
 /// For when Doorman is uninstalled.

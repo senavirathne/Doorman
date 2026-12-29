@@ -1,9 +1,9 @@
-//! Where the trial writes what happens: to its output, or to a file if it runs as a service, which has no output.
+//! Where to write what happens: to the output, or to a file if this runs as a service, which has no output.
 //!
 //! A thread of its own does that. Windows can need most of a second for a single line, and no connection may wait for that.
 //! All lines that wait are written at once.
 
-use std::fmt::Arguments;
+use std::fmt::{Arguments, Display};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::iter;
@@ -13,6 +13,9 @@ use std::sync::{LazyLock, OnceLock};
 use std::thread;
 
 static FILE: OnceLock<File> = OnceLock::new();
+static ON_PROBLEM: OnceLock<Box<OnProblem>> = OnceLock::new();
+
+type OnProblem = dyn Fn(&str, &str) + Send + Sync;
 
 enum Task {
     Write(String),
@@ -56,6 +59,19 @@ fn write_now(lines: &str) -> io::Result<()> {
 /// Writes one line, soon.
 pub fn write(line: Arguments) {
     let _ = WRITER.send(Task::Write(format!("{line}\n"))); // the thread is always there
+}
+
+/// For what shouldn't happen. Only the details may say something about what someone does.
+pub fn problem(what: &str, details: impl Display) {
+    match ON_PROBLEM.get() {
+        Some(tell) => tell(what, &details.to_string()),
+        None => write(format_args!("problem\t{what}: {details}")),
+    }
+}
+
+/// Hands all problems to somebody else from now on.
+pub fn on_problem(tell: impl Fn(&str, &str) + Send + Sync + 'static) {
+    let _ = ON_PROBLEM.set(Box::new(tell)); // once is enough
 }
 
 /// Waits until all lines are written. The program has to do this before it ends.

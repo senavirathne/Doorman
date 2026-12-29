@@ -1,5 +1,6 @@
 //! Doorman on Windows, as far as the trial needs it: decides about the connections of the apps, and passes them on.
 
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::io;
 use std::net::{Ipv4Addr, UdpSocket};
@@ -9,6 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use doorman_network::log;
+use doorman_network::packet::Ends;
+use doorman_network::windows::filter::Watch;
 use doorman_network::windows::{self, Network, Opening, Stop};
 use socket2::SockRef;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -28,18 +31,24 @@ const STOP: &str = "Global\\DoormanTrialStop";
 const SITES: [u16; 4] = [80, 443, 8080, 8443];
 /// On a PC with too much to do, it can take a second until an app says that. After this time, its site stays unknown.
 const LONGEST_SILENCE: Duration = Duration::from_secs(5);
+/// Of the programs that Windows' filter has reported, until somebody asks for them.
+const MOST_REPORTS: usize = 100_000;
 
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
     pub rules: Rules,
     pub network: windows::Settings,
     pub refuses_quic: bool,
+    /// The paths of programs that may not use the network at all.
+    pub blocked_apps: BTreeSet<String>,
+    /// So long it is on, then off, and so on.
+    pub turns: Option<Duration>,
     /// So long at most, for tests.
     pub time: Option<Duration>,
 }
 
 pub fn run(settings: Settings, on_ready: impl FnOnce()) -> io::Result<()> {
-    let Settings { rules, mut network, refuses_quic, time } = settings;
+    let Settings { rules, mut network, refuses_quic, blocked_apps, turns, time } = settings;
     let (runtime, stop) = (Runtime::new()?, Arc::new(Stop::new(STOP)?));
     if refuses_quic {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -55,9 +64,29 @@ pub fn run(settings: Settings, on_ready: impl FnOnce()) -> io::Result<()> {
             stop.set();
         });
     }
-    let firewall = Arc::new(Firewall { rules, throttles: Mutex::default() });
-    let pass = move |network, app, opening| firewall.clone().pass(network, app, opening);
-    let result = Network::run(&network, runtime.handle(), &stop, on_ready, pass);
+    let network = Arc::new(Network::new(network)?);
+    network.block(blocked_apps);
+    if let Some(turn) = turns {
+        let network = network.clone();
+        thread::spawn(move || {
+            for is_on in [false, true].into_iter().cycle() {
+                thread::sleep(turn);
+                network.turn(is_on);
+            }
+        });
+    }
+    let firewall =
+        Arc::new(Firewall { rules, network: network.clone(), throttles: Mutex::default(), reported: Mutex::default() });
+    let reporting = firewall.clone();
+    let watch = Watch::new(true, move |decided| {
+        let mut reported = reporting.reported.lock().unwrap();
+        if decided.is_allowed && reported.len() < MOST_REPORTS {
+            reported.insert(decided.ends, (decided.app, Instant::now()));
+        }
+    })?;
+    let result =
+        network.run(runtime.handle(), &stop, on_ready, move |app, opening| firewall.clone().pass(app, opening));
+    drop(watch);
     runtime.shutdown_timeout(Duration::from_millis(500));
     result
 }
@@ -69,7 +98,10 @@ pub fn stop() -> io::Result<()> {
 
 struct Firewall {
     rules: Rules,
+    network: Arc<Network>,
     throttles: Mutex<Throttles>,
+    /// The program of each new connection, as Windows' filter has reported it, and when. This is only for the log.
+    reported: Mutex<HashMap<Ends, (String, Instant)>>,
 }
 
 /// How a connection has done, for the log.
@@ -103,8 +135,9 @@ impl fmt::Display for Direction {
 }
 
 impl Firewall {
-    async fn pass(self: Arc<Self>, network: Arc<Network>, mut app: TcpStream, opening: Opening) {
-        let Opening { ends, app: path, start, search } = opening;
+    async fn pass(self: Arc<Self>, mut app: TcpStream, opening: Opening) {
+        let Opening { ends, app: program, start, search } = opening;
+        let path = program.map(|program| program.path);
         let accepted = start.elapsed();
         let mut first = Vec::new();
         let is_for_site = SITES.contains(&ends.destination.port());
@@ -117,7 +150,7 @@ impl Firewall {
             let limits = self.rules.limits_for(path.as_deref(), site.as_ref());
             let length = first.len();
             let connecting = async {
-                let server = network.connect(ends.destination, first).await?;
+                let server = self.network.connect(ends.destination, first).await?;
                 record.to_server.passed(length);
                 let _ = record.connected.set(start.elapsed());
                 Ok(server)
@@ -134,7 +167,7 @@ impl Firewall {
         drop(app);
         let result = result.map_or_else(|reason| reason, |()| "allowed".to_string());
         let time = start.elapsed();
-        let reported = network.report(&ends).await; // only for the log
+        let reported = self.report(&ends).await;
         log!(
             "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms\t{}\tapp {:.1}, accepted {:.1}, site {:.1}, connected {:.1}, answered {:.1} ms\tto the server: {}; to the app: {}\tfrom port {}",
             path.as_deref().unwrap_or("?"),
@@ -156,6 +189,19 @@ impl Firewall {
             record.to_app,
             ends.source.port(),
         );
+    }
+
+    /// It can take more than a second until Windows' filter reports a connection, so this waits for up to five.
+    async fn report(&self, ends: &Ends) -> Option<(String, Instant)> {
+        const LONGEST: Duration = Duration::from_secs(5);
+        let end = Instant::now() + LONGEST;
+        loop {
+            let report = self.reported.lock().unwrap().remove(ends);
+            if report.is_some() || Instant::now() > end {
+                return report;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     async fn pass_on(

@@ -11,11 +11,13 @@ mod network;
 mod pings;
 mod profiles;
 mod stop;
+mod user;
 mod ways;
 pub mod wintun;
 
 use std::{io, slice};
 
+pub use apps::Program;
 pub use network::{Network, Opening, Settings, library, listen, remove_driver, set_up};
 pub use stop::Stop;
 
