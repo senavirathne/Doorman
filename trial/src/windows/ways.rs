@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use std::{env, fs, io};
+use std::{env, fs, io, mem};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     CancelMibChangeNotify2, MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
     NotifyIpInterfaceChange, NotifyRouteChange2, NotifyUnicastIpAddressChange,
@@ -19,6 +19,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 
+use super::guard::Access;
 use super::{check, names, network};
 use crate::log;
 use crate::name_servers::NameServers;
@@ -30,8 +31,10 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// again so often, with this many milliseconds in between.
 const MORE_LOOKS: u32 = 20;
 const TIME_BETWEEN: u32 = 250;
-/// Nothing tells when a kill switch ends without a change of network. So Doorman looks from time to time while it is aside.
-const TIME_ASIDE: u32 = 2_000;
+/// Nothing tells when a kill switch ends without a change of network.
+const TIME_WITH_KILL_SWITCH: u32 = 2_000;
+/// What Windows returns if the second event has been set.
+const CHANGE: u32 = WAIT_OBJECT_0 + 1;
 /// Where Windows' own VPN (IKEv2) agrees on the keys with its server.
 const KEYS: [u16; 2] = [500, 4500];
 const WINDOWS_SERVICES: &str = r"C:\Windows\System32\svchost.exe";
@@ -54,9 +57,12 @@ pub struct Ways {
     names: RwLock<NameServers>,
     /// The DNS servers that Windows has for Doorman's adapter.
     announced: Mutex<Vec<IpAddr>>,
-    /// All connections go past Doorman.
-    is_aside: AtomicBool,
+    access: Mutex<Access>,
+    /// Who blocks the way to Doorman.
+    was_told: AtomicBool,
     changes: Changes,
+    /// Somebody has blocked an app on its way to Doorman.
+    doubt: Event,
 }
 
 impl Ways {
@@ -70,8 +76,10 @@ impl Ways {
             others: RwLock::default(),
             names: RwLock::default(),
             announced: Mutex::default(),
-            is_aside: AtomicBool::new(false),
+            access: Mutex::new(Access::Normal),
+            was_told: AtomicBool::new(false),
             changes: Changes::new()?,
+            doubt: Event::new()?,
         };
         *ways.others.write().unwrap() = ways.read()?.1;
         ways.update_names()?;
@@ -119,26 +127,34 @@ impl Ways {
         is_vpn
     }
 
-    /// Leaves all connections to the others, or takes them back. Returns whether that is a change.
-    pub fn step_aside(&self, now: bool) -> io::Result<bool> {
-        let is_change = self.is_aside.swap(now, Ordering::Relaxed) != now;
-        if is_change {
-            log!("network\tDoorman {}", if now { "steps aside" } else { "is back" });
+    pub fn set_access(&self, access: Access) -> io::Result<()> {
+        if mem::replace(&mut *self.access.lock().unwrap(), access) != access {
+            log!("network\taccess to Doorman: {access:?}");
+            self.was_told.store(false, Ordering::Relaxed);
             self.update_routes()?;
         }
-        Ok(is_change)
+        Ok(())
     }
 
-    fn is_aside(&self) -> bool {
-        self.is_aside.load(Ordering::Relaxed)
-    }
-
-    /// Lets `follow` look at once. While Doorman is aside, that does its own question whether it still has to be.
-    pub fn look_if_not_aside(&self) {
-        if !self.is_aside() {
-            // SAFETY: the event is open.
-            unsafe { SetEvent(self.changes.event) };
+    /// Tells it once, if Doorman can't do anything about it.
+    pub fn tell_who_blocks(&self, filter: &str) {
+        let rest = match self.access() {
+            Access::Aside => "Doorman only blocks apps",
+            Access::Closed => "nothing gets out",
+            Access::Normal | Access::ForGood => return,
+        };
+        if !self.was_told.swap(true, Ordering::Relaxed) {
+            log!("problem\t{filter} shuts Doorman out. Until that ends or Windows starts again, {rest}");
         }
+    }
+
+    fn access(&self) -> Access {
+        *self.access.lock().unwrap()
+    }
+
+    /// Lets `follow` look once, because the access can have changed.
+    pub fn doubt(&self) {
+        self.doubt.set();
     }
 
     /// Adapts to the routes and the DNS servers of the others.
@@ -167,7 +183,7 @@ impl Ways {
                 *made = wanted;
             }
         }
-        let wanted = if self.is_aside() {
+        let wanted = if self.access() == Access::Aside {
             Vec::new()
         } else if self.only.is_empty() {
             to_cover(&others)
@@ -209,7 +225,7 @@ impl Ways {
 
     /// Tells Windows which DNS servers Doorman's adapter has. This can take a while.
     pub fn announce_names(&self) -> io::Result<()> {
-        let servers: Vec<IpAddr> = if self.is_aside() {
+        let servers: Vec<IpAddr> = if self.access() == Access::Aside {
             Vec::new()
         } else {
             self.names.read().unwrap().now().iter().map(SocketAddr::ip).collect()
@@ -246,19 +262,20 @@ impl Ways {
             }
             let time = if looks > 0 {
                 TIME_BETWEEN
-            } else if self.is_aside() {
-                TIME_ASIDE
+            } else if self.access() != Access::Normal {
+                TIME_WITH_KILL_SWITCH
             } else {
                 INFINITE
             };
-            // SAFETY: both events are open.
-            match unsafe { WaitForMultipleObjects(2, [stop, self.changes.event].as_ptr(), 0, time) } {
+            let events = [stop, self.changes.event.0, self.doubt.0];
+            // SAFETY: all of them are open.
+            match unsafe { WaitForMultipleObjects(3, events.as_ptr(), 0, time) } {
                 WAIT_OBJECT_0 => return self.remove_ways(),
-                WAIT_TIMEOUT => looks = looks.saturating_sub(1),
-                _ => {
+                CHANGE => {
                     thread::sleep(PAUSE);
                     looks = MORE_LOOKS;
                 }
+                _ => looks = looks.saturating_sub(1),
             }
         }
     }
@@ -293,9 +310,37 @@ fn remember<'a>(servers: impl Iterator<Item = &'a IpAddr>) -> io::Result<()> {
     fs::write(file_of_servers()?, servers.map(|server| format!("{server}\n")).collect::<String>())
 }
 
+/// It is set until somebody has waited for it.
+struct Event(HANDLE);
+
+// SAFETY: Windows allows its use from any thread.
+unsafe impl Send for Event {}
+unsafe impl Sync for Event {}
+
+impl Event {
+    fn new() -> io::Result<Self> {
+        // SAFETY: an event without a name.
+        let event = unsafe { CreateEventW(ptr::null(), 0, 0, ptr::null()) };
+        if event.is_null() { Err(io::Error::last_os_error()) } else { Ok(Self(event)) }
+    }
+
+    fn set(&self) {
+        // SAFETY: the event is open.
+        unsafe { SetEvent(self.0) };
+    }
+}
+
+impl Drop for Event {
+    fn drop(&mut self) {
+        // SAFETY: the event is open, and is closed once.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
 /// Sets its event when a route, an adapter or an address changes.
 struct Changes {
-    event: HANDLE,
+    /// Rust drops this after the notifications have ended.
+    event: Event,
     notifications: [HANDLE; 3],
 }
 
@@ -305,32 +350,23 @@ unsafe impl Sync for Changes {}
 
 impl Changes {
     fn new() -> io::Result<Self> {
-        // SAFETY: an event without a name. It stays open until the notifications have ended.
+        let mut changes = Self { event: Event::new()?, notifications: [ptr::null_mut(); 3] };
+        let (event, [routes, adapters, addresses]) = (changes.event.0, &mut changes.notifications);
+        // SAFETY: the event stays open until the notifications have ended.
         unsafe {
-            let event = CreateEventW(ptr::null(), 0, 0, ptr::null());
-            if event.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            let mut changes = Self { event, notifications: [ptr::null_mut(); 3] };
-            let [routes, adapters, addresses] = &mut changes.notifications;
             check(NotifyRouteChange2(AF_UNSPEC, Some(on_route), event, false, routes))?;
             check(NotifyIpInterfaceChange(AF_UNSPEC, Some(on_adapter), event, false, adapters))?;
             check(NotifyUnicastIpAddressChange(AF_UNSPEC, Some(on_address), event, false, addresses))?;
-            Ok(changes)
         }
+        Ok(changes)
     }
 }
 
 impl Drop for Changes {
     fn drop(&mut self) {
-        // SAFETY: after the first calls, nobody uses the event any more.
-        unsafe {
-            for notification in self.notifications {
-                if !notification.is_null() {
-                    CancelMibChangeNotify2(notification);
-                }
-            }
-            CloseHandle(self.event);
+        for notification in self.notifications.into_iter().filter(|it| !it.is_null()) {
+            // SAFETY: each has begun, and ends once.
+            unsafe { CancelMibChangeNotify2(notification) };
         }
     }
 }
