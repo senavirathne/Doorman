@@ -93,6 +93,14 @@ impl Filters {
 
     /// The same for Doorman, in the group that stays. Also returns whether that group comes first.
     pub fn of_doorman() -> io::Result<(Self, bool)> {
+        let (group, comes_first) = Self::take_place()?;
+        let engine = Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?;
+        Ok((Self { engine, group, is_lasting: false, count: 0 }, comes_first))
+    }
+
+    /// Takes the first place for Doorman's group, if it is free. The service of a VPN can also want it, and keep it all the
+    /// time. So Doorman does this before anything else. Once it has the first place, it keeps it, also after a restart.
+    pub fn take_place() -> io::Result<(GUID, bool)> {
         let engine = Engine::open(0)?;
         // A group that is there already keeps its place. The other one gets the first place, if that is free by now.
         for number in DOORMAN {
@@ -104,8 +112,7 @@ impl Filters {
         }
         let comes_first = engine.weight_of(best)? == u16::MAX;
         engine.remove_group(other)?; // if it is still in use, then the next time
-        let engine = Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?;
-        Ok((Self { engine, group: GUID::from_u128(best), is_lasting: false, count: 0 }, comes_first))
+        Ok((GUID::from_u128(best), comes_first))
     }
 
     /// These filters stay when the program ends, and when Windows starts again. They take the place of those before in one

@@ -132,10 +132,12 @@ impl Ways {
         self.is_aside.load(Ordering::Relaxed)
     }
 
-    /// Lets `follow` look at once.
-    pub fn look_again(&self) {
-        // SAFETY: the event is open.
-        unsafe { SetEvent(self.changes.event) };
+    /// Lets `follow` look at once. While Doorman is aside, that does its own question whether it still has to be.
+    pub fn look_if_not_aside(&self) {
+        if !self.is_aside() {
+            // SAFETY: the event is open.
+            unsafe { SetEvent(self.changes.event) };
+        }
     }
 
     /// Adapts to the routes and the DNS servers of the others.

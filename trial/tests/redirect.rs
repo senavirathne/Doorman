@@ -43,3 +43,11 @@ fn only_redirected_connections_have_an_original() {
     let there = redirect.new_ends(ends(app, server), true, Instant::now()).unwrap();
     assert_eq!(redirect.original(SocketAddr::new(app.ip(), there.source.port())), None);
 }
+
+#[test]
+fn some_packets_are_for_nobody() {
+    let redirect = Redirect::new("10.0.0.1:600".parse().unwrap(), "10.0.0.2".parse().unwrap());
+    let app = "10.0.0.1:50000".parse().unwrap();
+    assert!(redirect.is_for_nobody(ends(app, "10.0.0.2:9".parse().unwrap())));
+    assert!(!redirect.is_for_nobody(ends(app, "203.0.113.5:9".parse().unwrap())));
+}

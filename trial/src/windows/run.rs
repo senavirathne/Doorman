@@ -58,6 +58,7 @@ pub fn run(settings: &Settings) -> io::Result<()> {
 
 pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> {
     let start = Instant::now();
+    Filters::take_place()?;
     let stop = Stop::new()?;
     let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER)?);
     let version = adapter.driver_version();
@@ -86,16 +87,22 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
         settings.rules.blocked_apps.iter().filter_map(|app| Some(app.rsplit('\\').next()?.to_lowercase()));
     let (blocked_apps, was_told) = (blocked_apps.collect::<Vec<_>>(), Arc::new(AtomicBool::new(false)));
     let tell = was_told.clone();
-    let rest = if settings.is_strict { "nothing gets out" } else { "Doorman only blocks apps" };
+    let is_strict = settings.is_strict;
+    let rest = if is_strict { "nothing gets out" } else { "Doorman only blocks apps" };
     let watch = Watch::new(move |decided| {
         // Doorman's own filters permit this for good, except for apps that it blocks.
         let is_shut_out = !decided.is_allowed
             && ADDRESSES.contains(&decided.ends.source.ip())
             && !blocked_apps.iter().any(|app| decided.app.to_lowercase().ends_with(app));
-        if is_shut_out && !tell.swap(true, Ordering::Relaxed) {
-            let by = decided.filter.and_then(|filter| name_of(filter).ok()).unwrap_or_default();
-            log!("problem\t{by} shuts Doorman out. Until that ends, {rest}. If this is a VPN, connect it again");
-            watching.ways.look_again();
+        if is_shut_out {
+            if !is_strict {
+                watching.ways.look_if_not_aside();
+            }
+            // The filter can be gone already, such as while a VPN connects.
+            let by = decided.filter.and_then(|filter| name_of(filter).ok());
+            if let Some(by) = by.filter(|_| !tell.swap(true, Ordering::Relaxed)) {
+                log!("problem\t{by} shuts Doorman out. Until that ends or Windows starts again, {rest}");
+            }
         }
         let mut reported = watching.reported.lock().unwrap();
         if decided.is_allowed && ADDRESSES.contains(&decided.ends.source.ip()) && reported.len() < 100_000 {
