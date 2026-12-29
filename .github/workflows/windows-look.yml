@@ -1,0 +1,22 @@
+name: Windows, a look
+
+on:
+  push:
+    branches: [windows]
+    paths: [".github/look.ps1", ".github/workflows/windows-look.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [windows-2025, windows-11-arm]
+    name: ${{ matrix.machine }}
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - run: ./.github/look.ps1
