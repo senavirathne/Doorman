@@ -254,20 +254,18 @@ def test_power():
     run(r"Get-Content $log | Select-String 'ready|problem' | Select-Object -Last 4")
 
     title("Sleep")
-    run("powercfg.exe /availablesleepstates")
-    before = run("(ServiceProcess).Id", quiet=True)
-    run("powercfg.exe /hibernate on; schtasks.exe /create /f /tn Sleep /sc once /st 23:59 /ru SYSTEM "
-        "/tr 'cmd.exe /c ping.exe -n 6 127.0.0.1 & shutdown.exe /h' | Out-Null", quiet=True)
+    # The task only starts the sleep a moment later, so that whoever starts it can still answer.
+    run("powercfg.exe /hibernate on; powercfg.exe /availablesleepstates; schtasks.exe /create /f /tn Sleep /sc once /st 23:59 /ru SYSTEM "
+        "/tr 'cmd.exe /c ping.exe -n 6 127.0.0.1 & shutdown.exe /h' | Out-Null")
     try:
-        for _ in range(3):
-            # The task only starts the sleep a moment later, so that this one can still answer.
-            run("(Get-Content $log).Count | Set-Content C:\\trial\\seen.txt; schtasks.exe /run /tn Sleep | Out-Null", quiet=True)
-            machine.process.wait(240)  # it has written its memory to the disk
-            machine.start()
-            machine.wait_until_awake(400)
-            output = until_sites_answer(30)
-            check(f"after waking up, sites answer after {output} ms", output.isdigit() and int(output) < 5000)
-            run("Get-Content $log | Select-Object -Skip (Get-Content C:\\trial\\seen.txt) | Select-String '^(network|rules|problem)' | Select-Object -Last 12")
+        run("Uninstall")
+        without = [sleep() for _ in range(5)]
+        run(doorman())
+        before = run("(ServiceProcess).Id", quiet=True)
+        with_doorman = [sleep() for _ in range(5)]
+        check(f"after waking up, sites answer after {', '.join(with_doorman)} ms, without Doorman after {', '.join(without)} ms",
+              "never" not in with_doorman and max(map(int, with_doorman)) < 15000)
+        run("Get-Content $log | Select-String '^(network|rules|problem)' | Select-Object -Last 30")
         check("over IPv4 and IPv6", works())
         check("the same Doorman still runs", run("(ServiceProcess).Id", quiet=True) == before)
         check("the blocked site stays blocked", blocked())
@@ -293,6 +291,28 @@ def test_power():
     check("without Doorman, everything is as before", works() and works("blocked.test"))
 
 
+# It runs while Windows sleeps. The clock tells when that is over.
+WAKING_UP = COMMON + r"""
+$last = Get-Date
+while (((Get-Date) - $last).TotalSeconds -lt 10) { $last = Get-Date; Start-Sleep -Milliseconds 20 }
+Milliseconds 30 { (Site open.test @('--ipv4', '--max-time', '2')) -match 'This is' } | Set-Content C:\trial\awake.txt
+"""
+
+
+def sleep():
+    """Lets Windows hibernate, and wakes it up. Returns how many milliseconds it takes then until a site answers."""
+    run(f"""
+    Remove-Item C:\\trial\\awake.txt -ErrorAction SilentlyContinue
+    Set-Content C:\\trial\\waking-up.ps1 @'\n{WAKING_UP}\n'@
+    Start-Process powershell.exe '-NoProfile -ExecutionPolicy Bypass -File C:\\trial\\waking-up.ps1' -WindowStyle Hidden
+    schtasks.exe /run /tn Sleep | Out-Null
+    """, quiet=True)
+    machine.process.wait(240)  # it has written its memory to the disk
+    machine.start()
+    machine.wait_until_awake(400)
+    return run("$null = Milliseconds 60 { Test-Path C:\\trial\\awake.txt }; Start-Sleep 1; Get-Content C:\\trial\\awake.txt", quiet=True) or "never"
+
+
 def is_closed():
     """Whether nothing gets out while Doorman doesn't run."""
     state = run("(Get-Service DoormanTrial).Status", quiet=True)
@@ -314,8 +334,10 @@ def test_speed():
     output = run(script + r"\pause.ps1", 900)
     check("others are not affected", "with Doorman" in output and "FAILED" not in output)
     title("100 Mbit/s, 10 ms each way")
-    output = run(script + r"\measure.ps1 100 10 2", 900)
+    output = run(script + r"\measure.ps1 100 10 6", 1500)
     check("no target is missed", "All targets are met" in output)
+    print("        For the report:")
+    run(r"Get-Content C:\trial\results\*.json | ConvertFrom-Json | ConvertTo-Json -Depth 8 -Compress")
 
 
 def test_integrity():

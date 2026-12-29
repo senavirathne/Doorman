@@ -112,6 +112,9 @@ jobs:
           $version = "version [${{ github.sha }}](https://github.com/${{ github.repository }}/commit/${{ github.sha }}) in [this run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})"
           $files = (Get-ChildItem results/*.json).FullName
           if ($files.Count -ne 8) { throw "There are only $($files.Count) of 8 results" }
+          '::group::The saved results'
+          $files | ForEach-Object { Get-Content $_ | ConvertFrom-Json | ConvertTo-Json -Depth 8 -Compress }
+          '::endgroup::'
           & target/release/doorman-trial.exe report $version @files | Tee-Object report.md
           $result = $LASTEXITCODE
           Get-Content report.md | Add-Content $env:GITHUB_STEP_SUMMARY

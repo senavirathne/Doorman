@@ -52,10 +52,14 @@ fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["serve", address] => Ok(tokio::runtime::Runtime::new()?.block_on(server::run(address.parse()?))?),
         ["report", version, ref files @ ..] => {
-            let read = |file: &&str| -> Result<Results, Box<dyn Error>> {
-                Ok(serde_json::from_str(&fs::read_to_string(file)?)?)
-            };
-            let report = report::report(version, &files.iter().map(read).collect::<Result<Vec<_>, _>>()?);
+            let mut all: Vec<Results> = Vec::new();
+            for file in files {
+                let text = fs::read_to_string(file)?; // it can hold the results of several computers
+                for results in serde_json::Deserializer::from_str(&text).into_iter() {
+                    all.push(results?);
+                }
+            }
+            let report = report::report(version, &all);
             println!("{}", report.text);
             if report.missed.is_empty() { Ok(()) } else { Err("a target is missed".into()) }
         }
