@@ -30,10 +30,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
-      - run: |
-          cargo build --release
-          cargo test --release
-          ./facts.ps1
+      - run: cargo build --release
+      - run: cargo test --release
+      - run: ./facts.ps1
       - uses: actions/upload-artifact@v7
         with:
           name: trial-${{ matrix.kind }}

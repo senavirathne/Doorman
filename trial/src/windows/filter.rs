@@ -501,7 +501,7 @@ fn ignoring(expected: u32, result: u32) -> io::Result<()> {
 pub fn groups() -> io::Result<String> {
     let engine = Engine::open(0)?;
     let (weights, found) = (engine.groups()?, engine.filters(LAYERS[0])?);
-    let mut groups: BTreeMap<_, [usize; 3]> = BTreeMap::new();
+    let mut groups: BTreeMap<(Reverse<u16>, u128), [usize; 3]> = BTreeMap::new();
     for filter in found.iter() {
         let group = number(&filter.subLayerKey);
         let action = match filter.action.r#type {
@@ -509,13 +509,14 @@ pub fn groups() -> io::Result<String> {
             FWP_ACTION_BLOCK => 1,
             _ => 2,
         };
-        groups.entry((Reverse(weights.get(&group)), group)).or_default()[action] += 1;
+        let weight = weights.get(&group).copied().unwrap_or_default();
+        groups.entry((Reverse(weight), group)).or_default()[action] += 1;
     }
-    let line = |((Reverse(weight), group), [permit, block, other]): (&(_, u128), &[usize; 3])| {
-        let (weight, by) = (weight.copied().unwrap_or_default(), if is_own(*group) { "Doorman" } else { "others" });
+    let lines = groups.iter().map(|((Reverse(weight), group), [permit, block, other])| {
+        let by = if is_own(*group) { "Doorman" } else { "others" };
         format!("{weight:04x} {group:032x} {by}: {permit} permit, {block} block, {other} other\n")
-    };
-    Ok(groups.iter().map(line).collect())
+    });
+    Ok(lines.collect())
 }
 
 /// What the filter has decided about a connection.

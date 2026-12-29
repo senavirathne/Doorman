@@ -87,7 +87,10 @@ mod on_windows {
             "stop" => Ok(run::stop()?),
             "filter" => filter(words),
             "forget" => Ok(Filters::forget()?),
-            "groups" => Ok(print!("{}", groups()?)),
+            "groups" => {
+                print!("{}", groups()?);
+                Ok(())
+            }
             "remove-driver" => Ok(run::remove_driver()?),
             "world" => {
                 let [speed, delay, time] = words else { return Err(HELP.into()) };
