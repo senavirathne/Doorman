@@ -1232,8 +1232,19 @@ async fn echo_server_beside(port: u16) -> SocketAddr {
     echo(listen_beside(port).await)
 }
 
-async fn unused_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap()
+/// Where nobody answers. It has the port, so that no other test gets it.
+struct Unused(TcpSocket);
+
+impl Unused {
+    fn new() -> Self {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        Self(socket)
+    }
+
+    fn address(&self) -> SocketAddr {
+        self.0.local_addr().unwrap()
+    }
 }
 
 /// macOS has told the app that it is connected before Doorman has reached the server. So the app can't notice that an
@@ -1241,8 +1252,8 @@ async fn unused_address() -> SocketAddr {
 #[tokio::test]
 async fn an_address_that_does_not_answer_gives_way_to_another_one_of_the_host() {
     let silent = SilentServer::new();
-    let refused = unused_address().await;
-    for address in [silent.address, refused] {
+    let unused = Unused::new();
+    for address in [silent.address, unused.address()] {
         let setup = Setup::new("allow * *\n", Some(address), &[]).await;
         let other = echo_server_beside(address.port()).await;
         *setup.mac.addresses.lock().unwrap() = vec![address.ip(), other.ip()];
@@ -1255,7 +1266,8 @@ async fn an_address_that_does_not_answer_gives_way_to_another_one_of_the_host() 
 
 #[tokio::test]
 async fn an_app_keeps_an_address_that_it_has_from_elsewhere() {
-    let address = unused_address().await;
+    let unused = Unused::new();
+    let address = unused.address();
     let other = echo_server_beside(address.port()).await;
     let setup = Setup::new("allow * *\n", Some(address), &[]).await;
     *setup.mac.addresses.lock().unwrap() = vec![other.ip()];
@@ -1268,7 +1280,8 @@ async fn an_app_keeps_an_address_that_it_has_from_elsewhere() {
 /// With a VPN for IPv4 only, IPv6 would lead past it.
 #[tokio::test]
 async fn an_app_stays_on_its_network() {
-    let address = unused_address().await;
+    let unused = Unused::new();
+    let address = unused.address();
     let Ok(listener) = TcpListener::bind((Ipv6Addr::LOCALHOST, address.port())).await else { return };
     let other = echo(listener);
     let setup = Setup::new("allow * *\n", Some(address), &[]).await;
@@ -1281,7 +1294,8 @@ async fn an_app_stays_on_its_network() {
 
 #[tokio::test]
 async fn rules_apply_to_the_other_address_too() {
-    let address = unused_address().await;
+    let unused = Unused::new();
+    let address = unused.address();
     let other = echo_server_beside(address.port()).await;
     let setup = Setup::new(&format!("allow * *\nblock * {}\n", other.ip()), Some(address), &[]).await;
     *setup.mac.addresses.lock().unwrap() = vec![address.ip(), other.ip()];
@@ -2524,7 +2538,8 @@ async fn a_server_behind_a_proxy_can_speak_first() {
 async fn nothing_connects_directly_if_the_proxy_does_not_work() {
     let direct = echo_server().await;
     let setup = Setup::new("allow * *\n", Some(direct), &[]).await;
-    let closed = unused_address().await.port();
+    let unused = Unused::new();
+    let closed = unused.address().port();
     setup.change(&format!("proxy add work http://me:secret@127.0.0.1:{closed}")).await.unwrap();
     setup.change("proxy use work /usr/bin/curl").await.unwrap();
     assert!(exchange(setup.connect().await, b"hello").await.is_err());
@@ -2588,7 +2603,8 @@ async fn a_proxy_can_have_several_addresses() {
     let listener = listen_beside(silent.address.port()).await;
     let addresses = vec![silent.address.ip(), listener.local_addr().unwrap().ip()];
     let (port, asked) = socks(listener);
-    let setup = Setup::new("allow * *\n", Some(unused_address().await), &[]).await;
+    let unused = Unused::new();
+    let setup = Setup::new("allow * *\n", Some(unused.address()), &[]).await;
     *setup.mac.addresses.lock().unwrap() = addresses;
     setup.change(&format!("proxy add work socks5://proxy.example.com:{port}")).await.unwrap();
     setup.change("proxy use work *").await.unwrap();
@@ -2722,7 +2738,8 @@ async fn says_whether_a_proxy_works() {
         }
     });
     assert!(test("office").await.unwrap().is_only_for_https);
-    let closed = unused_address().await.port();
+    let unused = Unused::new();
+    let closed = unused.address().port();
     setup.change(&format!("proxy add home socks5://127.0.0.1:{closed}")).await.unwrap();
     assert_eq!(test("home").await.unwrap_err(), format!("nothing answers at 127.0.0.1:{closed}"));
     assert_eq!(test("other").await.unwrap_err(), "there is no proxy other");
@@ -3510,8 +3527,8 @@ async fn each_day_and_each_month_starts_at_zero() {
 
 #[tokio::test]
 async fn a_failed_server_looks_like_a_failure_to_the_app() {
-    let unused = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
-    let setup = Setup::new("allow * *\n", Some(unused), &[]).await;
+    let unused = Unused::new();
+    let setup = Setup::new("allow * *\n", Some(unused.address()), &[]).await;
     assert_eq!(exchange(setup.connect().await, b"hello").await.unwrap_err().kind(), ErrorKind::ConnectionReset);
 
     let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
