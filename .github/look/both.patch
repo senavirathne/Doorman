@@ -1,29 +1,27 @@
 diff --git a/trial/both.ps1 b/trial/both.ps1
 new file mode 100644
-index 0000000..54ef878
+index 0000000..e55e77a
 --- /dev/null
 +++ b/trial/both.ps1
-@@ -0,0 +1,47 @@
-+# Temporary: where do packets get lost with both directions at once?
-+param([string]$priority, [int]$seed)
+@@ -0,0 +1,38 @@
++# Temporary: how fast is a single download or upload?
++param([int]$speed, [int]$delay)
 +. $PSScriptRoot/common.ps1
 +$measure = "$out/Measure.exe"
 +Copy-Item $trial $measure -Force
-+if ($priority -eq 'high') { $env:TRY_PRIORITY = 1 }
-+$world = Start-Trial world 'world', 100, 10, 2400
++$world = Start-Trial world 'world', $speed, $delay, 2400
 +$variants = [ordered]@{
-+    'without'                  = $null
-+    'as it is'                 = @{}
-+    '64, send 256'             = @{ TRY_BLOCK = 64; TRY_SEND = 256 }
-+    '64, send 512'             = @{ TRY_BLOCK = 64; TRY_SEND = 512 }
-+    '64, send 1024'            = @{ TRY_BLOCK = 64; TRY_SEND = 1024 }
-+    '64, send 1024, receive 4096' = @{ TRY_BLOCK = 64; TRY_SEND = 1024; TRY_RECEIVE = 4096 }
-+    '64, send 1024, priority'  = @{ TRY_BLOCK = 64; TRY_SEND = 1024; DOORMAN_PRIORITY = 1 }
++    'without'                 = $null
++    'without, default buffer' = $null
++    'as it is'                = @{}
++    '64'                      = @{ TRY_BLOCK = 64 }
++    '64, send 1024'           = @{ TRY_BLOCK = 64; TRY_SEND = 1024 }
++    '64, send 4096'           = @{ TRY_BLOCK = 64; TRY_SEND = 4096 }
++    '64, app default'         = @{ TRY_BLOCK = 64 }
 +}
-+function Get-Line { , @(Get-Content "$out/world.txt" | Select-String '^line ' | ForEach-Object { , [double[]]($_.Line -split ' ' | Select-Object -Skip 1) }) }
 +$results = @{}
-+$random = [Random]::new($seed)
-+foreach ($round in 1..9) {
++$random = [Random]::new(1)
++foreach ($round in 1..5) {
 +    foreach ($name in $variants.Keys | Sort-Object { $random.Next() }) {
 +        $doorman = $null
 +        if ($null -ne $variants[$name]) {
@@ -31,24 +29,17 @@ index 0000000..54ef878
 +            $doorman = Start-Trial doorman (@('run') + $scope + '--seconds', 200)
 +            foreach ($key in $variants[$name].Keys) { Remove-Item "env:$key" }
 +        }
-+        $seen = (Get-Line).Count
-+        $result = & $measure both 198.18.0.10 8 | ConvertFrom-Json
-+        Start-Sleep 1
-+        $lines = Get-Line
++        if ($name -match 'default') { $env:DEFAULT_BUFFER = 1 }
++        $result = & $measure single 198.18.0.10 9 | ConvertFrom-Json
++        if ($name -match 'default') { Remove-Item env:DEFAULT_BUFFER }
 +        if ($doorman) { Stop-Doorman $doorman }
-+        $first, $last, $new = $lines[$seen - 1], $lines[-1], $lines[$seen..($lines.Count - 1)]
-+        $most = { param($column) ($new | ForEach-Object { $_[$column] } | Measure-Object -Maximum).Maximum / 1000 }
-+        $results[$name] += , [pscustomobject]@{
-+            down = $result.download; up = $result.upload; slow = $result.packets.slow; lost = $result.packets.lost; still = $result.standstill
-+            up_lost = $last[0] - $first[0]; up_small = $last[1] - $first[1]; up_late = & $most 2; up_times = $last[3] - $first[3]
-+            down_lost = $last[5] - $first[5]; down_small = $last[6] - $first[6]; down_late = & $most 7; down_times = $last[8] - $first[8]
-+        }
++        $results[$name] += , [pscustomobject]@{ down = $result[0]; up = $result[1] }
 +    }
 +}
 +foreach ($name in $variants.Keys) {
 +    $mean = { param($what) ($results[$name] | Measure-Object $what -Average).Average }
-+    Write-Host ("== {0,-28} down {1:0.0} up {2:0.0} sum {3:0.0} | small: {4:0.0} ms, {5:0.0} lost | still {6:0} ms | line lost up {7:0} ({8:0.0} small), down {9:0} ({10:0.0} small) | late up {11:0.0} ms, {12:0} times, down {13:0.0} ms, {14:0} times" -f $name, (& $mean down), (& $mean up), ((& $mean down) + (& $mean up)), (& $mean slow), (& $mean lost), (& $mean still), (& $mean up_lost), (& $mean up_small), (& $mean down_lost), (& $mean down_small), (& $mean up_late), (& $mean up_times), (& $mean down_late), (& $mean down_times))
-+    Write-Host "   down $(($results[$name].down | ForEach-Object { '{0:0}' -f $_ }) -join ' ') | up $(($results[$name].up | ForEach-Object { '{0:0}' -f $_ }) -join ' ') | small lost $($results[$name].lost -join ' ')"
++    $each = { param($what) ($results[$name].$what | ForEach-Object { '{0:0}' -f $_ }) -join ' ' }
++    Write-Host ("== {0,-24} down {1,5:0.0} ({2}) | up {3,5:0.0} ({4})" -f $name, (& $mean down), (& $each down), (& $mean up), (& $each up))
 +}
 +$world.Kill()
 diff --git a/trial/src/line.rs b/trial/src/line.rs
@@ -103,13 +94,17 @@ index b6c5acd..ebdef21 100644
  
      /// When the next packet arrives.
 diff --git a/trial/src/main.rs b/trial/src/main.rs
-index b6e3b74..178291c 100644
+index b6e3b74..e7ced17 100644
 --- a/trial/src/main.rs
 +++ b/trial/src/main.rs
-@@ -68,6 +68,10 @@ fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
+@@ -68,6 +68,14 @@ fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
              println!("{}", serde_json::to_string(&measure::measure(address.parse()?, seconds(time)?, has_both)?)?);
              Ok(())
          }
++        ["single", address, time] => {
++            println!("{}", serde_json::to_string(&measure::single(address.parse()?, seconds(time)?)?)?);
++            Ok(())
++        }
 +        ["both", address, time] => {
 +            println!("{}", serde_json::to_string(&measure::both(address.parse()?, seconds(time)?)?)?);
 +            Ok(())
@@ -118,10 +113,10 @@ index b6e3b74..178291c 100644
              println!("{}", serde_json::to_string(&measure::answers(address.parse()?, seconds(time)?)?)?);
              Ok(())
 diff --git a/trial/src/measure.rs b/trial/src/measure.rs
-index d861754..794d0d5 100644
+index d861754..b7c1552 100644
 --- a/trial/src/measure.rs
 +++ b/trial/src/measure.rs
-@@ -94,6 +94,11 @@ fn with_busy_processor<T>(work: impl FnOnce() -> T) -> T {
+@@ -94,6 +94,17 @@ fn with_busy_processor<T>(work: impl FnOnce() -> T) -> T {
      })
  }
  
@@ -130,9 +125,26 @@ index d861754..794d0d5 100644
 +    fill(server, CONNECTIONS, CONNECTIONS, &small_packets(time))
 +}
 +
++/// Only one connection.
++pub fn single(server: IpAddr, time: Duration) -> io::Result<[f64; 2]> {
++    let plan = small_packets(time);
++    Ok([fill(server, 1, 0, &plan)?.download, fill(server, 0, 1, &plan)?.upload])
++}
++
  /// An error should say what was going on.
  fn named<T>(what: &str, result: io::Result<T>) -> io::Result<T> {
      result.map_err(|error| io::Error::new(error.kind(), format!("{what}: {error}")))
+@@ -217,7 +228,9 @@ fn download(server: IpAddr, is_over: &AtomicBool) -> io::Result<(f64, Duration)>
+ /// The same. The server says how fast the data has come. Here, it would only be on its way.
+ fn upload(server: IpAddr, is_over: &AtomicBool) -> io::Result<(f64, Duration)> {
+     let mut stream = TcpStream::connect((server, WEB))?;
+-    SockRef::from(&stream).set_send_buffer_size(4 << 20)?; // else this would be what limits the speed
++    if std::env::var("DEFAULT_BUFFER").is_err() {
++        SockRef::from(&stream).set_send_buffer_size(4 << 20)?; // else this would be what limits the speed
++    }
+     stream.write_all(b"POST /upload HTTP/1.1\r\nHost: upload.example\r\n\r\n")?;
+     let (block, mut progress) = (vec![b'x'; 64 << 10], Progress::start());
+     while !is_over.load(Ordering::Relaxed) {
 diff --git a/trial/src/windows/network.rs b/trial/src/windows/network.rs
 index 0c244f9..cb7f660 100644
 --- a/trial/src/windows/network.rs
