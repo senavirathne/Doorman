@@ -581,10 +581,17 @@ def test_vpn_app():
     time.sleep(10)
     groups = run(GROUPS)
     check("Doorman's filters come first", "ffff Doorman" in groups)
+    logs = r"""
+    Get-Date -Format HH:mm:ss.fff
+    Get-Content 'C:\ProgramData\Mullvad VPN\daemon.log' | Select-String 'Tunnel state|state:|route|Connect|Error|WARN|handshake|timeout|offline' | Select-Object -Last 45 | ForEach-Object { "$_".Substring(0, [Math]::Min(200, "$_".Length)) }
+    Get-Content $log -Tail 14
+    """
     run(up)
     check_through_vpn("the VPN connects")
-    run("Restart-Service DoormanTrial")
+    run(logs)
+    run("Get-Date -Format HH:mm:ss.fff; Restart-Service DoormanTrial")
     check_through_vpn("Doorman starts again while the VPN is on")
+    run(logs)
     run(MULLVAD + "Vpn 'lockdown-mode set on'; Vpn disconnect; Start-Sleep 2")
     check("the kill switch is on without the VPN: nothing gets out", not answers("open.test"))
     check_no_leaks()

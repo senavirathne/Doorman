@@ -32,9 +32,9 @@ impl Redirect {
         Some(Ends { source: SocketAddr::new(self.guest, port), destination: self.listener })
     }
 
-    /// Whether the packet is for the address that nobody has.
+    /// Whether the packet is for the address that nobody has, and no answer of the listener.
     pub fn is_for_nobody(&self, ends: Ends) -> bool {
-        ends.destination.ip() == self.guest
+        ends.destination.ip() == self.guest && !self.is_answer(ends)
     }
 
     /// Whether the packet comes from the listener.

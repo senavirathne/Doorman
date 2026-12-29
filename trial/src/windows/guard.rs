@@ -1,6 +1,7 @@
 //! Lets nothing go around Doorman, except for what a PC needs for its own network and for its VPNs.
 
-use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::time::Duration;
 use std::{env, io};
 
 use super::filter::{Condition, Direction, Filters, Verdict};
@@ -105,10 +106,11 @@ impl<'a> Guard<'a> {
     }
 }
 
-/// Whether somebody blocks connections through the adapter with this address. Windows only tells when something gets sent.
+/// Whether somebody blocks connections through the adapter with this address. Then Windows refuses them at once. Else
+/// nobody answers.
 fn is_blocked(address: IpAddr) -> bool {
     let nobody = SocketAddr::new(next(address), 9);
-    let result = UdpSocket::bind((address, 0)).and_then(|socket| socket.send_to(&[], nobody));
+    let result = TcpStream::connect_timeout(&nobody, Duration::from_millis(10));
     matches!(result, Err(error) if error.kind() == io::ErrorKind::PermissionDenied)
 }
 

@@ -76,7 +76,7 @@ impl Relay {
             if ends.destination.ip().is_multicast() {
                 continue; // Windows sends these through all adapters
             }
-            if packet.protocol() == Protocol::Udp && self.redirect(ends.source.is_ipv4()).is_for_nobody(ends) {
+            if self.redirect(ends.source.is_ipv4()).is_for_nobody(ends) {
                 continue; // Doorman only wants to know whether it can send this
             }
             let is_new = match packet.protocol() {
