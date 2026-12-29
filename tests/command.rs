@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use doorman::{
     Action, App, AppPath, Choice, Column, Command, Day, Days, Destination, End, Filter, GroupBy, HELP, Host, KeepLog,
     Kind, LogForm, LogRequest, Moment, Options, Part, Prompt, ProxyName, ProxyPlace, ProxyRule, Reset, SHORT_HELP,
-    Setting, SiteName, SpeedUnit, Step, Undo, Way, command_line,
+    Setting, SiteName, SpeedUnit, Step, Undo, Way, command_line, rules_path,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -525,7 +525,7 @@ fn reads_the_commands_for_blocklists() {
 
 #[test]
 fn takes_another_rules_file() {
-    assert_eq!(Options::parse(["rules"]).unwrap().rules, PathBuf::from("/etc/doorman.rules"));
+    assert_eq!(Options::parse(["rules"]).unwrap().rules, rules_path());
     assert_eq!(Options::parse(["--rules", "/tmp/r", "run"]).unwrap().rules, PathBuf::from("/tmp/r"));
 }
 

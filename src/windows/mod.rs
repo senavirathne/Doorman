@@ -6,7 +6,7 @@ mod service;
 
 pub use service::{quit, start};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
@@ -17,10 +17,11 @@ use std::time::Duration;
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, Check, Connection, Countries, Country, Download, Firewall, Flow,
     Hostname, ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems, Profiles,
-    Question, Router, RulesFile, Server, Signer, System, Unverified, WayOut, countries_path, note_problems,
+    Question, Router, RulesFile, Server, Signer, Stopped, System, Unverified, WayOut, countries_path, note_problems,
     problems_path, records_path, refuse_quic, rules_path,
 };
-use doorman_network::windows::{Network, Opening, Settings, Stop, interfaces};
+use doorman_network::packet::Ends;
+use doorman_network::windows::{Exchange, Look, Network, Opening, Settings, Stop, interfaces};
 use tokio::io::DuplexStream;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::runtime::Runtime;
@@ -34,6 +35,8 @@ const MTU: u32 = 1500;
 
 struct ThisPc {
     network: Arc<Network>,
+    /// The apps of the flows, by their numbers.
+    apps: Mutex<HashMap<u64, AppPath>>,
     stop: Arc<Stop>,
 }
 
@@ -131,16 +134,25 @@ impl System for ThisPc {
         Err(io::ErrorKind::Unsupported.into())
     }
 
+    /// They pass Doorman's network, which knows their apps already.
     fn flows(&self) -> io::Result<Vec<Flow>> {
-        Ok(Vec::new())
+        let exchanges = self.network.exchanges();
+        let app = |exchange: &Exchange| Some((exchange.id, exchange.app.as_ref()?.path.parse().ok()?));
+        *self.apps.lock().unwrap() = exchanges.iter().filter_map(app).collect();
+        let counted = exchanges.iter().map(|exchange| {
+            let flow = Flow { id: exchange.id, bytes: exchange.bytes, ..flow_between(exchange.ends) };
+            Flow { counts: !flow.is_local(), ..flow }
+        });
+        Ok(counted.collect())
     }
 
-    fn app_of(&self, _: &Flow) -> Option<AppPath> {
-        None
+    fn app_of(&self, flow: &Flow) -> Option<AppPath> {
+        self.apps.lock().unwrap().get(&flow.id).cloned()
     }
 
-    fn udp_ports(&self, _: &AppPath) -> io::Result<BTreeSet<u16>> {
-        Ok(BTreeSet::new())
+    fn udp_ports(&self, app: &AppPath) -> io::Result<BTreeSet<u16>> {
+        let open = Look::default().udp_ports().into_iter();
+        Ok(open.filter(|(program, _)| program.path.parse().as_ref() == Ok(app)).map(|(_, port)| port).collect())
     }
 
     fn server_at(&self, _: SocketAddr) -> Option<Server> {
@@ -158,12 +170,32 @@ impl System for ThisPc {
     }
 
     fn older_connections(&self) -> io::Result<Vec<OlderConnection>> {
-        Ok(Vec::new())
+        let older = self.network.older_connections().into_iter().filter_map(|(program, ends)| {
+            Some(OlderConnection { app: program.path.parse().ok()?, local: ends.source, remote: ends.destination })
+        });
+        Ok(older.collect())
     }
 
     fn download(&self, _: &ListAddress, _: Option<&str>) -> io::Result<Download> {
         Err(io::ErrorKind::Unsupported.into())
     }
+}
+
+fn flow_between(Ends { source, destination }: Ends) -> Flow {
+    Flow { id: 0, interface: String::new(), local: source, remote: destination, bytes: 0, counts: false }
+}
+
+/// Has the network let nothing more of this through.
+fn cut_off(network: &Network, Stopped { flows, connections }: &Stopped) {
+    let flows: Vec<Flow> = flows.values().flatten().cloned().collect();
+    let is_empty = flows.is_empty();
+    let stops = move |ends: Ends| {
+        let mut on_port = flows.iter().filter(|flow| flow.local.port() == ends.source.port());
+        on_port.any(|flow| flow.shares_way_with(&flow_between(ends)))
+    };
+    network.stop_exchanges(if is_empty { None } else { Some(Box::new(stops)) });
+    let ends = connections.iter().map(|older| Ends { source: older.local, destination: older.remote });
+    network.end_older(&ends.collect::<Vec<_>>());
 }
 
 /// Runs until somebody stops the service, or presses Control-C in a terminal.
@@ -191,14 +223,15 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
 
     let runtime = Runtime::new()?;
     let quic = runtime.block_on(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)))?;
-    let network = Arc::new(Network::new(Settings {
+    let settings = Settings {
         vpns: VPNS.map(String::from).to_vec(),
         quic_refuser: Some(quic.local_addr()?),
         mtu: MTU,
         folder: records.clone(),
         ..Settings::default()
-    })?);
-    let system = ThisPc { network: network.clone(), stop: stop.clone() };
+    };
+    let network = Arc::new(Network::new(settings, runtime.handle().clone())?);
+    let system = ThisPc { network: network.clone(), apps: Mutex::default(), stop: stop.clone() };
     let firewall = Arc::new(Firewall::new(system, rules, records));
     let mut switch = firewall.switch();
     network.turn(*switch.borrow_and_update());
@@ -206,6 +239,12 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
     runtime.spawn(async move {
         while switch.changed().await.is_ok() {
             switched.turn(*switch.borrow_and_update());
+        }
+    });
+    let (mut stopped, stopping) = (firewall.stopped(), network.clone());
+    runtime.spawn(async move {
+        while stopped.changed().await.is_ok() {
+            cut_off(&stopping, &stopped.borrow_and_update());
         }
     });
     runtime.spawn(answer_requests(firewall.clone()));
@@ -221,7 +260,7 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
     let pass = move |app, opening: Opening| {
         guarding.clone().handle(app, opening.ends.source, move || processes::origin(opening))
     };
-    let result = network.run(runtime.handle(), stop, ready, pass);
+    let result = network.run(stop, ready, pass);
     firewall.save();
     log("stopped");
     runtime.shutdown_background();

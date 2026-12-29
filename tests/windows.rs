@@ -8,9 +8,9 @@
 
 use std::env;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::iter;
-use std::net::{IpAddr, SocketAddr, TcpListener, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -18,7 +18,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use doorman::{ACTIVITY_SOCKET, Activity, Days, Log, LoggedConnection};
+use doorman::{ACTIVITY_SOCKET, Activity, AppPath, Days, Log, LoggedConnection, PlaceUse};
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
 use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
@@ -116,6 +116,18 @@ fn powershell(command: &str) -> String {
 /// PowerShell uses .NET, as many apps for Windows do.
 fn loads_with_dotnet(url: &str) -> bool {
     powershell(&format!("(Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 {url}).StatusCode")).trim() == "200"
+}
+
+/// Asks for a page from this test's own process.
+fn request(address: &str) -> io::Result<usize> {
+    let mut server = TcpStream::connect(address)?;
+    server.write_all(b"GET / HTTP/1.0\r\n\r\n")?;
+    server.read(&mut [0; 100])
+}
+
+/// The path of this test's own process.
+fn this_program() -> String {
+    env::current_exe().unwrap().display().to_string()
 }
 
 /// Whether an app that starts a QUIC connection gets an answer. It must be Doorman's, because a server ignores
@@ -237,8 +249,7 @@ fn shows_the_latest_connections() {
     let log: Vec<LoggedConnection> = Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap().collect();
     let last = log.iter().rfind(|connection| connection.program.as_str().eq_ignore_ascii_case(CURL)).unwrap();
     assert_eq!(last.url().as_deref(), Some("http://example.com/page"));
-    let own = env::current_exe().unwrap().display().to_string();
-    assert!(last.started_by.starts_with(&own), "{last}");
+    assert!(last.started_by.starts_with(&this_program()), "{last}");
 }
 
 fn data_used_by_curl() -> u64 {
@@ -286,6 +297,129 @@ fn refuses_quic_and_no_other_udp() {
     assert!(refuses_quic("1.1.1.1:443"));
     let answer = run("nslookup.exe", &["-type=A", "example.com", "1.1.1.1"]);
     assert!(answer.matches("Address").count() >= 2, "the server's and the site's: {answer}");
+}
+
+/// With 28 bytes for the headers of each packet, as on a Mac.
+#[test]
+#[ignore = "takes over the network"]
+fn counts_calls_and_games() {
+    let _doorman = Doorman::start("");
+    let app: AppPath = this_program().parse().unwrap();
+    let counted = || {
+        let activity = Activity::read(ACTIVITY_SOCKET).unwrap();
+        let is_theirs = |place: &&PlaceUse| place.data.app == app && place.host.is_none();
+        activity.places.iter().find(is_theirs).map_or(0, |place| place.data.today)
+    };
+    thread::sleep(Duration::from_secs(2)); // what is there at Doorman's first look isn't new
+    let before = counted();
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    for _ in 0..100 {
+        socket.send_to(&[7; 1000], "203.0.113.7:3478").unwrap(); // nobody has this address
+        thread::sleep(Duration::from_millis(1));
+    }
+    wait_until(|| counted() == before + 102_800);
+}
+
+/// One end of a call.
+struct Call(UdpSocket);
+
+impl Call {
+    fn to(address: &str) -> Self {
+        let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+        socket.connect(address).unwrap();
+        socket.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        Self(socket)
+    }
+
+    /// Whether nobody refuses what someone says in half a second. Windows tells it with the next thing that the app does.
+    fn talks(&self) -> bool {
+        let is_refused = |error: &io::Error| !matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut);
+        let sent = (0..10).filter(|_| {
+            let result = self.0.send(&[7; 1000]).and_then(|_| self.0.recv(&mut [0; 100]));
+            !result.is_err_and(|error| is_refused(&error))
+        });
+        sent.count() == 10
+    }
+}
+
+/// The app hears at once that it can't. When it may connect again, the same call goes on.
+#[test]
+#[ignore = "takes over the network"]
+fn a_call_of_a_blocked_app_stops() {
+    let doorman = Doorman::start("");
+    let program = this_program();
+    let change = |action: &str| assert!(self::doorman(&[action, &program]).status().unwrap().success());
+    let address = "203.0.113.7:3478"; // nobody has it
+    let call = Call::to(address);
+    assert!(call.talks() && call.talks() && call.talks());
+    change("block");
+    wait_until(|| !call.talks());
+    doorman.expect(&format!("block {program} {address}"));
+    assert!(!call.talks(), "Doorman doesn't forget it");
+    assert!(
+        run("nslookup.exe", &["-type=A", "example.com", "1.1.1.1"]).matches("Address").count() >= 2,
+        "others go on"
+    );
+    change("remove");
+    wait_until(|| call.talks());
+}
+
+/// A connection that an app keeps open, as for its messages.
+struct Messages(TcpStream);
+
+impl Messages {
+    fn to(server: &str) -> Self {
+        let connection = TcpStream::connect(server).unwrap();
+        connection.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        Self(connection)
+    }
+
+    /// Whether the server answers once more.
+    fn go_on(&self) -> bool {
+        let is_sent = (&self.0).write_all(b"HEAD / HTTP/1.1\r\nHost: 1.1.1.1\r\n\r\n").is_ok();
+        is_sent && BufReader::new(&self.0).lines().map_while(Result::ok).any(|line| line.is_empty())
+    }
+}
+
+/// Its other connections go on, except to the server of the call, where it could go on over TCP.
+#[test]
+#[ignore = "takes over the network"]
+fn only_the_calls_of_an_app_stop() {
+    let doorman = Doorman::start("");
+    let program = this_program();
+    let change = |action: &str| assert!(self::doorman(&[action, &program, "calls"]).status().unwrap().success());
+    let messages = Messages::to("1.1.1.1:80");
+    let call = Call::to("203.0.113.7:3478"); // nobody has this address
+    assert!(call.talks() && call.talks() && call.talks());
+    change("block");
+    wait_until(|| !call.talks());
+    doorman.expect(&format!("block {program} 203.0.113.7:3478"));
+    assert!(messages.go_on());
+    assert!(request("203.0.113.7:80").is_err());
+    doorman.expect(&format!("block {program} 203.0.113.7:80"));
+    change("remove");
+    wait_until(|| call.talks());
+}
+
+/// As when an app connects during an update of Doorman. Such a connection can last for hours.
+#[test]
+#[ignore = "takes over the network"]
+fn a_connection_from_before_its_start_ends_with_its_app() {
+    let messages = Messages::to("1.1.1.1:80");
+    assert!(messages.go_on());
+    let doorman = Doorman::start("");
+    let program = this_program();
+    let change = |action: &str| assert!(self::doorman(&[action, &program]).status().unwrap().success());
+    thread::sleep(Duration::from_secs(2));
+    assert!(messages.go_on(), "an allowed one goes on");
+    change("block");
+    doorman.expect(&format!("block {program} 1.1.1.1:80"));
+    thread::sleep(Duration::from_millis(500)); // until Windows has the filters
+    let start = Instant::now();
+    assert!(!messages.go_on());
+    assert!(start.elapsed() < Duration::from_secs(1), "the app hears it, and doesn't wait for an answer");
+    change("remove");
+    assert!(Messages::to("1.1.1.1:80").go_on());
 }
 
 #[test]
@@ -366,7 +500,7 @@ fn puts_the_network_back_when_it_stops() {
 #[test]
 #[ignore = "takes over the network"]
 fn someone_can_switch_it_off_and_on() {
-    let firewall = Doorman::start(&format!("block {CURL} example.com\nslow * static.rust-lang.org to 400 kbit/s"));
+    let firewall = Doorman::start(&format!("block {CURL} example.com\nslow * static.rust-lang.org to 0.4 Mbit/s"));
     let mut download = Command::new(CURL);
     let mut download = download.args(["--silent", "--max-time", "25", "--output", "NUL", LARGE_FILE]).spawn().unwrap();
     assert!(!loads_with_curl("https://example.com"));
