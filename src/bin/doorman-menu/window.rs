@@ -7,9 +7,9 @@ use std::{fs, io, ptr, thread};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
 use doorman::{
-    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, COUNTRIES, Changes, Connection, Countries, DayUse, Days,
-    Desktop, KnownHost, Log, LogSize, LoggedConnection, Moment, NotChanged, OWN_PAGES, Options, PageAnswer, Pages,
-    Profiles, Question, RULES, Router, Settings, Site, Subject, image_type, read_text,
+    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, Changes, Connection, Countries, DayUse, Days, Desktop,
+    KnownHost, Log, LogSize, LoggedConnection, Moment, NotChanged, OWN_PAGES, Options, PageAnswer, Pages, Profiles,
+    Question, Router, Settings, Site, Subject, countries_path, image_type, read_text, rules_path,
 };
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
@@ -252,7 +252,7 @@ define_class!(
 
 impl PageServer {
     fn new(main_thread: MainThreadMarker) -> Retained<Self> {
-        let pages = Pages::new(Profiles::new(RULES), Mac(main_thread));
+        let pages = Pages::new(Profiles::new(rules_path()), Mac(main_thread));
         let this = Self::alloc(main_thread).set_ivars(Server { pages, waiting: RefCell::default() });
         // SAFETY: this is how an NSObject is created.
         unsafe { msg_send![super(this), init] }
@@ -316,8 +316,8 @@ impl Mac {
     fn change_without_firewall(&self, words: &[String]) -> Result<bool, String> {
         let step = Options::parse(words).map_err(|error| error.to_string())?.step.real();
         let router = || Err(io::Error::other("the firewall is off"));
-        let (rules, settings) = (Path::new(RULES), Some(Settings::load(&self.folder())));
-        let changes = Changes { rules, now: Moment::now(), router: &router, file: &read_text, settings };
+        let (rules, settings) = (rules_path(), Some(Settings::load(&self.folder())));
+        let changes = Changes { rules: &rules, now: Moment::now(), router: &router, file: &read_text, settings };
         let question = Question::new(&step, &changes, None, "")?;
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let has_shown_list = matches!(step.command, doorman::Command::Import(_)); // on the page
@@ -393,7 +393,7 @@ impl Desktop for Mac {
     }
 
     fn countries(&self) -> &Countries {
-        COUNTRIES_TABLE.get_or_init(|| Countries::load(COUNTRIES).unwrap_or_default())
+        COUNTRIES_TABLE.get_or_init(|| Countries::load(countries_path()).unwrap_or_default())
     }
 
     fn output(&self, words: &[&str]) -> Result<String, String> {

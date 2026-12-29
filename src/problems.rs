@@ -6,8 +6,6 @@ use std::path::PathBuf;
 
 use crate::Moment;
 
-/// Where the firewall writes it.
-pub const PROBLEMS: &str = "/var/log/doorman.log";
 /// So many are in the file.
 const MOST: usize = 20;
 

@@ -8,14 +8,12 @@ use std::str::FromStr;
 use crate::automatic::are_ambiguous;
 use crate::networks::network_name;
 use crate::streaming::{hosts_of, without_scheme};
+use crate::system::rules_path;
 use crate::{
     Action, App, AppPath, Choice, Days, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource,
     Moment, NewLimit, Part, Pause, ProfileName, Prompt, Proxy, ProxyName, ProxyPlace, ProxyRule, Reset, Router, Rule,
     Schedule, Setting, Site, SiteName, Speed, SpeedLimit, Undo, Way, command_line, settings, typed_address, typed_site,
 };
-
-/// Only root may change it, so an app can't allow itself.
-pub const RULES: &str = "/etc/doorman.rules";
 
 /// Explains every command, to people and to AIs.
 pub const HELP: &str = include_str!("help.txt");
@@ -238,7 +236,7 @@ impl Options {
         S: AsRef<str>,
     {
         let mut words: Vec<String> = arguments.into_iter().map(|argument| argument.as_ref().to_string()).collect();
-        let rules = take(&mut words, "--rules")?.map_or(RULES.into(), PathBuf::from);
+        let rules = take(&mut words, "--rules")?.map_or_else(rules_path, PathBuf::from);
         let mut notes = Vec::new();
         Ok(Self { rules, step: Step::parse(words, &mut notes)?, notes })
     }

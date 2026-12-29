@@ -1,20 +1,26 @@
 //! For Windows.
 
+use std::env;
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::iter;
 use std::mem;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
+use std::slice;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
 use tokio::runtime::{Builder, Runtime};
 use tokio::time::{Instant, sleep, timeout};
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_PIPE_BUSY, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_PIPE_BUSY, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree, S_OK,
+};
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
@@ -23,12 +29,14 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
 };
 use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Console::{
     ENABLE_ECHO_INPUT, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
 };
 use windows_sys::Win32::System::Pipes::GetNamedPipeClientSessionId;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath};
 use windows_sys::core::BOOL;
 use windows_sys::w;
 
@@ -39,6 +47,39 @@ pub use tokio::net::windows::named_pipe::NamedPipeServer as LocalClient;
 
 /// Where the menu bar app and the command line tool find the firewall.
 pub const ACTIVITY_SOCKET: &str = "Doorman";
+
+/// The rules in force. Only administrators may change them, so an app can't allow itself. All that someone sets up is next to
+/// them.
+pub fn rules_path() -> PathBuf {
+    folder().join("doorman.rules")
+}
+
+/// Where the firewall writes what went wrong.
+pub fn problems_path() -> PathBuf {
+    folder().join("doorman.log")
+}
+
+/// The table of countries, which comes with the program.
+pub fn countries_path() -> PathBuf {
+    env::current_exe().unwrap_or_default().with_file_name("countries")
+}
+
+/// Mostly `C:\ProgramData\Doorman`. The variable of that name doesn't count, because everyone can change it for programs that
+/// they start.
+fn folder() -> PathBuf {
+    static FOLDER: LazyLock<PathBuf> = LazyLock::new(|| {
+        let mut path = ptr::null_mut();
+        // SAFETY: Windows hands over a text that ends with a 0, and takes it back once.
+        unsafe {
+            let result = SHGetKnownFolderPath(&FOLDERID_ProgramData, 0, ptr::null_mut(), &mut path);
+            let length = if result == S_OK { (0..).take_while(|&at| *path.add(at) != 0).count() } else { 0 };
+            let known = (length > 0).then(|| OsString::from_wide(slice::from_raw_parts(path, length)));
+            CoTaskMemFree(path.cast());
+            PathBuf::from(known.unwrap_or(r"C:\ProgramData".into())).join("Doorman")
+        }
+    });
+    FOLDER.clone()
+}
 
 /// Several programs can come at the same moment, and there is only one free place at a time.
 const LONGEST_QUEUE: Duration = Duration::from_secs(5);

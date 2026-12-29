@@ -87,7 +87,7 @@ pub use companies::{KnownHost, Ownership, Role, Source};
 pub use connect::{connect_from, usual_source};
 pub use connection_log::{Log, LoggedConnection, script_of, short_names};
 pub use contacts::{Contact, Relation, Tallies, contacts_csv};
-pub use countries::{COUNTRIES, Countries, Country};
+pub use countries::{Countries, Country};
 pub use data_use::{DataUse, DayUse, PlaceUse, size};
 pub use download_speed::{AveragedOver, Downloaded};
 pub use explanation::{Advice, Cause, Explanation};
@@ -103,12 +103,12 @@ pub use names::{Hostname, Invalid, ListName, ProfileName, ProxyName, SiteName};
 pub use networks::{Network, Router, WayOut, routers, way_out};
 pub use news::{BlockedApps, ByAi, LimitEnded, News, Paused};
 pub use open_times::OpenTimes;
-pub use options::{Command, HELP, LogForm, LogRequest, Options, RULES, SHORT_HELP, Step, WrongArguments};
+pub use options::{Command, HELP, LogForm, LogRequest, Options, SHORT_HELP, Step, WrongArguments};
 pub use pages::{Desktop, PageAnswer, Pages};
 pub use pattern::Pattern;
 pub use pause::{Pause, PauseTime};
 pub use problem_report::{Facts, Link, MailAddress, ProblemReport, REPORT_ADDRESS, State, Way, latest_connections};
-pub use problems::{PROBLEMS, Problems, without_details};
+pub use problems::{Problems, without_details};
 pub use profiles::{Choice, Kind, Profile, Profiles, UnknownKind};
 pub use prompts::{Prompt, prompts_text};
 pub use proxy::{Proxies, Proxy, ProxyPlace, ProxyRule, ProxyTest};
@@ -130,7 +130,10 @@ pub use snapshot::{Preview, Snapshot, Snapshots};
 pub use sockets::{Socket, older_connections, sender, sockets};
 pub use speed::{Speed, SpeedLimit};
 pub use streaming::{HeavyAddress, StreamingAddress, StreamingSites, heavy_addresses, typed_address, typed_site};
-pub use system::{ACTIVITY_SOCKET, LocalClient, LocalListener, LocalStream, create_private, is_root, read_hidden};
+pub use system::{
+    ACTIVITY_SOCKET, LocalClient, LocalListener, LocalStream, countries_path, create_private, is_root, problems_path,
+    read_hidden, rules_path,
+};
 pub use terminal::{
     Status, ai_changes_text, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,
     data_text, proxies_text, rule_uses_text, schedule_text, streaming_sites_text, uninstalled_text,

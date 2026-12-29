@@ -33,10 +33,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::{mem, panic, ptr};
 
 use doorman::{
-    ACTIVITY_SOCKET, Action, Answer, AppPath, COUNTRIES, Connection, Countries, Country, Download, Firewall, Flow,
-    Hostname, ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, PROBLEMS, Problems,
-    Profiles, Question, Router, RulesFile, Server, Signer, System, WayOut, connect_from, refuse_quic, usual_source,
-    without_details,
+    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Countries, Country, Download, Firewall, Flow, Hostname,
+    ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems, Profiles, Question,
+    Router, RulesFile, Server, Signer, System, WayOut, connect_from, countries_path, problems_path, refuse_quic,
+    usual_source, without_details,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::io::DuplexStream;
@@ -173,7 +173,7 @@ impl System for ThisMac {
     /// Reads the table when someone needs it for the first time.
     fn country(&self, address: IpAddr) -> Option<Country> {
         static TABLE: OnceLock<Countries> = OnceLock::new();
-        TABLE.get_or_init(|| Countries::load(COUNTRIES).unwrap_or_default()).find(address)
+        TABLE.get_or_init(|| Countries::load(countries_path()).unwrap_or_default()).find(address)
     }
 
     async fn connect_tls(&self, address: SocketAddr, name: String) -> io::Result<DuplexStream> {
@@ -301,9 +301,9 @@ fn request_listener() -> io::Result<LocalListener> {
 }
 
 /// Gives a file to the group of this Mac's administrators, with these rights.
-fn let_administrators(file: &str, rights: u32) -> io::Result<()> {
+fn let_administrators(file: impl AsRef<Path>, rights: u32) -> io::Result<()> {
     const ADMIN: u32 = 80;
-    chown(file, None, Some(ADMIN))?;
+    chown(&file, None, Some(ADMIN))?;
     fs::set_permissions(file, Permissions::from_mode(rights))
 }
 
@@ -337,7 +337,8 @@ fn log_problem(problem: &str, details: &str) {
     log(&if details.is_empty() { problem.to_string() } else { format!("{problem} ({details})") });
     let _turn = TURN.lock();
     // The firewall goes on, whatever becomes of this.
-    let _ = Problems::new(PROBLEMS).add(Moment::now(), problem).and_then(|()| let_administrators(PROBLEMS, 0o640));
+    let file = problems_path();
+    let _ = Problems::new(&file).add(Moment::now(), problem).and_then(|()| let_administrators(&file, 0o640));
 }
 
 /// Those that say something about this Mac.

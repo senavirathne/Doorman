@@ -5,7 +5,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::mem;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 use tokio::net::UnixListener;
@@ -18,6 +18,22 @@ pub use tokio::net::UnixStream as LocalClient;
 
 /// Where the menu bar app and the command line tool find the firewall.
 pub const ACTIVITY_SOCKET: &str = "/var/run/doorman.sock";
+
+/// The rules in force. Only administrators may change them, so an app can't allow itself. All that someone sets up is next to
+/// them.
+pub fn rules_path() -> PathBuf {
+    "/etc/doorman.rules".into()
+}
+
+/// Where the firewall writes what went wrong.
+pub fn problems_path() -> PathBuf {
+    "/var/log/doorman.log".into()
+}
+
+/// The table of countries, which comes with the app.
+pub fn countries_path() -> PathBuf {
+    "/Applications/Doorman.app/Contents/Resources/countries".into()
+}
 
 pub struct LocalListener(UnixListener);
 

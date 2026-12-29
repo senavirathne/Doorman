@@ -7,7 +7,6 @@ use std::process::{Command, Stdio};
 use std::{env, fs};
 
 use super::{approval, launchd, packet_filter};
-use doorman::PROBLEMS;
 
 const APP: &str = "/Applications/Doorman.app";
 const PROGRAM: &str = "/Library/PrivilegedHelperTools/doorman";
@@ -20,7 +19,7 @@ const PARTS: [&str; 12] = [
     "/Library/LaunchAgents/com.local.doorman.menu.plist",
     "/usr/local/bin/doorman",
     "/var/db/doorman",
-    PROBLEMS,
+    "/var/log/doorman.log",
     "/var/run/doorman.lock",
     "/var/run/doorman.sock",
     "/etc/doorman.off", // if someone installs it again, it is on

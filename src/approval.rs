@@ -6,7 +6,7 @@ use std::{error, fmt};
 
 use form_urlencoded::Serializer;
 
-use crate::{Command, LocalStream, Options, RULES, Settings, Step, read_text, user_folder};
+use crate::{Command, LocalStream, Options, Settings, Step, read_text, rules_path, user_folder};
 
 /// Why nothing has changed.
 #[derive(Debug)]
@@ -92,7 +92,7 @@ impl Request {
 
     pub(crate) fn step(&self) -> Result<Step, String> {
         let Options { rules, step, .. } = Options::parse(&self.words).map_err(|error| error.to_string())?;
-        if rules != Path::new(RULES) {
+        if rules != rules_path() {
             return Err("Only root may change other rules than those in force.".to_string());
         }
         if step.command.is_change() { Ok(step.real()) } else { Err("This changes nothing.".to_string()) }

@@ -9,9 +9,6 @@ use std::str::FromStr;
 
 use crate::Invalid;
 
-/// The table that comes with the app.
-pub const COUNTRIES: &str = "/Applications/Doorman.app/Contents/Resources/countries";
-
 /// Each line has a country's letters, its name, and its outline on a map that is 1000 wide and 440 high. The last
 /// line is for land that no letters stand for. From Natural Earth's countries at 1:110 million, in the public
 /// domain, by way of world-atlas and d3-geo's Equal Earth projection. Small countries are a dot.

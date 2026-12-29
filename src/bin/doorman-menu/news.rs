@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use doorman::{
-    ACTIVITY_SOCKET, App, BlockedApps, Dismissed, Moment, News, Paused, Profiles, RULES, Rule, Settings, Warning,
-    Warnings, user_folder,
+    ACTIVITY_SOCKET, App, BlockedApps, Dismissed, Moment, News, Paused, Profiles, Rule, Settings, Warning, Warnings,
+    rules_path, user_folder,
 };
 use objc2::runtime::Bool;
 use objc2_foundation::{NSBundle, NSError, NSString};
@@ -62,7 +62,7 @@ fn post(news: &News) {
     let (app, title, text) = match news {
         News::Switched(_) => return,
         News::Blocked(apps @ BlockedApps(list)) => {
-            let (Some(first), Ok(profile)) = (list.first(), Profiles::new(RULES).current()) else { return };
+            let (Some(first), Ok(profile)) = (list.first(), Profiles::new(rules_path()).current()) else { return };
             (first.to_string(), apps.title(), apps.text(&profile))
         }
         News::Paused(paused @ Paused(Rule { app: App::At(app), .. })) => {

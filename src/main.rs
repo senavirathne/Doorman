@@ -14,16 +14,16 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use doorman::{
-    ACTIVITY_SOCKET, About, Activity, AiApps, AiChanges, AppPath, BlocklistStatus, COUNTRIES, Changes, Command,
-    Connection, Contact, Countries, DayUse, Days, Destination, Dismissed, Exported, Facts, HELP, ListsInUse, Log,
-    LogForm, LogLimit, LogRequest, LogSize, Moment, NotChanged, Options, OwnList, OwnLists, PROBLEMS, Preview,
-    ProblemReport, Problems, ProfileName, Profiles, Proxies, ProxyTest, Question, RULES, Reset, Router, RuleUses,
-    Rules, RulesFile, SHORT_HELP, Settings, Snapshot, Snapshots, State, Status, Step, StreamingSites, Tallies,
-    Timetable, VERSION, Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv,
-    coverage_text, create_private, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group,
-    groups_csv, how_to_go_back, is_root, latest_connections, listed, numbered, prompts_text, proxies_text,
-    question_for_ai, read_hidden, read_list, read_text, rule_uses_text, schedule_text, streaming_sites_text,
-    uninstalled_text, user_folder, warnings_text,
+    ACTIVITY_SOCKET, About, Activity, AiApps, AiChanges, AppPath, BlocklistStatus, Changes, Command, Connection,
+    Contact, Countries, DayUse, Days, Destination, Dismissed, Exported, Facts, HELP, ListsInUse, Log, LogForm,
+    LogLimit, LogRequest, LogSize, Moment, NotChanged, Options, OwnList, OwnLists, Preview, ProblemReport, Problems,
+    ProfileName, Profiles, Proxies, ProxyTest, Question, Reset, Router, RuleUses, Rules, RulesFile, SHORT_HELP,
+    Settings, Snapshot, Snapshots, State, Status, Step, StreamingSites, Tallies, Timetable, VERSION, Warning,
+    ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv, countries_path, coverage_text,
+    create_private, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv,
+    how_to_go_back, is_root, latest_connections, listed, numbered, problems_path, prompts_text, proxies_text,
+    question_for_ai, read_hidden, read_list, read_text, rule_uses_text, rules_path, schedule_text,
+    streaming_sites_text, uninstalled_text, user_folder, warnings_text,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -56,7 +56,7 @@ fn run(options: Options, arguments: Vec<String>) -> io::Result<()> {
     if let Command::Import(file) = &step.command {
         preview(&rules, settings, file)?;
     }
-    if is_root() || rules != Path::new(RULES) || !step.command.is_change() {
+    if is_root() || rules != rules_path() || !step.command.is_change() {
         return perform(step, &rules);
     }
     let command = step.command.clone();
@@ -91,7 +91,7 @@ fn run(options: Options, arguments: Vec<String>) -> io::Result<()> {
 
 /// Those of the user. Root has neither a menu nor a window, and neither have other rules than those in force.
 fn settings_for(rules: &Path) -> Option<Settings> {
-    (!is_root() && rules == Path::new(RULES)).then(|| Settings::load(&user_folder()))
+    (!is_root() && rules == rules_path()).then(|| Settings::load(&user_folder()))
 }
 
 /// Shows what loading a state changes.
@@ -318,7 +318,7 @@ fn facts(profiles: &Profiles, rules: &Path, app: Option<AppPath>) -> Facts {
     Facts {
         about: About::load(rules),
         state,
-        problems: Problems::new(PROBLEMS).list(),
+        problems: Problems::new(problems_path()).list(),
         connections,
         own_addresses: own_addresses(),
         networks: networks.map(|network| network.name).collect(),
@@ -335,7 +335,7 @@ fn show_log(LogRequest { days, filter, form }: &LogRequest, rules: &RulesFile) -
         leave_out_sudo("--new remembers for each user what they have seen")?;
     }
     let (log, rules) = (read_log(*days)?, rules.load()?);
-    let countries = Countries::load(COUNTRIES).unwrap_or_default();
+    let countries = Countries::load(countries_path()).unwrap_or_default();
     let exported = Exported::new(user_folder());
     let are_blocked = |connections: &[Connection]| {
         rules.block(connections, &listed(ACTIVITY_SOCKET, connections).unwrap_or_default())
