@@ -203,6 +203,7 @@ dependencies = [
  "shell-words",
  "socket2",
  "tokio",
+ "windows-sys",
 ]
 
 [[package]]

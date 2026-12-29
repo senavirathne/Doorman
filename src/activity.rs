@@ -4,16 +4,11 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::{Action, DataUse, Invalid, LimitUse, Moment, PlaceUse, Rule};
-
-/// Where the menu bar app finds the firewall.
-pub const ACTIVITY_SOCKET: &str = "/var/run/doorman.sock";
+use crate::{Action, DataUse, Invalid, LimitUse, LocalStream, Moment, PlaceUse, Rule};
 
 const LIMIT: usize = 200;
 /// So long a connection is new, in seconds. Many apps try again after a few of them, and count as trying all the time.
@@ -90,16 +85,14 @@ pub(crate) fn ask_within(time: Duration, socket: &Path, request: &str) -> io::Re
 }
 
 /// For an answer that is too long to have all of it at once.
-pub(crate) fn ask_for_stream(socket: &Path, request: &str) -> io::Result<UnixStream> {
+pub(crate) fn ask_for_stream(socket: &Path, request: &str) -> io::Result<LocalStream> {
     stream(Duration::from_secs(5), socket, request)
 }
 
-fn stream(time: Duration, socket: &Path, request: &str) -> io::Result<UnixStream> {
-    let mut firewall = UnixStream::connect(socket)?;
+fn stream(time: Duration, socket: &Path, request: &str) -> io::Result<LocalStream> {
+    let mut firewall = LocalStream::connect(socket)?;
     firewall.set_read_timeout(Some(time))?;
     writeln!(firewall, "{request}")?;
-    // The firewall can have answered and closed its end already. macOS calls that an error, but the answer is there.
-    let _ = firewall.shutdown(Shutdown::Write);
     Ok(firewall)
 }
 

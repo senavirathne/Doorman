@@ -18,8 +18,25 @@ sha2 = "0.11"
 shell-words = "1.1.1"
 tokio = { version = "1.55", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Pipes",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+]
+
 [dev-dependencies]
 sha1 = "0.11"
+
+[target.'cfg(windows)'.dev-dependencies.windows-sys]
+version = "0.61"
+features = ["Win32_System_RemoteDesktop"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

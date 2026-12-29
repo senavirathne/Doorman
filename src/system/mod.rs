@@ -1,0 +1,17 @@
+//! What macOS and Windows do in different ways. Both files offer the same, so nothing else has to know the system.
+//!
+//! Other programs on the same computer reach the firewall over a local socket, as on any Unix. Windows has named pipes for
+//! that. They ask with a `LocalStream`, and the firewall has a `LocalListener`, which gives it a `LocalClient` for each.
+
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(unix)]
+use unix as system;
+#[cfg(windows)]
+use windows as system;
+
+pub use system::{ACTIVITY_SOCKET, LocalClient, LocalListener, LocalStream, create_private, is_root, read_hidden};
+pub(crate) use system::{link, local_time, random, user_of};

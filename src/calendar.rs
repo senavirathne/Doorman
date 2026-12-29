@@ -2,7 +2,7 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::str::FromStr;
 
-use crate::Invalid;
+use crate::{Invalid, system};
 
 /// A day on this Mac's calendar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -54,14 +54,7 @@ impl Days {
 impl Moment {
     /// The local time.
     pub fn now() -> Self {
-        // SAFETY: the time and the result outlive both calls, and all zeros are a valid `tm`.
-        let now = unsafe {
-            let mut now: libc::tm = std::mem::zeroed();
-            libc::localtime_r(&libc::time(std::ptr::null_mut()), &mut now);
-            now
-        };
-        let day = Day { year: (now.tm_year + 1900) as u16, month: (now.tm_mon + 1) as u8, day: now.tm_mday as u8 };
-        Self { day, hour: now.tm_hour as u8, minute: now.tm_min as u8, second: now.tm_sec as u8 }
+        system::local_time()
     }
 
     pub fn in_minutes(self, minutes: u32) -> Self {

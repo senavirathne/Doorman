@@ -2,9 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
-use std::io::{self, ErrorKind, Read as _};
+use std::io::{self, BufRead as _, ErrorKind, Read as _, Write as _};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::os::fd::BorrowedFd;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -14,14 +13,14 @@ use std::time::{Duration, Instant, SystemTime};
 use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, Country, DataUse, Day, DayUse,
     Days, Difference, Download, Downloaded, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress,
-    ListName, ListSource, ListsInUse, Log, LogLimit, LogNotice, LogSize, LoggedConnection, Mac, MailAddress, Moment,
-    Network, NewLimit, News, NotChanged, OlderConnection, Origin, OwnLists, Part, PlaceUse, Profiles, Proxies,
-    ProxyName, ProxyTest, Purpose, Question, REPORT_ADDRESS, Router, RulesFile, Scope, Server, Settings, Signer, Site,
-    Snapshot, Snapshots, Stopped, StreamingSites, Subject, Unverified, WarningKind, WayOut, read_text, summarize,
-    uninstalled_text, user_folder,
+    ListName, ListSource, ListsInUse, LocalClient, LocalListener, LocalStream, Log, LogLimit, LogNotice, LogSize,
+    LoggedConnection, Mac, MailAddress, Moment, Network, NewLimit, News, NotChanged, OlderConnection, Origin, OwnLists,
+    Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, REPORT_ADDRESS, Router, RulesFile,
+    Scope, Server, Settings, Signer, Site, Snapshot, Snapshots, Stopped, StreamingSites, Subject, Unverified,
+    WarningKind, WayOut, read_text, summarize, uninstalled_text, user_folder,
 };
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, copy_bidirectional, duplex};
-use tokio::net::{TcpListener, TcpSocket, TcpStream, UnixListener, UnixStream};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, copy_bidirectional, duplex};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::mpsc;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
@@ -226,11 +225,11 @@ impl Mac for FakeMac {
         *self.now.lock().unwrap()
     }
 
-    fn own_app(&self, _: BorrowedFd) -> Option<[u32; 8]> {
+    fn own_app(&self, _: &LocalClient) -> Option<[u32; 8]> {
         self.senders.lock().unwrap().pop_front()
     }
 
-    fn started_by(&self, _: BorrowedFd) -> String {
+    fn started_by(&self, _: &LocalClient) -> String {
         let usual = "/bin/zsh < /opt/claude < /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
         self.started_by.lock().unwrap().clone().unwrap_or(usual.to_string())
     }
@@ -371,8 +370,7 @@ impl Setup {
 
     async fn start(mac: FakeMac, rules: PathBuf) -> Self {
         let (socket, usage) = (rules.with_extension("sock"), rules.with_extension("usage"));
-        let _ = fs::remove_file(&socket);
-        let activity_listener = UnixListener::bind(&socket).unwrap();
+        let activity_listener = LocalListener::bind(&socket).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let firewall = Arc::new(Firewall::new(mac.clone(), RulesFile::new(&rules), &usage));
@@ -3287,6 +3285,25 @@ async fn an_icon_stays_as_long_as_the_log() {
     assert!(!file.exists());
 }
 
+/// Who runs these tests. On a Mac, that is a user.
+#[cfg(unix)]
+fn own_user() -> u32 {
+    // SAFETY: this only returns a number.
+    unsafe { libc::geteuid() }
+}
+
+/// On Windows, it is the session where someone has signed in.
+#[cfg(windows)]
+fn own_user() -> u32 {
+    let mut session = 0;
+    // SAFETY: Windows fills the number.
+    let result = unsafe {
+        windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(std::process::id(), &mut session)
+    };
+    assert_ne!(result, 0);
+    session
+}
+
 /// Whoever asks for it, and however.
 #[tokio::test]
 async fn every_change_needs_an_approval() {
@@ -3294,8 +3311,7 @@ async fn every_change_needs_an_approval() {
     assert_eq!(setup.restrict("block /usr/bin/curl").await.unwrap_err(), "cancelled, so nothing has changed");
     assert_eq!(setup.rules(), "allow * *\n");
     let (user, question) = setup.mac.questions.lock().unwrap().remove(0);
-    // SAFETY: this only returns a number.
-    assert_eq!(user, Some(unsafe { libc::geteuid() }), "whoever has asked for it");
+    assert_eq!(user, Some(own_user()), "whoever has asked for it");
     let expected = "block curl (/usr/bin/curl) everywhere\n\nAsked by claude, Terminal";
     assert_eq!(question, Question { text: expected.to_string(), list: None });
 
@@ -3416,14 +3432,19 @@ async fn doorman_asks_one_question_at_a_time() {
 async fn a_question_goes_away_with_the_program_that_asks() {
     let setup = Setup::new("allow * *\n", None, &[]).await;
     setup.mac.thinks.store(true, Ordering::Relaxed);
-    let mut program = BufReader::new(UnixStream::connect(&setup.socket).await.unwrap());
-    program.write_all(b"change word=block&word=/usr/bin/curl\n").await.unwrap();
-    let mut code = String::new();
-    program.read_line(&mut code).await.unwrap();
-    program.write_all(code.trim_start_matches("repeat ").as_bytes()).await.unwrap();
+    let socket = setup.socket.clone();
+    let ask = move || {
+        let mut program = std::io::BufReader::new(LocalStream::connect(socket).unwrap());
+        program.get_mut().write_all(b"change word=block&word=/usr/bin/curl\n").unwrap();
+        let mut code = String::new();
+        program.read_line(&mut code).unwrap();
+        program.get_mut().write_all(code.trim_start_matches("repeat ").as_bytes()).unwrap();
+        program
+    };
+    let program = spawn_blocking(ask).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(setup.questions(), ["block curl (/usr/bin/curl) everywhere\n\nAsked by claude, Terminal"]);
-    drop(program);
+    spawn_blocking(move || drop(program)).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     setup.mac.thinks.store(false, Ordering::Relaxed);
     assert_eq!(setup.rules(), "allow * *\n");

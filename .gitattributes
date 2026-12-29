@@ -1,0 +1,2 @@
+# Every system gets the same bytes. Git for Windows would change the line ends, and Doorman has some of these files built in.
+* -text

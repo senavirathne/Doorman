@@ -1,13 +1,12 @@
 //! How a program has the firewall change something, which someone has to approve.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::{error, fmt};
 
 use form_urlencoded::Serializer;
 
-use crate::{Command, Options, RULES, Settings, Step, read_text, user_folder};
+use crate::{Command, LocalStream, Options, RULES, Settings, Step, read_text, user_folder};
 
 /// Why nothing has changed.
 #[derive(Debug)]
@@ -23,7 +22,7 @@ pub enum NotChanged {
 /// this can take a while. Returns what there is to say about the change.
 pub fn change(socket: impl AsRef<Path>, words: &[String]) -> Result<String, NotChanged> {
     let request = Request::new(words).map_err(NotChanged::Problem)?;
-    let mut firewall = BufReader::new(UnixStream::connect(socket).map_err(NotChanged::Unheard)?);
+    let mut firewall = BufReader::new(LocalStream::connect(socket).map_err(NotChanged::Unheard)?);
     let mut send = || -> io::Result<String> {
         firewall.get_mut().write_all(format!("change {}\n", request.encode()).as_bytes())?;
         // Doorman's own app proves with this that it is still the program that has sent the request.

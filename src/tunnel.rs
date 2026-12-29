@@ -15,6 +15,7 @@ use tokio::time::{sleep, timeout};
 use crate::connect::first_that_works;
 use crate::proxy::{Login, Protocol, Proxy, UserId, WebSocket};
 use crate::requested_host::is_for_proxy;
+use crate::system::random;
 use crate::{Connection, Hostname};
 
 /// Until the proxy has connected to the target. A proxy such as Tor takes a while.
@@ -436,14 +437,6 @@ async fn read<const LENGTH: usize>(stream: &mut (impl AsyncRead + Unpin)) -> io:
     let mut bytes = [0; LENGTH];
     stream.read_exact(&mut bytes).await?;
     Ok(bytes)
-}
-
-fn random<const LENGTH: usize>() -> [u8; LENGTH] {
-    let mut bytes = [0; LENGTH];
-    // SAFETY: the buffer has the stated length.
-    let result = unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), LENGTH) };
-    assert_eq!(result, 0, "the kernel has random numbers for so few bytes");
-    bytes
 }
 
 fn base64(bytes: &[u8]) -> String {

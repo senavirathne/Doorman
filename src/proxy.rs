@@ -2,17 +2,16 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
 use crate::rule::{Specificity, specificity};
 use crate::tunnel::PATIENCE;
-use crate::{App, Connection, Country, Destination, Host, Hostname, Invalid, ProxyName, activity};
+use crate::{App, Connection, Country, Destination, Host, Hostname, Invalid, ProxyName, activity, system};
 
 /// How to reach a proxy, such as `socks5://me:secret@127.0.0.1:1080`. Only `with_secrets` shows the secrets.
 #[derive(Clone, PartialEq, Eq)]
@@ -145,8 +144,7 @@ impl Proxies {
         let line = |(name, proxy): (&ProxyName, &Proxy)| format!("{name} {}\n", proxy.with_secrets());
         let new = self.file.with_extension("proxies-new");
         let _ = fs::remove_file(&new); // the one of a crash could be open to others
-        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
-        file.write_all(proxies.iter().map(line).collect::<String>().as_bytes())?;
+        system::create_private(&new)?.write_all(proxies.iter().map(line).collect::<String>().as_bytes())?;
         fs::rename(new, &self.file)
     }
 }

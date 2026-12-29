@@ -1,0 +1,213 @@
+//! For Windows.
+
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::iter;
+use std::mem;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::path::Path;
+use std::ptr;
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
+use tokio::runtime::{Builder, Runtime};
+use tokio::time::{Instant, sleep, timeout};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_PIPE_BUSY, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::Cryptography::ProcessPrng;
+use windows_sys::Win32::Security::{
+    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+};
+use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
+use windows_sys::Win32::System::Console::{
+    ENABLE_ECHO_INPUT, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
+};
+use windows_sys::Win32::System::Pipes::GetNamedPipeClientSessionId;
+use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::core::BOOL;
+use windows_sys::w;
+
+use crate::{Day, Moment};
+
+pub(crate) use std::os::windows::fs::symlink_file as link;
+pub use tokio::net::windows::named_pipe::NamedPipeServer as LocalClient;
+
+/// Where the menu bar app and the command line tool find the firewall.
+pub const ACTIVITY_SOCKET: &str = "Doorman";
+
+/// Several programs can come at the same moment, and there is only one free place at a time.
+const LONGEST_QUEUE: Duration = Duration::from_secs(5);
+
+pub struct LocalStream {
+    pipe: NamedPipeClient,
+    /// Waits for the pipe, which has no other way to give up after some time.
+    runtime: Runtime,
+    patience: Duration,
+}
+
+impl LocalStream {
+    pub fn connect(socket: impl AsRef<Path>) -> io::Result<Self> {
+        let runtime = Builder::new_current_thread().enable_all().build()?;
+        let name = pipe(socket.as_ref());
+        let pipe = runtime.block_on(async {
+            let end = Instant::now() + LONGEST_QUEUE;
+            loop {
+                match ClientOptions::new().open(&name) {
+                    Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && Instant::now() < end => {
+                        sleep(Duration::from_millis(5)).await;
+                    }
+                    result => return result,
+                }
+            }
+        })?;
+        Ok(Self { pipe, runtime, patience: Duration::MAX })
+    }
+
+    pub fn set_read_timeout(&mut self, time: Option<Duration>) -> io::Result<()> {
+        self.patience = time.unwrap_or(Duration::MAX);
+        Ok(())
+    }
+}
+
+impl Read for LocalStream {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.runtime.block_on(async { timeout(self.patience, self.pipe.read(buffer)).await? })
+    }
+}
+
+impl Write for LocalStream {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.runtime.block_on(self.pipe.write(bytes))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub struct LocalListener {
+    name: String,
+    /// The place for the next program. There always is one, so that nobody else can take the name.
+    free: NamedPipeServer,
+}
+
+impl LocalListener {
+    /// Fails if somebody has this name already.
+    pub fn bind(socket: impl AsRef<Path>) -> io::Result<Self> {
+        let name = pipe(socket.as_ref());
+        let free = ServerOptions::new().first_pipe_instance(true).create(&name)?;
+        Ok(Self { name, free })
+    }
+
+    pub async fn accept(&mut self) -> io::Result<LocalClient> {
+        self.free.connect().await?;
+        let next = ServerOptions::new().create(&self.name)?;
+        Ok(mem::replace(&mut self.free, next))
+    }
+}
+
+/// Pipes are all in one folder, and have no others in it.
+fn pipe(socket: &Path) -> String {
+    format!(r"\\.\pipe\{}", socket.display().to_string().replace('\\', "/"))
+}
+
+/// The number of the session of the user whose program asks. That is where Windows can show them something.
+pub(crate) fn user_of(client: &LocalClient) -> io::Result<u32> {
+    let mut session = 0;
+    // SAFETY: the pipe is open, and Windows fills the number.
+    check(unsafe { GetNamedPipeClientSessionId(client.as_raw_handle(), &mut session) })?;
+    Ok(session)
+}
+
+pub(crate) fn local_time() -> Moment {
+    // SAFETY: the result outlives the call, and all zeros are valid in it.
+    let now = unsafe {
+        let mut now = mem::zeroed();
+        GetLocalTime(&mut now);
+        now
+    };
+    let day = Day { year: now.wYear, month: now.wMonth as u8, day: now.wDay as u8 };
+    Moment { day, hour: now.wHour as u8, minute: now.wMinute as u8, second: now.wSecond as u8 }
+}
+
+/// Bytes that nobody can guess.
+pub(crate) fn random<const LENGTH: usize>() -> [u8; LENGTH] {
+    let mut bytes = [0; LENGTH];
+    // SAFETY: the buffer has the stated length. Windows always has random numbers.
+    unsafe { ProcessPrng(bytes.as_mut_ptr(), LENGTH) };
+    bytes
+}
+
+/// A new file that only its owner and administrators can read. It fails if there is one.
+pub fn create_private(file: &Path) -> io::Result<File> {
+    // Its owner (OW), Windows itself (SY) and administrators (BA) may do everything. The folder adds nobody (P).
+    let rights = w!("D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)");
+    let path: Vec<u16> = file.as_os_str().encode_wide().chain(iter::once(0)).collect();
+    let mut descriptor = ptr::null_mut();
+    // SAFETY: both texts end with a 0 and outlive the calls, and so do the rights. Each handle has one owner.
+    unsafe {
+        let (version, size) = (SDDL_REVISION_1, ptr::null_mut());
+        check(ConvertStringSecurityDescriptorToSecurityDescriptorW(rights, version, &mut descriptor, size))?;
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let new = CreateFileW(
+            path.as_ptr(),
+            GENERIC_WRITE,
+            0,
+            &attributes,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            ptr::null_mut(),
+        );
+        let result =
+            if new == INVALID_HANDLE_VALUE { Err(io::Error::last_os_error()) } else { Ok(File::from_raw_handle(new)) };
+        LocalFree(descriptor);
+        result
+    }
+}
+
+/// Whether this program may do everything itself, because someone has started it as an administrator.
+pub fn is_root() -> bool {
+    let (mut token, mut elevation, mut length) = (ptr::null_mut(), TOKEN_ELEVATION { TokenIsElevated: 0 }, 0);
+    let size = size_of::<TOKEN_ELEVATION>() as u32;
+    // SAFETY: the buffer has the stated size, and the token gets closed once.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let result = GetTokenInformation(token, TokenElevation, (&raw mut elevation).cast(), size, &mut length);
+        CloseHandle(token);
+        result != 0 && elevation.TokenIsElevated != 0
+    }
+}
+
+/// Reads a line from the keyboard, without showing it. Fails if nobody is at one.
+pub fn read_hidden(prompt: &str) -> io::Result<String> {
+    let (mut line, mut mode) = (String::new(), 0);
+    // SAFETY: Windows fills the mode.
+    let console = unsafe {
+        let console = GetStdHandle(STD_INPUT_HANDLE);
+        check(GetConsoleMode(console, &mut mode))?;
+        console
+    };
+    eprint!("{prompt}");
+    // SAFETY: the console stays open as long as the program runs.
+    check(unsafe { SetConsoleMode(console, mode & !ENABLE_ECHO_INPUT) })?;
+    let result = io::stdin().read_line(&mut line);
+    // SAFETY: as above.
+    check(unsafe { SetConsoleMode(console, mode) })?;
+    eprintln!();
+    result.map(|_| line.trim_end_matches(['\r', '\n']).to_string())
+}
+
+fn check(result: BOOL) -> io::Result<()> {
+    if result == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}

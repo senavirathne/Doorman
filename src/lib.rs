@@ -1,5 +1,5 @@
-//! The parts of Doorman that don't call macOS: the rules, the firewall's decisions, and reading what
-//! apps and the kernel say. They build and test on Linux too.
+//! The parts of Doorman that every system shares: the rules, the firewall's decisions, and reading what apps and the kernel
+//! say. They build and test on macOS, Windows and Linux. Only `system` knows which one it is.
 
 mod about;
 mod activity;
@@ -60,6 +60,7 @@ mod snapshot;
 mod sockets;
 mod speed;
 mod streaming;
+mod system;
 mod terminal;
 mod throttle;
 mod tunnel;
@@ -67,7 +68,7 @@ mod warnings;
 
 pub(crate) use about::ISSUES;
 pub use about::{About, GUIDE, OWN_PAGES, RELEASES, VERSION};
-pub use activity::{ACTIVITY_SOCKET, Activity, RecentConnection};
+pub use activity::{Activity, RecentConnection};
 pub use administrator::{administrator_answer, administrator_script};
 pub use ai::{AiApps, AiChange, AiChanges, Restriction, Undo};
 pub use approval::{NotChanged, change};
@@ -126,6 +127,7 @@ pub use snapshot::{Preview, Snapshot, Snapshots};
 pub use sockets::{Socket, older_connections, sender, sockets};
 pub use speed::{Speed, SpeedLimit};
 pub use streaming::{HeavyAddress, StreamingAddress, StreamingSites, heavy_addresses, typed_address, typed_site};
+pub use system::{ACTIVITY_SOCKET, LocalClient, LocalListener, LocalStream, create_private, is_root, read_hidden};
 pub use terminal::{
     Status, ai_changes_text, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,
     data_text, proxies_text, rule_uses_text, schedule_text, streaming_sites_text, uninstalled_text,

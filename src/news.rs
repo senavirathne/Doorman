@@ -2,13 +2,12 @@
 
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::str::FromStr;
 
 use crate::{
-    AiChange, AppPath, Choice, End, Invalid, LimitUse, LogNotice, Moment, ProfileName, Reason, Rule, Switch, Warning,
-    size,
+    AiChange, AppPath, Choice, End, Invalid, LimitUse, LocalStream, LogNotice, Moment, ProfileName, Reason, Rule,
+    Switch, Warning, size,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +49,7 @@ pub struct ByAi {
 impl News {
     /// Has a running firewall tell its news. Returns when the firewall stops.
     pub fn watch(socket: impl AsRef<Path>, mut tell: impl FnMut(Self)) -> io::Result<()> {
-        let mut firewall = UnixStream::connect(socket)?;
+        let mut firewall = LocalStream::connect(socket)?;
         writeln!(firewall, "news")?;
         for line in BufReader::new(firewall).lines() {
             if let Ok(news) = line?.parse() {

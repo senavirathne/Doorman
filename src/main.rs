@@ -7,11 +7,7 @@
 mod macos;
 mod sending;
 
-use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader, ErrorKind, Write};
-use std::mem;
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::thread::sleep;
@@ -24,9 +20,10 @@ use doorman::{
     ProblemReport, Problems, ProfileName, Profiles, Proxies, ProxyTest, Question, RULES, Reset, Router, RuleUses,
     Rules, RulesFile, SHORT_HELP, Settings, Snapshot, Snapshots, State, Status, Step, StreamingSites, Tallies,
     Timetable, VERSION, Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv,
-    coverage_text, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv,
-    how_to_go_back, latest_connections, listed, numbered, prompts_text, proxies_text, question_for_ai, read_list,
-    read_text, rule_uses_text, schedule_text, streaming_sites_text, uninstalled_text, user_folder, warnings_text,
+    coverage_text, create_private, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group,
+    groups_csv, how_to_go_back, is_root, latest_connections, listed, numbered, prompts_text, proxies_text,
+    question_for_ai, read_hidden, read_list, read_text, rule_uses_text, schedule_text, streaming_sites_text,
+    uninstalled_text, user_folder, warnings_text,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -118,39 +115,9 @@ fn ask_for_secret(command: &mut Command, mut arguments: Vec<String>) -> io::Resu
     let address = arguments.iter_mut().find(is_address).expect("the address is one of the arguments");
     let advice = format!("Run this command yourself in Terminal, because it asks for the {secret} then.");
     let typed = read_hidden(&format!("Its {secret}: ")).map_err(|_| io::Error::other(advice))?;
-    proxy.add_secret(typed.trim_end_matches('\n')).map_err(io::Error::other)?;
+    proxy.add_secret(&typed).map_err(io::Error::other)?;
     *address = proxy.with_secrets();
     Ok(arguments)
-}
-
-/// Reads a line from the keyboard, without showing it.
-fn read_hidden(prompt: &str) -> io::Result<String> {
-    let terminal = File::options().read(true).write(true).open("/dev/tty")?;
-    let mut line = String::new();
-    // SAFETY: the settings outlive the calls, and all zeros are valid in them.
-    let settings = unsafe {
-        let mut settings: libc::termios = mem::zeroed();
-        check(libc::tcgetattr(terminal.as_raw_fd(), &raw mut settings))?;
-        settings
-    };
-    let hidden = libc::termios { c_lflag: settings.c_lflag & !libc::ECHO, ..settings };
-    (&terminal).write_all(prompt.as_bytes())?;
-    // SAFETY: as above.
-    check(unsafe { libc::tcsetattr(terminal.as_raw_fd(), libc::TCSAFLUSH, &raw const hidden) })?;
-    let result = BufReader::new(&terminal).read_line(&mut line);
-    // SAFETY: as above.
-    check(unsafe { libc::tcsetattr(terminal.as_raw_fd(), libc::TCSAFLUSH, &raw const settings) })?;
-    (&terminal).write_all(b"\n")?;
-    result.map(|_| line)
-}
-
-fn check(result: libc::c_int) -> io::Result<()> {
-    if result == -1 { Err(io::Error::last_os_error()) } else { Ok(()) }
-}
-
-fn is_root() -> bool {
-    // SAFETY: this only returns a number.
-    unsafe { libc::geteuid() == 0 }
 }
 
 fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
@@ -402,8 +369,7 @@ fn read_log(days: Days) -> io::Result<Log> {
 
 /// Only for the user to read. A file that is there already stays as it is.
 fn save_new(file: &Path, text: &str) -> io::Result<()> {
-    let new = OpenOptions::new().write(true).create_new(true).mode(0o600).open(file);
-    new.and_then(|mut new| new.write_all(text.as_bytes())).map_err(|error| match error.kind() {
+    create_private(file).and_then(|mut new| new.write_all(text.as_bytes())).map_err(|error| match error.kind() {
         ErrorKind::AlreadyExists => {
             io::Error::other(format!("There already is a file {}. Choose another name.", file.display()))
         }

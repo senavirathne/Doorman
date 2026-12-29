@@ -57,8 +57,10 @@ fn activity_is_one_line_for_each_connection_and_app() {
 
 #[test]
 fn knows_the_time() {
-    let day = String::from_utf8(std::process::Command::new("date").arg("+%Y-%m-%d").output().unwrap().stdout).unwrap();
-    assert_eq!(Moment::now().day.to_string(), day.trim());
+    let (program, arguments): (_, &[_]) =
+        if cfg!(windows) { ("powershell", &["Get-Date", "-Format", "yyyy-MM-dd"]) } else { ("date", &["+%Y-%m-%d"]) };
+    let output = std::process::Command::new(program).args(arguments).output().unwrap().stdout;
+    assert_eq!(Moment::now().day.to_string(), String::from_utf8(output).unwrap().trim());
 }
 
 /// It costs no mobile data.

@@ -132,8 +132,8 @@ pub struct Ask {
 }
 
 impl Ask {
-    pub fn new(question: Question) -> io::Result<Self> {
-        Ok(Self { question, code: random_code()? })
+    pub fn new(question: Question) -> Self {
+        Self { question, code: random_code() }
     }
 
     /// On one line.

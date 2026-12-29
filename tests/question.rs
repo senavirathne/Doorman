@@ -318,7 +318,7 @@ fn it_travels_on_one_line() {
         let words: Vec<String> = ["do".to_string()].into_iter().chain(changes(count)).collect();
         let question = asked_by(&words.iter().map(String::as_str).collect::<Vec<_>>(), "/opt/claude & Söhne").unwrap();
         assert_eq!(question.list.is_some(), count == 60);
-        let ask = Ask::new(question).unwrap();
+        let ask = Ask::new(question);
         let line = ask.encode();
         assert!(!line.contains('\n') && ask.question.text.contains('\n'), "{line}");
         assert_eq!(Ask::decode(&line), ask);
@@ -329,7 +329,7 @@ fn it_travels_on_one_line() {
 #[test]
 fn only_the_program_that_got_the_question_can_say_yes() {
     let question = asked_by(&["off"], "").unwrap();
-    let (ask, other) = (Ask::new(question.clone()).unwrap(), Ask::new(question).unwrap());
+    let (ask, other) = (Ask::new(question.clone()), Ask::new(question));
     let shown = Ask::decode(&ask.encode());
     assert!(ask.outcome(&shown.reply(Ok(true))).is_ok());
     assert!(matches!(ask.outcome(&shown.reply(Ok(false))), Err(NotChanged::Cancelled)));

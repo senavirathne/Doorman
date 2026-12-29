@@ -4,7 +4,6 @@ use std::hash::Hash;
 use std::io::{self, ErrorKind, Read};
 use std::mem;
 use std::net::{IpAddr, SocketAddr};
-use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -12,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, DuplexStream, split};
-use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OnceCell, broadcast, watch};
 use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep, timeout};
@@ -32,16 +31,17 @@ use crate::problem_report::READ_REPORT_ADDRESS;
 use crate::reset::should_forget;
 use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
+use crate::system::{random, user_of};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::tunnel::{PATIENCE, ServerStream, Target};
 use crate::{
     Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Choice, Command, Connection,
     Contact, Country, Day, Days, Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse,
-    ListAddress, ListsInUse, LogLimit, LoggedConnection, MailAddress, Moment, News, NotChanged, OlderConnection,
-    OwnLists, Part, Paused, Profiles, Proxies, Proxy, ProxyName, ProxyPlace, ProxyTest, Question, REPORT_ADDRESS,
-    Reason, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step, Stopped, StreamingSites, Undo,
-    Warning, WayOut, http_path, http_request, icon_in_header, image_type, proxies_text, requested_host,
-    uninstalled_text, without_details,
+    ListAddress, ListsInUse, LocalClient, LocalListener, LogLimit, LoggedConnection, MailAddress, Moment, News,
+    NotChanged, OlderConnection, OwnLists, Part, Paused, Profiles, Proxies, Proxy, ProxyName, ProxyPlace, ProxyTest,
+    Question, REPORT_ADDRESS, Reason, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step, Stopped,
+    StreamingSites, Undo, Warning, WayOut, http_path, http_request, icon_in_header, image_type, proxies_text,
+    requested_host, uninstalled_text, without_details,
 };
 
 /// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
@@ -75,8 +75,8 @@ pub trait Mac: Send + Sync + 'static {
     /// Who has signed the app. It can take many seconds to find out.
     fn signer(&self, origin: &Origin) -> Signer;
 
-    /// Identifies the process that has last used the other end of this socket, if it is Doorman's own app.
-    fn own_app(&self, client: BorrowedFd) -> Option<[u32; 8]>;
+    /// Identifies the process that has last used the other end, if it is Doorman's own app.
+    fn own_app(&self, client: &LocalClient) -> Option<[u32; 8]>;
 
     /// Shows an alert and waits for the answer. None if nobody answers, or once a rule has settled the question.
     fn ask(
@@ -127,9 +127,9 @@ pub trait Mac: Send + Sync + 'static {
     /// Whether any of the app's programs runs.
     fn is_running(&self, app: &AppPath) -> bool;
 
-    /// Who asks at the other end of the socket: the program, unless it is the `doorman` command, and the scripts and
+    /// Who asks at the other end: the program, unless it is the `doorman` command, and the scripts and
     /// programs that led to it, the nearest first. Empty if nobody knows.
-    fn started_by(&self, client: BorrowedFd) -> String;
+    fn started_by(&self, client: &LocalClient) -> String;
 
     /// All addresses of a host, as apps get them.
     fn addresses(&self, host: &Hostname) -> io::Result<Vec<IpAddr>>;
@@ -454,16 +454,16 @@ impl<M: Mac> Firewall<M> {
     }
 
     /// Answers `Activity::read` and the other functions that ask a running firewall.
-    pub async fn answer_requests(self: Arc<Self>, listener: UnixListener) {
+    pub async fn answer_requests(self: Arc<Self>, mut listener: LocalListener) {
         loop {
             match listener.accept().await {
-                Ok((client, _)) => drop(tokio::spawn(self.clone().answer(client))),
+                Ok(client) => drop(tokio::spawn(self.clone().answer(client))),
                 Err(_) => sleep(RETRY_INTERVAL).await,
             }
         }
     }
 
-    async fn answer(self: Arc<Self>, client: UnixStream) -> io::Result<()> {
+    async fn answer(self: Arc<Self>, client: LocalClient) -> io::Result<()> {
         let mut client = BufReader::new(client);
         let mut request = String::new();
         timeout(ANSWER_TIMEOUT, (&mut client).take(MAX_CHANGE).read_line(&mut request)).await??;
@@ -573,22 +573,22 @@ impl<M: Mac> Firewall<M> {
     }
 
     /// Makes a change once someone has approved it.
-    async fn answer_change(self: &Arc<Self>, request: &Request, mut client: BufReader<UnixStream>) -> io::Result<()> {
+    async fn answer_change(self: &Arc<Self>, request: &Request, mut client: BufReader<LocalClient>) -> io::Result<()> {
         // A program could send its request and then turn into Doorman's app. It couldn't repeat a code as that app.
-        let sender = self.mac.own_app(client.get_ref().as_fd());
-        let code = random_code()?;
+        let sender = self.mac.own_app(client.get_ref());
+        let code = random_code();
         client.write_all(format!("repeat {code}\n").as_bytes()).await?;
         let mut repeated = String::new();
         let mut answer = (&mut client).take(code.len() as u64 + 1);
         timeout(ANSWER_TIMEOUT, answer.read_line(&mut repeated)).await??;
-        let is_same = sender.is_some() && sender == self.mac.own_app(client.get_ref().as_fd());
+        let is_same = sender.is_some() && sender == self.mac.own_app(client.get_ref());
         let is_own_app = is_same && repeated.trim_end() == code;
-        let program = || match self.mac.started_by(client.get_ref().as_fd()) {
+        let program = || match self.mac.started_by(client.get_ref()) {
             program if program.is_empty() => "a program without a name".to_string(),
             program => program,
         };
         let by = (!is_own_app).then(program);
-        let user = client.get_ref().peer_cred()?.uid();
+        let user = user_of(client.get_ref())?;
         let has_left = Arc::new(AtomicBool::new(false));
         let mut change = pin!(self.change(request, user, by.as_deref(), &has_left));
         let result = tokio::select! {
@@ -722,7 +722,7 @@ impl<M: Mac> Firewall<M> {
     }
 
     /// Goes on until the client leaves.
-    async fn tell_news(&self, mut client: BufReader<UnixStream>) -> io::Result<()> {
+    async fn tell_news(&self, mut client: BufReader<LocalClient>) -> io::Result<()> {
         let mut news = self.news.subscribe();
         let state = News::Switched(self.is_on());
         client.write_all(format!("{state}\n").as_bytes()).await?;
@@ -746,7 +746,7 @@ impl<M: Mac> Firewall<M> {
         }
     }
 
-    async fn answer_request(&self, request: &str, mut client: BufReader<UnixStream>) -> io::Result<()> {
+    async fn answer_request(&self, request: &str, mut client: BufReader<LocalClient>) -> io::Result<()> {
         let today = self.mac.now().day;
         let (request, arguments) = request.trim_end().split_once(' ').unwrap_or((request.trim_end(), ""));
         let with_day = |day: Day, text: &str| text.lines().map(|line| format!("{day} {line}\n")).collect::<String>();
@@ -769,10 +769,15 @@ impl<M: Mac> Firewall<M> {
                 self.blocklists.ask_again();
                 (Vec::new(), String::new())
             }
+            // The request says how many lines follow, one for each connection.
             "listed" => {
-                let mut connections = String::new();
-                (&mut client).take(MAX_REQUEST).read_to_string(&mut connections).await?;
-                (Vec::new(), connections.lines().map(|line| format!("{}\n", self.subject_of(line))).collect())
+                let mut connections = (&mut client).take(MAX_REQUEST).lines();
+                let mut subjects = String::new();
+                for _ in 0..arguments.parse().unwrap_or(0) {
+                    let Some(connection) = connections.next_line().await? else { break };
+                    subjects += &format!("{}\n", self.subject_of(&connection));
+                }
+                (Vec::new(), subjects)
             }
             "new-session" => {
                 self.session.lock().unwrap().restart(self.mac.now());
@@ -1723,7 +1728,7 @@ impl<M: Mac> Firewall<M> {
 }
 
 /// In parts, because the connections of a day can be many. The file can be gone since someone has asked for it.
-async fn send_file(file: PathBuf, client: &mut BufReader<UnixStream>) -> io::Result<()> {
+async fn send_file(file: PathBuf, client: &mut BufReader<LocalClient>) -> io::Result<()> {
     const PART: u64 = 1 << 18;
     let Ok(mut file) = fs::File::open(file) else { return Ok(()) };
     loop {
@@ -1741,10 +1746,8 @@ async fn send_file(file: PathBuf, client: &mut BufReader<UnixStream>) -> io::Res
 }
 
 /// Nobody can guess it.
-pub(crate) fn random_code() -> io::Result<String> {
-    let mut bytes = [0; 16];
-    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+pub(crate) fn random_code() -> String {
+    random::<16>().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Reads until the app has named its host, or has had its chance to.

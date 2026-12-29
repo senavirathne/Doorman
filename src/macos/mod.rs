@@ -26,7 +26,7 @@ use std::ffi::{CString, c_int, c_void};
 use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
-use std::os::fd::BorrowedFd;
+use std::os::fd::AsFd;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -34,12 +34,12 @@ use std::{mem, panic, ptr};
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, COUNTRIES, Connection, Countries, Country, Download, Firewall, Flow,
-    Hostname, ListAddress, Mac, Moment, NotChanged, OlderConnection, Origin, PROBLEMS, Problems, Profiles, Question,
-    Router, RulesFile, Server, Signer, WayOut, refuse_quic, without_details,
+    Hostname, ListAddress, LocalClient, LocalListener, Mac, Moment, NotChanged, OlderConnection, Origin, PROBLEMS,
+    Problems, Profiles, Question, Router, RulesFile, Server, Signer, WayOut, refuse_quic, without_details,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::io::DuplexStream;
-use tokio::net::{TcpListener, UdpSocket, UnixListener};
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
@@ -125,16 +125,16 @@ impl Mac for ThisMac {
         networks::way_out()
     }
 
-    fn own_app(&self, client: BorrowedFd) -> Option<[u32; 8]> {
-        own_app::token(client)
+    fn own_app(&self, client: &LocalClient) -> Option<[u32; 8]> {
+        own_app::token(client.as_fd())
     }
 
     fn is_running(&self, app: &AppPath) -> bool {
         processes::is_running(app)
     }
 
-    fn started_by(&self, client: BorrowedFd) -> String {
-        own_app::process(client).map(processes::with_origin).unwrap_or_default()
+    fn started_by(&self, client: &LocalClient) -> String {
+        own_app::process(client.as_fd()).map(processes::with_origin).unwrap_or_default()
     }
 
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download> {
@@ -289,9 +289,8 @@ fn mac_has_restarted() -> io::Result<bool> {
 }
 
 /// Only administrators may see which app connects where.
-fn request_listener() -> io::Result<UnixListener> {
-    let _ = fs::remove_file(ACTIVITY_SOCKET); // from the last run
-    let listener = UnixListener::bind(ACTIVITY_SOCKET)?;
+fn request_listener() -> io::Result<LocalListener> {
+    let listener = LocalListener::bind(ACTIVITY_SOCKET)?;
     let_administrators(ACTIVITY_SOCKET, 0o660)?;
     Ok(listener)
 }

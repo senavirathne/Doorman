@@ -183,7 +183,7 @@ pub fn listed(socket: impl AsRef<Path>, connections: &[Connection]) -> io::Resul
     let mut listed = Vec::new();
     for portion in connections.chunks(PORTION) {
         let lines: String = portion.iter().map(|connection| format!("\n{connection}")).collect();
-        let answer = activity::ask(socket.as_ref(), &format!("listed{lines}"))?;
+        let answer = activity::ask(socket.as_ref(), &format!("listed {}{lines}", portion.len()))?;
         listed.extend(answer.lines().map(|line| line.parse::<Subject>().ok()));
     }
     Ok(listed)

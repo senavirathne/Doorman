@@ -1,0 +1,95 @@
+//! For macOS, and for Linux, where the tests run too.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::mem;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::ptr;
+
+use tokio::net::UnixListener;
+
+use crate::{Day, Moment};
+
+pub(crate) use std::os::unix::fs::symlink as link;
+pub use std::os::unix::net::UnixStream as LocalStream;
+pub use tokio::net::UnixStream as LocalClient;
+
+/// Where the menu bar app and the command line tool find the firewall.
+pub const ACTIVITY_SOCKET: &str = "/var/run/doorman.sock";
+
+pub struct LocalListener(UnixListener);
+
+impl LocalListener {
+    /// Takes the place of one that has ended.
+    pub fn bind(socket: impl AsRef<Path>) -> io::Result<Self> {
+        let _ = fs::remove_file(&socket);
+        UnixListener::bind(socket).map(Self)
+    }
+
+    pub async fn accept(&mut self) -> io::Result<LocalClient> {
+        self.0.accept().await.map(|(client, _)| client)
+    }
+}
+
+/// The number of the user whose program asks.
+pub(crate) fn user_of(client: &LocalClient) -> io::Result<u32> {
+    Ok(client.peer_cred()?.uid())
+}
+
+pub(crate) fn local_time() -> Moment {
+    // SAFETY: the time and the result outlive both calls, and all zeros are a valid `tm`.
+    let now = unsafe {
+        let mut now: libc::tm = mem::zeroed();
+        libc::localtime_r(&libc::time(ptr::null_mut()), &mut now);
+        now
+    };
+    let day = Day { year: (now.tm_year + 1900) as u16, month: (now.tm_mon + 1) as u8, day: now.tm_mday as u8 };
+    Moment { day, hour: now.tm_hour as u8, minute: now.tm_min as u8, second: now.tm_sec as u8 }
+}
+
+/// Bytes that nobody can guess.
+pub(crate) fn random<const LENGTH: usize>() -> [u8; LENGTH] {
+    let mut bytes = [0; LENGTH];
+    // SAFETY: the buffer has the stated length.
+    let result = unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), LENGTH) };
+    assert_eq!(result, 0, "the kernel has random numbers for so few bytes");
+    bytes
+}
+
+/// A new file that only its owner and administrators can read. It fails if there is one.
+pub fn create_private(file: &Path) -> io::Result<File> {
+    OpenOptions::new().write(true).create_new(true).mode(0o600).open(file)
+}
+
+/// Whether this program may do everything itself.
+pub fn is_root() -> bool {
+    // SAFETY: this only returns a number.
+    unsafe { libc::geteuid() == 0 }
+}
+
+/// Reads a line from the keyboard, without showing it. Fails if nobody is at one.
+pub fn read_hidden(prompt: &str) -> io::Result<String> {
+    let terminal = File::options().read(true).write(true).open("/dev/tty")?;
+    let mut line = String::new();
+    // SAFETY: the settings outlive the calls, and all zeros are valid in them.
+    let settings = unsafe {
+        let mut settings: libc::termios = mem::zeroed();
+        check(libc::tcgetattr(terminal.as_raw_fd(), &raw mut settings))?;
+        settings
+    };
+    let hidden = libc::termios { c_lflag: settings.c_lflag & !libc::ECHO, ..settings };
+    (&terminal).write_all(prompt.as_bytes())?;
+    // SAFETY: as above.
+    check(unsafe { libc::tcsetattr(terminal.as_raw_fd(), libc::TCSAFLUSH, &raw const hidden) })?;
+    let result = BufReader::new(&terminal).read_line(&mut line);
+    // SAFETY: as above.
+    check(unsafe { libc::tcsetattr(terminal.as_raw_fd(), libc::TCSAFLUSH, &raw const settings) })?;
+    (&terminal).write_all(b"\n")?;
+    result.map(|_| line.trim_end_matches('\n').to_string())
+}
+
+fn check(result: libc::c_int) -> io::Result<()> {
+    if result == -1 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}

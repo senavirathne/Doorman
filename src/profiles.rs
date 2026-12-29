@@ -11,12 +11,11 @@ use std::error::Error;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use crate::files::{self, delete, read_if_there};
-use crate::{End, Invalid, Limit, Network, ProfileName, Router, Rule, Rules, RulesFile, Schedule, Switch};
+use crate::{End, Invalid, Limit, Network, ProfileName, Router, Rule, Rules, RulesFile, Schedule, Switch, system};
 
 /// What the rules are before anyone adds a profile.
 const DEFAULT: &str = "Default";
@@ -331,13 +330,14 @@ impl Profiles {
 
     /// The profile that the link leads to. None if the rules are still a file of their own.
     fn in_use(&self) -> io::Result<Option<ProfileName>> {
-        match fs::read_link(&self.in_use) {
-            Ok(target) if target.parent() == Some(&self.folder) => {
-                Ok(target.file_stem().and_then(|name| name.to_str()?.parse().ok()))
-            }
-            Err(error) if !matches!(error.kind(), ErrorKind::InvalidInput | ErrorKind::NotFound) => Err(error),
-            _ => Ok(None),
+        match fs::symlink_metadata(&self.in_use) {
+            Ok(file) if file.is_symlink() => {}
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+            _ => return Ok(None),
         }
+        let target = fs::read_link(&self.in_use)?;
+        let is_profile = target.parent() == Some(&self.folder);
+        Ok(target.file_stem().filter(|_| is_profile).and_then(|name| name.to_str()?.parse().ok()))
     }
 
     /// Turns the rules into a profile, the first time that there is more than one.
@@ -361,7 +361,7 @@ impl Profiles {
         }
         let new = self.in_use.with_extension(format!("new-{}", std::process::id()));
         let _ = fs::remove_file(&new);
-        symlink(self.path(name), &new)?;
+        system::link(self.path(name), &new)?;
         fs::rename(&new, &self.in_use)
     }
 }

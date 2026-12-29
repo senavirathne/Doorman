@@ -1,12 +1,14 @@
 //! The commands that read and change the rules file. They work on any platform.
 
+mod private;
+
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use doorman::{AiChanges, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP, Snapshot, VERSION};
+use doorman::{AiChanges, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP, Snapshot, VERSION, is_root};
+use private::{ONLY_THE_OWNER, readers};
 
 /// A folder of its own for each test, removed afterwards.
 struct Folder(PathBuf);
@@ -314,14 +316,13 @@ fn saves_the_state_and_loads_it_again() {
     let file = folder.0.join("state.txt");
     let path = file.to_str().unwrap();
     let (is_saved, answer) = run(&["export", path]);
-    // SAFETY: this only returns a number.
-    if unsafe { libc::geteuid() } == 0 {
+    if is_root() {
         assert_eq!((is_saved, answer.contains("leave out sudo")), (false, true), "{answer}");
         let state = Snapshot::of(&folder.rules(), None, Moment::now()).unwrap();
         fs::write(&file, state.to_string()).unwrap();
     } else {
         assert_eq!(answer, format!("Saved in {path}. It shows which apps and sites you use, so keep it private.\n"));
-        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600, "nobody else can read it");
+        assert_eq!(readers(&file), ONLY_THE_OWNER);
         let taken = format!("doorman: There already is a file {path}. Choose another name.\n");
         assert_eq!(run(&["export", path]), (false, taken));
         fs::write(folder.rules(), "alow * *\n").unwrap();
@@ -350,12 +351,13 @@ fn saves_the_state_and_loads_it_again() {
 }
 
 /// Homebrew's commands are links, and macOS reports the program they lead to.
+#[cfg(unix)]
 #[test]
 fn a_rule_for_a_link_applies_to_the_program_behind_it() {
     let folder = Folder::new("link");
     let (program, link) = (folder.0.join("program"), folder.0.join("link"));
     fs::write(&program, "").unwrap();
-    symlink(&program, &link).unwrap();
+    std::os::unix::fs::symlink(&program, &link).unwrap();
     assert!(folder.doorman(&["block", link.to_str().unwrap()]).status.success());
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), format!("block {} *\n", program.display()));
 }
@@ -416,8 +418,7 @@ fn the_settings_belong_to_whoever_runs_the_command() {
         "speeds Mbit/s\nmenu-data today\nmode simple\npin off\ntheme system\nwarnings list\n"
     );
     let answer = doorman(&["set", "speeds", "MB/s"]);
-    // SAFETY: this only returns a number.
-    if unsafe { libc::geteuid() } == 0 {
+    if is_root() {
         assert!(answer.contains("leave out sudo"), "{answer}");
     } else {
         assert_eq!(

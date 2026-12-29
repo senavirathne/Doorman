@@ -7,7 +7,6 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::mem;
 use std::net::SocketAddr;
 use std::ops::RangeInclusive;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -17,8 +16,8 @@ use std::time::Instant;
 use crate::download_speed::Gauges;
 use crate::pause::too_fast;
 use crate::{
-    Action, AppPath, Connection, Day, Days, Destination, Downloaded, Hostname, Invalid, LogLimit, LogSize, Moment,
-    Pause, ProxyName, Rule, Rules, Signer, activity, records,
+    Action, AppPath, Connection, Day, Days, Destination, Downloaded, Hostname, Invalid, LocalStream, LogLimit, LogSize,
+    Moment, Pause, ProxyName, Rule, Rules, Signer, activity, records,
 };
 
 /// How a line says that it is about a call.
@@ -62,7 +61,7 @@ pub struct LoggedConnection {
 }
 
 /// The log of some days, one connection after the other, so that a long one needs little memory. The open ones come last.
-pub struct Log(io::Lines<BufReader<UnixStream>>);
+pub struct Log(io::Lines<BufReader<LocalStream>>);
 
 impl Log {
     /// Asks a running firewall.

@@ -1,10 +1,13 @@
 //! The addresses of proxies, and how to talk to them. The servers here are written from the protocols' descriptions.
 
+mod private;
+
 use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use doorman::{Connection, Hostname, Proxies, Proxy, ProxyName, ProxyPlace, ProxyRule, Rules, ServerStream, Target};
+use private::{ONLY_THE_OWNER, readers};
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, copy_bidirectional, duplex};
 use tokio::net::{TcpListener, TcpStream};
@@ -457,7 +460,7 @@ fn only_root_can_read_the_file_with_the_proxies() {
     proxies.add(&work, proxy("socks5://127.0.0.1")).unwrap();
     let expected = [(home, proxy("http://10.0.0.2")), (work.clone(), proxy("socks5://127.0.0.1"))];
     assert_eq!(proxies.list().unwrap(), expected, "a name stands for one proxy");
-    assert_eq!(std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(&file).unwrap()) & 0o777, 0o600);
+    assert_eq!(readers(&file), ONLY_THE_OWNER);
     assert!(proxies.remove(&work).unwrap() && !proxies.remove(&work).unwrap());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "home http://10.0.0.2:80\n");
     std::fs::write(&file, "# mine\nwork carrier-pigeon://10.0.0.1\n").unwrap();

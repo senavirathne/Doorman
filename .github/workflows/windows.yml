@@ -1,0 +1,30 @@
+# Tests on Windows what it shares with the Mac: the rules, the firewall's decisions, the pages and the commands.
+name: Windows
+
+on:
+  push:
+    branches: [windows]
+    paths: ["src/**", "tests/**", "Scripts/**", "Cargo.*", ".gitattributes", ".github/workflows/windows.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Intel/AMD, machine: windows-2025 }
+          - { name: ARM, machine: windows-11-arm }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --no-fail-fast

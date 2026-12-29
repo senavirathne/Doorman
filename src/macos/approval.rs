@@ -39,7 +39,7 @@ pub fn approve(user: Option<u32>, question: &Question, is_over: &dyn Fn() -> boo
         return problem("Nobody can approve this at the screen now. In Terminal, put sudo in front of the command.");
     };
     let time = TIME_TO_ANSWER + question.list.as_ref().map_or(Duration::ZERO, |_| TIME_TO_READ);
-    let ask = Ask::new(question.clone()).map_err(|error| NotChanged::Problem(error.to_string()))?;
+    let ask = Ask::new(question.clone());
     match reply(user, &ask, time, is_over) {
         Ok(Some(reply)) => ask.outcome(reply.trim_end()),
         Ok(None) => problem("Nobody has approved it in time, so nothing has changed."),
