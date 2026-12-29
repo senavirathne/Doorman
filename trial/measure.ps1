@@ -88,7 +88,7 @@ $world.Kill()
 $world.WaitForExit()
 Start-Sleep 1
 $doorman = Start-Trial doorman (@('run') + $scope + '--mtu', $mtu, '--seconds', 200)
-Start-Sleep 3
+Start-Sleep 10 # at first, it looks at the network more often
 $doorman.Refresh()
 $before = $doorman.TotalProcessorTime
 $count = { (Get-CimInstance Win32_PerfRawData_PerfProc_Thread -Filter "IDProcess = $($doorman.Id)" | Measure-Object ContextSwitchesPersec -Sum).Sum }
