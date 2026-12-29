@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use doorman::{
-    AiChanges, AppPath, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP, Snapshot, VERSION, command_line, is_root,
+    AiChanges, AppPath, HELP, Moment, Options, PC, Prompt, Purpose, SHORT_HELP, Snapshot, VERSION, command_line,
+    is_other_user,
 };
 use private::{ONLY_THE_OWNER, readers};
 
@@ -85,7 +86,7 @@ fn chosen_apps_use_a_proxy() {
     assert_eq!(fails(&["proxy", "remove", "work"]), "doorman: there is no proxy work\n");
 
     let nobody_types = fails(&["proxy", "add", "work", "socks5://me@127.0.0.1"]);
-    let advice = "Run this command yourself in Terminal, because it asks for the password then.";
+    let advice = "Run this command in a terminal yourself, because it asks for the password then.";
     assert!(nobody_types.contains(advice), "{nobody_types}");
 }
 
@@ -236,7 +237,7 @@ fn says_which_version_it_is() {
     assert_eq!(text(&["version"]), format!("{VERSION}\n"));
     fs::write(folder.0.join("rules.installed"), "2026-12-22 23:10:05 0.7.3\n").unwrap();
     let about = text(&["about"]);
-    assert!(about.starts_with(&format!("Doorman {VERSION}\nInstalled: 2026-12-22 23:10\nThis Mac: ")), "{about}");
+    assert!(about.starts_with(&format!("Doorman {VERSION}\nInstalled: 2026-12-22 23:10\nThis {PC}: ")), "{about}");
 }
 
 /// It only shows it. Someone has to say how to send it, and does that themselves then.
@@ -272,7 +273,7 @@ fn shows_ready_questions_for_an_ai() {
     let [blocked, ..] = Prompt::ALL;
     assert_eq!(shown(&["prompt", "blocked"]), blocked.text());
     let with_data = shown(&["prompt", "blocked", "--with-data"]);
-    let expected = format!("{}\n$ doorman help all\n{HELP}\n$ doorman log 30 --only-blocked\n", blocked.text());
+    let expected = format!("{}\n$ doorman help all\n{}\n$ doorman log 30 --only-blocked\n", blocked.text(), *HELP);
     assert_eq!(with_data, expected, "it stops there, because no firewall runs");
 }
 
@@ -332,7 +333,7 @@ fn saves_the_state_and_loads_it_again() {
     let file = folder.0.join("state.txt");
     let path = file.to_str().unwrap();
     let (is_saved, answer) = run(&["export", path]);
-    if is_root() {
+    if is_other_user() {
         assert_eq!((is_saved, answer.contains("leave out sudo")), (false, true), "{answer}");
         let state = Snapshot::of(&folder.rules(), None, Moment::now()).unwrap();
         fs::write(&file, state.to_string()).unwrap();
@@ -449,7 +450,7 @@ fn the_settings_belong_to_whoever_runs_the_command() {
         "speeds Mbit/s\nmenu-data today\nmode simple\npin off\ntheme system\nwarnings list\n"
     );
     let answer = doorman(&["set", "speeds", "MB/s"]);
-    if is_root() {
+    if is_other_user() {
         assert!(answer.contains("leave out sudo"), "{answer}");
     } else {
         assert_eq!(
@@ -583,7 +584,7 @@ fn says_which_argument_is_wrong() {
 #[test]
 fn explains_what_people_need_and_everything() {
     let help = |arguments: &[&str]| Folder::new("help").doorman(arguments).stdout;
-    assert_eq!((help(&[]), help(&["help"])), (SHORT_HELP.into(), SHORT_HELP.into()));
+    assert_eq!((help(&[]), help(&["help"])), (SHORT_HELP.as_bytes().into(), SHORT_HELP.as_bytes().into()));
     assert_eq!(help(&["help", "all"]), HELP.as_bytes());
 }
 

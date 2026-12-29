@@ -35,6 +35,7 @@ use crate::signer::{KnownSigners, Verdict};
 use crate::system::{random, user_of};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::tunnel::{PATIENCE, ServerStream, Target};
+use crate::words::PC;
 use crate::{
     Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Choice, Command, Connection,
     Contact, Country, Day, Days, Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse,
@@ -739,7 +740,7 @@ impl<S: System> Firewall<S> {
     fn with_changes<T>(&self, request: &Request, act: impl FnOnce(&Changes) -> T) -> T {
         let router = || {
             let routers = self.system.routers();
-            routers.first().copied().ok_or_else(|| io::Error::other("this Mac isn't on a network"))
+            routers.first().copied().ok_or_else(|| io::Error::other(format!("this {PC} isn't on a network")))
         };
         let file = |file: &Path| Ok(request.file(file));
         let (rules, now, settings) = (self.file.path(), self.system.now(), request.settings);

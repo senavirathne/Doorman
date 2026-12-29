@@ -152,6 +152,7 @@ fn guide_for_ai() -> String {
         "On my Mac, the firewall Doorman decides which apps may connect to the internet. This is the help of its \
         command for Terminal. When I say what I want, answer with the commands for it, so that I can paste them into \
         Terminal. Put several into one “doorman do”, because macOS asks me before each command. Explain in one short \
-        sentence what they do, in words that I understand without knowing about networks.\n\n{HELP}"
+        sentence what they do, in words that I understand without knowing about networks.\n\n{}",
+        *HELP
     )
 }

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use doorman::{Ask, Changes, LogSize, Moment, NotChanged, Options, Question, command_line};
+use doorman::{Ask, Changes, LogSize, Moment, NotChanged, OS, Options, Question, command_line};
 
 fn now() -> Moment {
     "2026-12-24 14:00:00".parse().unwrap()
@@ -337,7 +337,7 @@ fn only_the_program_that_got_the_question_can_say_yes() {
         assert!(matches!(ask.outcome(reply), Err(NotChanged::Problem(_))), "{reply}");
     }
     let problem = ask.outcome(&shown.reply(Err("Nobody is logged in.".to_string()))).unwrap_err();
-    assert_eq!(problem.to_string(), "macOS can’t ask for the approval: Nobody is logged in.");
+    assert_eq!(problem.to_string(), format!("{OS} can’t ask for the approval: Nobody is logged in."));
 }
 
 #[test]

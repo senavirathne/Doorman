@@ -202,8 +202,10 @@ impl Network {
                 Access::Off { stay: relay.are_open() }
             } else {
                 if guard.is_open() && self.settings.only.is_empty() {
-                    let open = Look::default().connections();
-                    *self.older.lock().unwrap() = open.into_iter().map(|(_, ends)| ends).collect();
+                    let open = Look::default().connections().into_iter().map(|(_, ends)| ends);
+                    // While Doorman was off, those that it already had have stayed here.
+                    let past = open.filter(|ends| !ADDRESSES.contains(&ends.source.ip()));
+                    *self.older.lock().unwrap() = past.collect();
                 }
                 let older = self.older.lock().unwrap().clone();
                 let restrictions = Restrictions { blocked_apps, nearby, older };

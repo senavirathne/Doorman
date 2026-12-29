@@ -14,6 +14,7 @@ use regex_lite::{Captures, Regex};
 
 use crate::activity::ask;
 use crate::calendar::duration;
+use crate::words::PC;
 use crate::{About, Action, AppPath, ISSUES, Invalid, LoggedConnection, Router, VERSION, size};
 
 /// The mail address for reports is in this file. So it can change without an update, and the app doesn't have it.
@@ -145,7 +146,7 @@ impl Facts {
                 (_, address) => (address, String::new()),
             };
             let new = match mark {
-                Some(address) if self.own_addresses.contains(&address) => format!("[this Mac]{port}"),
+                Some(address) if self.own_addresses.contains(&address) => format!("[this {PC}]{port}"),
                 Some(address) if is_private(address) => format!("[address]{port}"),
                 None if text.parse::<Router>().is_ok() => "[router]".to_string(),
                 _ => text.to_string(),

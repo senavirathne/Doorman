@@ -4,11 +4,13 @@ use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::LazyLock;
 
 use crate::automatic::are_ambiguous;
 use crate::networks::network_name;
 use crate::streaming::{hosts_of, without_scheme};
 use crate::system::rules_path;
+use crate::words::{PC, for_this_system};
 use crate::{
     Action, App, AppPath, Choice, Days, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource,
     Moment, NewLimit, Part, Pause, ProfileName, Prompt, Proxy, ProxyName, ProxyPlace, ProxyRule, Reset, Router, Rule,
@@ -16,9 +18,9 @@ use crate::{
 };
 
 /// Explains every command, to people and to AIs.
-pub const HELP: &str = include_str!("help.txt");
+pub static HELP: LazyLock<String> = LazyLock::new(|| for_this_system(include_str!("help.txt")));
 /// For people, with an example for what they need most.
-pub const SHORT_HELP: &str = include_str!("help-short.txt");
+pub static SHORT_HELP: LazyLock<String> = LazyLock::new(|| for_this_system(include_str!("help-short.txt")));
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
@@ -726,8 +728,8 @@ fn parse_rule(words: &[&str], notes: &mut Vec<String>) -> Result<Option<Rule>> {
         return Err(WrongArguments("Which app should quit? “*” stands for all of them.".to_string()));
     }
     if app == App::Any && destination == Destination::CALLS {
-        let problem = "Whose calls? “*” stands for every app, and so for VPNs and the Mac’s clock too.";
-        return Err(WrongArguments(problem.to_string()));
+        let problem = format!("Whose calls? “*” stands for every app, and so for VPNs and the {PC}’s clock too.");
+        return Err(WrongArguments(problem));
     }
     Ok(Some(Rule { action: read(action, "allow or block")?, app, destination, until }))
 }
@@ -748,7 +750,7 @@ fn usage(words: &[&str]) -> WrongArguments {
     let command = words.first().copied().unwrap_or_default();
     let is_about_it =
         |line: &&str| line.trim().strip_prefix("doorman ").and_then(|rest| rest.split(' ').next()) == Some(command);
-    let (commands, _) = HELP.split_once("WHAT THE WORDS MEAN").unwrap_or((HELP, ""));
+    let (commands, _) = HELP.split_once("WHAT THE WORDS MEAN").unwrap_or((HELP.as_str(), ""));
     let lines: Vec<&str> = commands.lines().filter(is_about_it).collect();
     WrongArguments(if lines.is_empty() {
         format!("There is no command “{command}”.")

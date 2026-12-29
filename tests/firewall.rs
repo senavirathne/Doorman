@@ -14,8 +14,8 @@ use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, Country, DataUse, Day, DayUse,
     Days, Difference, Download, Downloaded, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress,
     ListName, ListSource, ListsInUse, LocalClient, LocalListener, LocalStream, Log, LogLimit, LogNotice, LogSize,
-    LoggedConnection, MailAddress, Moment, Network, NewLimit, News, NotChanged, OlderConnection, Origin, OwnLists,
-    Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, REPORT_ADDRESS, Router, RulesFile,
+    LoggedConnection, MailAddress, Moment, Network, NewLimit, News, NotChanged, OS, OlderConnection, Origin, OwnLists,
+    PC, Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, REPORT_ADDRESS, Router, RulesFile,
     Scope, Server, Settings, Signer, Site, Snapshot, Snapshots, Stopped, StreamingSites, Subject, System, Unverified,
     WarningKind, WayOut, command_line, connect_from, read_text, summarize, uninstalled_text, user_folder, usual_source,
 };
@@ -1089,7 +1089,9 @@ async fn a_failed_check_is_no_other_signer() {
     assert!(setup.passes("unverified (unavailable program -67048)").await && setup.alerts() == 2, "now it may go on");
     assert_eq!(
         setup.questions(),
-        ["let curl (/usr/bin/curl) go on with its rules until Doorman starts again, although macOS can’t check it"]
+        [format!(
+            "let curl (/usr/bin/curl) go on with its rules until Doorman starts again, although {OS} can’t check it"
+        )]
     );
     let setup = setup.restart().await;
     assert!(setup.passes(DROPBOX).await && setup.alerts() == 2);
@@ -1929,7 +1931,7 @@ async fn says_from_which_profile_a_network_moves() {
         profiles.add(&name.parse().unwrap(), Kind::AllowList).unwrap();
     }
     let question = |rest: &str| format!("use the profile {rest}\n\nAsked by claude, Terminal");
-    assert_eq!(setup.change("add-network One Home").await.unwrap_err(), "this Mac isn't on a network");
+    assert_eq!(setup.change("add-network One Home").await.unwrap_err(), format!("this {PC} isn't on a network"));
     assert!(setup.questions().is_empty(), "so nobody has to say yes to nothing");
     *setup.mac.routers.lock().unwrap() = vec!["a4:91:b1:00:11:22".parse().unwrap()];
     for (command, asked, answer) in [

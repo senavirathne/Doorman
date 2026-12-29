@@ -12,7 +12,7 @@ use crate::{AiApps, ListsInUse, LogLimit, Moment, OwnList, ProfileName, Rules, S
 const START: &str = "Saved by Doorman ";
 const NOTE: &str = "\
 # Rules, profiles, lists and settings. They show which apps and sites you use, so keep this file private.
-# To load it, click “Load from a file…” in Doorman’s settings, or type “doorman import <file>” in Terminal.
+# To load it, click “Load from a file…” in Doorman’s settings, or type “doorman import <file>” in a terminal.
 ";
 const INDENT: &str = "    ";
 const END: &str = "end";
@@ -63,7 +63,7 @@ impl FromStr for Snapshot {
         let Some((version, saved)) = source(text) else {
             let is_list = OwnList::from(text).lines().any(|line| !line.text.contains(',')); // no table of connections
             return Err(if is_list {
-                "This is a block list, not a saved state of Doorman. Import it under Blocklists, or in Terminal with \
+                "This is a block list, not a saved state of Doorman. Import it under Blocklists, or in a terminal with \
                  “doorman import-blocklist <name> <file>”."
             } else {
                 "This isn’t a saved state of Doorman. Use a file from “Save to a file…” or “doorman export”."

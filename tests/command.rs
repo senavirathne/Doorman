@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use doorman::{
     Action, App, AppPath, Choice, Column, Command, Day, Days, Destination, End, Filter, GroupBy, HELP, Host, KeepLog,
-    Kind, LogForm, LogRequest, Moment, Options, Part, Prompt, ProxyName, ProxyPlace, ProxyRule, Reset, SHORT_HELP,
-    Setting, SiteName, SpeedUnit, Step, Undo, Way, command_line, rules_path,
+    Kind, LogForm, LogRequest, Moment, Options, PC, Part, Prompt, ProxyName, ProxyPlace, ProxyRule, Reset, SHORT_HELP,
+    Setting, SiteName, SpeedUnit, Step, Undo, Way, command_line, for_windows, rules_path,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -566,7 +566,10 @@ fn says_what_is_wrong() {
         (&["allow", "/usr/bin/curl", "until", "soon"], "“soon” isn’t a time such as 18:00"),
         (&["add-profile", "Travel", "allow"], "“allow” isn’t a kind of profile: allow-list, block-list or ask."),
         (&["profile", "a/b"], "“a/b” isn’t a name for a profile."),
-        (&["block", "*", "calls"], "Whose calls? “*” stands for every app, and so for VPNs and the Mac’s clock too."),
+        (
+            &["block", "*", "calls"],
+            &format!("Whose calls? “*” stands for every app, and so for VPNs and the {PC}’s clock too."),
+        ),
         (&["slow", "/opt/chat", "calls", "to", "1", "Mbit/s"], "Doorman can block calls, but not slow them down."),
         (&["slow", "/opt/chat", "calls", "never"], "Doorman can block calls, but not slow them down."),
         (
@@ -721,29 +724,35 @@ fn the_help_shows_every_command() {
             |line: &str| line.trim().strip_prefix("doorman ").and_then(|rest| rest.split(' ').next()) == Some(word);
         assert!(HELP.lines().any(is_shown), "{word}");
     }
-    let examples = HELP.split_once("EXAMPLES\n").unwrap().1;
-    let examples: Vec<&str> = examples.lines().filter_map(|line| line.trim().strip_prefix("doorman ")).collect();
-    assert!(examples.len() >= 8);
-    for example in examples {
-        let words = command_line::split(example).unwrap();
-        assert!(
-            Options::parse(&words).is_ok(),
-            "{example}: {}",
-            mistake(&words.iter().map(String::as_str).collect::<Vec<_>>())
-        );
+    for help in [HELP.clone(), for_windows(&HELP)] {
+        let examples = help.split_once("EXAMPLES\n").unwrap().1;
+        let examples: Vec<&str> = examples.lines().filter_map(|line| line.trim().strip_prefix("doorman ")).collect();
+        assert!(examples.len() >= 8);
+        for example in examples {
+            let words = command_line::split(example).unwrap();
+            assert!(
+                Options::parse(&words).is_ok(),
+                "{example}: {}",
+                mistake(&words.iter().map(String::as_str).collect::<Vec<_>>())
+            );
+        }
+        assert!(help.lines().all(|line| line.chars().count() <= 110), "fits into a window");
     }
-    assert!(HELP.lines().all(|line| line.chars().count() <= 110), "fits into a window");
 }
 
 /// People see it first.
 #[test]
 fn the_short_help_is_short_and_its_examples_work() {
-    assert!(SHORT_HELP.lines().count() < 30 && SHORT_HELP.lines().all(|line| line.chars().count() <= 100));
-    let examples = SHORT_HELP.lines().filter_map(|line| line.strip_prefix("  doorman ")?.split("  ").next());
-    let examples: Vec<&str> = examples.collect();
-    assert!(examples.len() >= 12, "{examples:?}");
-    for example in examples {
-        assert!(Options::parse(command_line::split(example).unwrap()).is_ok(), "{example}");
+    for help in [SHORT_HELP.clone(), for_windows(&SHORT_HELP)] {
+        assert!(help.lines().count() < 30 && help.lines().all(|line| line.chars().count() <= 100));
+        let examples = help.lines().filter_map(|line| line.strip_prefix("  doorman ")?.split_once("  "));
+        let examples: Vec<(&str, &str)> = examples.collect();
+        assert!(examples.len() >= 12, "{examples:?}");
+        for (example, meaning) in examples {
+            assert!(Options::parse(command_line::split(example).unwrap()).is_ok(), "{example}");
+            let column = "  doorman ".len() + example.len() + 2 + meaning.len() - meaning.trim_start().len();
+            assert_eq!(column, 58, "{example}");
+        }
     }
     assert_eq!(
         (command(&[]), command(&["help"]), command(&["help", "all"])),

@@ -6,8 +6,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use doorman::{
-    AiChanges, Automatic, Changes, Choice, Moment, Options, Preview, Profiles, Question, Router, Settings, Snapshot,
-    Snapshots, command_line, read_text,
+    AiChanges, Automatic, Changes, Choice, Moment, Options, PC, Preview, Profiles, Question, Router, Settings,
+    Snapshot, Snapshots, command_line, read_text,
 };
 
 /// What someone has set up, in the words of the commands. The programs are there on every machine.
@@ -140,7 +140,7 @@ fn a_file_has_what_someone_has_set_up() {
         "\
 Saved by Doorman {version} on 2026-12-24 14:00:00
 # Rules, profiles, lists and settings. They show which apps and sites you use, so keep this file private.
-# To load it, click “Load from a file…” in Doorman’s settings, or type “doorman import <file>” in Terminal.
+# To load it, click “Load from a file…” in Doorman’s settings, or type “doorman import <file>” in a terminal.
 
 use Default
 off
@@ -350,11 +350,13 @@ fn no_file_has_a_proxy() {
     }
 
     // Without it, these connections fail. They never go past a proxy in secret.
-    let note = "Some connections go through the proxy work then. No file has its address, so if this Mac doesn’t have \
-        it, add it: doorman proxy add work <address>";
+    let note = format!(
+        "Some connections go through the proxy work then. No file has its address, so if this {PC} doesn’t have it, add \
+         it: doorman proxy add work <address>"
+    );
     let other = Mac::new("proxies-other");
     let state: Snapshot = text.parse().unwrap();
-    assert_eq!(state.preview(&other.state(), None).unwrap().notes, [note]);
+    assert_eq!(state.preview(&other.state(), None).unwrap().notes, [&*note]);
     assert!(other.load(&text).unwrap().starts_with(&format!("{note}\n")));
     let state: Snapshot = text.replace("    slow streaming to 1.1 Mbit/s\n", "").parse().unwrap();
     assert_eq!(state.preview(&other.state(), None).unwrap().notes, [""; 0], "the present rules use it already");
@@ -478,12 +480,12 @@ fn an_older_file_still_loads() {
 fn says_which_kind_of_file_it_is() {
     let mac = Mac::with("kinds", &["import-blocklist 'My ads' ads.txt"]);
     let is_list = "This is a block list, not a saved state of Doorman. Import it under Blocklists, \
-        or in Terminal with “doorman import-blocklist <name> <file>”.";
+        or in a terminal with “doorman import-blocklist <name> <file>”.";
     assert_eq!(mac.run("import ads.txt"), Err(is_list.to_string()));
     assert_eq!(mac.question("import ads.txt").map(drop), Err(is_list.to_string()));
     fs::write(mac.0.join("state.txt"), mac.state().to_string()).unwrap();
     let is_state = "This is a saved state of Doorman, not a block list. Load it under Settings, \
-        or in Terminal with “doorman import <file>”.";
+        or in a terminal with “doorman import <file>”.";
     assert_eq!(mac.run("import-blocklist Mine state.txt"), Err(is_state.to_string()));
     assert_eq!(mac.question("import-blocklist Mine state.txt").map(drop), Err(is_state.to_string()));
 }

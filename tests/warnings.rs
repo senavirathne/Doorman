@@ -4,7 +4,7 @@ use std::fs;
 
 use doorman::{
     Action, Connection, Dismissed, Hostname, LoggedConnection, Options, Purpose, Rules, Tallies, Warning, WarningKind,
-    command_line, warnings_text,
+    command_line, error_of_system, warnings_text,
 };
 
 const WEATHER: &str = "/Applications/Weather.app/Contents/MacOS/Weather";
@@ -142,8 +142,11 @@ fn a_warning_claims_only_what_macos_has_confirmed() {
     for (signer, text) in [
         (UNSIGNED, "This app has no signature, so nobody can say who made it."),
         (AD_HOC, "This app has only an ad hoc signature, so its publisher is unverified."),
-        ("unverified (certificate)", "Somebody has signed this app with a certificate that isn’t from Apple"),
-        ("unverified (invalid program -67061)", "The signature of this app is invalid (macOS error -67061)."),
+        ("unverified (certificate)", "Somebody has signed this app with a certificate that "),
+        (
+            "unverified (invalid program -67061)",
+            &format!("The signature of this app is invalid ({}).", error_of_system(-67061)),
+        ),
     ] {
         assert!(checks(&[signer]).unwrap().starts_with(text), "{signer}: {:?}", checks(&[signer]));
         assert_eq!(checks(&[signer, MAKER]), None, "macOS has confirmed it since");

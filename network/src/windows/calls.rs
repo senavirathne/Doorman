@@ -185,13 +185,15 @@ impl Calls {
         }
     }
 
-    /// Whether anybody still talks, for IPv4 and IPv6.
+    /// Whether anybody still talks, for IPv4 and IPv6. A question to a name server is over with its answer.
     pub fn go_on(&self) -> [bool; 2] {
         const LONGEST_PAUSE: Duration = Duration::from_secs(20);
-        let is_recent = |partner: &Partner| partner.last.elapsed() < LONGEST_PAUSE;
+        let talks = |(server, partner): (&SocketAddr, &Partner)| {
+            server.port() != QUESTIONS && partner.last.elapsed() < LONGEST_PAUSE
+        };
         let open = self.open.lock().unwrap();
-        let mut talking = open.iter().filter(|(_, call)| call.partners.lock().unwrap().values().any(is_recent));
-        let families: Vec<bool> = talking.by_ref().map(|(key, _)| key.app.is_ipv4()).collect();
+        let talking = open.iter().filter(|(_, call)| call.partners.lock().unwrap().iter().any(talks));
+        let families: Vec<bool> = talking.map(|(key, _)| key.app.is_ipv4()).collect();
         [families.contains(&true), families.contains(&false)]
     }
 

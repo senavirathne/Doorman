@@ -12,6 +12,7 @@ pub(crate) use text::is_saved_state;
 use crate::files::{delete, read_if_there, read_text, replace};
 use crate::profiles::Chosen;
 use crate::question::sentences;
+use crate::words::PC;
 use crate::{
     AiApps, Changes, Choice, Command, ListName, ListSource, ListsInUse, LogLimit, LogSize, Moment, OwnLists,
     ProfileName, Profiles, ProxyName, Rules, Settings, Step, StreamingAddress, StreamingSites, VERSION,
@@ -93,7 +94,7 @@ impl Snapshot {
         // Root alone can read which proxies there are. Those that the present rules use are there.
         notes.extend(self.proxies().difference(&present.proxies()).map(|name| {
             format!(
-                "Some connections go through the proxy {name} then. No file has its address, so if this Mac doesn’t have \
+                "Some connections go through the proxy {name} then. No file has its address, so if this {PC} doesn’t have \
                  it, add it: doorman proxy add {name} <address>"
             )
         }));

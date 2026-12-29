@@ -6,8 +6,8 @@ use std::fs;
 
 use doorman::{
     AiChanges, Blocklist, BlocklistStatus, Countries, Filter, GUIDE, HELP, LIST_FORMAT, LogLimit, LoggedConnection,
-    Moment, OWN_PAGES, Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, Snapshot, VERSION,
-    Warning, WarningKind, command_line, csv, question_for_ai, summarize,
+    Moment, OS, OWN_PAGES, Options, OwnList, PC, Period, Prompt, Purpose, RELEASES, Rules, Settings, Snapshot, VERSION,
+    Warning, WarningKind, command_line, csv, error_of_system, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -45,7 +45,7 @@ fn a_page_says_which_version_this_is() {
     fs::write(mac.folder.join("doorman.installed"), "2026-12-22 23:10:05 0.3.0\n2026-12-25 18:20:30 0.7.3\n").unwrap();
     let page = mac.click(&mac.open("doorman://window/"), "About");
     let words = texts(&page).join("|");
-    let facts = format!("|Version|{VERSION}|Installed|2026-12-22 23:10|Updated|2026-12-25 18:20|This Mac|macOS");
+    let facts = format!("|Version|{VERSION}|Installed|2026-12-22 23:10|Updated|2026-12-25 18:20|This {PC}|{OS}");
     assert!(words.contains(&facts) && words.contains("|License|MIT|"), "{words}");
     assert!(words.contains("Permission is hereby granted, free of charge") && page.contains("<nav"), "{page}");
     assert_eq!(link(&page, "Other licenses…").as_deref(), Some("web?licenses"));
@@ -560,7 +560,7 @@ fn an_explanation_says_when_macos_has_confirmed_the_maker() {
     let words = texts(&page).join("|");
     for text in [
         "|App by|Anthropic PBC (Q6L2SF6YDW)|macOS confirmed that today 09:06.|",
-        "|Signature not checked · macOS error -67068, today 09:07.|",
+        &format!("|Signature not checked · {}, today 09:07.|", error_of_system(-67068)),
         "Anthropic, who made the app too",
     ] {
         assert!(words.contains(text), "{text}: {words}");
@@ -2720,7 +2720,10 @@ fn says_when_the_clipboard_has_no_list() {
 fn the_format_can_be_copied() {
     let mac = FakeDesktop::new("format", "allow * *\n", &[]);
     let page = mac.click(&mac.open("doorman://window/?blocklists"), "Copy the format for an AI");
-    assert!(mac.copied.borrow().contains(LIST_FORMAT) && page.contains("Copied. Paste it into a chat"), "{page}");
+    assert!(
+        mac.copied.borrow().contains(LIST_FORMAT.as_str()) && page.contains("Copied. Paste it into a chat"),
+        "{page}"
+    );
 }
 
 #[test]
@@ -2736,7 +2739,7 @@ fn an_ai_can_learn_the_commands() {
         assert!(Options::parse(words).is_ok(), "{command}");
     }
     let page = mac.click(&page, "Copy the instructions");
-    assert!(mac.copied.borrow().ends_with(HELP) && page.contains("Copied."), "{page}");
+    assert!(mac.copied.borrow().ends_with(HELP.as_str()) && page.contains("Copied."), "{page}");
 }
 
 #[test]

@@ -374,6 +374,35 @@ impl Kind {
     /// What a new profile of this kind starts with.
     pub(crate) fn first_rules(self) -> &'static str {
         match self {
+            // Its services share one program, so only these sites are open to them.
+            Self::AllowList if cfg!(windows) => {
+                r"# Only what the rules below allow may connect.
+block * *
+
+# Windows finds out with the first whether a network works, and gets the list of those who make certificates from the other.
+allow C:\Windows\System32\svchost.exe *.msftconnecttest.com
+allow C:\Windows\System32\svchost.exe ctldl.windowsupdate.com
+"
+            }
+            // Not all of its folder, because it has programs there that any script can use, such as curl.
+            Self::Ask if cfg!(windows) => {
+                r"# Doorman asks about each app that the rules below don't cover. These are Windows itself.
+allow C:\Windows\explorer.exe *
+allow C:\Windows\ImmersiveControlPanel *
+allow C:\Windows\SystemApps *
+allow C:\Windows\UUS *
+allow C:\Windows\System32\backgroundTaskHost.exe *
+allow C:\Windows\System32\lsass.exe *
+allow C:\Windows\System32\MoUsoCoreWorker.exe *
+allow C:\Windows\System32\ntoskrnl.exe *
+allow C:\Windows\System32\SIHClient.exe *
+allow C:\Windows\System32\smartscreen.exe *
+allow C:\Windows\System32\spoolsv.exe *
+allow C:\Windows\System32\svchost.exe *
+allow C:\ProgramData\Microsoft\Windows Defender *
+allow C:\Program Files\Windows Defender *
+"
+            }
             Self::AllowList => {
                 "\
 # Only what the rules below allow may connect.

@@ -47,7 +47,7 @@ impl<D: Desktop> Pages<D> {
                 return Err(NOT_A_LIST.to_string());
             }
             let list = OwnList::from(text.as_str());
-            if text.contains(LIST_FORMAT) {
+            if text.contains(LIST_FORMAT.as_str()) {
                 return Err("This is the question for the AI. Copy its answer instead.".to_string());
             }
             if list.lines().next().is_none() {

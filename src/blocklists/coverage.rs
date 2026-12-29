@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::{Line, OwnList};
+use crate::words::OS;
 use crate::{AppPath, Connection, LoggedConnection};
 
 /// How many connections each line of a list covers.
@@ -55,7 +56,7 @@ impl<'a> LineCoverage<'a> {
             programs.map(AppPath::name).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ")
         };
         let (others, macos) = (names(false), names(true));
-        let macos = if macos.is_empty() { macos } else { format!("parts of macOS: {macos}") };
+        let macos = if macos.is_empty() { macos } else { format!("parts of {OS}: {macos}") };
         [others, macos].into_iter().filter(|names| !names.is_empty()).collect()
     }
 }

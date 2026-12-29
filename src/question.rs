@@ -7,6 +7,7 @@ use form_urlencoded::Serializer;
 
 use crate::ai::SHELLS;
 use crate::firewall::random_code;
+use crate::words::{BE_ADMINISTRATOR, OS, PC};
 use crate::{
     Action, App, AppPath, Changes, Choice, Command, Destination, End, Host, Kind, LogLimit, LogSize, Moment,
     NotChanged, Part, Pause, ProfileName, Profiles, ProxyPlace, ProxyRule, Reset, Rule, Setting, Signer, SpeedLimit,
@@ -43,8 +44,9 @@ impl Question {
             _ => (None, sentences(std::slice::from_ref(step), changes, log)?),
         };
         if state.is_none() && asked.len() > CHANGES {
-            let advice = "Make fewer changes at once, or put sudo in front of the command.";
-            return Err(format!("That is too much for one question. {advice}"));
+            return Err(format!(
+                "That is too much for one question. Make fewer changes at once, or {BE_ADMINISTRATOR}."
+            ));
         }
         let by = match by {
             "" => String::new(),
@@ -111,7 +113,7 @@ impl Question {
         } else if signer.is_conclusive() {
             format!("let {app} go on with its rules, although nobody can confirm any more who made it")
         } else {
-            format!("let {app} go on with its rules until Doorman starts again, although macOS can’t check it")
+            format!("let {app} go on with its rules until Doorman starts again, although {OS} can’t check it")
         };
         Self { text: printable(&text), list: None }
     }
@@ -174,7 +176,7 @@ impl Ask {
         match reply.split_once(' ').unwrap_or((reply, "")) {
             ("yes", code) if code == self.code => Ok(()),
             ("no", "") => Err(NotChanged::Cancelled),
-            ("problem", problem) => Err(NotChanged::Problem(format!("macOS can’t ask for the approval: {problem}"))),
+            ("problem", problem) => Err(NotChanged::Problem(format!("{OS} can’t ask for the approval: {problem}"))),
             _ => Err(NotChanged::Problem("Doorman couldn’t ask for the approval, so nothing has changed.".to_string())),
         }
     }
@@ -475,7 +477,7 @@ impl Change {
                 Setting::Mode(mode) => format!("use the {mode} mode"),
                 Setting::Pin(true) => "keep its menu open".to_string(),
                 Setting::Pin(false) => "let its menu close again".to_string(),
-                Setting::Theme(Theme::System) => "use the theme of the Mac".to_string(),
+                Setting::Theme(Theme::System) => format!("use the theme of the {PC}"),
                 Setting::Theme(theme) => format!("use the {theme} theme"),
                 Setting::Warnings(Warnings::Off) => "no longer warn you".to_string(),
                 Setting::Warnings(Warnings::List) => "show warnings only in its window".to_string(),
@@ -508,7 +510,7 @@ fn end(until: End, now: Moment) -> String {
     match until {
         End::At(moment) => moment.brief(now),
         End::Quit => "it quits".to_string(),
-        End::Restart => "the Mac restarts".to_string(),
+        End::Restart => format!("the {PC} restarts"),
     }
 }
 

@@ -16,16 +16,16 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use doorman::{
-    ACTIVITY_SOCKET, About, Activity, AiApps, AiChanges, AppPath, BlocklistStatus, Changes, Command, Connection,
-    Contact, Countries, DayUse, Days, Destination, Dismissed, Exported, Facts, HELP, ListsInUse, Log, LogForm,
-    LogLimit, LogRequest, LogSize, Moment, NotChanged, Options, OwnList, OwnLists, Preview, ProblemReport, Problems,
-    ProfileName, Profiles, Proxies, ProxyTest, Question, Reset, Router, RuleUses, Rules, RulesFile, SHORT_HELP,
-    Settings, Snapshot, Snapshots, State, Status, Step, StreamingSites, Tallies, Timetable, VERSION, Warning,
-    ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv, countries_path, coverage_text,
-    create_private, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv,
-    how_to_go_back, is_root, latest_connections, listed, numbered, problems_path, prompts_text, proxies_text,
-    question_for_ai, read_hidden, read_list, read_text, rule_uses_text, rules_path, schedule_text,
-    streaming_sites_text, uninstalled_text, user_folder, warnings_text,
+    ACTIVITY_SOCKET, About, Activity, AiApps, AiChanges, AppPath, BE_ADMINISTRATOR, BlocklistStatus, Changes, Command,
+    Connection, Contact, Countries, DayUse, Days, Destination, Dismissed, Exported, Facts, HELP, ListsInUse, Log,
+    LogForm, LogLimit, LogRequest, LogSize, Moment, NotChanged, Options, OwnList, OwnLists, PC, Preview, ProblemReport,
+    Problems, ProfileName, Profiles, Proxies, ProxyTest, Question, Reset, Router, RuleUses, Rules, RulesFile,
+    SHORT_HELP, Settings, Snapshot, Snapshots, State, Status, Step, StreamingSites, Tallies, Timetable, VERSION,
+    Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv, countries_path,
+    coverage_text, create_private, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group,
+    groups_csv, how_to_go_back, is_other_user, is_root, latest_connections, listed, numbered, problems_path,
+    prompts_text, proxies_text, question_for_ai, read_hidden, read_list, read_text, rule_uses_text, rules_path,
+    schedule_text, streaming_sites_text, uninstalled_text, user_folder, warnings_text,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -58,30 +58,14 @@ fn run(options: Options, arguments: Vec<String>) -> io::Result<()> {
     if let Command::Import(file) = &step.command {
         preview(&rules, settings, file)?;
     }
-    if is_root() || rules != rules_path() || !step.command.is_change() {
-        return perform(step, &rules);
-    }
     let command = step.command.clone();
-    match change(ACTIVITY_SOCKET, &arguments) {
-        Ok(text) => show(&text)?,
-        // Its password would show up in the list of programs.
-        Err(NotChanged::Unheard(_)) if matches!(step.command, Command::AddProxy(..)) => {
-            return Err(io::Error::other("the firewall is off. Put sudo in front of the command."));
-        }
-        // There is no firewall that could ask, or this user isn't an administrator, so macOS asks for the password of one.
-        Err(NotChanged::Unheard(_)) => {
-            let changes =
-                Changes { rules: &rules, now: Moment::now(), router: &current_router, file: &read_text, settings };
-            let question = Question::new(&step.real(), &changes, None, "").map_err(io::Error::other)?;
-            let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
-            let has_shown_list = matches!(command, Command::Import(_));
-            let answer = ask_administrator(&question.for_password(has_shown_list).map_err(io::Error::other)?, &words);
-            show(&answer.map_err(|problem| match problem.kind() {
-                ErrorKind::Unsupported => io::Error::other("the firewall is off. Put sudo in front of the command."),
-                _ => problem,
-            })?)?;
-        }
-        Err(problem) => return Err(io::Error::other(problem)),
+    if is_root() || rules != rules_path() || !command.is_change() {
+        perform(step, &rules)?;
+    } else {
+        ask_for(step, &arguments, &rules, settings)?;
+    }
+    if is_other_user() || rules != rules_path() {
+        return Ok(());
     }
     // The part that is the user's own
     match command {
@@ -91,9 +75,30 @@ fn run(options: Options, arguments: Vec<String>) -> io::Result<()> {
     }
 }
 
+/// Has the firewall make a change to its own rules.
+fn ask_for(step: Step, arguments: &[String], rules: &Path, settings: Option<Settings>) -> io::Result<()> {
+    let is_off = || io::Error::other(format!("the firewall is off, so {BE_ADMINISTRATOR}"));
+    let has_shown_list = matches!(step.command, Command::Import(_));
+    match change(ACTIVITY_SOCKET, arguments) {
+        Ok(text) => show(&text),
+        // Its password would show up in the list of programs.
+        Err(NotChanged::Unheard(_)) if matches!(step.command, Command::AddProxy(..)) => Err(is_off()),
+        // There is no firewall that could ask, or this user isn't an administrator, so macOS asks for the password of one.
+        Err(NotChanged::Unheard(_)) => {
+            let changes = Changes { rules, now: Moment::now(), router: &current_router, file: &read_text, settings };
+            let question = Question::new(&step.real(), &changes, None, "").map_err(io::Error::other)?;
+            let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+            let answer = ask_administrator(&question.for_password(has_shown_list).map_err(io::Error::other)?, &words);
+            let has_no_way = |problem: &io::Error| problem.kind() == ErrorKind::Unsupported;
+            show(&answer.map_err(|problem| if has_no_way(&problem) { is_off() } else { problem })?)
+        }
+        Err(problem) => Err(io::Error::other(problem)),
+    }
+}
+
 /// Those of the user. Root has neither a menu nor a window, and neither have other rules than those in force.
 fn settings_for(rules: &Path) -> Option<Settings> {
-    (!is_root() && rules == rules_path()).then(|| Settings::load(&user_folder()))
+    (!is_other_user() && rules == rules_path()).then(|| Settings::load(&user_folder()))
 }
 
 /// Shows what loading a state changes.
@@ -115,7 +120,7 @@ fn ask_for_secret(command: &mut Command, mut arguments: Vec<String>) -> io::Resu
     let Some(secret) = proxy.missing_secret() else { return Ok(arguments) };
     let is_address = |argument: &&mut String| argument.parse().as_ref() == Ok(&*proxy);
     let address = arguments.iter_mut().find(is_address).expect("the address is one of the arguments");
-    let advice = format!("Run this command yourself in Terminal, because it asks for the {secret} then.");
+    let advice = format!("Run this command in a terminal yourself, because it asks for the {secret} then.");
     let typed = read_hidden(&format!("Its {secret}: ")).map_err(|_| io::Error::other(advice))?;
     proxy.add_secret(&typed).map_err(io::Error::other)?;
     *address = proxy.with_secrets();
@@ -130,8 +135,8 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
     };
     let (lists, own_lists) = (ListsInUse::new(rules), OwnLists::new(rules));
     match command {
-        Command::Help => show(SHORT_HELP),
-        Command::AllHelp => show(HELP),
+        Command::Help => show(&SHORT_HELP),
+        Command::AllHelp => show(&HELP),
         Command::Run => run_firewall(file(profile)?),
         Command::Quit => quit(),
         Command::Uninstall { everything } => {
@@ -329,7 +334,7 @@ fn facts(profiles: &Profiles, rules: &Path, app: Option<AppPath>) -> Facts {
 
 /// An error for root, whose files the user couldn't change later.
 fn leave_out_sudo(reason: &str) -> io::Result<()> {
-    if is_root() { Err(io::Error::other(format!("leave out sudo, because {reason}"))) } else { Ok(()) }
+    if is_other_user() { Err(io::Error::other(format!("leave out sudo, because {reason}"))) } else { Ok(()) }
 }
 
 fn show_log(LogRequest { days, filter, form }: &LogRequest, rules: &RulesFile) -> io::Result<()> {
@@ -387,7 +392,7 @@ fn show_coverage(list: &OwnList) -> io::Result<()> {
 
 fn current_router() -> io::Result<Router> {
     let routers = Router::read(ACTIVITY_SOCKET).map_err(explain_if_off)?;
-    routers.first().copied().ok_or_else(|| io::Error::other("this Mac isn't on a network"))
+    routers.first().copied().ok_or_else(|| io::Error::other(format!("this {PC} isn't on a network")))
 }
 
 fn explain_if_off(error: io::Error) -> io::Error {

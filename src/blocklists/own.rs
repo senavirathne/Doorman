@@ -1,23 +1,26 @@
 //! Lists that someone has written, or had an AI write.
 
 use std::fmt;
+use std::sync::LazyLock;
 
 use super::Blocklist;
 use super::entry::{Entry, Mistake, entries, split_comment};
 use crate::ListName;
+use crate::words::{OS, for_this_system};
 
 /// Explains the format by an example.
-pub const LIST_FORMAT: &str = include_str!("format.txt");
+pub static LIST_FORMAT: LazyLock<String> = LazyLock::new(|| for_this_system(include_str!("format.txt")));
 
 /// Has an AI answer with a list in this format.
 pub fn format_for_ai() -> String {
     format!(
         "A block list is a code block in the format of Doorman, my firewall. This example explains it:\n\n\
-        ```\n{LIST_FORMAT}```\n\n\
+        ```\n{}```\n\n\
         Give the list a name, and each entry a comment that says what it is. If a program needs other hosts of the \
-        same domain, name the host rather than the domain. Leave out what macOS, its updates or the main purpose of a \
+        same domain, name the host rather than the domain. Leave out what {OS}, its updates or the main purpose of a \
         program needs. For https, name only the host, because encryption hides the rest of the address. Say after the \
-        list what could stop working."
+        list what could stop working.",
+        *LIST_FORMAT
     )
 }
 

@@ -3,6 +3,7 @@
 use std::fmt::{self, Display};
 
 use crate::question::list_of;
+use crate::words::for_this_system;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prompt {
@@ -73,7 +74,8 @@ impl Prompt {
         let commands: Vec<String> = self.commands.iter().map(|command| format!("\"doorman {command}\"")).collect();
         let first = format!("Start with \"doorman help all\", then read {}.", list_of(&commands));
         let rules = EVERY_RULE.replace("{COMMANDS}", &first);
-        self.text.replace("{RULES}", rules.trim_end()).replace("{KEEP IN MIND}", EVERY_HINT.trim_end())
+        let text = self.text.replace("{RULES}", rules.trim_end()).replace("{KEEP IN MIND}", EVERY_HINT.trim_end());
+        for_this_system(&text)
     }
 }
 
@@ -81,8 +83,9 @@ impl Prompt {
 pub fn prompts_text() -> String {
     let line = |Prompt { name, title, purpose, .. }: Prompt| format!("{name:8} {title}\n         {purpose}\n");
     let list: String = Prompt::ALL.into_iter().map(line).collect();
-    list + "\nPaste one into a chat with an AI: doorman prompt blocked | pbcopy\n\
-        If the AI can't use Terminal, add your data: doorman prompt blocked --with-data | pbcopy\n"
+    let advice = "Paste one into a chat with an AI: doorman prompt blocked | pbcopy\n\
+        If the AI can't use Terminal, add your data: doorman prompt blocked --with-data | pbcopy\n";
+    format!("{list}\n{}", for_this_system(advice))
 }
 
 impl Display for Prompt {

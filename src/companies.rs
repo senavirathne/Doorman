@@ -289,7 +289,7 @@ impl Role {
             Self::SignIn => "You may not be able to sign in.",
             Self::Payments => "Buying something can fail, or the app doesn’t know what you have paid for.",
             Self::Updates => "The app may not update itself.",
-            Self::Certificates => "Your Mac can’t find out whether a certificate has been withdrawn.",
+            Self::Certificates => "The app can’t find out whether a certificate has been withdrawn.",
             Self::Service => "The app, or a part of it, may not work.",
             Self::Hosting => "That depends on who has rented it.",
         }

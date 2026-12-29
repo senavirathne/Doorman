@@ -9,6 +9,7 @@ use std::str::FromStr;
 
 use sha2::{Digest, Sha256};
 
+use crate::words::{OS, error_of_system};
 use crate::{AppPath, Invalid};
 
 const FILE: &str = "signers";
@@ -183,7 +184,7 @@ impl Unverified {
         let meaning = match self {
             Self::AdHoc | Self::Certificate => "publisher unverified".to_string(),
             Self::Unsigned => "publisher unknown".to_string(),
-            Self::Invalid { code, .. } | Self::Unavailable { code, .. } => format!("macOS error {code}"),
+            Self::Invalid { code, .. } | Self::Unavailable { code, .. } => error_of_system(code),
             Self::Quit => "the program had quit".to_string(),
             Self::Legacy => "reason unavailable".to_string(),
         };
@@ -193,6 +194,7 @@ impl Unverified {
     pub fn name(self) -> &'static str {
         match self {
             Self::AdHoc => "Ad hoc signature",
+            Self::Certificate if cfg!(windows) => "Certificate not trusted",
             Self::Certificate => "Certificate not from Apple",
             Self::Unsigned => "No signature",
             Self::Invalid { .. } => "Invalid signature",
@@ -228,7 +230,7 @@ impl SignerQuestion {
         let (name, label) = (app.name(), now.label());
         if !now.is_conclusive() {
             return Self {
-                title: format!("Doorman: macOS can’t check who signed “{name}”"),
+                title: format!("Doorman: {OS} can’t check who signed “{name}”"),
                 text: format!(
                     "{app}\nIt was signed by {before} before. Now: {label}.\n\nThat can happen after an update. If so, \
                      quit the app and open it again. If you allow it, it can use its rules until Doorman starts again."

@@ -68,6 +68,7 @@ mod terminal;
 mod throttle;
 mod tunnel;
 mod warnings;
+mod words;
 
 pub(crate) use about::ISSUES;
 pub use about::{About, GUIDE, OWN_PAGES, RELEASES, VERSION};
@@ -133,8 +134,8 @@ pub use sockets::{Socket, older_connections, sender, sockets};
 pub use speed::{Speed, SpeedLimit};
 pub use streaming::{HeavyAddress, StreamingAddress, StreamingSites, heavy_addresses, typed_address, typed_site};
 pub use system::{
-    ACTIVITY_SOCKET, LocalClient, LocalListener, LocalStream, countries_path, create_private, is_root, problems_path,
-    read_hidden, records_path, rules_path,
+    ACTIVITY_SOCKET, LocalClient, LocalListener, LocalStream, countries_path, create_private, is_other_user, is_root,
+    problems_path, read_hidden, records_path, rules_path,
 };
 pub use terminal::{
     Status, ai_changes_text, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,
@@ -142,3 +143,4 @@ pub use terminal::{
 };
 pub use tunnel::{ServerStream, Target};
 pub use warnings::{Dismissed, Warning, WarningKind, warnings_text};
+pub use words::{BE_ADMINISTRATOR, OS, PC, WORDS_ON_WINDOWS, error_of_system, for_windows};

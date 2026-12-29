@@ -1,6 +1,6 @@
 //! Lists that someone has written, or had an AI write.
 
-use doorman::{LIST_FORMAT, OwnList};
+use doorman::{LIST_FORMAT, OwnList, for_windows};
 
 const ANSWER: &str = "\
 Here is a block list for your Mac:
@@ -62,8 +62,11 @@ fn lines_can_be_left_out() {
 /// The description that the AI gets is a list itself.
 #[test]
 fn the_format_describes_itself() {
-    let list = OwnList::from(LIST_FORMAT);
-    assert!(list.mistakes.is_empty(), "{:?}", list.mistakes);
-    assert_eq!((list.name.as_ref().unwrap().to_string().as_str(), list.lines().count()), ("Ads and trackers", 8));
-    assert!(include_str!("../docs/guide.md").contains(LIST_FORMAT), "the guide shows the same example");
+    for format in [LIST_FORMAT.clone(), for_windows(&LIST_FORMAT)] {
+        let list = OwnList::from(format.as_str());
+        assert!(list.mistakes.is_empty(), "{:?}", list.mistakes);
+        assert_eq!((list.name.as_ref().unwrap().to_string().as_str(), list.lines().count()), ("Ads and trackers", 8));
+    }
+    let is_in_the_guide = include_str!("../docs/guide.md").contains(LIST_FORMAT.as_str());
+    assert!(is_in_the_guide || cfg!(windows), "it shows the same example, for a Mac");
 }

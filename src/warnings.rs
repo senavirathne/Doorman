@@ -12,6 +12,7 @@ use crate::files::delete;
 use crate::question::list_of;
 use crate::rule::is_local;
 use crate::site::domain_of;
+use crate::words::error_of_system;
 use crate::{
     Action, Advice, App, AppPath, Contact, Day, Destination, Host, Invalid, Rule, Signatures, Signer, Unverified,
     command_line, imitated, is_browser,
@@ -173,12 +174,15 @@ fn about_signature(reason: Unverified) -> String {
              build themselves. {advice}"
         ),
         Unverified::Certificate => format!(
-            "Somebody has signed this app with a certificate that isn’t from Apple, so its publisher is unverified. That \
-             is usual for apps that a company makes for itself. {advice}"
+            "Somebody has signed this app with a certificate that {}, so its publisher is unverified. That is usual for \
+             apps that a company makes for itself. {advice}",
+            if cfg!(windows) { "Windows doesn’t trust" } else { "isn’t from Apple" }
         ),
         Unverified::Invalid { code, .. } => format!(
-            "The signature of this app is invalid (macOS error {code}). Somebody has changed the app after it was signed, \
-             or Apple has taken its certificate back. Install it again from its maker, or block it."
+            "The signature of this app is invalid ({}). Somebody has changed the app after it was signed, \
+             or {} has taken its certificate back. Install it again from its maker, or block it.",
+            error_of_system(code),
+            if cfg!(windows) { "someone" } else { "Apple" }
         ),
         _ => format!("This app has no signature, so nobody can say who made it. {advice}"),
     }

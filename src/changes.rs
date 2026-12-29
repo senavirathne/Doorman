@@ -320,8 +320,8 @@ fn check_end(end: Moment, now: Moment) -> Result<(), String> {
 }
 
 /// For whoever wants to import a saved state as a list.
-pub(crate) const NOT_A_LIST: &str = "This is a saved state of Doorman, not a block list. Load it under Settings, or in \
-    Terminal with “doorman import <file>”.";
+pub(crate) const NOT_A_LIST: &str = "This is a saved state of Doorman, not a block list. Load it under Settings, or in a \
+    terminal with “doorman import <file>”.";
 
 /// Reads the text of a blocklist. An error if there is nothing in it to block.
 pub fn read_list(text: &str, name: &Path) -> io::Result<OwnList> {

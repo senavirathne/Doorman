@@ -3,9 +3,9 @@
 use std::fmt;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use crate::Moment;
+use crate::system::this_system;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const LICENSE: &str = include_str!("../LICENSE");
@@ -31,12 +31,13 @@ impl About {
     pub fn load(rules: &Path) -> Self {
         let text = fs::read_to_string(rules.with_extension("installed")).unwrap_or_default();
         let mut times = text.lines().filter_map(|line| line.rsplit_once(' ')?.0.parse().ok());
-        Self { installed: times.next(), updated: times.next_back(), system: system() }
+        Self { installed: times.next(), updated: times.next_back(), system: this_system() }
     }
 
     /// What it knows, each with its name.
     pub(crate) fn facts(&self) -> Vec<(&'static str, String)> {
-        self.times().chain([("This Mac", self.system.clone()), ("License", "MIT".to_string())]).collect()
+        const HERE: &str = if cfg!(windows) { "This PC" } else { "This Mac" };
+        self.times().chain([(HERE, self.system.clone()), ("License", "MIT".to_string())]).collect()
     }
 
     /// When someone installed and updated it, as far as it knows.
@@ -46,13 +47,6 @@ impl About {
         };
         [("Installed", self.installed), ("Updated", self.updated)].into_iter().filter_map(known)
     }
-}
-
-fn system() -> String {
-    let answer = Command::new("/usr/bin/sw_vers").arg("-productVersion").output();
-    let version = answer.map(|answer| String::from_utf8_lossy(&answer.stdout).trim().to_string()).unwrap_or_default();
-    let chip = if cfg!(target_arch = "aarch64") { "Apple silicon" } else { "Intel" };
-    format!("macOS {version}, {chip}")
 }
 
 impl fmt::Display for About {

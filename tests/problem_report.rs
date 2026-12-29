@@ -2,7 +2,7 @@
 
 use std::io;
 
-use doorman::{About, Facts, LoggedConnection, MailAddress, ProblemReport, State, VERSION, latest_connections};
+use doorman::{About, Facts, LoggedConnection, MailAddress, PC, ProblemReport, State, VERSION, latest_connections};
 
 /// Of a Mac whose own addresses are 192.168.1.5 and 2001:db8::5, and that knows the network of a hotel.
 fn facts() -> Facts {
@@ -120,8 +120,8 @@ fn leaves_out_who_and_where_someone_is() {
         (r"C:\Users\Ada Lovelace\Tools\Chat.exe is slow", r"~\Tools\Chat.exe is slow"),
         (r"“C:\Users\Ada” and c:\users\Public\Chat.exe", r"“~” and c:\users\Public\Chat.exe"),
         ("D:/Users/Ada is full", "~ is full"),
-        ("from 192.168.1.5:50123 or 2001:db8::5.", "from [this Mac]:50123 or [this Mac]."),
-        ("from [2001:db8::5]:443 to 93.184.216.34", "from [[this Mac]]:443 to 93.184.216.34"),
+        ("from 192.168.1.5:50123 or 2001:db8::5.", &format!("from [this {PC}]:50123 or [this {PC}].")),
+        ("from [2001:db8::5]:443 to 93.184.216.34", &format!("from [[this {PC}]]:443 to 93.184.216.34")),
         ("at Hotel Zur Post, a4:91:b1:00:11:22", "at [network], [router]"),
         ("Hotel Zur Postbank isn't a network", "Hotel Zur Postbank isn't a network"),
         ("socks5://anna:secret@example.com:1080", "socks5://[name and password]@example.com:1080"),

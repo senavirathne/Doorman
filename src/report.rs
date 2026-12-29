@@ -10,6 +10,7 @@ use crate::arrange::sort;
 use crate::blocklists::title;
 use crate::calendar::duration;
 use crate::connection_log::short_names;
+use crate::words::{OS, PC};
 use crate::{
     Action, AppPath, Column, Connection, Countries, Country, Day, Downloaded, Exported, Host, LoggedConnection, Moment,
     OpenTimes, Order, Prompt, ProxyName, Range, Rule, Rules, Signatures, Signer, Speed, SpeedUnit, format_for_ai, size,
@@ -549,10 +550,10 @@ pub fn question_for_ai(filter: &Filter) -> String {
         return format!("{}\n{left_out}The connections:\n\n", Prompt::BLOCKED.text());
     }
     format!(
-        "These are the connections that programs on my Mac made or tried to make, as recorded by the firewall \
+        "These are the connections that programs on my {PC} made or tried to make, as recorded by the firewall \
         Doorman. Each line is one program and one destination. \"started by\" names the programs and scripts \
-        that led to it, the nearest first, and is empty if macOS started it. \"signed by\" is the developer whose \
-        certificate the program has, or what macOS says instead. \"Signature not checked\" and \"Legacy result\" say \
+        that led to it, the nearest first, and is empty if {OS} started it. \"signed by\" is the developer whose \
+        certificate the program has, or what {OS} says instead. \"Signature not checked\" and \"Legacy result\" say \
         nothing about the program. \"country\" comes from public records about the address, and can be the \
         company's rather than the server's. \"seconds open\" is how long the program was connected there. HTTPS hides everything of a URL but the host. If a line is about several \
         hosts, such as *.example.com or 203.0.113.0/24, the other columns are about the latest.\n\n\

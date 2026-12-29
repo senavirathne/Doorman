@@ -6,6 +6,7 @@ use std::mem;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::ptr;
 
 use tokio::net::UnixListener;
@@ -82,6 +83,19 @@ pub(crate) fn random<const LENGTH: usize>() -> [u8; LENGTH] {
 /// A new file that only its owner and administrators can read. It fails if there is one.
 pub fn create_private(file: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).mode(0o600).open(file)
+}
+
+/// Such as `macOS 26.1, Apple silicon`.
+pub(crate) fn this_system() -> String {
+    let answer = Command::new("/usr/bin/sw_vers").arg("-productVersion").output();
+    let version = answer.map(|answer| String::from_utf8_lossy(&answer.stdout).trim().to_string()).unwrap_or_default();
+    let chip = if cfg!(target_arch = "aarch64") { "Apple silicon" } else { "Intel" };
+    format!("macOS {version}, {chip}")
+}
+
+/// Whether this program works for somebody else than the person at the screen, whose files it shouldn't touch.
+pub fn is_other_user() -> bool {
+    is_root()
 }
 
 /// Whether this program may do everything itself.

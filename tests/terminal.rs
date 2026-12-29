@@ -1,8 +1,8 @@
 //! What the `doorman` command shows.
 
 use doorman::{
-    Activity, BlocklistStatus, Countries, DayUse, ListSource, LoggedConnection, OwnList, Profile, Profiles, Purpose,
-    Router, RuleUses, Rules, SpeedUnit, Status, blocklists_text, by_country, countries_csv, coverage_text,
+    Activity, BlocklistStatus, Countries, DayUse, ListSource, LoggedConnection, OS, OwnList, Profile, Profiles,
+    Purpose, Router, RuleUses, Rules, SpeedUnit, Status, blocklists_text, by_country, countries_csv, coverage_text,
     data_of_days_csv, data_of_hosts_text, data_text, rule_uses_text, summarize,
 };
 
@@ -144,17 +144,19 @@ connections  last        rule
 #[test]
 fn shows_what_a_list_would_have_blocked() {
     let list = OwnList::from("ads.com  # ads\nexample.org\nhttps://example.com/ads\n");
-    let expected = "\
+    let expected = format!(
+        "\
 It covers 3 of the 4 connections of the last 30 days.
 
 connections  entry
           3  ads.com  # ads
              by curl
-             by parts of macOS: nsurlsessiond
+             by parts of {OS}: nsurlsessiond
       never  example.org
 Line 3 can't be used: https://example.com/ads
   HTTPS hides everything after the host. To block the whole site, write example.com.
-";
+"
+    );
     assert_eq!(coverage_text(&list, Some(&list.coverage(log())), 30), expected);
 }
 

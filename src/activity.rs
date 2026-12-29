@@ -8,6 +8,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
+use crate::words::PC;
 use crate::{Action, DataUse, Invalid, LimitUse, LocalStream, Moment, PlaceUse, Rule};
 
 const LIMIT: usize = 200;
@@ -58,8 +59,8 @@ impl Activity {
     /// Asks a running firewall.
     pub fn read(socket: impl AsRef<Path>) -> io::Result<Self> {
         let text = ask(socket.as_ref(), "activity")?;
-        let problem = "the firewall seems to have another version, so restart this Mac";
-        text.parse().map_err(|_| io::Error::new(io::ErrorKind::InvalidData, problem))
+        let problem = |_| format!("the firewall seems to have another version, so restart this {PC}");
+        text.parse().map_err(|error| io::Error::new(io::ErrorKind::InvalidData, problem(error)))
     }
 
     /// Has a running firewall count the data of the session from zero.

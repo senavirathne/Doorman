@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use doorman::{About, VERSION};
+use doorman::{About, OS, PC, VERSION};
 
 /// The text that the installer has written about this name, next to the rules.
 fn about(name: &str, installed: Option<&str>) -> About {
@@ -36,7 +36,7 @@ fn its_text_has_what_a_report_needs() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[0], format!("Doorman {VERSION}"));
     assert_eq!(lines[1..3], ["Installed: 2026-12-22 23:10", "Updated: 2026-12-25 18:20"]);
-    assert!(lines[3].starts_with("This Mac: macOS"), "{text}");
+    assert!(lines[3].starts_with(&format!("This {PC}: {OS}")), "{text}");
     assert_eq!(lines[4..], ["License: MIT"]);
 }
 

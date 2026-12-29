@@ -19,7 +19,7 @@ use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeS
 use tokio::runtime::{Builder, Runtime};
 use tokio::time::{Instant, sleep, timeout};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_PIPE_BUSY, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree, S_OK,
+    CloseHandle, ERROR_PIPE_BUSY, ERROR_SUCCESS, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree, S_OK,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -34,10 +34,11 @@ use windows_sys::Win32::System::Console::{
     ENABLE_ECHO_INPUT, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
 };
 use windows_sys::Win32::System::Pipes::GetNamedPipeClientSessionId;
+use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath};
-use windows_sys::core::BOOL;
+use windows_sys::core::{BOOL, PCWSTR};
 use windows_sys::w;
 
 use crate::{Day, Moment};
@@ -218,6 +219,34 @@ pub fn create_private(file: &Path) -> io::Result<File> {
         LocalFree(descriptor);
         result
     }
+}
+
+/// Such as `Windows 11 Pro 24H2, Intel/AMD`.
+pub(crate) fn this_system() -> String {
+    const FIRST_WINDOWS_11: u32 = 22000;
+    let [name, release, build] = [w!("ProductName"), w!("DisplayVersion"), w!("CurrentBuild")].map(about_windows);
+    // In this place, Windows 11 has kept the name of the one before.
+    let is_newer = build.parse().is_ok_and(|build: u32| build >= FIRST_WINDOWS_11);
+    let name = if is_newer { name.replace("Windows 10", "Windows 11") } else { name };
+    let chip = if cfg!(target_arch = "aarch64") { "ARM" } else { "Intel/AMD" };
+    format!("{}, {chip}", format!("{name} {release}").trim())
+}
+
+fn about_windows(value: PCWSTR) -> String {
+    const PLACE: PCWSTR = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let mut text = [0u16; 128];
+    let mut length = size_of_val(&text) as u32;
+    let (buffer, kind) = (text.as_mut_ptr().cast(), ptr::null_mut());
+    // SAFETY: the buffer has the stated length, in bytes.
+    let result = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, PLACE, value, RRF_RT_REG_SZ, kind, buffer, &mut length) };
+    let text = if result == ERROR_SUCCESS { text.split(|&letter| letter == 0).next() } else { None };
+    String::from_utf16_lossy(text.unwrap_or_default())
+}
+
+/// Whether this program works for somebody else than the person at the screen. On Windows, an administrator is still the same
+/// person.
+pub fn is_other_user() -> bool {
+    false
 }
 
 /// Whether this program may do everything itself, because someone has started it as an administrator.
