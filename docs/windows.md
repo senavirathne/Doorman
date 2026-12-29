@@ -126,7 +126,7 @@ In both cases, GitHub builds what gets signed, and a person approves each versio
 ## What stays as a limit
 
 - **An encrypted name (ECH)** hides the site. Doorman then shows an unknown site.
-- **An app that says its site late** gets an unknown one after 5 seconds, so a rule for that site doesn't stop it. The shared firewall of step 2 has to check the name whenever it comes.
+- **An app that says its site late** gets an unknown one after 5 seconds, so a rule for that site doesn't stop it. That is only so in the trial. The firewall that Windows will share with the Mac checks the name whenever it comes.
 - **After installing Doorman next to a VPN whose service keeps the first place,** sites can't be blocked while that VPN is on, until Windows starts again.
 - **With several ways out at once,** such as a company's VPN next to the usual network, the stricter answer counts. An app that is only blocked in public networks is then blocked everywhere, if one of the two is public.
 - **Code of another firewall in the filter** can't be copied. Doorman then steps aside if it blocks the way.
