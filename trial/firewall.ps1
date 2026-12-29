@@ -4,10 +4,10 @@
 $network = 'Doorman test network'
 $world = Start-Trial world 'world', 200, 5, 900
 
-# Each rule has an app of its own.
+# Each rule has an app of its own. Some of them make calls (UDP), and all others load a site.
 $apps = [ordered]@{}
 function Add-App([string]$name, [hashtable]$rule) {
-    Copy-Item $curl "$out/$name.exe" -Force
+    Copy-Item $(if ($name -match 'calls$') { $trial } else { $curl }) "$out/$name.exe" -Force
     $apps[$name] = (Resolve-Path "$out/$name.exe").Path
     if ($rule) { New-NetFirewallRule -DisplayName "Trial: $name" -Direction Outbound -Program $apps[$name] @rule | Out-Null }
 }
@@ -20,6 +20,12 @@ Add-App 'blocked over IPv6' @{ Action = 'Block'; RemoteAddress = '2001:db8::/32'
 Add-App 'blocked at port 80' @{ Action = 'Block'; Protocol = 'TCP'; RemotePort = 80 }
 Add-App 'blocked at port 443' @{ Action = 'Block'; Protocol = 'TCP'; RemotePort = 443 }
 Add-App 'blocked over Wi-Fi' @{ Action = 'Block'; InterfaceType = 'Wireless' }
+Add-App 'free, calls'
+Add-App 'blocked, calls' @{ Action = 'Block' }
+Add-App 'blocked over UDP, calls' @{ Action = 'Block'; Protocol = 'UDP' }
+Add-App 'blocked at port 7, calls' @{ Action = 'Block'; Protocol = 'UDP'; RemotePort = 7 }
+Add-App 'blocked over TCP, calls' @{ Action = 'Block'; Protocol = 'TCP' }
+Add-App 'allowed over UDP, calls' @{ Action = 'Allow'; Protocol = 'UDP' }
 Add-App 'allowed' @{ Action = 'Allow' }
 # Windows runs the apps from its store like this.
 $apps['from the store'] = $trial, 'contained', 'internet', $curl
@@ -28,6 +34,10 @@ $apps['from the store, may not use the internet'] = $trial, 'contained', 'nothin
 New-NetFirewallRule -DisplayName 'Trial: Doorman' -Direction Outbound -Program (Resolve-Path $trial).Path -Action Allow | Out-Null
 
 function Test-App([string]$name, [string]$address = '198.18.0.10') {
+    if ($name -match 'calls$') {
+        $null = & $apps[$name] answers ($address -replace '[\[\]]') 0.2 2>&1
+        return $LASTEXITCODE -eq 0
+    }
     $program = @($apps[$name])[0]
     $words = @($apps[$name] | Select-Object -Skip 1)
     [bool]((& $program @words --silent --show-error --max-time 5 --resolve "open.test:80:$address" http://open.test/ 2>&1) -match 'This is open')
@@ -87,7 +97,7 @@ $everything = '--block-to', '198.18.0.0/15', '--block-to', '2001:db8::/32', '--s
 $others = [ordered]@{
     'with the kill switch of a VPN that is on' = '--permit-through', $network
     'with the kill switch of a VPN that is off' = @()
-    'with a firewall that only lets chosen apps through' = '--permit-app', $apps['free'], '--permit-app', $apps['blocked'], '--permit-app', (Resolve-Path $trial).Path
+    'with a firewall that only lets chosen apps through' = '--permit-app', $apps['free'], '--permit-app', $apps['blocked'], '--permit-app', $apps['free, calls'], '--permit-app', (Resolve-Path $trial).Path
 }
 foreach ($when in $others.Keys) {
     $filter = Start-Trial filter (@('filter') + $others[$when] + $everything)
