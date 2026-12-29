@@ -1,9 +1,9 @@
 diff --git a/trial/both.ps1 b/trial/both.ps1
 new file mode 100644
-index 0000000..9231b07
+index 0000000..54ef878
 --- /dev/null
 +++ b/trial/both.ps1
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,47 @@
 +# Temporary: where do packets get lost with both directions at once?
 +param([string]$priority, [int]$seed)
 +. $PSScriptRoot/common.ps1
@@ -12,16 +12,18 @@ index 0000000..9231b07
 +if ($priority -eq 'high') { $env:TRY_PRIORITY = 1 }
 +$world = Start-Trial world 'world', 100, 10, 2400
 +$variants = [ordered]@{
-+    'without'             = $null
-+    'as it is'            = @{}
-+    'block 64'            = @{ TRY_BLOCK = 64 }
-+    'send 1024'           = @{ TRY_SEND = 1024 }
-+    'block 64, send 1024' = @{ TRY_BLOCK = 64; TRY_SEND = 1024 }
++    'without'                  = $null
++    'as it is'                 = @{}
++    '64, send 256'             = @{ TRY_BLOCK = 64; TRY_SEND = 256 }
++    '64, send 512'             = @{ TRY_BLOCK = 64; TRY_SEND = 512 }
++    '64, send 1024'            = @{ TRY_BLOCK = 64; TRY_SEND = 1024 }
++    '64, send 1024, receive 4096' = @{ TRY_BLOCK = 64; TRY_SEND = 1024; TRY_RECEIVE = 4096 }
++    '64, send 1024, priority'  = @{ TRY_BLOCK = 64; TRY_SEND = 1024; DOORMAN_PRIORITY = 1 }
 +}
 +function Get-Line { , @(Get-Content "$out/world.txt" | Select-String '^line ' | ForEach-Object { , [double[]]($_.Line -split ' ' | Select-Object -Skip 1) }) }
 +$results = @{}
 +$random = [Random]::new($seed)
-+foreach ($round in 1..10) {
++foreach ($round in 1..9) {
 +    foreach ($name in $variants.Keys | Sort-Object { $random.Next() }) {
 +        $doorman = $null
 +        if ($null -ne $variants[$name]) {
@@ -45,7 +47,7 @@ index 0000000..9231b07
 +}
 +foreach ($name in $variants.Keys) {
 +    $mean = { param($what) ($results[$name] | Measure-Object $what -Average).Average }
-+    Write-Host ("== {0,-20} down {1:0.0} up {2:0.0} sum {3:0.0} | small: {4:0.0} ms, {5:0.0} lost | still {6:0} ms | line lost up {7:0} ({8:0.0} small), down {9:0} ({10:0.0} small) | late up {11:0.0} ms, {12:0} times, down {13:0.0} ms, {14:0} times" -f $name, (& $mean down), (& $mean up), ((& $mean down) + (& $mean up)), (& $mean slow), (& $mean lost), (& $mean still), (& $mean up_lost), (& $mean up_small), (& $mean down_lost), (& $mean down_small), (& $mean up_late), (& $mean up_times), (& $mean down_late), (& $mean down_times))
++    Write-Host ("== {0,-28} down {1:0.0} up {2:0.0} sum {3:0.0} | small: {4:0.0} ms, {5:0.0} lost | still {6:0} ms | line lost up {7:0} ({8:0.0} small), down {9:0} ({10:0.0} small) | late up {11:0.0} ms, {12:0} times, down {13:0.0} ms, {14:0} times" -f $name, (& $mean down), (& $mean up), ((& $mean down) + (& $mean up)), (& $mean slow), (& $mean lost), (& $mean still), (& $mean up_lost), (& $mean up_small), (& $mean down_lost), (& $mean down_small), (& $mean up_late), (& $mean up_times), (& $mean down_late), (& $mean down_times))
 +    Write-Host "   down $(($results[$name].down | ForEach-Object { '{0:0}' -f $_ }) -join ' ') | up $(($results[$name].up | ForEach-Object { '{0:0}' -f $_ }) -join ' ') | small lost $($results[$name].lost -join ' ')"
 +}
 +$world.Kill()
@@ -132,15 +134,18 @@ index d861754..794d0d5 100644
  fn named<T>(what: &str, result: io::Result<T>) -> io::Result<T> {
      result.map_err(|error| io::Error::new(error.kind(), format!("{what}: {error}")))
 diff --git a/trial/src/windows/network.rs b/trial/src/windows/network.rs
-index 0c244f9..db99f8f 100644
+index 0c244f9..cb7f660 100644
 --- a/trial/src/windows/network.rs
 +++ b/trial/src/windows/network.rs
-@@ -206,6 +206,9 @@ pub fn use_interface(socket: &impl AsSocket, is_ipv4: bool, index: u32) -> io::R
+@@ -206,6 +206,12 @@ pub fn use_interface(socket: &impl AsSocket, is_ipv4: bool, index: u32) -> io::R
  pub fn connect(server: SocketAddr, index: u32, first: &[u8]) -> io::Result<TcpStream> {
      let socket = Socket::new(Domain::for_address(server), Type::STREAM, None)?;
      use_interface(&socket, server.is_ipv4(), index)?;
 +    if let Ok(size) = std::env::var("TRY_SEND") {
 +        socket.set_send_buffer_size(size.parse::<usize>().unwrap() << 10)?;
++    }
++    if let Ok(size) = std::env::var("TRY_RECEIVE") {
++        socket.set_recv_buffer_size(size.parse::<usize>().unwrap() << 10)?;
 +    }
      socket.connect(&server.into())?;
      socket.set_tcp_nodelay(true)?; // the app has its own way to collect small amounts
@@ -167,6 +172,22 @@ index 2a8272d..9f62445 100644
              block = vec![0; length * 2]; // most connections never need so much
          }
      }
+diff --git a/trial/src/windows/run.rs b/trial/src/windows/run.rs
+index eb62a40..408605c 100644
+--- a/trial/src/windows/run.rs
++++ b/trial/src/windows/run.rs
+@@ -58,6 +58,11 @@ pub fn run(settings: &Settings) -> io::Result<()> {
+ 
+ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> {
+     let start = Instant::now();
++    if env::var("DOORMAN_PRIORITY").is_ok() {
++        use windows_sys::Win32::System::Threading::{GetCurrentProcess, HIGH_PRIORITY_CLASS, SetPriorityClass};
++        // SAFETY: this handle is always valid.
++        unsafe { assert!(SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS) != 0) };
++    }
+     Filters::take_place()?;
+     let stop = Stop::new()?;
+     let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER)?);
 diff --git a/trial/src/windows/world.rs b/trial/src/windows/world.rs
 index 3f9cc14..45a9fd8 100644
 --- a/trial/src/windows/world.rs

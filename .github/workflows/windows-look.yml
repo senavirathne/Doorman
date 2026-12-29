@@ -14,8 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        priority: [normal, high]
-        seed: [1, 2]
+        priority: [normal]
+        seed: [1, 2, 3, 4]
         machine:
           - { runner: windows-2025, wintun: amd64 }
           - { runner: windows-11-arm, wintun: arm64 }
