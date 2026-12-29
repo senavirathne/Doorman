@@ -401,7 +401,15 @@ def check_through_vpn(when, after=""):
     # Not every VPN has IPv6. Then an app has to notice that it needs IPv4.
     check_vpn("an app that can choose between IPv4 and IPv6 gets there", answers("open.test"))
     check("the blocked site doesn't answer", not answers("blocked.test"))
+    check_firewall()
     check_no_leaks()
+
+
+def check_firewall():
+    """With Doorman, Windows' own firewall has to protect as well as without it, whatever VPN is on."""
+    run("Get-Content $log | Select-String '^rules of others' | Select-Object -Last 1")
+    sites = ["open.test", "only-vpn.test"]
+    check("an app that Windows' own firewall blocks gets nowhere", not any(answers(site, APP_OF_FIREWALL) for site in sites))
 
 
 def check_no_leaks():
@@ -418,7 +426,7 @@ def check_aside(options):
               time_needed.isdigit())
     check("it says why", says("Start-Sleep 2; Get-Content $log", "shuts Doorman out"))
     check("the blocked app gets nowhere", not answers("open.test", BLOCKED_APP))
-    check("an app that Windows' own firewall blocks doesn't either", not answers("open.test", APP_OF_FIREWALL))
+    check_firewall()
     check_no_leaks()
     run(doorman(f"{options} --strict"))
     check("in strict mode, nothing gets out", not answers("open.test") and not answers("only-vpn.test"))
@@ -570,8 +578,6 @@ def test_vpn_app():
     groups = run(GROUPS)
     check("Doorman's filters come first", "ffff Doorman" in groups)
     check_through_vpn("the VPN connects", after=up)
-    # Only while the kill switch is on, Doorman has to overrule what comes after it.
-    print(f"        an app that Windows' own firewall blocks gets through Doorman: {answers('only-vpn.test', APP_OF_FIREWALL)}")
     run("Restart-Service DoormanTrial")
     check_through_vpn("Doorman starts again while the VPN is on")
     check_other_place("at another place")
@@ -582,8 +588,7 @@ def test_vpn_app():
     time_needed = until_sites_answer(30, after=kill_switch_off)
     check_vpn(f"the kill switch is off: sites answer after {time_needed} ms", time_needed.isdigit())
     check("the blocked site doesn't", not answers("blocked.test"))
-    time.sleep(3)
-    check("an app that Windows' own firewall blocks gets nowhere", not answers("open.test", APP_OF_FIREWALL))
+    check_firewall()
     run("Uninstall")
     time_needed = until_sites_answer(30, "only-vpn.test", after=up)
     check(f"without Doorman, the VPN works as before, after {time_needed} ms", time_needed.isdigit())

@@ -24,14 +24,26 @@ Add-App 'allowed' @{ Action = 'Allow' }
 # Doorman's installer makes such a rule. It counts where everything else is blocked.
 New-NetFirewallRule -DisplayName 'Trial: Doorman' -Direction Outbound -Program (Resolve-Path $trial).Path -Action Allow | Out-Null
 
-function Test-App([string]$name, [string]$address = '198.18.0.10') { (Get-Site open.test $address $apps[$name]) -match 'This is open' }
+function Test-App([string]$name, [string]$address = '198.18.0.10') { [bool]((Get-Site open.test $address $apps[$name]) -match 'This is open') }
 
 # Where each app gets, one digit for each address.
 function Get-Answers {
     foreach ($name in $apps.Keys) {
-        $reached = foreach ($address in '198.18.0.10', '198.18.0.11', '[2001:db8::10]') { [int][bool](Test-App $name $address) }
+        $reached = foreach ($address in '198.18.0.10', '198.18.0.11', '[2001:db8::10]') { [int](Test-App $name $address) }
         "$(-join $reached)  $name"
     }
+}
+
+# Windows applies a change a moment after the command. An app that it is about shows when it counts.
+function Set-Network([ValidateSet('Private', 'Public')][string]$kind) {
+    Set-NetConnectionProfile -InterfaceAlias $network -NetworkCategory $kind
+    if (-not (Wait-Until 10 { -not (Test-App "blocked in $($kind.ToLower()) networks") })) { throw "The network isn't $kind" }
+}
+
+# Only for private networks. GitHub's own connection is a public one.
+function Set-Default([ValidateSet('Allow', 'Block')][string]$action) {
+    Set-NetFirewallProfile -Profile Private -DefaultOutboundAction $action
+    if (-not (Wait-Until 10 { (Test-App 'free') -eq ($action -eq 'Allow') })) { throw "The default isn't $action" }
 }
 
 function Start-Doorman { Start-Trial doorman (@('run') + $scope + '--seconds', 300) }
@@ -55,14 +67,13 @@ function Compare-Answers([string]$when) {
 }
 
 Write-Host "== The rules of Windows' own firewall"
-foreach ($kind in 'Private', 'Public') {
-    Set-NetConnectionProfile -InterfaceAlias $network -NetworkCategory $kind
+foreach ($kind in 'Public', 'Private') {
+    Set-Network $kind
     Compare-Answers "in a $($kind.ToLower()) network"
 }
-Set-NetConnectionProfile -InterfaceAlias $network -NetworkCategory Private
-Set-NetFirewallProfile -Profile Private -DefaultOutboundAction Block # GitHub's own connection is public
+Set-Default Block
 Compare-Answers 'if it blocks everything that no rule allows'
-Set-NetFirewallProfile -Profile Private -DefaultOutboundAction Allow
+Set-Default Allow
 
 Write-Host '== The filters of others'
 $everything = '--block-to', '198.18.0.0/15', '--block-to', '2001:db8::/32', '--seconds', 300
@@ -75,9 +86,9 @@ foreach ($when in $others.Keys) {
     $filter = Start-Trial filter (@('filter') + $others[$when] + $everything)
     Compare-Answers $when
     if ($when -match 'is on$') {
-        Set-NetFirewallProfile -Profile Private -DefaultOutboundAction Block
+        Set-Default Block
         Compare-Answers 'the same if Windows blocks everything that no rule allows'
-        Set-NetFirewallProfile -Profile Private -DefaultOutboundAction Allow
+        Set-Default Allow
     }
     $filter.Kill()
     $filter.WaitForExit()
