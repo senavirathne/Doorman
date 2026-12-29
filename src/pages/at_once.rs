@@ -7,7 +7,7 @@ use super::overview::{own_speeds, places};
 use super::review::is_about;
 use super::speed::{for_streaming, speed_of};
 use super::{Desktop, EVERYTHING, Listed, Pages, Query, state, words};
-use crate::{Action, App, Destination, Host, MenuData, ProfileName, Purpose, Rule, Rules, Site, Speed};
+use crate::{Action, App, Destination, Host, MenuData, ProfileName, Purpose, Rule, Rules, Site, Speed, command_line};
 
 type Command = Vec<String>;
 
@@ -25,7 +25,7 @@ impl<D: Desktop> Pages<D> {
         Ok(if let Some(rule) = query.get::<Rule>("rule") {
             vec![rule.words()]
         } else if let Some(limit) = query.text("slow") {
-            shell_words::split(limit).into_iter().collect()
+            command_line::split(limit).into_iter().collect()
         } else if let (Some(app), Some(to), Some(number)) = (&app, &to, query.text("speed")) {
             let speed = speed_of(number, self.settings().speed_unit)?;
             vec![[words(&[&"slow", app, to, &"to"]), split(&speed.to_string())].concat()]

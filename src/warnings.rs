@@ -14,7 +14,7 @@ use crate::rule::is_local;
 use crate::site::domain_of;
 use crate::{
     Action, Advice, App, AppPath, Contact, Day, Destination, Host, Invalid, Rule, Signatures, Signer, Unverified,
-    imitated, is_browser,
+    command_line, imitated, is_browser,
 };
 
 /// The most important ones come first.
@@ -286,14 +286,14 @@ pub fn warnings_text(warnings: &[Warning]) -> String {
     }
     let command = |name: &str, warning: &Warning| {
         let to = warning.to.as_ref().map(ToString::to_string);
-        shell_words::join([name.to_string(), warning.app.to_string()].into_iter().chain(to))
+        command_line::join([name.to_string(), warning.app.to_string()].into_iter().chain(to))
     };
     let text = |warning: &Warning| {
         let more = match warning.kind {
             WarningKind::Scam | WarningKind::Mistake => {
                 Some(format!("  More about it:  doorman {}\n", command("explain", warning)))
             }
-            _ => warning.rule().map(|rule| format!("  To stop it:     doorman {}\n", shell_words::join(rule.words()))),
+            _ => warning.rule().map(|rule| format!("  To stop it:     doorman {}\n", command_line::join(rule.words()))),
         };
         let Warning { text, .. } = warning;
         format!(

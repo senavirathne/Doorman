@@ -10,7 +10,7 @@ use super::overview::icon;
 use super::{Desktop, Pages, Query, brief, mode_switch, navigation, problem_note, state};
 use crate::{
     Action, Advice, App, AppPath, Connection, Contact, Days, Destination, End, Explanation, Mode, Moment, ProfileName,
-    Rule, Rules, Source, Tallies, Warning,
+    Rule, Rules, Source, Tallies, Warning, command_line,
 };
 
 pub(super) const DAYS: u32 = 30;
@@ -260,6 +260,6 @@ fn question(Contact { app: path, to, blocked: number, .. }: &Contact, explanatio
         program = blocked.program,
         address = blocked.address.ip(),
         times = times(*number),
-        path = shell_words::quote(path.as_str()),
+        path = command_line::quote(path.as_str()),
     )
 }

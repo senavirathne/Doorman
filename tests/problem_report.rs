@@ -117,6 +117,9 @@ fn leaves_out_who_and_where_someone_is() {
     for (words, expected) in [
         ("/Users/anna/Applications/Chat.app is slow", "~/Applications/Chat.app is slow"),
         ("“/Users/anna” and /Users/Shared/Chat.app", "“~” and /Users/Shared/Chat.app"),
+        (r"C:\Users\Ada Lovelace\Tools\Chat.exe is slow", r"~\Tools\Chat.exe is slow"),
+        (r"“C:\Users\Ada” and c:\users\Public\Chat.exe", r"“~” and c:\users\Public\Chat.exe"),
+        ("D:/Users/Ada is full", "~ is full"),
         ("from 192.168.1.5:50123 or 2001:db8::5.", "from [this Mac]:50123 or [this Mac]."),
         ("from [2001:db8::5]:443 to 93.184.216.34", "from [[this Mac]]:443 to 93.184.216.34"),
         ("at Hotel Zur Post, a4:91:b1:00:11:22", "at [network], [router]"),

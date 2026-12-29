@@ -35,7 +35,7 @@ impl<D: Desktop> Pages<D> {
         let activity = activity.unwrap_or_default();
         let entries = entries(&rules, &activity);
         let (macos, apps): (Vec<_>, Vec<_>) =
-            entries.iter().partition(|entry| matches!(&entry.app, App::At(app) if app.is_part_of_macos()));
+            entries.iter().partition(|entry| matches!(&entry.app, App::At(app) if app.is_part_of_system()));
         let now = self.desktop.now();
         let places = |entry: &'_ Entry| -> Vec<(App, Destination)> {
             let destinations = entry.destinations.iter().cloned().chain([EVERYTHING]);

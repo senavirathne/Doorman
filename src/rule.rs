@@ -211,7 +211,7 @@ pub(crate) fn specificity(app: &App, destination: &Destination) -> Specificity {
     };
     let app = match app {
         App::Any => 0,
-        App::At(path) => path.as_str().len(),
+        App::At(path) => path.specificity(),
         App::Pattern(pattern) => pattern.specificity(),
     };
     (host, app, destination.port.is_some())
@@ -236,10 +236,7 @@ impl App {
         match self {
             Self::Any => true,
             Self::At(path) => path.contains(app),
-            Self::Pattern(pattern) => {
-                let mut folders = std::iter::successors(Some(app.as_str()), |path| Some(path.rsplit_once('/')?.0));
-                folders.any(|path| pattern.matches(path))
-            }
+            Self::Pattern(pattern) => app.matches(pattern),
         }
     }
 }

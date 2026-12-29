@@ -3,7 +3,6 @@
 
 use std::error::Error;
 use std::fmt;
-use std::fs;
 use std::net::Ipv4Addr;
 use std::str::FromStr;
 
@@ -21,83 +20,6 @@ impl fmt::Display for Invalid {
 }
 
 impl Error for Invalid {}
-
-const VERSIONS: &str = "/versions";
-
-/// The full path of a program, an app bundle or a folder.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct AppPath(String);
-
-impl AppPath {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// Follows symbolic links.
-    pub(crate) fn real(self) -> Self {
-        let target = fs::canonicalize(&self.0).ok().and_then(|target| target.to_str()?.parse().ok());
-        target.unwrap_or(self)
-    }
-
-    /// Whether nothing is there. If Doorman may not look, it doesn't say so.
-    pub(crate) fn is_missing(&self) -> bool {
-        matches!(fs::exists(&self.0), Ok(false))
-    }
-
-    /// The outermost app bundle around a program, or the program itself. An app's helpers count as the app, and so do its
-    /// versions if each has a file of its own, such as `claude/versions/2.1.355`.
-    pub fn bundle(&self) -> Self {
-        Self(self.bundle_path().to_string())
-    }
-
-    /// What people call the app.
-    pub fn name(&self) -> &str {
-        let bundle = self.bundle_path();
-        let file = bundle.strip_suffix(VERSIONS).unwrap_or(bundle).rsplit('/').next().unwrap_or_default();
-        file.strip_suffix(".app").unwrap_or(file)
-    }
-
-    /// Whether it is one of the many background programs that nobody has installed or opened.
-    pub(crate) fn is_part_of_macos(&self) -> bool {
-        let folders = ["/System", "/usr/libexec", "/usr/sbin", "/sbin"];
-        let is_inside = |folder: &str| self.0.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
-        folders.into_iter().any(is_inside) && !self.0.contains("/Applications/")
-    }
-
-    fn bundle_path(&self) -> &str {
-        if let Some(start) = self.0.find(".app/") {
-            return &self.0[..start + ".app".len()];
-        }
-        let is_version = |file: &str| file.contains('.') && file.chars().all(|c| c.is_ascii_digit() || c == '.');
-        match self.0.rsplit_once('/') {
-            Some((folder, file)) if folder.ends_with(VERSIONS) && is_version(file) => folder,
-            _ => &self.0,
-        }
-    }
-
-    pub fn contains(&self, other: &Self) -> bool {
-        other.0.strip_prefix(&self.0).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    }
-}
-
-impl FromStr for AppPath {
-    type Err = Invalid;
-
-    fn from_str(text: &str) -> Result<Self, Invalid> {
-        let path = text.strip_suffix('/').unwrap_or(text);
-        if path.starts_with('/') && !path.contains(char::is_control) {
-            Ok(Self(path.to_string()))
-        } else {
-            Err(Invalid)
-        }
-    }
-}
-
-impl fmt::Display for AppPath {
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
 
 /// The name of a profile. It is also the name of a file.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

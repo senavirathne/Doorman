@@ -4,10 +4,10 @@ mod private;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use doorman::{AiChanges, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP, Snapshot, VERSION, is_root};
+use doorman::{AiChanges, AppPath, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP, Snapshot, VERSION, is_root};
 use private::{ONLY_THE_OWNER, readers};
 
 /// A folder of its own for each test, removed afterwards.
@@ -28,6 +28,11 @@ impl Folder {
     fn rules(&self) -> PathBuf {
         self.0.join("rules")
     }
+}
+
+/// The path as the system reports it. On Windows, a folder can also have a short name, such as `RUNNER~1`.
+fn real(path: &Path) -> AppPath {
+    path.canonicalize().unwrap().to_str().unwrap().parse().unwrap()
 }
 
 /// The file that brings back what was there before. The command for that is ready to paste, although the path has a space.
@@ -356,16 +361,33 @@ fn saves_the_state_and_loads_it_again() {
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "allow * *\n");
 }
 
-/// Homebrew's commands are links, and macOS reports the program they lead to.
-#[cfg(unix)] // the paths of apps on Windows come in step 3
+/// Homebrew's commands are links, and the system reports the program they lead to.
 #[test]
 fn a_rule_for_a_link_applies_to_the_program_behind_it() {
     let folder = Folder::new("link");
     let (program, link) = (folder.0.join("program"), folder.0.join("link"));
     fs::write(&program, "").unwrap();
+    #[cfg(unix)]
     std::os::unix::fs::symlink(&program, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&program, &link).unwrap();
     assert!(folder.doorman(&["block", link.to_str().unwrap()]).status.success());
-    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), format!("block {} *\n", program.display()));
+    assert_eq!(fs::read_to_string(folder.rules()).unwrap(), format!("block {} *\n", real(&program)));
+}
+
+/// Many apps have a folder for each version there, and the rule is for all of them.
+#[cfg(windows)]
+#[test]
+fn an_app_can_be_there_in_any_version() {
+    let folder = Folder::new("version");
+    fs::create_dir(folder.0.join("app-1.0.9175")).unwrap();
+    fs::write(folder.0.join("app-1.0.9175").join("Chat.exe"), "").unwrap();
+    let block = |program: &str| {
+        let output = folder.doorman(&["block", folder.0.join(program).to_str().unwrap()]);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(block("Chat.exe"), "");
+    assert!(block("Other.exe").starts_with("There is no app at "));
 }
 
 #[test]
@@ -581,7 +603,6 @@ fn no_profile_means_that_doorman_is_off() {
 
 /// Whatever the window can do. It uses these commands itself.
 #[test]
-#[cfg_attr(windows, ignore = "the paths of apps on Windows come in step 3")]
 fn sets_up_another_profile_in_one_go() {
     let folder = Folder::new("do");
     let doorman = |arguments: &[&str]| {
@@ -606,7 +627,7 @@ block * *
 allow {} *
 slow * *.googlevideo.com to 1.1 Mbit/s
 limit 500 MB a day",
-        app.display()
+        real(&app)
     );
     let (rules, start) = travel.rsplit_once(" from ").unwrap();
     assert!(rules.ends_with(&expected) && start.trim().parse::<Moment>().is_ok(), "{travel}");

@@ -51,7 +51,7 @@ impl<'a> LineCoverage<'a> {
     /// The names of the programs, first those that aren't a part of macOS, such as "Safari" and "parts of macOS: apsd".
     pub fn names(&self) -> Vec<String> {
         let names = |are_macos: bool| {
-            let programs = self.programs.iter().filter(|program| program.is_part_of_macos() == are_macos);
+            let programs = self.programs.iter().filter(|program| program.is_part_of_system() == are_macos);
             programs.map(AppPath::name).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ")
         };
         let (others, macos) = (names(false), names(true));

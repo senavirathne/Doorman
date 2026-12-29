@@ -24,7 +24,7 @@ pub use own::{LIST_FORMAT, Line, OwnList, format_for_ai};
 pub use purpose::{PublicList, Purpose};
 pub use version::Difference;
 
-use crate::{App, Connection, Day, Host, Hostname, Invalid, ListName, Moment, activity};
+use crate::{App, AppPath, Connection, Day, Host, Hostname, Invalid, ListName, Moment, activity};
 use entry::{entries, split_comment};
 use names::Names;
 
@@ -170,7 +170,7 @@ impl BlocklistStatus {
 
 /// The host or the addresses that an entry without anything else is about.
 pub(crate) fn place(entry: &str) -> Option<Host> {
-    if entry.contains(char::is_whitespace) || entry.starts_with('/') {
+    if entry.contains(char::is_whitespace) || AppPath::is_begun_by(entry) {
         return None;
     }
     entries(entry).ok()?.into_iter().find(|entry| entry.path.is_none()).map(|entry| entry.destination.host)

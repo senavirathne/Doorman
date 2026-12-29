@@ -205,7 +205,7 @@ impl<D: Desktop> Pages<D> {
         let listed =
             self.listed(apps.iter().zip(&places).flat_map(|(app, places)| places.iter().map(move |to| (app, to))));
         let streaming = self.streaming_sites().list().unwrap_or_default();
-        let (macos, apps) = entries.into_iter().partition(|entry| entry.app.is_part_of_macos());
+        let (macos, apps) = entries.into_iter().partition(|entry| entry.app.is_part_of_system());
         Ok(show(&Overview {
             profiles: &profiles,
             timetable: &timetable,

@@ -5,7 +5,7 @@ use std::fmt;
 use std::net::IpAddr;
 use std::str::FromStr;
 
-use crate::{App, Connection, Destination, Host, Hostname, Invalid, Pattern};
+use crate::{App, AppPath, Connection, Destination, Host, Hostname, Invalid, Pattern};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -77,7 +77,7 @@ pub(super) fn entries(line: &str) -> Result<Vec<Entry>, Mistake> {
             let entry = |host| Entry::for_every_app(Destination { host: Host::Name(host), port: None });
             return Ok(hosts.map(entry).collect()); // such as `0.0.0.0 ads.example.com`
         }
-        [_, ..] if line.starts_with('/') => about_a_program(line)?,
+        [_, ..] if AppPath::is_begun_by(line) => about_a_program(line)?,
         [place] | ["*", place] => about_a_place(place)?,
         _ => return Err(Mistake::NotUnderstood),
     };
@@ -97,7 +97,8 @@ fn about_a_program(line: &str) -> Result<Entry, Mistake> {
     let (path, place) = line.rsplit_once(char::is_whitespace).unwrap_or((line, "*"));
     let everything = Destination { host: Host::Any, port: None };
     // Everything there is in an app, so this is the rest of its path rather than a site below .app.
-    let is_path = path.contains("/Applications/") && !path.contains(".app") && place.ends_with(".app");
+    let is_bundle = path.contains("/Applications/") && !path.contains(".app") && place.ends_with(".app");
+    let is_path = is_bundle || place.contains('\\') || !path.contains(".exe") && place.ends_with(".exe");
     match place {
         _ if is_path => Ok(Entry { app: app(line)?, destination: everything, path: None }),
         "*" => Ok(Entry { app: app(path)?, destination: everything, path: None }),

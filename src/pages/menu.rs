@@ -10,7 +10,7 @@ use super::overview::{
 use super::speed::QUALITIES;
 use super::{EVERYTHING, brief, decision, example, mode_switch, problem_note, quit_link, state, why};
 use crate::data_use::CALLS;
-use crate::{Action, App, Connection, Destination, End, Host, Mode, Rule, Speed, size};
+use crate::{Action, App, Connection, Destination, End, Host, Mode, Rule, Speed, command_line, size};
 
 impl Overview<'_> {
     pub(super) fn menu(&self, problem: Option<&str>) -> Html {
@@ -155,7 +155,7 @@ impl Overview<'_> {
             Some(speed) => format!("at most {}", unit.limit(speed)),
             None => String::new(),
         };
-        let slow = |speed: &str| shell_words::join(["slow", &app.to_string(), &to.to_string()]) + " " + speed;
+        let slow = |speed: &str| command_line::join(["slow", &app.to_string(), &to.to_string()]) + " " + speed;
         html! {
             details.place.calls[is_calls] open[is_open] data-key=(to) {
                 summary aria-label=(label) {

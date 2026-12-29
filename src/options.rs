@@ -11,7 +11,7 @@ use crate::streaming::{hosts_of, without_scheme};
 use crate::{
     Action, App, AppPath, Choice, Days, Destination, End, Filter, GroupBy, Host, KeepLog, Kind, ListName, ListSource,
     Moment, NewLimit, Part, Pause, ProfileName, Prompt, Proxy, ProxyName, ProxyPlace, ProxyRule, Reset, Router, Rule,
-    Schedule, Setting, Site, SiteName, Speed, SpeedLimit, Undo, Way, settings, typed_address, typed_site,
+    Schedule, Setting, Site, SiteName, Speed, SpeedLimit, Undo, Way, command_line, settings, typed_address, typed_site,
 };
 
 /// Only root may change it, so an app can't allow itself.
@@ -257,7 +257,7 @@ impl Step {
     /// One of several, as someone would type it in Terminal.
     fn parse_text(text: &str, notes: &mut Vec<String>) -> Result<Self> {
         let wrong = |mistake: &str| WrongArguments(format!("{text}: {mistake}"));
-        let mut words = shell_words::split(text).map_err(|_| wrong("A quote has no end."))?;
+        let mut words = command_line::split(text).map_err(|_| wrong("A quote has no end."))?;
         let start = words.iter().take_while(|word| ["sudo", "doorman"].contains(&word.as_str())).count();
         match Self::parse(words.split_off(start), notes) {
             Ok(Self { command, .. }) if command.is_for_itself() => Err(wrong("This only works on its own.")),
@@ -526,7 +526,7 @@ fn read_part(words: &[&str]) -> Result<Part> {
     };
     match words {
         [] => Ok(Part::EVERYTHING),
-        [app] if app.starts_with('/') => Ok(Part { app: read(app, APP)?, site: Host::Any }),
+        [app] if AppPath::is_begun_by(app) => Ok(Part { app: read(app, APP)?, site: Host::Any }),
         [site] => Ok(Part { app: App::Any, site: read_site(site)? }),
         [app, site] => Ok(Part { app: read(app, APP)?, site: read_site(site)? }),
         [_, _, other, ..] => Err(WrongArguments(format!("“{other}” is too much. Name an app, a site or both."))),

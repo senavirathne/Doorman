@@ -60,7 +60,7 @@ use crate::report::Lines;
 use crate::{
     Action, Activity, App, AppPath, BlocklistStatus, Choice, Connection, Countries, DayUse, Days, Destination,
     Dismissed, End, Host, Kind, LogSize, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule,
-    RuleUses, Rules, Subject, Tallies, Timetable, typed_site,
+    RuleUses, Rules, Subject, Tallies, Timetable, command_line, typed_site,
 };
 
 /// What the window needs from the Mac.
@@ -579,7 +579,7 @@ impl<D: Desktop> Pages<D> {
             [] => return Ok(()),
             [command] => self.ask(command),
             commands => {
-                let steps = commands.iter().map(shell_words::join);
+                let steps = commands.iter().map(command_line::join);
                 self.ask(&["do".to_string()].into_iter().chain(steps).collect::<Vec<_>>())
             }
         }

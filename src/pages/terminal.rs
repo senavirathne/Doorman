@@ -45,7 +45,7 @@ impl<D: Desktop> Pages<D> {
         let rules = self.profiles.file_in_use();
         let chosen = AiApps::new(rules).list()?;
         let used = self.desktop.activity().unwrap_or_default().data.into_iter().map(|data| data.app);
-        let used = used.filter(|app| !app.is_part_of_macos() && !chosen.contains(app));
+        let used = used.filter(|app| !app.is_part_of_system() && !chosen.contains(app));
         let mut others: Vec<AppPath> = used.collect::<BTreeSet<_>>().into_iter().collect();
         others.sort_by_key(|app| app.name().to_lowercase());
         Ok(html! {

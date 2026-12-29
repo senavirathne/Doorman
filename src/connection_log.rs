@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+use crate::app_path::file_name;
 use crate::download_speed::Gauges;
 use crate::pause::too_fast;
 use crate::{
@@ -121,7 +122,7 @@ impl LoggedConnection {
 pub fn short_names(started_by: &str) -> String {
     let short = |part: &str| {
         let path = part.split_once(" (").map_or(part, |(script, _)| script);
-        path.rsplit('/').next().unwrap_or_default().to_string()
+        file_name(path).to_string()
     };
     started_by.split(" < ").map(short).collect::<Vec<_>>().join(", ")
 }

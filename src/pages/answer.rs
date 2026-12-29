@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use maud::{Html, html};
 
 use super::Query;
-use crate::{Action, App, Destination, Host, Rule, Site};
+use crate::{Action, App, Destination, Host, Rule, Site, command_line};
 
 const READING_TIME: Duration = Duration::from_secs(8);
 
@@ -44,7 +44,7 @@ impl Control {
         let to = site.map(|host| Destination { host, port: None }).or_else(|| query.get("to"));
         let rule = query.get::<Rule>("rule").map(|rule| (rule.app, rule.destination));
         // Such as `slow /Applications/Mail.app example.com to 2.5 Mbit/s`
-        let slow = query.text("slow").and_then(|words| shell_words::split(words).ok());
+        let slow = query.text("slow").and_then(|words| command_line::split(words).ok());
         let slow = slow.and_then(|words| Some((words.get(1)?.parse().ok()?, words.get(2)?.parse().ok()?)));
         match () {
             () if query.has("use") => Self::Profile,

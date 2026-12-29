@@ -78,7 +78,7 @@ impl<D: Desktop> Pages<D> {
             App::At(app) => Some(app.bundle()),
             _ => None,
         });
-        let known = data.chain(recent).filter(|app| !app.is_part_of_macos());
+        let known = data.chain(recent).filter(|app| !app.is_part_of_system());
         let mut apps: Vec<App> = known.collect::<BTreeSet<AppPath>>().into_iter().map(App::At).collect();
         apps.sort_by_key(|app| app.name().to_lowercase());
         let chosen = chosen.and_then(|app| app.parse::<App>().ok());

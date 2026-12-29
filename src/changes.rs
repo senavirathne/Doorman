@@ -8,7 +8,7 @@ use crate::snapshot::is_saved_state;
 use crate::{
     AiApps, AiChanges, App, Command, End, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Part,
     Pause, Preview, Profiles, Proxies, ProxyName, ProxyPlace, ProxyRule, Reset, Router, Rule, RulesFile, Schedule,
-    Settings, Snapshot, Snapshots, SpeedLimit, Step, StreamingSites,
+    Settings, Snapshot, Snapshots, SpeedLimit, Step, StreamingSites, command_line,
 };
 
 /// Everything is in files next to the rules, which the firewall reads again whenever they change.
@@ -78,7 +78,7 @@ impl Changes<'_> {
                     let place = (rule.place != ProxyPlace::EVERYWHERE).then(|| rule.place.to_string());
                     let words =
                         ["doorman".to_string(), "proxy".to_string(), "forget".to_string(), rule.app.to_string()];
-                    let command = shell_words::join(words.into_iter().chain(place));
+                    let command = command_line::join(words.into_iter().chain(place));
                     return Err(io::Error::other(format!(
                         "{} still uses it in the profile {}. First: {command}",
                         rule.app.name(),
@@ -225,7 +225,7 @@ impl Changes<'_> {
 /// Given the file with the state from before.
 pub fn how_to_go_back(file: &Path) -> String {
     let file = file.to_string_lossy();
-    format!("What was there before is saved. To go back: doorman import {}\n", shell_words::quote(&file))
+    format!("What was there before is saved. To go back: doorman import {}\n", command_line::quote(&file))
 }
 
 impl Step {

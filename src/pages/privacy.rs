@@ -90,7 +90,7 @@ fn overview(contacts: &[Contact]) -> Html {
     }
     let mut apps: Vec<_> = apps.into_iter().map(|(app, contacts)| (app, collectors(&contacts), contacts)).collect();
     apps.sort_by_key(|(app, collectors, _)| (Reverse(*collectors), app.name().to_lowercase()));
-    let (macos, others): (Vec<_>, Vec<_>) = apps.into_iter().partition(|(app, ..)| app.is_part_of_macos());
+    let (macos, others): (Vec<_>, Vec<_>) = apps.into_iter().partition(|(app, ..)| app.is_part_of_system());
     html! {
         @for (title, apps) in [("Apps", others), ("Parts of macOS", macos)] {
             @if !apps.is_empty() {

@@ -1155,7 +1155,7 @@ impl<M: Mac> Firewall<M> {
             let Decision { action, list } = self.decide_by(&rules, &connection, None)?;
             // An allow list often lacks the parts of macOS that keep the Mac in its own network.
             let is_spared =
-                connection.is_local() && app.is_part_of_macos() && self.is_only_missing_on_the_list(&connection);
+                connection.is_local() && app.is_part_of_system() && self.is_only_missing_on_the_list(&connection);
             (action == Action::Block && !is_spared).then_some((connection, list))
         };
         let mut stopped = Stopped { flows: last.flows, connections: HashSet::new() };
@@ -1601,7 +1601,7 @@ impl<M: Mac> Firewall<M> {
     /// Tells that an app can't connect, unless someone has decided that. Once a day is enough for each app.
     fn tell_about(&self, connection: &Connection) {
         let app = connection.app.bundle();
-        if app.is_part_of_macos() || !self.is_only_missing_on_the_list(connection) {
+        if app.is_part_of_system() || !self.is_only_missing_on_the_list(connection) {
             return;
         }
         if self.told.lock().unwrap().is_new(self.mac.now().day, app.to_string()) {

@@ -125,9 +125,18 @@ impl Facts {
     /// Leaves out who uses the Mac, and where it is.
     fn clean(&self, text: &str, is_private: impl Fn(IpAddr) -> bool) -> String {
         static HOME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"/Users/[^/\s:;,"“”‘’()\[\]]+"#).unwrap());
+        // On Windows, the name of a person can have spaces. So it goes on until the next backslash, if there is one.
+        static HOME_ON_WINDOWS: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r#"(?i)[a-z]:[\\/]users[\\/]([^\\/:;\n]+\\|[^\\/\s:;,"“”‘’()\[\]]+)"#).unwrap()
+        });
         static LOGIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"://[^/\s@]+@").unwrap());
         static NUMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[[:alnum:]:.%]+").unwrap());
         let home = |found: &Captures| if &found[0] == "/Users/Shared" { found[0].to_string() } else { "~".to_string() };
+        let home_on_windows = |found: &Captures| {
+            let name = found[1].trim_end_matches('\\');
+            let backslash = &found[1][name.len()..];
+            if name.eq_ignore_ascii_case("Public") { found[0].to_string() } else { format!("~{backslash}") }
+        };
         let numbers = |found: &Captures| {
             let text = found[0].trim_end_matches(['.', ':']);
             let (mark, port) = match (text.parse::<SocketAddr>(), text.split('%').next().and_then(|ip| ip.parse().ok()))
@@ -143,7 +152,8 @@ impl Facts {
             };
             new + &found[0][text.len()..]
         };
-        let text = HOME.replace_all(text, home);
+        let text = HOME_ON_WINDOWS.replace_all(text, home_on_windows);
+        let text = HOME.replace_all(&text, home);
         let text = LOGIN.replace_all(&text, "://[name and password]@");
         let text = NUMBERS.replace_all(&text, numbers).into_owned();
         self.networks.iter().fold(text, |text, name| replace_name(&text, name, "[network]"))
