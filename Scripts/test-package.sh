@@ -724,6 +724,12 @@ check "a part of a site can be blocked" is_refused http://example.net/ads/1.js
 check "the rest of the site stays" fetch http://example.net/
 /usr/bin/curl --silent --max-time 20 http://example.net/ --output rest.html http://example.net/ads/1.js --output ads.html
 check "both can come over one connection" test -s rest.html -a ! -s ads.html
+# As browsers do without encryption: they connect before they need it, and name the site only then.
+ask_late() { (sleep 2; printf 'GET / HTTP/1.1\r\nHost: %s\r\n\r\n' "$1"; sleep 3) | /usr/bin/nc -w 5 example.net 80; }
+sudo doorman allow /usr/bin/nc
+check "an app can name its site late" shows "^HTTP/1.1 " ask_late example.net
+check "the list applies to that as well" refute shows "^HTTP/1.1 " ask_late example.edu
+sudo doorman remove /usr/bin/nc
 /usr/bin/openssl s_client -connect example.com:443 </dev/null >/dev/null 2>&1 &
 is_blocked_by_list() { doorman log --search "$1" | grep -q ",block,From an AI,"; }
 check "a program can be on a list" within 10 is_blocked_by_list openssl

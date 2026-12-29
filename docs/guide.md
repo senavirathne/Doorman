@@ -513,7 +513,7 @@ These choices belong to a profile, and the narrowest one counts.
 
 - **Your provider can still see the names of the sites.** Before an app connects, it asks your usual DNS server for the site's address, and that doesn't go through the proxy. The proxy hides the connection, not the name. To hide both, use a VPN.
 - **If the proxy doesn't work, the app can't connect.** Doorman never connects directly instead. `doorman status` says what is wrong. Only while Doorman is [off](#turn-off), every app connects directly.
-- **A rule for one site needs an app that says which site it wants.** Most do. SSH doesn't, and then connects directly. For such an app, choose the app itself, as in `doorman proxy use work /usr/bin/ssh`.
+- **A rule for one site needs an app that says which site it wants.** Most do. SSH doesn't, and then connects directly. For such an app, choose the app itself, as in `doorman proxy use work /usr/bin/ssh`. Some apps connect first, and say it later. On the ports of the web (80, 443, 8080 and 8443), Doorman waits for that, and contacts nobody. On others, it can already connect to the server, but passes nothing on before it knows the site.
 - **Calls and games of these apps stop** within two seconds, because they would go around the proxy.
 - **Some connections always go directly:** those in your own network, those of an app that already uses the same proxy by itself, those of the proxy's own program, such as Tor, and what macOS needs to get online, such as DNS and the login page of a hotel.
 - With `socks5://` and `http://`, others on the way to the proxy can read your password. `https://` and `vless://` hide it, and Doorman checks the proxy's certificate. There is no way to switch that off.
@@ -896,7 +896,7 @@ The [beta version 0.8](https://github.com/senavirathne/Doorman/releases) has eve
 
 1. macOS has a packet filter, `pf`. Doorman has it send each new outgoing TCP connection to Doorman first.
 2. The kernel's socket table says which app made the connection, and where to.
-3. The app's first bytes name the host it wants, in TLS and in HTTP. Doorman can't read encrypted content.
+3. The app's first bytes name the host it wants, in TLS and in HTTP. Doorman can't read encrypted content. If an app says nothing for a second, Doorman already connects it, because in some protocols the server speaks first, such as with mail. As soon as the app names a host, the rules decide again, before any of its data leaves your Mac.
 4. The rules decide, or you do. Doorman then connects to the server and passes the data along, or it resets the connection. When the rules change, it resets the open connections that are now blocked.
 5. If the server doesn't answer within 0.4 seconds, Doorman also tries the host's other addresses, such as an IPv6 address when only IPv6 works on your network. The rules apply to each of them, and it stays on the network that the app uses, such as your VPN. If nothing answers within 20 seconds, it resets the connection.
 
