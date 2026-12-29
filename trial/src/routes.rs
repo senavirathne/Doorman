@@ -24,14 +24,33 @@ pub struct Route {
     pub router: Option<IpAddr>,
 }
 
+/// Over the router of a network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Way {
+    pub interface: u32,
+    pub router: IpAddr,
+}
+
+impl Route {
+    fn way(&self) -> Option<Way> {
+        Some(Way { interface: self.interface, router: self.router? })
+    }
+}
+
 /// None if no route leads there.
 pub fn way_to(routes: &[Route], address: IpAddr) -> Option<u32> {
     best(routes.iter(), address).map(|route| route.interface)
 }
 
-/// The way that the packets of a VPN take to its server. They can't go through the VPN itself, but only over a router.
-pub fn way_outside(routes: &[Route], server: IpAddr) -> Option<Route> {
-    best(routes.iter().filter(|route| route.router.is_some()), server).copied()
+/// The way that the packets of a VPN have to take to its server. They can't go through the VPN itself, but only over a
+/// router. A way only to this server doesn't count, because it can be one from the network before.
+pub fn way_outside(routes: &[Route], server: IpAddr) -> Option<Way> {
+    best(routes.iter().filter(|route| route.prefix != Prefix::only(server) && route.router.is_some()), server)?.way()
+}
+
+/// The way only to this server, if somebody has made one.
+pub fn way_only_to(routes: &[Route], server: IpAddr) -> Option<Way> {
+    routes.iter().find(|route| route.prefix == Prefix::only(server))?.way()
 }
 
 fn best<'a>(routes: impl Iterator<Item = &'a Route>, address: IpAddr) -> Option<&'a Route> {

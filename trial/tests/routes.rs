@@ -1,6 +1,8 @@
 use std::net::IpAddr;
 
-use doorman_trial::routes::{Prefix, Route, on_their_own, own_networks, to_cover, way_outside, way_to};
+use doorman_trial::routes::{
+    Prefix, Route, Way, on_their_own, own_networks, to_cover, way_only_to, way_outside, way_to,
+};
 
 const DOORMAN: u32 = 9;
 const ETHERNET: u32 = 4;
@@ -154,16 +156,33 @@ fn the_own_networks_are_those_around_this_pc() {
     assert_eq!(around(&["10.7.0.0/16", "10.7.0.0/16", "224.0.0.0/4"]), [nowhere, prefixes(&["10.7.0.0/16"])].concat());
 }
 
+fn over(router: &str, route: Route) -> Route {
+    Route { router: Some(router.parse().unwrap()), ..route }
+}
+
+fn way_over(interface: u32, router: &str) -> Option<Way> {
+    Some(Way { interface, router: router.parse().unwrap() })
+}
+
 /// A VPN's own packets can't go through Doorman, which would send them into the VPN again.
 #[test]
 fn the_way_to_the_server_of_a_vpn_leads_outside_the_vpn() {
-    let through = |router: &str, route: Route| Route { router: Some(router.parse().unwrap()), ..route };
-    let cable = through("192.168.1.1", route("0.0.0.0/0", ETHERNET, 25));
-    let wifi = through("192.168.2.1", route("0.0.0.0/0", WIFI, 50));
+    let cable = over("192.168.1.1", route("0.0.0.0/0", ETHERNET, 25));
+    let wifi = over("192.168.2.1", route("0.0.0.0/0", WIFI, 50));
     let vpn = [route("0.0.0.0/1", VPN, 5), route("128.0.0.0/1", VPN, 5)];
     let server = "203.0.113.9".parse().unwrap();
     assert_eq!(way(&[&[cable, wifi], &vpn[..]].concat(), "203.0.113.9"), Some(VPN));
-    assert_eq!(way_outside(&[&[cable, wifi], &vpn[..]].concat(), server), Some(cable));
-    assert_eq!(way_outside(&[&[wifi], &vpn[..]].concat(), server), Some(wifi));
+    assert_eq!(way_outside(&[&[cable, wifi], &vpn[..]].concat(), server), way_over(ETHERNET, "192.168.1.1"));
+    assert_eq!(way_outside(&[&[wifi], &vpn[..]].concat(), server), way_over(WIFI, "192.168.2.1"));
     assert_eq!(way_outside(&vpn, server), None);
+}
+
+#[test]
+fn a_way_from_the_network_before_does_not_count() {
+    let server = "203.0.113.9".parse().unwrap();
+    let old = over("192.168.1.1", route("203.0.113.9/32", WIFI, 0));
+    let now = over("192.168.7.1", route("0.0.0.0/0", WIFI, 50));
+    assert_eq!(way_only_to(&[now, old], server), way_over(WIFI, "192.168.1.1"));
+    assert_eq!(way_only_to(&[now], server), None);
+    assert_eq!(way_outside(&[now, old], server), way_over(WIFI, "192.168.7.1"));
 }

@@ -2,13 +2,14 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
+use std::{env, fs, io};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -21,7 +22,7 @@ use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, Wa
 use super::{check, names, network};
 use crate::log;
 use crate::name_servers::NameServers;
-use crate::routes::{Prefix, Route, to_cover, way_outside, way_to};
+use crate::routes::{Prefix, Route, Way, to_cover, way_only_to, way_outside, way_to};
 
 /// One change often comes with others.
 const PAUSE: Duration = Duration::from_millis(20);
@@ -47,8 +48,8 @@ pub struct Ways {
     only: Vec<Prefix>,
     /// The programs of VPNs. Their own packets go around Doorman.
     vpns: Vec<String>,
-    /// The servers of these VPNs. If a VPN doesn't make a route to its server, Doorman does.
-    vpn_servers: Mutex<HashMap<IpAddr, Option<Route>>>,
+    /// The servers of these VPNs, and the ways that Doorman has made to them. A VPN can also do that itself.
+    vpn_servers: Mutex<HashMap<IpAddr, Option<Way>>>,
     others: RwLock<Vec<Route>>,
     names: RwLock<NameServers>,
     /// The DNS servers that Windows has for Doorman's adapter.
@@ -65,7 +66,7 @@ impl Ways {
             index: network::index(luid)?,
             only,
             vpns,
-            vpn_servers: Mutex::default(),
+            vpn_servers: Mutex::new(known_servers()?.into_iter().map(|server| (server, None)).collect()),
             others: RwLock::default(),
             names: RwLock::default(),
             announced: Mutex::default(),
@@ -154,12 +155,16 @@ impl Ways {
         let (own, others) = self.read()?;
         (*self.others.write().unwrap()).clone_from(&others);
         for (&server, made) in vpn_servers.iter_mut() {
-            let prefix = Prefix::only(server);
-            if !others.iter().any(|route| route.prefix == prefix) {
-                *made = way_outside(&others, server);
-                if let Some(way) = made {
-                    network::add_route(prefix, way.interface, way.router)?;
+            let (now, wanted) = (way_only_to(&others, server), way_outside(&others, server));
+            let is_from_vpn = now.is_some() && now != *made;
+            if now != wanted && !is_from_vpn {
+                if let Some(old) = now {
+                    remove_way(server, old)?;
                 }
+                if let Some(new) = wanted {
+                    network::add_route(Prefix::only(server), new.interface, Some(new.router))?;
+                }
+                *made = wanted;
             }
         }
         let wanted = if self.is_aside() {
@@ -260,13 +265,32 @@ impl Ways {
 
     /// Doorman's own adapter goes with all of its routes, but those to the servers of VPNs are on others.
     fn remove_ways(&self) -> io::Result<()> {
-        for (server, made) in self.vpn_servers.lock().unwrap().drain() {
-            if let Some(way) = made {
-                network::remove_route(Prefix::only(server), way.interface, way.router)?;
-            }
-        }
-        Ok(())
+        let mut vpn_servers = self.vpn_servers.lock().unwrap();
+        remember(vpn_servers.keys())?;
+        vpn_servers.drain().try_for_each(|(server, made)| made.map_or(Ok(()), |way| remove_way(server, way)))
     }
+}
+
+fn remove_way(server: IpAddr, way: Way) -> io::Result<()> {
+    network::remove_route(Prefix::only(server), way.interface, Some(way.router))
+}
+
+/// The servers of VPNs, one on each line. When Doorman doesn't know a server yet, the first packet to it gets lost, and a
+/// VPN can wait for seconds until it sends the next one. So this only happens once.
+fn file_of_servers() -> io::Result<PathBuf> {
+    Ok(env::current_exe()?.with_file_name("vpn-servers.txt"))
+}
+
+fn known_servers() -> io::Result<Vec<IpAddr>> {
+    match fs::read_to_string(file_of_servers()?) {
+        Ok(text) => Ok(text.lines().filter_map(|line| line.parse().ok()).collect()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+fn remember<'a>(servers: impl Iterator<Item = &'a IpAddr>) -> io::Result<()> {
+    fs::write(file_of_servers()?, servers.map(|server| format!("{server}\n")).collect::<String>())
 }
 
 /// Sets its event when a route, an adapter or an address changes.

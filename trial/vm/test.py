@@ -36,6 +36,7 @@ function Install([string]$options) {
 function Uninstall {
     if (Get-Service DoormanTrial -ErrorAction SilentlyContinue) { Stop-Service DoormanTrial; sc.exe delete DoormanTrial | Out-Null; Start-Sleep 1 }
     & $trial forget
+    Remove-Item C:\trial\vpn-servers.txt -ErrorAction SilentlyContinue
 }
 function ServiceProcess { Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name = 'DoormanTrial'").ProcessId }
 """
@@ -183,13 +184,13 @@ def change(cables):
     return until_sites_answer(30 if any(cables) else 5)
 
 
-def move(place):
+def move(place, name="open.test"):
     """Takes this PC to another place, with Wi-Fi alone. Returns how long it takes until a site answers there."""
     machine.cable(1, False)
     machine.cable(2, False)
     subprocess.run([f"{HERE}/place.sh", "2", str(place)], check=True)
     machine.cable(2, True)
-    return until_sites_answer(60)
+    return until_sites_answer(60, name)
 
 
 def test_networks():
@@ -271,7 +272,27 @@ def neighbor(place):
     return is_right
 
 
+def seconds_until_desktop():
+    """Starts Windows again, and returns how long it takes."""
+    run("shutdown.exe /r /t 3")
+    machine.wait_until_ready(600)
+    script = """
+    while (-not ($desktop = Get-Process explorer -ErrorAction SilentlyContinue | Sort-Object StartTime | Select-Object -First 1)) { Start-Sleep 1 }
+    '{0:0.0}' -f ($desktop.StartTime - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds
+    """
+    return float(run(script, 200, quiet=True).splitlines()[-1])
+
+
 def test_power():
+    title("The start of Windows")
+    with_doorman, without = [], []
+    for times, what in (with_doorman, doorman()), (without, "Uninstall"), (with_doorman, doorman()), (without, "Uninstall"):
+        run(what)
+        times.append(seconds_until_desktop())
+    difference = min(with_doorman) - min(without)
+    check(f"the desktop is there after {with_doorman} s, without Doorman after {without} s", difference < 5)
+    run(doorman())
+
     title("Crashes, normal mode")
     output = run(r"""
     (ServiceProcess).Kill()
@@ -465,6 +486,15 @@ def check_aside(options):
     run(doorman(options))
 
 
+def check_other_place(when):
+    """A laptop gets to another network while the VPN is on, and back."""
+    time_needed = move(3, "only-vpn.test")
+    check_vpn(f"{when}: sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
+    move(2, "only-vpn.test")
+    machine.cable(1, True)
+    time.sleep(3)
+
+
 def test_vpn():
     subprocess.run([f"{HERE}/vpn.sh", work], check=True)
     run(r"""
@@ -498,8 +528,11 @@ def test_vpn():
         title(name)
         time_needed = until_sites_answer(25, "only-vpn.test", after=up)
         check_vpn(f"without Doorman, the VPN connects: sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
+        is_first = name == "WireGuard with its kill switch"
+        if is_first:
+            check_other_place("without Doorman, at another place")
         run(doorman(options))
-        if name == "WireGuard with its kill switch":
+        if is_first:
             check_aside(options)
         else:
             check_through_vpn("Doorman gets installed while the VPN is on")
@@ -511,6 +544,11 @@ def test_vpn():
         check_through_vpn("the VPN connects while Doorman is on", after=up)
         run("Restart-Service DoormanTrial")
         check_through_vpn("Doorman starts again while the VPN is on")
+        if is_first:
+            run(down + "; Restart-Service DoormanTrial; Start-Sleep 2")
+            check_through_vpn("the VPN connects to a server that Doorman knows", after=up)
+            check_other_place("at another place")
+            check("the blocked site doesn't", not answers("blocked.test"))
         run(down + "; Uninstall")
 
     title("WireGuard, only for the network of a company")
@@ -573,6 +611,7 @@ def test_vpn_app():
     check(f"it is off: sites answer after {time_needed} ms", time_needed.isdigit())
     time_needed = until_sites_answer(30, "only-vpn.test", after=up)
     check(f"without Doorman, the VPN connects: sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
+    check_other_place("without Doorman, at another place")
     run(doorman(options))
     run(GROUPS)
     check_aside(options)
@@ -590,16 +629,11 @@ def test_vpn_app():
     time.sleep(10)
     groups = run(GROUPS)
     check("Doorman's filters come first", "ffff Doorman" in groups)
-    logs = r"""
-    Get-Date -Format HH:mm:ss.fff
-    Get-Content 'C:\ProgramData\Mullvad VPN\daemon.log' | Select-String 'Tunnel state|state:|route|Connect|Error|WARN|handshake|timeout|offline' | Select-Object -Last 45 | ForEach-Object { "$_".Substring(0, [Math]::Min(200, "$_".Length)) }
-    Get-Content $log -Tail 14
-    """
     check_through_vpn("the VPN connects", after=up)
-    run(logs)
-    run("Get-Date -Format HH:mm:ss.fff; Restart-Service DoormanTrial")
+    run("Restart-Service DoormanTrial")
     check_through_vpn("Doorman starts again while the VPN is on")
-    run(logs)
+    check_other_place("at another place")
+    check("the blocked site doesn't", not answers("blocked.test"))
     run(kill_switch_on)
     check("the kill switch is on without the VPN: nothing gets out", not answers("open.test"))
     check_no_leaks()
