@@ -1,0 +1,82 @@
+diff --git a/trial/look.ps1 b/trial/look.ps1
+new file mode 100644
+index 0000000..4717ef0
+--- /dev/null
++++ b/trial/look.ps1
+@@ -0,0 +1,26 @@
++# Temporary: do small packets get lost because they come at the ticks of the clock?
++param([int]$speed, [int]$delay, [int]$downloads, [int]$seed)
++. $PSScriptRoot/common.ps1
++$measure = "$out/Measure.exe"
++Copy-Item $trial $measure -Force
++$world = Start-Trial world 'world', $speed, $delay, 2400
++$variants = 'without, at ticks', 'with, at ticks', 'without, random', 'with, random'
++$results = @{}
++$random = [Random]::new($seed)
++foreach ($round in 1..15) {
++    foreach ($name in $variants | Sort-Object { $random.Next() }) {
++        $doorman = $null
++        if ($name -match '^with,') { $doorman = Start-Trial doorman (@('run') + $scope + '--seconds', 200) }
++        if ($name -match 'random') { $env:RANDOM_PHASE = 1 }
++        $result = & $measure load 198.18.0.10 $downloads 4 8 | ConvertFrom-Json
++        if ($name -match 'random') { Remove-Item env:RANDOM_PHASE }
++        if ($doorman) { Stop-Doorman $doorman }
++        if ($result) { $results[$name] += , $result } else { Write-Host "FAILED $name in round $round" }
++    }
++}
++foreach ($name in $variants) {
++    $all = $results[$name]
++    $sum = ($all.packets.lost | Measure-Object -Sum).Sum
++    Write-Host ("== {0,-18} lost {1,4} of {2} ({3}) | slow {4:0.0} ms | down {5:0.0} up {6:0.0}" -f $name, $sum, ($all.packets.sent | Measure-Object -Sum).Sum, ($all.packets.lost -join ' '), ($all.packets.slow | Measure-Object -Average).Average, ($all.download | Measure-Object -Average).Average, ($all.upload | Measure-Object -Average).Average)
++}
++$world.Kill()
+diff --git a/trial/src/main.rs b/trial/src/main.rs
+index b6e3b74..a2fb1ed 100644
+--- a/trial/src/main.rs
++++ b/trial/src/main.rs
+@@ -68,6 +68,11 @@ fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
+             println!("{}", serde_json::to_string(&measure::measure(address.parse()?, seconds(time)?, has_both)?)?);
+             Ok(())
+         }
++        ["load", address, downloads, uploads, time] => {
++            let load = measure::load(address.parse()?, downloads.parse()?, uploads.parse()?, seconds(time)?)?;
++            println!("{}", serde_json::to_string(&load)?);
++            Ok(())
++        }
+         ["answers", address, time] => {
+             println!("{}", serde_json::to_string(&measure::answers(address.parse()?, seconds(time)?)?)?);
+             Ok(())
+diff --git a/trial/src/measure.rs b/trial/src/measure.rs
+index d861754..947a577 100644
+--- a/trial/src/measure.rs
++++ b/trial/src/measure.rs
+@@ -94,6 +94,11 @@ fn with_busy_processor<T>(work: impl FnOnce() -> T) -> T {
+     })
+ }
+ 
++/// So many downloads and uploads at once.
++pub fn load(server: IpAddr, downloads: usize, uploads: usize, time: Duration) -> io::Result<Load> {
++    fill(server, downloads, uploads, &small_packets(time))
++}
++
+ /// An error should say what was going on.
+ fn named<T>(what: &str, result: io::Result<T>) -> io::Result<T> {
+     result.map_err(|error| io::Error::new(error.kind(), format!("{what}: {error}")))
+@@ -245,7 +250,17 @@ fn echo(server: IpAddr, plan: &Plan) -> io::Result<Delays> {
+     let start = Instant::now();
+     thread::scope(|scope| {
+         let sending = scope.spawn(|| -> io::Result<()> {
++            let has_random_phase = std::env::var("RANDOM_PHASE").is_ok();
++            let mut seed = 1_u64;
+             for (at, size) in plan {
++                if has_random_phase {
++                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
++                    let at = *at + Duration::from_micros((seed >> 33) % 2000);
++                    thread::sleep(at.saturating_sub(start.elapsed() + Duration::from_millis(2)));
++                    while start.elapsed() < at {
++                        std::hint::spin_loop();
++                    }
++                }
+                 thread::sleep(at.saturating_sub(start.elapsed()));
+                 let mut packet = [0; 1500];
+                 packet[..8].copy_from_slice(&(start.elapsed().as_nanos() as u64).to_be_bytes());
