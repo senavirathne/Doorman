@@ -2,6 +2,7 @@
 """test.py <folder> <networks|power|vpn|vpn-app|integrity>: tries the trial on a desktop Windows 11 with Secure Boot."""
 
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -171,6 +172,16 @@ def test_networks():
     address = run("(Get-NetIPAddress -InterfaceAlias Ethernet -AddressFamily IPv4).IPAddress", quiet=True)
     page = subprocess.run(["curl", "-s", "-m", "5", "-H", "Host: this-pc.test", f"http://{address}/"], capture_output=True, text=True).stdout
     check("someone else reaches a server on this PC", page == "This is this-pc.test.")
+    run(r"""
+    Stop-Process -Name server
+    Start-Sleep 1
+    Start-Process C:\trial\server.exe 'serve 0.0.0.0' -WindowStyle Hidden
+    Start-Sleep 2
+    """)
+    page = subprocess.run(["curl", "-s", "-m", "5", "--interface", "203.0.113.10", "-H", "Host: this-pc.test", f"http://{address}/"],
+                          capture_output=True, text=True).stdout
+    check("someone on the internet does too", page == "This is this-pc.test.")
+    print(f"        over UDP, port 7 of the PC answers them {answer_of(address)}")
 
     title("Networks that change")
     run("Uninstall")
@@ -197,6 +208,18 @@ def test_networks():
     check("the blocked site stays blocked", blocked())
     check("a device there answers over IPv4 and IPv6", neighbor(3))
     run("Get-NetIPAddress -InterfaceAlias Wi-Fi | Format-Table IPAddress, PrefixLength; Get-Content $log | Select-String 'problem' | Select-Object -Last 5")
+
+
+def answer_of(address):
+    """From where a server for UDP answers someone on the internet."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+        client.bind(("203.0.113.10", 0))
+        client.settimeout(3)
+        client.sendto(b"hello", (address, 7))
+        try:
+            return f"from port {client.recvfrom(100)[1][1]}"
+        except TimeoutError:
+            return "never"
 
 
 def neighbor(place):

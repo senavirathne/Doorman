@@ -245,7 +245,8 @@ impl Calls {
             return Ok(());
         }
         let key = Key { app: ends.source, instead_of: stand_in.map(|_| ends.destination) };
-        if let Some(call) = self.open.lock().unwrap().get(&key) {
+        let is_same = |call: &&Arc<Call>| call.app.as_ref().map(|it| it.process) == app.as_ref().map(|it| it.process);
+        if let Some(call) = self.open.lock().unwrap().get(&key).filter(is_same) {
             call.welcome(ends.destination);
             return Ok(());
         }
@@ -272,7 +273,9 @@ impl Calls {
         let (adapter, open, permission) = (self.adapter.clone(), self.open.clone(), self.permission.clone());
         self.runtime.spawn(async move {
             call.receive(&adapter, key, &permission).await;
-            open.lock().unwrap().remove(&key);
+            // Another app can have its port by now, and a call of its own.
+            let is_other = |other: &mut Arc<Call>| !Arc::ptr_eq(other, &call);
+            open.lock().unwrap().retain(|other, it| *other != key || is_other(it));
             call.report(key.app.port());
         });
         Ok(())

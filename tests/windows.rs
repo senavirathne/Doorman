@@ -551,6 +551,62 @@ impl Call {
     }
 }
 
+/// Browsers and apps such as WhatsApp make calls with WebRTC, which tries every address of the PC. The browser finds out under
+/// which address others see it. If the app is blocked, nobody tells it.
+#[test]
+#[ignore = "takes over the network"]
+fn calls_in_a_browser_find_their_way() {
+    const EDGE: &str = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+    const PAGE: &str = "<script>
+        const call = new RTCPeerConnection({ iceServers: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }] });
+        const found = [];
+        call.createDataChannel('call');
+        call.onicecandidate = (event) => { if (event.candidate) found.push(event.candidate.candidate); };
+        call.createOffer().then((offer) => call.setLocalDescription(offer));
+        setTimeout(() => fetch('/found', { method: 'POST', body: found.join('\\n') }), 6000);
+    </script>";
+    let call = || {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let page = format!("http://{}/", server.local_addr().unwrap());
+        let folder = env::temp_dir().join("doorman-edge");
+        let user = format!("--user-data-dir={}", folder.display());
+        let options =
+            ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-features=WebRtcHideLocalIpsWithMdns"];
+        let _browser = Helper::start(EDGE, &[&options[..], &[&user, &page]].concat());
+        for client in server.incoming() {
+            let (mut client, mut request) = (client.unwrap(), vec![0; 65_536]);
+            client.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+            let mut length = 0;
+            while let Ok(more @ 1..) = client.read(&mut request[length..]) {
+                length += more;
+                if request[..length].starts_with(b"GET ") && request[..length].ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let request = String::from_utf8_lossy(&request[..length]).into_owned();
+            let body = if request.starts_with("GET / ") { PAGE } else { "" };
+            let length = body.len();
+            let _ = write!(
+                client,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+            );
+            if request.starts_with("POST /found") {
+                let found = request.split_once("\r\n\r\n").unwrap().1.to_string();
+                eprintln!("Edge found:\n{found}");
+                return found;
+            }
+        }
+        unreachable!("the server never ends");
+    };
+    let is_seen_by_others = |found: &str| found.contains("typ srflx");
+    assert!(is_seen_by_others(&call()), "without Doorman");
+    let _doorman = Doorman::start("");
+    assert!(is_seen_by_others(&call()));
+    assert!(doorman(&["block", EDGE, "calls"]).status().unwrap().success());
+    thread::sleep(Duration::from_secs(1));
+    assert!(!is_seen_by_others(&call()));
+}
+
 /// An address in the network of this PC that has nobody. As if there were a phone, Windows sends what is for it.
 struct Phone(String);
 
