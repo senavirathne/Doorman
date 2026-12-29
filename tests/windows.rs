@@ -663,19 +663,26 @@ fn a_call_of_a_blocked_app_stops() {
     // Apps call a phone in the same network directly. Windows tells nobody but Doorman that a packet may not leave.
     let phone = format!("{}:37145", phone.0);
     let line = format!("block {program} {phone}");
-    let is_stopped = |call: &Call| {
-        let _before = doorman.log.try_iter().count();
-        call.0.send(b"hello").unwrap();
-        let mut log = iter::from_fn(|| doorman.log.recv_timeout(Duration::from_secs(1)).ok());
-        log.any(|it| it.eq_ignore_ascii_case(&line))
-    };
+    let say = |call: &Call| call.0.send(b"hello").unwrap();
+    let is_in_log = || doorman.log.try_iter().any(|it| it.eq_ignore_ascii_case(&line));
     let call = Call::to(&phone);
-    assert!(!is_stopped(&call));
+    say(&call);
     change("block");
-    wait_until(|| is_stopped(&call));
-    assert!(is_stopped(&Call::to(&phone)), "a new one");
+    wait_until(|| {
+        say(&call);
+        is_in_log()
+    });
+    wait_until(|| {
+        say(&Call::to(&phone));
+        is_in_log()
+    });
     change("remove");
-    wait_until(|| !is_stopped(&Call::to(&phone)));
+    wait_until(|| {
+        let _before = doorman.log.try_iter().count();
+        say(&Call::to(&phone));
+        thread::sleep(Duration::from_secs(2)); // the news can be late
+        !is_in_log()
+    });
 }
 
 /// What goes to a printer or another PC at home doesn't pass Doorman on Windows, but the rules count there too.

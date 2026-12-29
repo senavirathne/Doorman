@@ -186,4 +186,5 @@ In both cases, GitHub builds what gets signed, and a person approves each versio
 - **Windows' own encrypted DNS:** Doorman's adapter has to take over this setting. A browser's own works.
 - **A large update of Windows** while Doorman is installed.
 - **Other security programs** next to Doorman.
+- **WSL that mirrors the networks of the PC.** That is an option, and GitHub's machines don't have it. WSL as it comes works.
 - **Fingerprint and face:** they come with the interface.

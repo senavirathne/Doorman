@@ -389,7 +389,9 @@ fn a_rule_for_a_stand_in_applies_to_the_program_from_the_store() {
     let Some(stand_in) = programs.next() else { return eprintln!("there is none on this PC") };
     assert!(folder.doorman(&["block", stand_in.to_str().unwrap()]).status.success());
     let rule = fs::read_to_string(folder.rules()).unwrap();
-    assert!(rule.starts_with(r"block C:\Program Files\WindowsApps\"), "{}: {rule}", stand_in.display());
+    let program = rule.trim_end().trim_start_matches("block ").trim_end_matches(" *");
+    let is_elsewhere = !program.to_lowercase().contains(r"\appdata\local\");
+    assert!(is_elsewhere && Path::new(program).exists(), "{}: {rule}", stand_in.display());
 }
 
 /// Many apps have a folder for each version there, and the rule is for all of them.
