@@ -663,6 +663,19 @@ async fn lets_the_server_speak_first() {
     assert_eq!(&greeting, b"220 ready");
 }
 
+/// A normal end would look like an empty answer.
+#[tokio::test]
+async fn a_silent_app_hears_that_its_server_breaks_off() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let setup = Setup::new("allow * *\n", Some(server.local_addr().unwrap()), &[]).await;
+    let mut app = setup.connect().await;
+    let (stream, _) = server.accept().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await; // Doorman has to be connected
+    stream.set_zero_linger().unwrap();
+    drop(stream);
+    assert_eq!(app.read(&mut [0]).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+}
+
 #[tokio::test]
 async fn decides_by_the_host_the_app_asks_for() {
     let setup = Setup::new("allow * *\nblock * *.ads.com\n", Some(echo_server().await), &[]).await;
