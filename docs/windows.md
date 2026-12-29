@@ -83,18 +83,19 @@ Everything here passed on Windows Server 2025 (Intel/AMD) and Windows 11 25H2 (A
 
 Over all of this, ping and tracert worked, devices at home stayed reachable, others reached a server on the PC, and blocked sites stayed blocked. Strict mode kept the network closed after a crash, after a restart without Doorman, and after a power failure. One command opens it again.
 
-**VPNs.** I tried each of these in Windows 11 26H2, in three orders: Doorman gets installed while the VPN is on, the VPN connects while Doorman runs, and Doorman starts again while the VPN is on. Sites answered through the VPN, blocked sites stayed blocked, and nothing went past the VPN.
+**VPNs.** I tried each of these in Windows 11 26H2, in three orders: Doorman gets installed while the VPN is on, the VPN connects while Doorman runs, and Doorman starts again while the VPN is on. Sites answered through the VPN, and nothing went past it. Mullvad is the app of a commercial VPN. It also takes a server of one's own, so I needed no account.
 
-| | Sites answer after connecting | Without Doorman |
+| | From "Connect" until sites answer | Without Doorman |
 |---|---|---|
-| WireGuard with its kill switch | 0.2 s | 0.2 s |
-| WireGuard without a kill switch | 0.2 s | 0.2 s |
-| OpenVPN | 2.1 s | 2.4 s |
-| OpenVPN that blocks other DNS servers | 2.4 s | 4.4 s |
-| Windows' own VPN (IKEv2, with certificates) | 0.1 s | 0.1 s |
-| WireGuard, only for the network of a company | 0.1 s | 0.2 s |
+| WireGuard with its kill switch | @A | @a |
+| WireGuard without a kill switch | @B | @b |
+| Mullvad, with its kill switch | @C | @c |
+| OpenVPN | @D | @d |
+| OpenVPN that blocks other DNS servers | @E | @e |
+| Windows' own VPN (IKEv2, with certificates) | @F | @f |
+| WireGuard, only for the network of a company | @G | @g |
 
-**One case needs the person.** If someone installs Doorman while a VPN with a kill switch is on, the VPN has to connect again once. Until then, its kill switch blocks the apps, and Doorman says which program it is.
+**A kill switch that was there first** also blocks what apps send to Doorman. This happens if Doorman gets installed after such a VPN. Then Doorman steps aside within a second: apps use the VPN without it, blocked apps stay blocked, and Doorman says why. Sites can't be blocked in that time. In strict mode, nothing gets out instead. From the next start of Windows on, Doorman comes first, and all of it works together with the VPN. The kill switch still applies to everything that leaves the PC, also to Doorman.
 
 ## What this means for the design
 
@@ -113,12 +114,13 @@ Over all of this, ping and tracert worked, devices at home stayed reachable, oth
 - **The network at home stays as it is.** Printers and other devices don't pass the adapter. WFP still blocks apps there. The filters follow to another place.
 - **An adapter counts from the moment when its address is ready.** Windows shows its routes before that.
 - **Doorman's adapter gets the DNS servers that Windows prefers.** Those of a company's VPN know the company's names, for example. After a change of network, Windows still asks the old servers for a moment. Doorman then asks a new one instead.
-- **A VPN's own packets go around Doorman.** Otherwise, they would go into the VPN again. Programs give a VPN's server a route of its own over the router, and Doorman leaves such routes alone. WireGuard makes none, so Doorman makes it. For that, it has to know WireGuard's program.
+- **A VPN's own packets go around Doorman.** Otherwise, they would go into the VPN again. Programs give a VPN's server a route of its own over the router, and Doorman leaves such routes alone. WireGuard makes none, so Doorman makes it. For that, it has to know the programs of VPNs.
 - **Doorman's own connections only have a permission that others can overrule.** So a VPN's kill switch also applies to Doorman.
 
 **Filters and crashes**
 
-- **Doorman's group of filters stays, even while it is empty.** Windows gives the highest weight only once, to the group that comes first. The kill switch of a VPN that comes before Doorman blocks all that apps send to Doorman.
+- **Doorman's group of filters has to come first, and stays.** Windows gives the highest weight only once. WireGuard gives it back when it disconnects, but the service of Mullvad keeps it all the time. So Doorman's service starts early, together with Windows' own firewall, and takes that place before anything else.
+- **Windows blocks UDP without telling the program.** A VPN then waits for 5 seconds until it tries again. So Doorman lets the programs of VPNs through from the start.
 - **Normal mode:** all filters, routes and the adapter belong to the process. Windows removes them when it ends, whatever the reason.
 - **Strict mode** adds filters that stay, also after a restart. Doorman exchanges them in one step. At first, a crash in the middle left the network open.
 
@@ -143,7 +145,7 @@ Don't expect any of them to stop SmartScreen's warning on the first day. That ne
 
 - **Memory Integrity:** with it, Windows doesn't start in the virtual machine, even without Doorman. Wintun has Microsoft's signature for tested drivers, and [the test for Memory Integrity](https://learn.microsoft.com/windows-hardware/test/hlk/testref/driver-compatibility-with-device-guard) is part of that. A real PC has to confirm it.
 - **Real laptops:** what Doorman costs a battery, Wi-Fi cards and standby.
-- **Commercial VPNs and those of a real company:** they need accounts. Most use one of the kinds above.
+- **Other commercial VPNs, and those of a real company:** they need accounts. Most use one of the kinds above.
 - **Windows' own encrypted DNS:** Doorman's adapter has to take over this setting. A browser's own works.
 - **A large update of Windows** while Doorman is installed.
 - **Other security programs** next to Doorman.
