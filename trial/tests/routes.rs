@@ -10,7 +10,8 @@ const WIFI: u32 = 5;
 const VPN: u32 = 7;
 
 fn route(prefix: &str, interface: u32, metric: u32) -> Route {
-    Route { prefix: prefix.parse().unwrap(), interface, metric, is_own_network: false, router: None }
+    let prefix = prefix.parse().unwrap();
+    Route { prefix, interface, metric, is_own_network: false, is_ignored: false, router: None }
 }
 
 fn prefixes(texts: &[&str]) -> Vec<Prefix> {
@@ -63,7 +64,7 @@ fn doorman_covers_the_routes_of_the_other_adapters() {
     assert_eq!(to_cover(&routes), prefixes(&expected));
     let covered: Vec<Route> = to_cover(&routes)
         .into_iter()
-        .map(|prefix| Route { prefix, interface: DOORMAN, metric: 0, is_own_network: false, router: None })
+        .map(|prefix| route(&prefix.to_string(), DOORMAN, 0))
         .chain(routes.iter().copied())
         .collect();
     for address in ["8.8.8.8", "203.0.113.5", "10.20.3.4", "10.20.200.4", "2001:db8::5", "fd00::1"] {
@@ -200,4 +201,21 @@ fn a_way_from_the_network_before_does_not_count() {
     assert_eq!(way_only_to(&[&now[..], &[old]].concat(), server), way_over(WIFI, "192.168.1.1"));
     assert_eq!(way_only_to(&now, server), None);
     assert_eq!(way_outside(&[&now[..], &[old]].concat(), server), way_over(WIFI, "192.168.7.1"));
+}
+
+/// While its own VPN is on, Windows ignores the other ways to the internet. If the VPN has no IPv6, apps have to see that at
+/// once. Only the VPN itself still needs one of the other ways.
+#[test]
+fn a_way_that_windows_ignores_is_only_for_the_vpn() {
+    let ignored = |router, prefix| Route { is_ignored: true, ..over(router, route(prefix, WIFI, 50)) };
+    let routes = [
+        own_network("192.168.2.0/24", WIFI),
+        ignored("192.168.2.1", "0.0.0.0/0"),
+        ignored("fe80::1", "::/0"),
+        route("0.0.0.0/0", VPN, 26),
+    ];
+    assert_eq!((way(&routes, "8.8.8.8"), way(&routes, "2001:db8::5")), (Some(VPN), None));
+    assert_eq!(way(&routes[..3], "8.8.8.8"), None);
+    assert_eq!(to_cover(&routes), prefixes(&["0.0.0.0/1", "128.0.0.0/1"]));
+    assert_eq!(way_outside(&routes, "203.0.113.11".parse().unwrap()), way_over(WIFI, "192.168.2.1"));
 }

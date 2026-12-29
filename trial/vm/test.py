@@ -389,7 +389,7 @@ def check_vpn(what, is_right):
         $watch.WaitForExit()
         Get-Content C:\trial\watch.txt | Select-String '^blocked' | Select-Object -First 8
         Get-Content $log, C:\trial\openvpn.txt -Tail 8 -ErrorAction SilentlyContinue
-        Get-NetIPInterface -ConnectionState Connected | Format-Table ifIndex, InterfaceAlias, AddressFamily, InterfaceMetric
+        Get-NetIPInterface -ConnectionState Connected | Format-Table ifIndex, InterfaceAlias, AddressFamily, InterfaceMetric, IgnoreDefaultRoutes
         Get-NetRoute | Where-Object { $_.DestinationPrefix -match '/[0-3]$|^203' } | Format-Table ifIndex, DestinationPrefix, NextHop, RouteMetric
         """)
 
@@ -467,6 +467,11 @@ def test_vpn():
         title(name)
         time_needed = until_sites_answer(25, "only-vpn.test", after=up)
         check_vpn(f"without Doorman, the VPN connects: sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
+        check("an app that can choose between IPv4 and IPv6 gets there", answers("open.test"))
+        run("""
+        Get-NetIPInterface -ConnectionState Connected -AddressFamily IPv6 | Where-Object IgnoreDefaultRoutes -eq Enabled |
+            ForEach-Object { "        Windows ignores the way to the internet over $($_.InterfaceAlias), IPv6" }
+        """)
         is_first = name == "WireGuard with its kill switch"
         if is_first:
             check_other_place("without Doorman, at another place")

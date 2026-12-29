@@ -106,17 +106,29 @@ fn row(prefix: Prefix, interface: u32, router: Option<IpAddr>) -> MIB_IPFORWARD_
     }
 }
 
-/// How much Windows likes to use each connected adapter, for IPv4 or IPv6. It takes the one with the lowest number.
-pub fn metrics() -> io::Result<HashMap<(u32, bool), u32>> {
+/// How Windows uses a connected adapter.
+pub struct Adapter {
+    /// Windows likes the one with the lowest number best.
+    pub metric: u32,
+    /// Whether Windows ignores its way to the internet.
+    ignores_default_routes: bool,
+}
+
+/// The connected adapters by number, each for IPv4 (true) and IPv6 (false).
+pub fn adapters() -> io::Result<HashMap<(u32, bool), Adapter>> {
     let mut interfaces: *mut MIB_IPINTERFACE_TABLE = ptr::null_mut();
     // SAFETY: Windows hands over a table with so many rows, and they are copied before it takes them back.
     unsafe {
         check(GetIpInterfaceTable(AF_UNSPEC, &mut interfaces))?;
         let rows = slice::from_raw_parts((*interfaces).Table.as_ptr(), (*interfaces).NumEntries as usize);
         let connected = rows.iter().filter(|row| row.Connected);
-        let metrics = connected.map(|row| ((row.InterfaceIndex, row.Family == AF_INET), row.Metric)).collect();
+        let adapters = connected.map(|row| {
+            let adapter = Adapter { metric: row.Metric, ignores_default_routes: row.DisableDefaultRoutes };
+            ((row.InterfaceIndex, row.Family == AF_INET), adapter)
+        });
+        let adapters = adapters.collect();
         FreeMibTable(interfaces.cast());
-        Ok(metrics)
+        Ok(adapters)
     }
 }
 
@@ -149,7 +161,7 @@ pub fn index(luid: u64) -> io::Result<u32> {
 
 /// The routes of all adapters that are connected.
 pub fn routes() -> io::Result<Vec<Route>> {
-    let (usable, metrics) = (usable()?, metrics()?);
+    let (usable, adapters) = (usable()?, adapters()?);
     let mut routes: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
     // SAFETY: Windows hands over a table with so many rows, and they are copied before it takes them back.
     unsafe {
@@ -160,11 +172,14 @@ pub fn routes() -> io::Result<Vec<Route>> {
             if !usable.contains(&(row.InterfaceIndex, address.is_ipv4())) {
                 return None;
             }
+            let adapter = adapters.get(&(row.InterfaceIndex, address.is_ipv4()))?;
+            let prefix = Prefix::new(address, row.DestinationPrefix.PrefixLength)?;
             Some(Route {
-                prefix: Prefix::new(address, row.DestinationPrefix.PrefixLength)?,
+                prefix,
                 interface: row.InterfaceIndex,
-                metric: row.Metric + metrics.get(&(row.InterfaceIndex, address.is_ipv4()))?,
+                metric: row.Metric + adapter.metric,
                 is_own_network: row.Protocol == RouteProtocolLocal,
+                is_ignored: prefix.length() == 0 && adapter.ignores_default_routes,
                 router: from_windows(&row.NextHop).filter(|router| !router.is_unspecified()),
             })
         });

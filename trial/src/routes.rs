@@ -20,6 +20,9 @@ pub struct Route {
     pub metric: u32,
     /// Whether it only leads to the devices around, such as at home. Windows makes these routes itself.
     pub is_own_network: bool,
+    /// Whether Windows doesn't use it at the moment. Its own VPN has Windows ignore the other ways to the internet, so that
+    /// nothing goes past the VPN.
+    pub is_ignored: bool,
     /// The next station, such as the router at home. None if the adapter itself leads there, as for some VPNs.
     pub router: Option<IpAddr>,
 }
@@ -39,12 +42,12 @@ impl Route {
 
 /// None if no route leads there.
 pub fn way_to(routes: &[Route], address: IpAddr) -> Option<u32> {
-    best(routes.iter(), address).map(|route| route.interface)
+    best(routes.iter().filter(|route| !route.is_ignored), address).map(|route| route.interface)
 }
 
 /// The way that the packets of a VPN have to take to its server. They can't go through the VPN itself, but only over a
 /// router. That is a device around this PC. Some tunnels also name one, but it isn't. A way only to this server doesn't
-/// count, because it can be one from the network before.
+/// count, because it can be one from the network before. One that Windows ignores for apps does.
 pub fn way_outside(routes: &[Route], server: IpAddr) -> Option<Way> {
     let is_around = |way: Way| {
         let mut own = routes.iter().filter(|route| route.is_own_network && route.interface == way.interface);
@@ -77,7 +80,7 @@ pub fn on_their_own(routes: &[Route]) -> Vec<IpAddr> {
 pub fn to_cover(routes: &[Route]) -> Vec<Prefix> {
     let mut covered = Vec::new();
     let on_their_own: Vec<Prefix> = on_their_own(routes).into_iter().map(Prefix::only).collect();
-    let away = routes.iter().filter(|route| !route.is_own_network).map(|route| route.prefix);
+    let away = routes.iter().filter(|route| !route.is_own_network && !route.is_ignored).map(|route| route.prefix);
     let mut routes: Vec<Prefix> = away.filter(|prefix| prefix.leads_away() && !on_their_own.contains(prefix)).collect();
     routes.sort_by_key(|prefix| prefix.address.is_ipv6());
     for half in routes.iter().flat_map(Prefix::more_exact) {

@@ -231,13 +231,13 @@ impl Ways {
     fn update_names(&self) -> io::Result<()> {
         let mut all = names::servers()?;
         all.remove(&self.index);
-        let metrics = network::metrics()?;
-        let metric = |index: u32| [true, false].iter().filter_map(|family| metrics.get(&(index, *family))).min();
+        let adapters = network::adapters()?;
+        let metric = |index: u32| [true, false].iter().filter_map(|it| Some(adapters.get(&(index, *it))?.metric)).min();
         // Windows prefers the servers of the adapter that it likes best. For a company's VPN, that isn't the one to the
         // internet, but only its servers know the company's names.
         let is_way = |index: u32| SOMEWHERE.iter().any(|it| self.to(*it) == Some(index));
         let with_servers = all.iter().filter(|(_, servers)| !servers.is_empty());
-        let best = with_servers.filter_map(|(&index, servers)| Some((*metric(index)?, !is_way(index), index, servers)));
+        let best = with_servers.filter_map(|(&index, servers)| Some((metric(index)?, !is_way(index), index, servers)));
         let now = best.min().map(|(.., servers)| servers.clone()).unwrap_or_default();
         let all: Vec<SocketAddr> = all.into_values().flatten().collect();
         self.names.write().unwrap().change(now, &all);
