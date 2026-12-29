@@ -85,11 +85,16 @@ These are the middle values of the last five runs. If Doorman gets installed or 
 - **Connections to servers are opened on a thread that waits.** tokio's own way sometimes lost a tick of Windows' clock, up to 25 ms.
 - **Nothing that can wait may run where connections wait.** At first, Doorman wrote its log there. Windows sometimes needed up to 0.8 s for a single line, and a web page with 50 new connections took 0.1 to 0.6 s longer. Now a thread of its own writes the log.
 - **One look at Windows' list of connections has to do for all new ones.** Windows doesn't tell about a single connection. With thousands of them, each look takes 1 to 5 ms.
+- **A call asks the rules before its first packet leaves.** Doorman gets each packet over UDP in its hands, so nothing has to get out first, as it does on a Mac.
+- **An app that sends one packet over UDP and quits at once** is gone before Doorman can look who it was. Windows' filter knows it in any case. So the rules for programs, addresses and ports are there too, for all calls and the like.
+- **No message about a refused packet reaches an app.** Windows drops all ten kinds that I tried, also without its own firewall. A call that has to stop just gets no more packets. A new one fails at once, because Windows' filter tells the app.
 - **An encrypted name (ECH) is an unknown site.** Doorman only sees a stand-in, such as `cloudflare-ech.com`. A rule can be for unknown sites.
 
 **Networks**
 
 - **The network at home stays as it is.** Printers and other devices don't pass the adapter. WFP still blocks apps there. The filters follow to another place.
+- **First the way to Doorman, then the end of all others.** The other way round, new connections failed for a tenth of a second when Doorman started or went on. Now a test that connects all the time doesn't notice either. When Doorman steps back, it is the reverse.
+- **Connections from before Doorman's start go on past it,** until they end or a rule stops them. So an update doesn't cut off a download.
 - **An adapter counts from the moment when its address is ready.** Windows shows its routes before that.
 - **Doorman's adapter gets the DNS servers that Windows prefers.** Those of a company's VPN know the company's names, for example. After a change of network, Windows still asks the old servers for a moment. Doorman then asks a new one instead.
 - **A VPN's own packets go around Doorman.** Otherwise, they would go into the VPN again. Programs give a VPN's server a route of its own over the router, and Doorman leaves such routes alone. WireGuard makes none, so Doorman makes it. For that, it has to know the programs of VPNs.
@@ -101,6 +106,7 @@ These are the middle values of the last five runs. If Doorman gets installed or 
 - **Doorman's group of filters has to come first, and stays.** Windows gives the highest weight only once. WireGuard gives it back when it disconnects, but the service of Mullvad keeps it all the time. So Doorman's service starts early, together with Windows' own firewall, and takes that place before anything else.
 - **Windows blocks UDP without telling the program.** A VPN then waits for 5 seconds until it tries again. So Doorman lets the programs of VPNs through from the start.
 - **Others decide as if Doorman weren't there.** See [the report](windows.md#windows-own-firewall-and-other-filters). That also covers a VPN without IPv6: its kill switch blocks IPv6, so apps notice at once that they need IPv4.
+- **Doorman's rules have a group of filters of their own.** Within one group, an "allow" ends the search. In the same group as the copies, it would keep Windows from asking what others say about the connection.
 - **Doorman never holds the lock of the filter.** New filters come after the ones before, and only decide once those are gone, all in one step.
 - **One rule for all apps that have the same one.** A firewall that only lets chosen apps out has a rule for each of them. With a thousand, Windows needed up to 2.7 s to change Doorman's copies, and up to 18 s to remove them.
 - **When Doorman ends, it steps aside first,** and cleans up after that.
@@ -113,5 +119,5 @@ These are the middle values of the last five runs. If Doorman gets installed or 
 Each push to the branch `windows` that changes the trial starts these tests on GitHub:
 
 - [`windows-trial.yml`](../.github/workflows/windows-trial.yml) runs on Windows Server 2025 (Intel/AMD) and Windows 11 (ARM): `test.ps1` (apps, sites, limits), `filter.ps1` (WFP alone), `firewall.ps1` (the rules of others), `identify.ps1` (right, wrong or unknown), `pause.ps1` (apps and servers that stop reading), `crash.ps1`, `policy.ps1` (rules for drivers), `internet.ps1` (real apps and sites) and `measure.ps1`. One report comes out of all measurements, and fails if a target is missed.
-- [`windows.yml`](../.github/workflows/windows.yml) runs the tests of the code that Windows shares with the Mac, and measures many rules.
+- [`windows.yml`](../.github/workflows/windows.yml) runs the tests of the code that Windows shares with the Mac, those of the firewall with real programs and sites ([`tests/windows.rs`](../tests/windows.rs)), and the measurements of the trial with the firewall itself.
 - [`windows-11.yml`](../.github/workflows/windows-11.yml) installs the evaluation version of Windows 11 in a virtual machine: networks, power, speed, VPNs, the app of a commercial VPN, and Microsoft's policy for drivers.

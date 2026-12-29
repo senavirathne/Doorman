@@ -1,21 +1,52 @@
-# Doorman for Windows: the trial
+# Doorman for Windows
 
-This is the state of the Windows version at the end of December 2026. Step 1 was a trial: can Doorman work on Windows 11, on Intel/AMD and ARM, and which way is best? Step 1.5 was for the doubts that were left. Two more files have the details: [what was tried, and what it means for the design](windows-details.md), and [how fast Doorman is](windows-speed.md). The code is in [`trial`](../trial), next to the app.
+This is the state of the Windows version at the end of December 2026. It isn't finished, and there is nothing to download yet.
 
-## Result
+| Step | | State |
+|---|---|---|
+| 1, 1.5 | A trial: can Doorman work on Windows 11, on Intel/AMD and ARM, and which way is best? | done: [the result](#the-trial) |
+| 2 | The firewall, with the rules and commands of the Mac version | done, as far as machines without a screen can show it |
+| 3 | The interface: menu, window, alerts, approvals, and a visible state of the protection | next |
+| 4 | A signed installer, and tests on real laptops | |
+| 5 | A private beta | |
+| 6 | A release | |
 
-**Doorman is feasible on Windows. I recommend to use two ways together: Windows' own filter for apps, and Wintun for sites.**
+Two more files have the details of the trial: [what was tried, and what it means for the design](windows-details.md), and [how fast it is](windows-speed.md).
 
-- **Windows' own filter** (Windows Filtering Platform, WFP) blocks apps in the kernel. It can't tell sites apart, and can't limit downloads.
-- **Wintun**, a virtual network adapter, brings every connection to Doorman. Sites, speed limits, questions and the log need that. It costs 0.1 to 0.4 ms of latency, and 1 to 2 ms for a new connection.
+## The firewall
 
-**What step 1.5 has changed:**
+`doorman run` works on Windows now, in a terminal and as a service. It has the same rules engine as on a Mac: the code is shared, and its 710 tests also pass on Windows. More than thirty tests use real programs, sites and services on Windows Server 2025 (Intel/AMD) and Windows 11 (ARM).
 
-- **Doorman no longer weakens Windows' own firewall.** Before, some of its rules didn't count while a VPN had its kill switch on. The tests also showed a second case: rules that are only for private networks. Now each app gets to exactly the same places with Doorman as without it. [More about this](#windows-own-firewall-and-other-filters)
-- **A crash can no longer block Windows' filter.** At the wrong moment, a crash in strict mode could stop all programs from changing a filter, for up to an hour. That included Windows' own firewall.
-- **The tests measure more:** uploads, both directions at once, calls, a busy processor, many rules, and which apps and sites are right, wrong or unknown. A test that misses a condition fails now.
+| Feature of the Mac version | On Windows | Tested there with real programs |
+|---|---|---|
+| Rules for apps, sites, addresses, ports and patterns, also until a time, until the app quits or until a restart | works | yes, but a restart only in parts |
+| Block calls and games, or only the calls of an app | works, and nothing gets out before | yes |
+| Rules for devices in the own network, such as a direct call to a phone in the same Wi-Fi | works | yes, with an address that nobody has |
+| Profiles, by hand, at set times and on chosen networks | works | by hand and on a network |
+| Data use, and data limits for a profile, an app or a site | works | an app |
+| Speed limits, and pauses for large downloads | works | speed limits |
+| Blocklists, public ones and your own | works | a public one with thousands of hosts |
+| Proxies: SOCKS5, HTTP, HTTPS and VLESS | works | HTTPS, and VLESS with TCP and WebSocket |
+| The log, with sites, countries, scripts and the maker of each app | works, and it also names the services of Windows | yes |
+| Privacy report, warnings, and why something was blocked | works | shared tests |
+| Off and on, without cutting off open downloads | works | yes |
+| A site that doesn't answer over IPv6, or at one address | works | yes |
+| Save, load and reset the setup, prompts for an AI, reports of problems | works | shared tests |
+| VPNs, sleep, changes of network, crashes | works | with the trial, which has the same engine: [the result](windows-details.md) |
+| Ask about each app, approve changes, menu, window, notifications | step 3 | |
+| What an AI may change without approval | step 3 | |
+| Install, update, remove, start with Windows | step 4 | |
 
-**What is still missing** before others get it: a signature, tests on real laptops, and a visible message when Doorman can't filter sites.
+**Until step 3,** a change needs a terminal that runs as administrator. Where Doorman would have to ask, such as with an app that no rule is about in an "ask" profile, it blocks.
+
+**What is different from a Mac:**
+
+- **Apps that show a page of Edge** (WebView2), such as WhatsApp, share one program for it. Doorman counts that for the app that has opened the page.
+- **Virtual machines, containers and WSL** have no program in Windows. Doorman calls their connections `winnat.sys`, the part of Windows that passes them on. So a rule is for all of them together.
+- **Connections to devices in the own network** go past Doorman. Windows' own filter enforces the rules there, and Doorman logs only what it blocks.
+- **A call that has to stop** gets no more packets, but Windows doesn't tell the app. It notices that nobody answers. New calls fail at once.
+- **"Until restart" means "Restart".** After "Shut down", Windows usually wakes up from a saved state (fast startup), so for a rule, the PC hasn't restarted.
+- **A server for others on the internet over UDP,** such as for a game, gets its answers sent from another port. TCP isn't affected.
 
 ## Conditions for a release
 
@@ -24,7 +55,7 @@ Nobody else gets Doorman for Windows before all of this is true. A test that mis
 | | Condition | Now |
 |---|---|---|
 | Rules of Windows' own firewall that Doorman weakens | none | met |
-| When Doorman can't filter sites | it says so, and still blocks apps | it does, but only in its log. The interface has to show it |
+| When Doorman can't filter sites | it says so, and still blocks apps | it does, also by address and port, but it only says so in its log. The interface has to show it |
 | Download and upload | less than 5 % slower | met: 3.0 % at most, see [Speed](#speed) |
 | Latency, slowest 5 % | below +2 ms | met |
 | Latency on a full line or with a busy processor, slowest 5 % | below +10 ms | met: +5.2 ms at most |
@@ -35,6 +66,19 @@ Nobody else gets Doorman for Windows before all of this is true. A test that mis
 | Apps and sites that Doorman takes for others | none in the tests | met: [none in 5,952 comparisons](windows-details.md#apps-and-sites) |
 | Installer and programs | signed, so that nobody has to switch off a protection of Windows | not yet |
 | Real laptops | Intel, AMD and Snapdragon, with Secure Boot, Memory Integrity, Wi-Fi, standby, VPNs and an update of Windows | not yet |
+
+## The trial
+
+**Doorman is feasible on Windows. It uses two ways together: Windows' own filter for apps, and Wintun for sites.**
+
+- **Windows' own filter** (Windows Filtering Platform, WFP) blocks apps in the kernel. It can't tell sites apart, and can't limit downloads.
+- **Wintun**, a virtual network adapter, brings every connection to Doorman. Sites, speed limits, questions and the log need that. It costs 0.1 to 0.4 ms of latency, and 1 to 2 ms for a new connection.
+
+**What step 1.5 has changed:**
+
+- **Doorman no longer weakens Windows' own firewall.** Before, some of its rules didn't count while a VPN had its kill switch on. The tests also showed a second case: rules that are only for private networks. Now each app gets to exactly the same places with Doorman as without it. [More about this](#windows-own-firewall-and-other-filters)
+- **A crash can no longer block Windows' filter.** At the wrong moment, a crash in strict mode could stop all programs from changing a filter, for up to an hour. That included Windows' own firewall.
+- **The tests measure more:** uploads, both directions at once, calls, a busy processor, many rules, and which apps and sites are right, wrong or unknown. A test that misses a condition fails now.
 
 ## The two ways
 
@@ -126,14 +170,12 @@ In both cases, GitHub builds what gets signed, and a person approves each versio
 ## What stays as a limit
 
 - **An encrypted name (ECH)** hides the site. Doorman then shows an unknown site.
-- **An app that says its site late** gets an unknown one after 5 seconds, so a rule for that site doesn't stop it. That is only so in the trial. The firewall that Windows will share with the Mac checks the name whenever it comes.
 - **After installing Doorman next to a VPN whose service keeps the first place,** sites can't be blocked while that VPN is on, until Windows starts again.
 - **With several ways out at once,** such as a company's VPN next to the usual network, the stricter answer counts. An app that is only blocked in public networks is then blocked everywhere, if one of the two is public.
 - **Code of another firewall in the filter** can't be copied. Doorman then steps aside if it blocks the way.
 - **Windows Server** isn't what Doorman is for. It leaves data that an app doesn't read in the adapter. With 300 such apps, the adapter is full, and packets get lost. Windows 11 doesn't do that, also not with 300 apps.
 - **The first connection of WireGuard to a new server** takes about 3 seconds longer. After that, Doorman knows the server.
 - **Mullvad needs longer at another place,** 7 seconds instead of 5, and once 16. IPv6 is ready there before IPv4. Then its app often starts too early, and waits for 4 seconds until it tries again.
-- **If a site doesn't answer over IPv6** although the network has it, the trial doesn't try IPv4 for the app. The Mac version does, and this code is shared.
 - **Doorman has to know the programs of VPNs.** The final version needs a list, and a question for others. It also has to tell the server of a VPN from other servers that the same program asks, such as for updates. The trial can't do that yet.
 
 ## Not tried
@@ -144,5 +186,4 @@ In both cases, GitHub builds what gets signed, and a person approves each versio
 - **Windows' own encrypted DNS:** Doorman's adapter has to take over this setting. A browser's own works.
 - **A large update of Windows** while Doorman is installed.
 - **Other security programs** next to Doorman.
-- **Programs in a virtual machine or in WSL:** Windows doesn't say which program has such a connection.
 - **Fingerprint and face:** they come with the interface.
