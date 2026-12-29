@@ -67,7 +67,7 @@ A test network with a line of a fixed speed and delay, in turns with and without
 
 **Lost packets:** over all measurements, also on the long line, 13 of 78,400 without Doorman and 21 with it. This difference can be chance (p = 0.23), but that doesn't prove that there is none. In five of the 42 jobs, the script said that the target was missed. For that, one or two packets of a job are enough. The script went on, and the first version of this report didn't mention it. That version also said 11 and 16 of 72,000, because it had left out the long line of two rounds.
 
-**The seven rounds** come from these runs. The code that carries packets was the same in all of them.
+**The seven rounds** come from these runs. In the code that carries packets, only one check was added between them, for an address that nobody has.
 
 | Run | Version |
 |---|---|

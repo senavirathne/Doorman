@@ -14,8 +14,9 @@ Start-Sleep 2
 netsh.exe wfp show filters file=C:\look\filters.xml verbose=on | Out-Null
 netsh.exe wfp show state file=C:\look\state.xml | Out-Null
 Get-NetConnectionProfile | Format-Table InterfaceAlias, NetworkCategory
-[xml]$all = Get-Content C:\look\filters.xml
-[xml]$state = Get-Content C:\look\state.xml
+function Read-Xml([string]$file) { [xml]('<all>' + ((Get-Content -Raw $file) -replace '<\?xml[^>]*\?>') + '</all>') }
+$all = Read-Xml C:\look\filters.xml
+$state = Read-Xml C:\look\state.xml
 $groups = @{}
 $state.SelectNodes('//subLayerKey/..') | Where-Object { $_.weight -and $_.displayData } | ForEach-Object { $groups["$($_.subLayerKey)"] = "$($_.displayData.name) [$($_.weight.InnerText ?? $_.weight)]" }
 $items = $all.SelectNodes('//filters/item') | Where-Object { $_.layerKey -match 'ALE_AUTH_CONNECT_V[46]' }
