@@ -21,8 +21,8 @@ pub async fn run(address: IpAddr) -> io::Result<()> {
 
 async fn accept(listener: TcpListener, port: u16) -> io::Result<()> {
     loop {
-        let (stream, _) = listener.accept().await?;
-        tokio::spawn(serve(stream, port));
+        let (mut stream, _) = listener.accept().await?;
+        tokio::spawn(async move { serve(&mut stream, port).await });
     }
 }
 
@@ -34,7 +34,7 @@ async fn echo_packets(socket: UdpSocket) -> io::Result<()> {
     }
 }
 
-pub async fn serve(mut stream: TcpStream, port: u16) -> io::Result<()> {
+pub async fn serve(stream: &mut TcpStream, port: u16) -> io::Result<()> {
     stream.set_nodelay(true)?;
     if port == ECHO {
         let mut bytes = [0; 2048];
@@ -60,7 +60,7 @@ pub async fn serve(mut stream: TcpStream, port: u16) -> io::Result<()> {
         line.map(|(_, value)| value.trim())
     };
     match request.split(' ').nth(1).unwrap_or_default().split_at_checked("/download".len()) {
-        Some(("/download", bytes)) => send(&mut stream, bytes.trim_start_matches('/').parse().ok()).await,
+        Some(("/download", bytes)) => send(stream, bytes.trim_start_matches('/').parse().ok()).await,
         // Takes nothing more, as if its disk were too slow.
         _ if request.starts_with("POST /stall") => {
             tokio::time::sleep(Duration::from_secs(60)).await;
@@ -71,10 +71,10 @@ pub async fn serve(mut stream: TcpStream, port: u16) -> io::Result<()> {
                 stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await?;
             }
             let length = field("Content-Length").and_then(|length| length.parse().ok());
-            let report = take(&mut stream, body.len() as u64, length).await?;
-            answer(&mut stream, &report).await
+            let report = take(stream, body.len() as u64, length).await?;
+            answer(stream, &report).await
         }
-        _ => answer(&mut stream, &format!("This is {}.", field("Host").unwrap_or("a server"))).await,
+        _ => answer(stream, &format!("This is {}.", field("Host").unwrap_or("a server"))).await,
     }
 }
 

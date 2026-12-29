@@ -22,7 +22,8 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows_sys::Win32::Networking::WinSock::{
     AF_INET, AF_INET6, AF_UNSPEC, IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, IpDadStateDeprecated,
-    IpDadStatePreferred, RouteProtocolLocal, RouterDiscoveryDisabled, SOCKADDR_INET, setsockopt,
+    IpDadStatePreferred, RouteProtocolLocal, RouterDiscoveryDisabled, SIO_TCP_INFO, SOCKADDR_INET, TCP_INFO_v0,
+    WSAIoctl, setsockopt,
 };
 
 use super::filter::number;
@@ -211,6 +212,39 @@ pub fn connect(server: SocketAddr, index: u32, first: &[u8]) -> io::Result<TcpSt
     let mut connection = TcpStream::from(socket);
     connection.write_all(first)?;
     Ok(connection)
+}
+
+/// How a connection has done, for the log: how often TCP had to wait for a timeout, and how much this side has sent again.
+pub fn story(connection: &impl AsSocket) -> String {
+    let socket = connection.as_socket().as_raw_socket() as usize;
+    let (version, mut size) = (0_u32, 0);
+    let mut info = TCP_INFO_v0::default();
+    // SAFETY: both values live longer than the call, and the size belongs to this version of the structure.
+    let result = unsafe {
+        WSAIoctl(
+            socket,
+            SIO_TCP_INFO,
+            (&raw const version).cast(),
+            mem::size_of::<u32>() as u32,
+            (&raw mut info).cast(),
+            mem::size_of::<TCP_INFO_v0>() as u32,
+            &mut size,
+            ptr::null_mut(),
+            None,
+        )
+    };
+    if result != 0 {
+        return "unknown".into();
+    }
+    format!(
+        "{} timeouts, {} times quickly again, {} kB again of {} kB, {} kB out of order, {:.1} ms",
+        info.TimeoutEpisodes,
+        info.FastRetrans,
+        info.BytesRetrans / 1000,
+        info.BytesOut / 1000,
+        info.BytesReordered / 1000,
+        f64::from(info.RttUs) / 1000.0
+    )
 }
 
 /// What filters can ask about an adapter, and its own number (GUID). Which profile it has is still open.

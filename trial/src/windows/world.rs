@@ -76,11 +76,12 @@ pub fn run(settings: &Settings) -> io::Result<()> {
 }
 
 async fn accept(listener: TcpListener, redirects: Arc<Vec<Redirect>>, number: usize) {
-    while let Ok((stream, other_end)) = listener.accept().await {
+    while let Ok((mut stream, other_end)) = listener.accept().await {
         let redirects = redirects.clone();
         tokio::spawn(async move {
             if let Some(ends) = redirects[number].original(other_end) {
-                let _ = server::serve(stream, ends.destination.port()).await; // apps may leave whenever they want
+                let _ = server::serve(&mut stream, ends.destination.port()).await; // apps may leave whenever they want
+                println!("connection\t{}", network::story(&stream));
                 redirects[number].end(other_end);
             }
         });

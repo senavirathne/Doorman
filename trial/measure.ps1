@@ -10,6 +10,16 @@ Copy-Item $trial $measure -Force
 $world = Start-Trial world 'world', $speed, $delay, 1700
 $used = @() # by Doorman, for each round
 
+# How the servers have sent, without Doorman and with it.
+function Show-Line([string]$when) {
+    $lines = @(Get-Content "$out/world.txt")
+    $new = $lines | Select-Object -Skip $script:seen | Where-Object { $_ -match '(\d+) timeouts, (\d+) times quickly again, (\d+) kB again of (\d+) kB' -and [int]$Matches[4] -gt 1000 } | ForEach-Object { , ([int[]]$Matches[1..4]) }
+    $script:seen = $lines.Count
+    $sum = 0..3 | ForEach-Object { $column = $_; ($new | ForEach-Object { $_[$column] } | Measure-Object -Sum).Sum }
+    Write-Host "Servers ${when}: $(@($new).Count) downloads, $($sum[0]) timeouts, $($sum[1]) times quickly again, $($sum[2]) kB again of $($sum[3]) kB"
+}
+$script:seen = 0
+
 function Measure-Without {
     & $measure measure 198.18.0.10 5 @options | ConvertFrom-Json
     if ($LASTEXITCODE) {
@@ -28,19 +38,20 @@ function Measure-With {
     # Each time, the line is full for six seconds.
     $gigabytes = ('download', 'upload', 'both', 'call' | ForEach-Object { $result.$_.download + $result.$_.upload } | Measure-Object -Sum).Sum * 6 / 8000
     $script:used += [pscustomobject]@{ processor = $seconds / $time / $env:NUMBER_OF_PROCESSORS * 100; for_a_gigabyte = $seconds / $gigabytes; memory = $doorman.PeakWorkingSet64 / 1MB }
-    # Which transfers have stood still for more than half a second, and on which side.
+    # How each transfer has done on both of its sides.
     Start-Sleep 6
-    Get-Log | Select-String "(up|down)load\.example.*waited ([\d, ]+) ms" | ForEach-Object {
-        $kind, $waits = $_.Matches[0].Groups[1].Value, ($_.Matches[0].Groups[2].Value -split ', ' | ForEach-Object { [int]$_ })
-        if (($waits | Measure-Object -Maximum).Maximum -gt 500) { Write-Host "$kind`load waited: for the app's data $($waits[0]), for the server to take it $($waits[1]), for the server's data $($waits[2]), for the app to take it $($waits[3]) ms" }
-    }
+    Get-Log | Select-String "(up|down)load\.example\t.*\t(to the app[^\t]*)" | ForEach-Object { Write-Host "  $($_.Matches[0].Groups[1].Value)load $($_.Matches[0].Groups[2].Value)" }
     Stop-Doorman $doorman
     Write-Host "Doorman's own losses: $((Get-Log | Select-String '^stopped').Line -replace "stopped`t")"
     $result
 }
 
 $measured = foreach ($round in 1..$rounds) {
-    if ($round % 2) { $without = Measure-Without; $with = Measure-With } else { $with = Measure-With; $without = Measure-Without }
+    if ($round % 2) {
+        $without = Measure-Without; Show-Line 'without'; $with = Measure-With; Show-Line 'with'
+    } else {
+        $with = Measure-With; Show-Line 'with'; $without = Measure-Without; Show-Line 'without'
+    }
     @{ without = $without; with = $with }
 }
 foreach ($way in 'without', 'with') {
