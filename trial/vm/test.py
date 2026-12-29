@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """test.py <folder> <networks|power|vpn|integrity>: tries the trial on a desktop Windows 11 with Secure Boot."""
 
+import hashlib
 import re
 import subprocess
 import sys
@@ -40,7 +41,19 @@ function ServiceProcess { Get-Process -Id (Get-CimInstance Win32_Service -Filter
 """
 
 
-GET_TRIAL = r"curl.exe --silent --fail --output $trial http://192.168.100.1:8000/doorman-trial.exe; (Get-Item $trial).Length"
+GET_TRIAL = r"""
+Stop-Process -Name doorman-trial -Force -ErrorAction SilentlyContinue
+Start-Sleep 1
+curl.exe --silent --show-error --fail --output $trial http://192.168.100.1:8000/doorman-trial.exe
+(Get-FileHash $trial).Hash
+"""
+
+
+def get_trial():
+    """The newest one. Windows keeps the old file while it runs."""
+    expected = hashlib.sha256((machine.work / "files/doorman-trial.exe").read_bytes()).hexdigest().upper()
+    if expected not in run(GET_TRIAL):
+        sys.exit("Windows has another version of the trial")
 
 
 def run(script, seconds=300, quiet=False):
@@ -106,7 +119,7 @@ def set_up():
     Copy-Item C:\Windows\System32\curl.exe C:\trial\blocked.exe
     certutil.exe -addstore -f Root C:\trial\site.crt | Out-Null
     """, 600)
-    run(GET_TRIAL)
+    get_trial()
     run(r"& C:\trial\facts.ps1")
     check("sites answer before Doorman runs", works())
 
@@ -141,7 +154,7 @@ def clean_up():
     foreach ($tunnel in 'full', 'halves', 'company') { & 'C:\Program Files\WireGuard\wireguard.exe' /uninstalltunnelservice $tunnel | Out-Null }
     Uninstall
     """)
-    run(GET_TRIAL)
+    get_trial()
     run(doorman() + "; Start-Sleep 3")
     check("Doorman works in the Windows of the test before", works() and blocked())
 
