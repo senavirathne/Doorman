@@ -531,6 +531,21 @@ fn only_the_latest_states_stay() {
     assert_eq!(fs::read_to_string(mac.0.join("doorman.saved/mine.txt")).unwrap(), "mine", "nobody else's file");
 }
 
+/// Windows' clock can give both files the same time.
+#[test]
+fn of_two_states_within_a_second_the_later_one_comes_first() {
+    let mac = Mac::new("same-second");
+    let saved = Snapshots::of_mac(&mac.rules());
+    let state = Snapshot::of(&mac.rules(), None, now()).unwrap();
+    let files = [(); 3].map(|()| saved.add(&state).unwrap());
+    let time = fs::metadata(&files[0]).unwrap().modified().unwrap();
+    for file in &files {
+        fs::File::options().write(true).open(file).unwrap().set_modified(time).unwrap();
+    }
+    let list: Vec<_> = saved.list().into_iter().map(|(_, file)| file).collect();
+    assert_eq!(list, files.into_iter().rev().collect::<Vec<_>>());
+}
+
 /// At another time, or on another network, that says nothing.
 #[test]
 fn what_doorman_has_chosen_by_itself_does_not_count() {

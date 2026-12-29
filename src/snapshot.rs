@@ -266,9 +266,11 @@ impl Snapshots {
     /// The latest first.
     pub fn list(&self) -> Vec<(Moment, PathBuf)> {
         let files = fs::read_dir(&self.folder).into_iter().flatten().filter_map(|entry| Some(entry.ok()?.path()));
+        // Of those within the same second, the number in the name tells the order. See `add`.
+        let number = |file: &Path| file.file_stem()?.to_str()?.split('-').nth(4)?.parse::<usize>().ok();
         let read = |file: PathBuf| {
             let (_, saved) = text::source(&read_text(&file).ok()?)?;
-            Some((saved, fs::metadata(&file).ok()?.modified().ok()?, file))
+            Some((saved, number(&file), file))
         };
         let mut states: Vec<_> = files.filter_map(read).collect();
         states.sort();
