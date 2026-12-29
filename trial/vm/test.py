@@ -397,7 +397,9 @@ def check_vpn(what, is_right):
 def check_through_vpn(when, after=""):
     time_needed = until_sites_answer(25, "only-vpn.test", after)
     check_vpn(f"{when}: sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
-    check("the blocked site doesn't", not answers("blocked.test"))
+    # Not every VPN has IPv6. Then an app has to notice that it needs IPv4.
+    check_vpn("an app that can choose between IPv4 and IPv6 gets there", answers("open.test"))
+    check("the blocked site doesn't answer", not answers("blocked.test"))
     check_no_leaks()
 
 

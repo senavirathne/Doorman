@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use std::{env, fs, io, mem};
+use std::{array, env, fs, io, mem};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -58,6 +58,8 @@ pub struct Ways {
     /// The DNS servers that Windows has for Doorman's adapter.
     announced: Mutex<Vec<IpAddr>>,
     access: Mutex<Access>,
+    /// The adapters over which a kill switch lets Doorman out, for IPv4 and IPv6.
+    open: Mutex<[Option<u32>; 2]>,
     /// Whether it is in the log who blocks this access.
     was_told: AtomicBool,
     changes: Changes,
@@ -77,6 +79,7 @@ impl Ways {
             names: RwLock::default(),
             announced: Mutex::default(),
             access: Mutex::new(Access::Normal),
+            open: Mutex::default(),
             was_told: AtomicBool::new(false),
             changes: Changes::new()?,
             doubt: Event::new()?,
@@ -131,6 +134,7 @@ impl Ways {
         if mem::replace(&mut *self.access.lock().unwrap(), access) != access {
             log!("network\taccess to Doorman: {access:?}");
             self.was_told.store(false, Ordering::Relaxed);
+            *self.open.lock().unwrap() = [None; 2];
             self.update_routes()?;
         }
         Ok(())
@@ -183,12 +187,15 @@ impl Ways {
                 *made = wanted;
             }
         }
-        let wanted = if self.access() == Access::Aside {
-            Vec::new()
-        } else if self.only.is_empty() {
-            to_cover(&others)
-        } else {
-            self.only.clone()
+        let wanted = match self.access() {
+            Access::Aside => Vec::new(),
+            _ if !self.only.is_empty() => self.only.clone(),
+            Access::ForGood => {
+                let [ipv4, ipv6] = self.gets_out();
+                let gets_out = |route: &Route| if route.prefix.address().is_ipv4() { ipv4 } else { ipv6 };
+                to_cover(&others.into_iter().filter(gets_out).collect::<Vec<_>>())
+            }
+            Access::Normal | Access::Closed => to_cover(&others),
         };
         for prefix in &wanted {
             if !own.iter().any(|route| route.prefix == *prefix) {
@@ -200,6 +207,20 @@ impl Ways {
             network::remove_route(route.prefix, self.index, None)?;
         }
         Ok(())
+    }
+
+    /// Whether a kill switch lets Doorman out over IPv4, and over IPv6. A VPN doesn't have to carry both. Then Doorman leaves
+    /// the other one alone, and apps notice at once that they can't use it.
+    fn gets_out(&self) -> [bool; 2] {
+        let mut open = self.open.lock().unwrap();
+        array::from_fn(|family| {
+            let way = self.to(SOMEWHERE[family]);
+            // As long as nobody blocks it, Doorman doesn't ask again on the same way.
+            if way.is_none() || open[family] != way {
+                open[family] = way.filter(|way| !network::is_refused(SOMEWHERE[family], Some(*way)));
+            }
+            open[family].is_some()
+        })
     }
 
     /// The routes of Doorman's adapter, and those of the others.

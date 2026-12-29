@@ -196,6 +196,24 @@ pub fn connect(server: SocketAddr, index: u32, first: &[u8]) -> io::Result<TcpSt
     Ok(connection)
 }
 
+/// Whether somebody blocks connections to this server, such as a kill switch. Then Windows refuses them at once, and nothing
+/// leaves this PC. Else the first router throws the packet away.
+pub fn is_refused(server: SocketAddr, interface: Option<u32>) -> bool {
+    let connect = || {
+        let socket = Socket::new(Domain::for_address(server), Type::STREAM, None)?;
+        if let Some(index) = interface {
+            use_interface(&socket, server.is_ipv4(), index)?;
+        }
+        if server.is_ipv4() {
+            socket.set_ttl_v4(1)?
+        } else {
+            socket.set_unicast_hops_v6(1)?
+        }
+        socket.connect_timeout(&server.into(), Duration::from_millis(10))
+    };
+    matches!(connect(), Err(error) if error.kind() == io::ErrorKind::PermissionDenied)
+}
+
 fn to_windows(address: IpAddr) -> SOCKADDR_INET {
     let address = socket2::SockAddr::from(SocketAddr::new(address, 0));
     // SAFETY: an address of either family fits, and the rest stays 0.

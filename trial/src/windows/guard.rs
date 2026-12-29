@@ -1,11 +1,11 @@
 //! Lets nothing go around Doorman, except for what a PC needs for its own network and for its VPNs.
 
-use std::net::{IpAddr, TcpStream};
+use std::net::IpAddr;
 use std::path::Path;
-use std::time::Duration;
 use std::{env, io};
 
 use super::filter::{Condition, Direction, Filters, Verdict};
+use super::network;
 use super::run::{Settings, nobody};
 use super::ways::WINDOWS_SERVICES;
 use crate::name_servers::QUESTIONS;
@@ -58,7 +58,9 @@ impl<'a> Guard<'a> {
             own_networks: own_networks(routes),
             vpn_servers: on_their_own(routes),
             name_servers,
-            is_shut_out: is_blocked(self.address),
+            // Doorman's own filters only have a permission for this program that others can overrule. So they don't change
+            // the answer.
+            is_shut_out: network::is_refused(nobody(self.address), None),
             comes_first: self.situation.comes_first,
         };
         // Until Doorman has the first place, it tries again. The place gets free when a VPN ends.
@@ -142,14 +144,6 @@ impl<'a> Guard<'a> {
         }
         Ok(())
     }
-}
-
-/// Whether somebody blocks what this program sends through the adapter with this address, such as a kill switch. Then
-/// Windows refuses the connection at once. Else nobody answers. Doorman's own filters only have a permission for this
-/// program that others can overrule, so they don't change the answer.
-fn is_blocked(address: IpAddr) -> bool {
-    let result = TcpStream::connect_timeout(&nobody(address), Duration::from_millis(10));
-    matches!(result, Err(error) if error.kind() == io::ErrorKind::PermissionDenied)
 }
 
 fn own_program() -> io::Result<Condition> {
