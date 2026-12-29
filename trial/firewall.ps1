@@ -114,7 +114,7 @@ Check 'an app without a rule gets through' { Test-App 'free' }
 Measure-Change 'a new rule blocks it' { New-NetFirewallRule @new | Out-Null } { -not (Test-App 'free') }
 Measure-Change 'without the rule, it gets through again' { Remove-NetFirewallRule -DisplayName 'Trial: new' } { Test-App 'free' }
 Measure-Change 'in a public network, the rules for that count' { Set-NetConnectionProfile -InterfaceAlias $network -NetworkCategory Public } { -not (Test-App 'blocked in public networks') }
-Check 'and those for private networks no longer do' { Test-App 'blocked in private networks' }
+Check 'and those for private networks no longer do' { Wait-Until 5 { Test-App 'blocked in private networks' } }
 $filter = Start-Trial filter (@('filter') + $others[0] + $everything)
 Check 'the kill switch of a VPN goes on: apps still get through' { Wait-Until 5 { Test-App 'free' } }
 Check "an app that Windows' own firewall blocks doesn't" { -not (Test-App 'blocked') }
@@ -141,7 +141,8 @@ Write-Host "        $((Get-Log | Select-String '^ready').Line)"
 Measure-Change 'a new rule blocks an app' { New-NetFirewallRule @new | Out-Null } { -not (Test-App 'free') }
 Measure-Change 'without the rule, it gets through again' { Remove-NetFirewallRule -DisplayName 'Trial: new' } { Test-App 'free' }
 Measure-Change 'everything gets blocked that no rule allows' { Set-Default Block } { -not (Test-App 'free') }
-Check 'an app with a rule still gets through' { Test-App 'allowed' }
+Check 'an app with a rule still gets through' { Wait-Until 5 { Test-App 'allowed' } }
+Start-Sleep 3
 Get-Log | Select-String '^rules of others' | ForEach-Object { Write-Host "        $_" }
 Stop-Doorman $doorman
 

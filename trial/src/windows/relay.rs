@@ -158,6 +158,7 @@ impl Relay {
         let named = start.elapsed();
         let (sent, received) = (AtomicU64::new(0), AtomicU64::new(0));
         let (connected, answered) = (OnceLock::new(), OnceLock::new());
+        let waits = [const { AtomicU64::new(0) }; 4];
         let result = if is_for_site && self.rules.blocks(site.as_ref()) {
             Err("blocked".to_string())
         } else {
@@ -172,7 +173,7 @@ impl Relay {
             let on_answer = || {
                 let _ = answered.set(start.elapsed());
             };
-            let result = self.pass_on(&mut app, connecting, &limits, [&sent, &received], on_answer).await;
+            let result = self.pass_on(&mut app, connecting, &limits, [&sent, &received], &waits, on_answer).await;
             result.map_err(|error| format!("ended: {error}"))
         };
         if result.is_err() {
@@ -184,8 +185,10 @@ impl Relay {
         let time = start.elapsed();
         let reported = self.report(&ends).await;
         let counts = [sent, received].map(|count| count.load(Ordering::Relaxed));
+        // The longest time: for the app's data, for the server to take it, for the server's data, and for the app to take it.
+        let waits = waits.map(|wait| (wait.load(Ordering::Relaxed) / 1000).to_string()).join(", ");
         log!(
-            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms\t{}\tapp {:.1}, accepted {:.1}, site {:.1}, connected {:.1}, answered {:.1} ms\tfrom port {}",
+            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms\t{}\tapp {:.1}, accepted {:.1}, site {:.1}, connected {:.1}, answered {:.1} ms\twaited {waits} ms\tfrom port {}",
             path.as_deref().unwrap_or("?"),
             reported.as_ref().map_or("?", |(app, _)| app),
             site.as_ref().map_or("?".to_string(), Hostname::to_string),
@@ -224,6 +227,7 @@ impl Relay {
         server: impl Future<Output = io::Result<TcpStream>>,
         limits: &[&SpeedLimit],
         counts: [&AtomicU64; 2],
+        waits: &[AtomicU64; 4],
         on_answer: impl FnOnce(),
     ) -> io::Result<()> {
         let mut server = server.await?;
@@ -233,8 +237,8 @@ impl Relay {
         pace.set(limits.iter().map(|limit| self.throttles.lock().unwrap().get(limit)).collect());
         let ((from_app, to_app), (from_server, to_server)) = (app.split(), server.split());
         tokio::try_join!(
-            copy(from_app, to_server, &pace, counts[0], || ()), //
-            copy(from_server, to_app, &pace, counts[1], on_answer),
+            copy(from_app, to_server, &pace, counts[0], &waits[..2], || ()),
+            copy(from_server, to_app, &pace, counts[1], &waits[2..], on_answer),
         )?;
         Ok(())
     }
@@ -273,6 +277,7 @@ async fn copy(
     mut to: WriteHalf<'_>,
     pace: &Pace,
     count: &AtomicU64,
+    waits: &[AtomicU64],
     on_first: impl FnOnce(),
 ) -> io::Result<()> {
     const MOST: usize = 256 << 10;
@@ -280,15 +285,20 @@ async fn copy(
     let mut on_first = Some(on_first);
     loop {
         let room = pace.portion().min(block.len());
+        let start = Instant::now();
         let length = from.read(&mut block[..room]).await?;
         if let Some(on_first) = on_first.take() {
             on_first();
+        } else {
+            waits[0].fetch_max(start.elapsed().as_micros() as u64, Ordering::Relaxed);
         }
         if length == 0 {
             return to.shutdown().await;
         }
         pace.pass(length).await;
+        let start = Instant::now();
         to.write_all(&block[..length]).await?;
+        waits[1].fetch_max(start.elapsed().as_micros() as u64, Ordering::Relaxed);
         count.fetch_add(length as u64, Ordering::Relaxed);
         if length == block.len() && length < MOST {
             block = vec![0; length * 2]; // most connections never need so much

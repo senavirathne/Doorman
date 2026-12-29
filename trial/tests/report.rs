@@ -8,7 +8,7 @@ fn delays(slow: f64) -> Delays {
 }
 
 fn load(download: f64, upload: f64) -> Load {
-    Load { download, upload, packets: delays(30.0) }
+    Load { download, upload, standstill: 100.0, packets: delays(30.0) }
 }
 
 fn measurement() -> Measurement {

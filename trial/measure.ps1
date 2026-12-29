@@ -28,6 +28,12 @@ function Measure-With {
     # Each time, the line is full for six seconds.
     $gigabytes = ('download', 'upload', 'both', 'call' | ForEach-Object { $result.$_.download + $result.$_.upload } | Measure-Object -Sum).Sum * 6 / 8000
     $script:used += [pscustomobject]@{ processor = $seconds / $time / $env:NUMBER_OF_PROCESSORS * 100; for_a_gigabyte = $seconds / $gigabytes; memory = $doorman.PeakWorkingSet64 / 1MB }
+    # Which transfers have stood still for more than half a second, and on which side.
+    Start-Sleep 6
+    Get-Log | Select-String "(up|down)load\.example.*waited ([\d, ]+) ms" | ForEach-Object {
+        $kind, $waits = $_.Matches[0].Groups[1].Value, ($_.Matches[0].Groups[2].Value -split ', ' | ForEach-Object { [int]$_ })
+        if (($waits | Measure-Object -Maximum).Maximum -gt 500) { Write-Host "$kind`load waited: for the app's data $($waits[0]), for the server to take it $($waits[1]), for the server's data $($waits[2]), for the app to take it $($waits[3]) ms" }
+    }
     Stop-Doorman $doorman
     Write-Host "Doorman's own losses: $((Get-Log | Select-String '^stopped').Line -replace "stopped`t")"
     $result
@@ -36,6 +42,10 @@ function Measure-With {
 $measured = foreach ($round in 1..$rounds) {
     if ($round % 2) { $without = Measure-Without; $with = Measure-With } else { $with = Measure-With; $without = Measure-Without }
     @{ without = $without; with = $with }
+}
+foreach ($way in 'without', 'with') {
+    $all = foreach ($round in $measured) { foreach ($load in 'download', 'upload', 'both', 'call') { $round.$way.$load.standstill } }
+    Write-Host "Standstills $way Doorman, in ms: $(($all | Sort-Object -Descending | ForEach-Object { [int]$_ }) -join ', ')"
 }
 $world.Kill()
 $world.WaitForExit()

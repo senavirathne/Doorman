@@ -16,7 +16,7 @@ const CONNECTIONS: usize = 4;
 const CONNECTIONS_OF_A_PAGE: usize = 50;
 /// Each connection needs a moment until it is as fast as the line.
 const RUN_UP: Duration = Duration::from_secs(1);
-const LONGEST: Duration = Duration::from_secs(2);
+const LONGEST: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Measurement {
@@ -42,6 +42,8 @@ pub struct Load {
     /// In Mbit/s.
     pub download: f64,
     pub upload: f64,
+    /// So long at most one of the downloads and uploads stood still, in milliseconds.
+    pub standstill: f64,
     pub packets: Delays,
 }
 
@@ -164,32 +166,61 @@ fn fill(server: IpAddr, downloads: usize, uploads: usize, plan: &Plan) -> io::Re
         thread::sleep(RUN_UP);
         let packets = echo(server, plan);
         is_over.store(true, Ordering::Relaxed);
-        let speed = |connections: Vec<ScopedJoinHandle<io::Result<f64>>>| -> io::Result<f64> {
-            connections.into_iter().map(|connection| connection.join().expect("no part of this panics")).sum()
+        let mut standstill = 0_f64;
+        let mut speed = |connections: Vec<ScopedJoinHandle<io::Result<(f64, Duration)>>>| -> io::Result<f64> {
+            let mut sum = 0.0;
+            for connection in connections {
+                let (speed, longest) = connection.join().expect("no part of this panics")?;
+                sum += speed;
+                standstill = standstill.max(longest.as_secs_f64() * 1e3);
+            }
+            Ok(sum)
         };
-        Ok(Load { download: speed(downloads)?, upload: speed(uploads)?, packets: packets? })
+        let (download, upload) = (speed(downloads)?, speed(uploads)?);
+        Ok(Load { download, upload, standstill, packets: packets? })
     })
 }
 
-fn download(server: IpAddr, is_over: &AtomicBool) -> io::Result<f64> {
+/// Tells about the longest time without any progress.
+struct Progress {
+    last: Instant,
+    longest: Duration,
+}
+
+impl Progress {
+    fn start() -> Self {
+        Self { last: Instant::now(), longest: Duration::ZERO }
+    }
+
+    fn goes_on(&mut self) {
+        self.longest = self.longest.max(self.last.elapsed());
+        self.last = Instant::now();
+    }
+}
+
+/// Returns the speed, and the longest standstill.
+fn download(server: IpAddr, is_over: &AtomicBool) -> io::Result<(f64, Duration)> {
     let mut stream = TcpStream::connect((server, WEB))?;
     stream.set_read_timeout(Some(LONGEST))?;
     stream.write_all(b"GET /download HTTP/1.1\r\nHost: download.example\r\n\r\n")?;
     let (mut block, mut received, start) = (vec![0; 256 << 10], 0, Instant::now());
+    let mut progress = Progress::start();
     while !is_over.load(Ordering::Relaxed) {
         received += stream.read(&mut block)? as u64;
+        progress.goes_on();
     }
-    Ok(mbits(received, start.elapsed()))
+    Ok((mbits(received, start.elapsed()), progress.longest))
 }
 
-/// The server says how fast the data has come. Here, it would only be on its way.
-fn upload(server: IpAddr, is_over: &AtomicBool) -> io::Result<f64> {
+/// The same. The server says how fast the data has come. Here, it would only be on its way.
+fn upload(server: IpAddr, is_over: &AtomicBool) -> io::Result<(f64, Duration)> {
     let mut stream = TcpStream::connect((server, WEB))?;
     SockRef::from(&stream).set_send_buffer_size(4 << 20)?; // else this would be what limits the speed
     stream.write_all(b"POST /upload HTTP/1.1\r\nHost: upload.example\r\n\r\n")?;
-    let block = vec![b'x'; 256 << 10];
+    let (block, mut progress) = (vec![b'x'; 64 << 10], Progress::start());
     while !is_over.load(Ordering::Relaxed) {
         stream.write_all(&block)?;
+        progress.goes_on();
     }
     stream.shutdown(Shutdown::Write)?;
     let mut answer = String::new();
@@ -197,7 +228,7 @@ fn upload(server: IpAddr, is_over: &AtomicBool) -> io::Result<f64> {
     let report = answer.rsplit("\r\n").next().unwrap_or_default();
     let mut numbers = report.split(' ').filter_map(|word| word.parse::<u64>().ok());
     match (numbers.next(), numbers.next()) {
-        (Some(bytes), Some(micros)) => Ok(mbits(bytes, Duration::from_micros(micros))),
+        (Some(bytes), Some(micros)) => Ok((mbits(bytes, Duration::from_micros(micros)), progress.longest)),
         _ => Err(io::Error::other(format!("the server has answered “{report}”"))),
     }
 }

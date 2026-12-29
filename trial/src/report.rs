@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use serde::{Deserialize, Serialize};
 
-use crate::measure::{Delays, Measurement};
+use crate::measure::{Delays, Load, Measurement};
 
 /// What one computer has measured over one line.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -116,16 +116,22 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
         writeln!(text, "| {what} | {without:.1} ms | {with:.1} ms | {change:+.2} ms | {target} | {result} |")?;
     }
 
-    let count = |way: fn(&Round) -> &Measurement, number: fn(&Delays) -> usize| -> usize {
-        let loads = rounds
-            .iter()
-            .map(way)
-            .flat_map(|it| [Some(&it.download), Some(&it.upload), it.both.as_ref(), it.call.as_ref()]);
-        loads.flatten().map(|load| number(&load.packets)).sum()
+    let loads = |way: fn(&Round) -> &Measurement| -> Vec<&Load> {
+        let measurements = rounds.iter().map(way);
+        let loads =
+            measurements.flat_map(|it| [Some(&it.download), Some(&it.upload), it.both.as_ref(), it.call.as_ref()]);
+        loads.flatten().collect()
     };
-    let sent = count(|round| &round.with, |packets| packets.sent);
-    let without = count(|round| &round.without, |packets| packets.lost);
-    let with = count(|round| &round.with, |packets| packets.lost);
+    let (without, with) = (loads(|round| &round.without), loads(|round| &round.with));
+    let longest = |loads: &[&Load]| loads.iter().map(|load| load.standstill).fold(0.0, f64::max);
+    let standstills = (longest(&without), longest(&with));
+    writeln!(text, "| Longest standstill of a transfer | {:.0} ms | {:.0} ms | | | |", standstills.0, standstills.1)?;
+
+    let count = |loads: &[&Load], number: fn(&Delays) -> usize| -> usize {
+        loads.iter().map(|load| number(&load.packets)).sum()
+    };
+    let sent = count(&with, |packets| packets.sent);
+    let (without, with) = (count(&without, |packets| packets.lost), count(&with, |packets| packets.lost));
     let change = (with as f64 - without as f64) / sent as f64 * 100.0;
     let result = check("Lost packets", change < MOST_LOST || chance(without, with) > CHANCE);
     writeln!(

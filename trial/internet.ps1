@@ -10,21 +10,22 @@ function Get-Page([string]$address, [string[]]$options) {
     Get-Content "$file.txt" -Raw
 }
 
-# The site of each connection that Edge has made, by its port on this PC. Edge writes down itself what it does.
+# The site of each connection that Edge has made, by its port on this PC and the server's address. Edge writes down itself what
+# it does.
 function Get-Truth {
     $truth = @{}
     foreach ($file in Get-ChildItem "$out/edge-*.json") {
         $log = Get-Content $file -Raw | ConvertFrom-Json -AsHashtable
         $type = $log.constants.logEventTypes
-        $ports, $sites = @{}, @{}
+        $ends, $sites = @{}, @{}
         foreach ($event in $log.events) {
             $what = $event.params
             if ($event.type -eq $type.TCP_CONNECT -and $what.local_address) {
-                $ports[$event.source.id] = [int]($what.local_address -replace '.*:')
+                $ends[$event.source.id] = "$($what.local_address -replace '.*:') $($what.remote_address)"
             } elseif ($event.type -eq $type.HTTP2_SESSION -and $what.host) {
                 $sites[$event.source.id] = $what.host -replace ':443$'
-            } elseif ($event.type -eq $type.HTTP2_SESSION_INITIALIZED -and $ports[$what.source_dependency.id]) {
-                $truth[$ports[$what.source_dependency.id]] = $sites[$event.source.id]
+            } elseif ($event.type -eq $type.HTTP2_SESSION_INITIALIZED -and $ends[$what.source_dependency.id]) {
+                $truth[$ends[$what.source_dependency.id]] = $sites[$event.source.id]
             }
         }
     }
@@ -32,7 +33,9 @@ function Get-Truth {
 }
 
 # Right, wrong, or unknown?
-function Get-Result([string]$says, [string]$is) { if ($says -eq '?') { 'unknown' } elseif ($says -eq $is) { 'right' } else { 'wrong' } }
+function Get-Result([string]$says, [string]$is) {
+    if ($says -eq '?') { 'unknown' } elseif ($says -eq $is) { 'right' } else { Write-Host "        says $says, is $is"; 'wrong' }
+}
 
 function Show-Results([string]$what, [object[]]$results, [string]$witness) {
     $right, $wrong, $unknown = 'right', 'wrong', 'unknown' | ForEach-Object { $one = $_; @($results | Where-Object { $_ -eq $one }).Count }
@@ -106,7 +109,8 @@ $sites = $lines | Where-Object { $_[4] -match ':(443|80)$' }
 # Without the drive, which Windows' own events write in another way.
 Show-Results 'Apps' @($lines | Where-Object { $_[2] -ne '?' } | ForEach-Object { Get-Result ($_[1] -replace '^.:') ($_[2] -replace '^\\device\\[^\\]+') }) "Windows' own events"
 $truth = Get-Truth
-Show-Results 'Sites' @($lines | Where-Object { $_[1] -match 'msedge' -and $truth[[int]($_[-1] -replace 'from port ')] } | ForEach-Object { Get-Result $_[3] $truth[[int]($_[-1] -replace 'from port ')] }) "Edge's own log"
+$known = $lines | Where-Object { $_[1] -match 'msedge' } | ForEach-Object { @{ says = $_[3]; is = $truth["$($_[-1] -replace 'from port ') $($_[4])"] } } | Where-Object is
+Show-Results 'Sites' @($known | ForEach-Object { Get-Result $_.says $_.is }) "Edge's own log"
 Write-Host "$($lines.Count) connections. App known from the table: $(@($lines | Where-Object { $_[1] -ne '?' }).Count), from the filter's events: $(@($lines | Where-Object { $_[2] -ne '?' }).Count)"
 Write-Host "$($sites.Count) of them to web sites, name known: $(@($sites | Where-Object { $_[3] -ne '?' }).Count)"
 $quic = @(Get-Log | Select-String '^udp.*:443\trefused')

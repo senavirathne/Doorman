@@ -6,6 +6,7 @@ $world = Start-Trial world 'world', 1000, 5, 1200
 function Measure-Others([string]$what, [string[]]$words) {
     $others = Start-Process $trial $words -PassThru -NoNewWindow -RedirectStandardOutput "$out/others.txt" -RedirectStandardError "$out/others-errors.txt"
     $isReady = Wait-Until 40 { $others.HasExited -or (Select-String -Quiet 'paused|stalled' "$out/others.txt") }
+    Start-Sleep 2 # at first, their data still fills the line
     $answers = & $trial answers 198.18.0.11 3 | ConvertFrom-Json
     $page = [bool]((& $curl --silent --max-time 3 --resolve open.test:80:198.18.0.12 http://open.test/) -match 'This is open')
     $speed = [double](& $curl --silent --max-time 4 --output NUL --write-out '%{speed_download}' --resolve open.test:80:198.18.0.12 http://open.test/download/50000000) * 8 / 1e6

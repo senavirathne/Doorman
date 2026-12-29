@@ -14,7 +14,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_NO_MORE_ITEMS, FreeLibrary, HANDLE, HMODULE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_INF_IN_USE_BY_DEVICES, ERROR_NO_MORE_ITEMS, FreeLibrary, HANDLE, HMODULE, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
@@ -25,6 +26,8 @@ use super::wide;
 /// For packets that wait. It has to be a power of two.
 const CAPACITY: u32 = 8 << 20;
 const LONGEST_WAIT_FOR_ROOM: Duration = Duration::from_millis(10);
+/// Windows needs a moment to take apart the last adapter after its program has ended.
+const LONGEST_WAIT_FOR_ADAPTERS: Duration = Duration::from_secs(15);
 
 type Handle = *mut c_void;
 
@@ -91,11 +94,21 @@ unsafe fn function<F: Copy>(module: HMODULE, name: &CStr) -> io::Result<F> {
     }
 }
 
-/// Removes the driver from Windows. It fails while an adapter is in use.
+/// Removes the driver from Windows. It fails if an adapter stays in use.
 pub fn remove_driver(library: &Path) -> io::Result<()> {
     let library = Library::load(library)?;
-    // SAFETY: it takes nothing.
-    if unsafe { (library.delete_driver)() } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    let end = Instant::now() + LONGEST_WAIT_FOR_ADAPTERS;
+    loop {
+        // SAFETY: it takes nothing.
+        if unsafe { (library.delete_driver)() } != 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(ERROR_INF_IN_USE_BY_DEVICES as i32) || Instant::now() > end {
+            return Err(error);
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
 }
 
 pub struct Adapter {
