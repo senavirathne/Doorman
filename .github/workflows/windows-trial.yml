@@ -68,8 +68,8 @@ jobs:
       matrix:
         kind: [x64, ARM64]
         line:
-          - { speed: 100, delay: 10, rounds: 4 }
-          - { speed: 300, delay: 5, rounds: 4 }
+          - { speed: 100, delay: 10, rounds: 6 }
+          - { speed: 300, delay: 5, rounds: 6 }
           - { speed: 1000, delay: 2, rounds: 6 }
           - { speed: 100, delay: 60, rounds: 4 }
         include:

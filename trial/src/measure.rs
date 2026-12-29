@@ -57,9 +57,9 @@ pub struct Delays {
     pub lost: usize,
 }
 
-/// Takes about seven times as long.
+/// Takes about nine times as long. How two directions share a line varies most, so they get twice the time.
 pub fn measure(server: IpAddr, time: Duration, has_both: bool) -> io::Result<Measurement> {
-    let (small, call) = (small_packets(time), video_call(time));
+    let (small, small_for_both, call) = (small_packets(time), small_packets(2 * time), video_call(2 * time));
     let [connecting, new_connections] = named("new connections", connect(server, 100))?;
     Ok(Measurement {
         idle: named("idle", echo(server, &small))?,
@@ -69,7 +69,9 @@ pub fn measure(server: IpAddr, time: Duration, has_both: bool) -> io::Result<Mea
         page: named("pages", pages(server, 20))?,
         download: named("download", fill(server, CONNECTIONS, 0, &small))?,
         upload: named("upload", fill(server, 0, CONNECTIONS, &small))?,
-        both: has_both.then(|| named("both directions", fill(server, CONNECTIONS, CONNECTIONS, &small))).transpose()?,
+        both: has_both
+            .then(|| named("both directions", fill(server, CONNECTIONS, CONNECTIONS, &small_for_both)))
+            .transpose()?,
         call: has_both.then(|| named("a call", fill(server, CONNECTIONS, CONNECTIONS, &call))).transpose()?,
     })
 }

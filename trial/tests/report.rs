@@ -97,11 +97,27 @@ fn one_slow_round_does_not_count() {
     );
 }
 
-/// A packet or two more get lost by chance. So all rounds count together, and only a clear difference is a missed target.
+/// On a full line, packets get lost together. So one bad moment says nothing, but the same in most measurements does.
 #[test]
 fn lost_packets_only_count_if_it_is_no_chance() {
-    assert_eq!(missed(|it, round| it.upload.packets.lost = usize::from(round < 3)).len(), 0, "3 of 10,000");
-    assert_eq!(missed(|it, _| it.upload.packets.lost = 5).len(), 1, "20 of 10,000");
+    let lose = |it: &mut Measurement, lost| {
+        for load in [&mut it.download, &mut it.upload, it.both.as_mut().unwrap(), it.call.as_mut().unwrap()] {
+            load.packets.lost = lost;
+        }
+    };
+    assert_eq!(missed(|it, round| it.upload.packets.lost = if round == 1 { 90 } else { 0 }).len(), 0, "one bad moment");
+    assert_eq!(missed(|it, _| lose(it, 1)).len(), 1, "16 of 8,000, one in each measurement");
+    assert_eq!(missed(|it, round| lose(it, usize::from(round == 0))).len(), 0, "4 of 8,000");
+}
+
+/// Without Doorman, as many get lost in other rounds.
+#[test]
+fn losses_without_doorman_count_too() {
+    let mut results = results(|it, round| it.download.packets.lost = 10 * (round % 2));
+    for (number, round) in results.rounds.iter_mut().enumerate() {
+        round.without.download.packets.lost = 9 * (1 - number % 2);
+    }
+    assert_eq!(report("", &[results]).missed.len(), 0, "20 with it, 18 without it");
 }
 
 /// Such as on a line that is too fast for the test network in both directions at once.

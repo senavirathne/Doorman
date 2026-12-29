@@ -1,24 +1,15 @@
 # measure.ps1 <Mbit/s> <delay in ms, each way> <rounds>: measures the test network without Doorman and with it, in turns.
-# Saves the results for the report. These computers also have to be the internet, and that is too much for them with a gigabit in
-# both directions at once.
+# Saves the results for the report. Both directions at once are only for some lines. These computers also have to be the internet,
+# and a gigabit in both directions is too much for them. And how the two directions share a long line is chance: from 40 to
+# 80 of 100 Mbit/s, also without Doorman.
 param([Parameter(Mandatory)][int]$speed, [Parameter(Mandatory)][double]$delay, [int]$rounds = 4)
-$options = @(if ($speed -ge 1000) { '--one-way' })
+$options = @(if ($speed -ge 1000 -or $delay -ge 50) { '--one-way' })
 . $PSScriptRoot/common.ps1
 
 $measure = "$out/Measure.exe"
 Copy-Item $trial $measure -Force
 $world = Start-Trial world 'world', $speed, $delay, 1700
 $used = @() # by Doorman, for each round
-
-# How the servers have sent, without Doorman and with it.
-function Show-Line([string]$when) {
-    $lines = @(Get-Content "$out/world.txt")
-    $new = $lines | Select-Object -Skip $script:seen | Where-Object { $_ -match '(\d+) timeouts, (\d+) times quickly again, (\d+) kB again of (\d+) kB' -and [int]$Matches[4] -gt 1000 } | ForEach-Object { , ([int[]]$Matches[1..4]) }
-    $script:seen = $lines.Count
-    $sum = 0..3 | ForEach-Object { $column = $_; ($new | ForEach-Object { $_[$column] } | Measure-Object -Sum).Sum }
-    Write-Host "Servers ${when}: $(@($new).Count) downloads, $($sum[0]) timeouts, $($sum[1]) times quickly again, $($sum[2]) kB again of $($sum[3]) kB"
-}
-$script:seen = 0
 
 function Measure-Without {
     & $measure measure 198.18.0.10 5 @options | ConvertFrom-Json
@@ -35,23 +26,17 @@ function Measure-With {
     $time = ((Get-Date) - $start).TotalSeconds
     $doorman.Refresh()
     $seconds = ($doorman.TotalProcessorTime - $before).TotalSeconds
-    # Each time, the line is full for six seconds.
-    $gigabytes = ('download', 'upload', 'both', 'call' | ForEach-Object { $result.$_.download + $result.$_.upload } | Measure-Object -Sum).Sum * 6 / 8000
+    # The line is full for six seconds, or for eleven with both directions.
+    $megabits = 6 * ($result.download.download + $result.upload.upload) + 11 * ($result.both.download + $result.both.upload + $result.call.download + $result.call.upload)
+    $gigabytes = $megabits / 8000
     $script:used += [pscustomobject]@{ processor = $seconds / $time / $env:NUMBER_OF_PROCESSORS * 100; for_a_gigabyte = $seconds / $gigabytes; memory = $doorman.PeakWorkingSet64 / 1MB }
-    # How each transfer has done on both of its sides.
-    Start-Sleep 6
-    Get-Log | Select-String "(up|down)load\.example\t.*\t(to the app[^\t]*)" | ForEach-Object { Write-Host "  $($_.Matches[0].Groups[1].Value)load $($_.Matches[0].Groups[2].Value)" }
     Stop-Doorman $doorman
     Write-Host "Doorman's own losses: $((Get-Log | Select-String '^stopped').Line -replace "stopped`t")"
     $result
 }
 
 $measured = foreach ($round in 1..$rounds) {
-    if ($round % 2) {
-        $without = Measure-Without; Show-Line 'without'; $with = Measure-With; Show-Line 'with'
-    } else {
-        $with = Measure-With; Show-Line 'with'; $without = Measure-Without; Show-Line 'without'
-    }
+    if ($round % 2) { $without = Measure-Without; $with = Measure-With } else { $with = Measure-With; $without = Measure-Without }
     @{ without = $without; with = $with }
 }
 foreach ($way in 'without', 'with') {

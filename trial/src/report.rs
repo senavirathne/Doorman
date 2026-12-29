@@ -1,5 +1,6 @@
 //! Compares the measurements without and with Doorman, and says which targets a version misses.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use serde::{Deserialize, Serialize};
@@ -127,16 +128,22 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
     let standstills = (longest(&without), longest(&with));
     writeln!(text, "| Longest standstill of a transfer | {:.0} ms | {:.0} ms | | | |", standstills.0, standstills.1)?;
 
-    let count = |loads: &[&Load], number: fn(&Delays) -> usize| -> usize {
+    let more: Vec<i64> = with
+        .iter()
+        .zip(&without)
+        .map(|(with, without)| with.packets.lost as i64 - without.packets.lost as i64)
+        .collect();
+    let sum = |loads: &[&Load], number: fn(&Delays) -> usize| -> usize {
         loads.iter().map(|load| number(&load.packets)).sum()
     };
-    let sent = count(&with, |packets| packets.sent);
-    let (without, with) = (count(&without, |packets| packets.lost), count(&with, |packets| packets.lost));
-    let change = (with as f64 - without as f64) / sent as f64 * 100.0;
-    let result = check("Lost packets", change < MOST_LOST || chance(without, with) > CHANCE);
+    let sent = sum(&with, |packets| packets.sent);
+    let change = more.iter().sum::<i64>() as f64 / sent as f64 * 100.0;
+    let result = check("Lost packets", change < MOST_LOST || chance(&more) > CHANCE);
     writeln!(
         text,
-        "| Lost packets of {sent}, full line | {without} | {with} | {change:+.3} % | below {MOST_LOST:+} %, if it is no chance | {result} |"
+        "| Lost packets of {sent}, full line | {} | {} | {change:+.3} % | below {MOST_LOST:+} %, if it is no chance | {result} |",
+        sum(&without, |packets| packets.lost),
+        sum(&with, |packets| packets.lost)
     )?;
 
     let result = check("Processor, idle", results.idle_processor < MOST_IDLE_PROCESSOR);
@@ -162,17 +169,18 @@ fn medians(rounds: &[Round], value: impl Fn(&Measurement) -> Option<f64>) -> Opt
     of(|round| &round.without).zip(of(|round| &round.with))
 }
 
-/// How probable at least so many losses with Doorman are, if each loss is as probable with it as without it.
-fn chance(without: usize, with: usize) -> f64 {
-    let all = without + with;
-    let mut ways = 1.0; // to choose which of all losses happen with Doorman, divided by all possibilities
-    let mut sum = 0.0;
-    for count in (0..=all).rev() {
-        if count < with {
-            break;
+/// How probable at least so many more losses with Doorman are, if in each pair of measurements either one could have been the one
+/// with Doorman. Packets get lost together, so a single one says little.
+fn chance(more: &[i64]) -> f64 {
+    let mut sums = BTreeMap::from([(0, 1.0)]);
+    for difference in more {
+        let mut next = BTreeMap::new();
+        for (sum, probability) in sums {
+            for sum in [sum + difference, sum - difference] {
+                *next.entry(sum).or_insert(0.0) += probability / 2.0;
+            }
         }
-        sum += ways;
-        ways *= count as f64 / (all - count + 1) as f64;
+        sums = next;
     }
-    sum / 2f64.powi(all as i32)
+    sums.range(more.iter().sum::<i64>()..).map(|(_, probability)| probability).sum()
 }
