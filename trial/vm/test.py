@@ -527,14 +527,6 @@ $groups | Sort-Object { [int]$_.Groups[2].Value } -Descending | Select-Object -F
 """
 
 
-def show_vpn_app():
-    run(r"""
-    Get-Content $log -Tail 6
-    Get-NetRoute | Where-Object { $_.DestinationPrefix -match '^(10.9.0.1|203.0.113.11)/32' } | Format-Table ifIndex, InterfaceAlias, DestinationPrefix, NextHop, RouteMetric
-    Get-Content 'C:\ProgramData\Mullvad VPN\daemon.log' -Tail 45 | ForEach-Object { $_.Substring(0, [math]::Min(190, $_.Length)) }
-    """)
-
-
 def test_vpn_app():
     """The app of a commercial VPN. An account would cost money, but it also takes my own server."""
     subprocess.run([f"{HERE}/vpn.sh", work], check=True)
@@ -569,7 +561,6 @@ def test_vpn_app():
     check("the blocked site doesn't", not answers("blocked.test"))
     time_needed = until_sites_answer(30, "only-vpn.test", after=up)
     check_vpn(f"the VPN connects again: sites answer through it after {time_needed} ms", time_needed.isdigit())
-    show_vpn_app()
     check("the blocked app gets nowhere", not answers("open.test", BLOCKED_APP))
 
     title("The same after a restart of Windows")
@@ -579,17 +570,10 @@ def test_vpn_app():
     groups = run(GROUPS)
     check("Doorman's filters come first", "ffff Doorman" in groups)
     check_through_vpn("the VPN connects", after=up)
-    show_vpn_app()
     # Only while the kill switch is on, Doorman has to overrule what comes after it.
     print(f"        an app that Windows' own firewall blocks gets through Doorman: {answers('only-vpn.test', APP_OF_FIREWALL)}")
     run("Restart-Service DoormanTrial")
     check_through_vpn("Doorman starts again while the VPN is on")
-    time_needed = move(3, "only-vpn.test")
-    print(f"        now at another place: {time_needed} ms")
-    show_vpn_app()
-    move(2, "only-vpn.test")
-    machine.cable(1, True)
-    time.sleep(3)
     check_other_place("at another place")
     check("the blocked site doesn't", not answers("blocked.test"))
     run(kill_switch_on)
