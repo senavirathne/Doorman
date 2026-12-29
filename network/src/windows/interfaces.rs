@@ -135,21 +135,23 @@ pub fn adapters() -> io::Result<HashMap<(u32, bool), Adapter>> {
     }
 }
 
-/// The adapters that have an address now, for IPv4 or IPv6. A new address can only be used after a moment, when Windows is
-/// sure that nobody else has it. An address that only counts on one cable isn't enough.
+/// The adapters that have an address now, for IPv4 or IPv6. An address that only counts on one cable isn't enough.
 fn usable() -> io::Result<HashSet<(u32, bool)>> {
+    let is_far_reaching = |address: &IpAddr| !matches!(address, IpAddr::V6(it) if it.is_unicast_link_local());
+    let addresses = own_addresses()?.into_iter().filter(|(_, address)| is_far_reaching(address));
+    Ok(addresses.map(|(adapter, address)| (adapter, address.is_ipv4())).collect())
+}
+
+/// The addresses of this PC, each with the number of its adapter. A new one can only be used after a moment, when Windows is
+/// sure that nobody else has it.
+pub fn own_addresses() -> io::Result<Vec<(u32, IpAddr)>> {
     let mut addresses: *mut MIB_UNICASTIPADDRESS_TABLE = ptr::null_mut();
     // SAFETY: Windows hands over a table with so many rows, and they are copied before it takes them back.
     unsafe {
         check(GetUnicastIpAddressTable(AF_UNSPEC, &mut addresses))?;
         let rows = slice::from_raw_parts((*addresses).Table.as_ptr(), (*addresses).NumEntries as usize);
-        let usable = rows.iter().filter_map(|row| {
-            let address = from_windows(&row.Address)?;
-            let is_far_reaching = !matches!(address, IpAddr::V6(address) if address.is_unicast_link_local());
-            let is_ready = [IpDadStatePreferred, IpDadStateDeprecated].contains(&row.DadState);
-            (is_ready && is_far_reaching).then_some((row.InterfaceIndex, address.is_ipv4()))
-        });
-        let usable = usable.collect();
+        let usable = rows.iter().filter(|row| [IpDadStatePreferred, IpDadStateDeprecated].contains(&row.DadState));
+        let usable = usable.filter_map(|row| Some((row.InterfaceIndex, from_windows(&row.Address)?))).collect();
         FreeMibTable(addresses.cast());
         Ok(usable)
     }

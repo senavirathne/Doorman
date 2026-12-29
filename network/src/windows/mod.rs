@@ -10,6 +10,7 @@ mod names;
 mod network;
 mod pings;
 mod profiles;
+mod rights;
 mod stop;
 mod user;
 mod ways;
@@ -19,6 +20,7 @@ use std::{io, slice};
 
 pub use apps::Program;
 pub use network::{Network, Opening, Settings, library, listen, remove_driver, set_up};
+pub use rights::Rights;
 pub use stop::Stop;
 
 /// Text the way that Windows takes it.

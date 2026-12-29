@@ -19,9 +19,19 @@ unsafe impl Send for Stop {}
 unsafe impl Sync for Stop {}
 
 impl Stop {
-    pub fn new(name: &str) -> io::Result<Self> {
-        // SAFETY: the name ends with a 0.
-        let event = unsafe { CreateEventW(ptr::null(), 1, 0, wide(name).as_ptr()) };
+    /// Only this program can set it.
+    pub fn new() -> io::Result<Self> {
+        Self::named(ptr::null())
+    }
+
+    /// Administrators can set it from another program.
+    pub fn with_name(name: &str) -> io::Result<Self> {
+        Self::named(wide(name).as_ptr())
+    }
+
+    fn named(name: *const u16) -> io::Result<Self> {
+        // SAFETY: there is no name, or it ends with a 0.
+        let event = unsafe { CreateEventW(ptr::null(), 1, 0, name) };
         if event.is_null() { Err(io::Error::last_os_error()) } else { Ok(Self(event)) }
     }
 

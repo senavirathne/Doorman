@@ -17,7 +17,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::ptr;
 use std::slice;
 
-use windows_sys::Win32::Foundation::{HANDLE, LocalFree};
+use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE, FWP_CONDITION_FLAG_IS_LOOPBACK,
     FWP_CONDITION_VALUE0, FWP_FILTER_ENUM_FLAG_INCLUDE_BOOTTIME, FWP_FILTER_ENUM_FLAG_INCLUDE_DISABLED,
@@ -37,12 +37,10 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FwpmNetEventSubscribe4, FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0, FwpmSubLayerCreateEnumHandle0,
     FwpmSubLayerDeleteByKey0, FwpmSubLayerDestroyEnumHandle0, FwpmSubLayerEnum0, FwpmSubLayerGetByKey0,
 };
-use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-};
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
 use windows_sys::core::GUID;
 
+use super::rights::Rights;
 use super::{check, text, wide};
 use crate::packet::Ends;
 use crate::routes::Prefix;
@@ -225,7 +223,7 @@ impl Filters {
 /// The value of a condition, in memory that stays where it is.
 pub(super) enum Value {
     App(AppId),
-    User(Rights),
+    User { value: Box<FWP_BYTE_BLOB>, _rights: Rights },
     Through(Box<u64>),
     WithinThisPc,
     ToIpv4(Box<FWP_V4_ADDR_AND_MASK>),
@@ -240,7 +238,9 @@ impl Value {
             Condition::App(path) => Self::App(AppId::of(path)?),
             Condition::User(user) => {
                 // The condition is true for those who have the right to match the filter (CC).
-                Self::User(Rights::of(&format!("O:SYG:SYD:(A;;CC;;;{user})"))?)
+                let rights = Rights::of(&format!("O:SYG:SYD:(A;;CC;;;{user})"))?;
+                let value = FWP_BYTE_BLOB { size: rights.size(), data: rights.descriptor().cast() };
+                Self::User { value: Box::new(value), _rights: rights }
             }
             Condition::Through(luid) => Self::Through(Box::new(*luid)),
             Condition::WithinThisPc => Self::WithinThisPc,
@@ -270,8 +270,8 @@ impl Value {
                     to.byteBlob = id.0;
                     (FWPM_CONDITION_ALE_APP_ID, FWP_MATCH_EQUAL, FWP_BYTE_BLOB_TYPE)
                 }
-                Self::User(rights) => {
-                    to.sd = (&raw const *rights.0).cast_mut();
+                Self::User { value, .. } => {
+                    to.sd = (&raw const **value).cast_mut();
                     (FWPM_CONDITION_ALE_USER_ID, FWP_MATCH_EQUAL, FWP_SECURITY_DESCRIPTOR_TYPE)
                 }
                 Self::Through(luid) => {
@@ -321,35 +321,6 @@ impl Drop for AppId {
     fn drop(&mut self) {
         // SAFETY: Windows has handed over this memory, and takes it back once.
         unsafe { FwpmFreeMemory0((&raw mut self.0).cast()) };
-    }
-}
-
-/// Who may do what, in the way that Windows has it.
-pub(super) struct Rights(Box<FWP_BYTE_BLOB>);
-
-impl Rights {
-    fn of(text: &str) -> io::Result<Self> {
-        let (text, mut descriptor, mut size) = (wide(text), ptr::null_mut(), 0);
-        // SAFETY: the text ends with a 0, and Windows hands over the rights.
-        let result = unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                text.as_ptr(),
-                SDDL_REVISION_1,
-                &mut descriptor,
-                &mut size,
-            )
-        };
-        if result == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Self(Box::new(FWP_BYTE_BLOB { size, data: descriptor.cast() })))
-    }
-}
-
-impl Drop for Rights {
-    fn drop(&mut self) {
-        // SAFETY: Windows has handed over this memory, and takes it back once.
-        unsafe { LocalFree(self.0.data.cast()) };
     }
 }
 

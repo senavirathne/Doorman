@@ -49,7 +49,7 @@ pub struct Settings {
 
 pub fn run(settings: Settings, on_ready: impl FnOnce()) -> io::Result<()> {
     let Settings { rules, mut network, refuses_quic, blocked_apps, turns, time } = settings;
-    let (runtime, stop) = (Runtime::new()?, Arc::new(Stop::new(STOP)?));
+    let (runtime, stop) = (Runtime::new()?, Arc::new(Stop::with_name(STOP)?));
     if refuses_quic {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
         socket.set_nonblocking(true)?;

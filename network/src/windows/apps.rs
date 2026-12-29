@@ -27,7 +27,7 @@ use crate::packet::{Ends, Protocol};
 #[derive(Clone, Debug)]
 pub struct Program {
     pub process: u32,
-    /// Such as `C:\\Windows\\System32\\curl.exe`. Windows' own kernel isn't a file, and has only a name.
+    /// Such as `C:\Windows\System32\curl.exe`.
     pub path: String,
 }
 
@@ -107,11 +107,19 @@ impl From<&MIB_UDP6ROW_OWNER_PID> for Socket {
     }
 }
 
+impl Program {
+    /// None if the process is gone, or if Windows doesn't say what it runs.
+    pub fn of(process: u32) -> Option<Self> {
+        path_of(process).map(|path| Self { process, path })
+    }
+}
+
 /// None if the process is gone.
 fn path_of(process: u32) -> Option<String> {
+    /// It makes connections itself, such as those to a shared folder.
     const KERNEL: u32 = 4;
     if process == KERNEL {
-        return Some("System".to_string());
+        return Some(r"C:\Windows\System32\ntoskrnl.exe".to_string());
     }
     // SAFETY: the buffer is as long as it says, and the handle is closed once.
     unsafe {
