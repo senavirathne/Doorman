@@ -28,7 +28,7 @@ Nobody else gets Doorman for Windows before all of this is true. A test that mis
 | Download and upload | less than 5 % slower | met: 3.0 % at most, see [Speed](#speed) |
 | Latency, slowest 5 % | below +2 ms | met |
 | Latency on a full line or with a busy processor, slowest 5 % | below +10 ms | met: +2.1 ms at most |
-| Lost packets | no difference that chance can't explain | met in each measurement. All of them together show [a small one](#what-stays-as-a-limit) |
+| Lost packets | no difference that chance can't explain | met |
 | Processor, idle | below 0.5 % | met: 0.00 to 0.01 % |
 | Battery while browsing, on a real laptop | below 3 % more | not measured |
 | Network back after a crash | within 2 s | met: 0.2 s at most, or 1.1 s with thousands of rules in Windows' own firewall |
@@ -133,7 +133,6 @@ In both cases, GitHub builds what gets signed, and a person approves each versio
 - **Windows Server** isn't what Doorman is for. It leaves data that an app doesn't read in the adapter. With 300 such apps, the adapter is full, and packets get lost. Windows 11 doesn't do that, also not with 300 apps.
 - **The first connection of WireGuard to a new server** takes about 3 seconds longer. After that, Doorman knows the server.
 - **Mullvad needs longer at another place,** 7 seconds instead of 5, and once 16. IPv6 is ready there before IPv4. Then its app often starts too early, and waits for 4 seconds until it tries again.
-- **Uploads that fill a line over a long distance** (120 ms there and back) cost other apps a few more small packets: 0.26 % with Doorman, 0.06 % without it. A single measurement can't tell that from chance, but 40 rounds can. Six other settings didn't change it.
 - **If a site doesn't answer over IPv6** although the network has it, the trial doesn't try IPv4 for the app. The Mac version does, and this code is shared.
 - **Doorman has to know the programs of VPNs.** The final version needs a list, and a question for others. It also has to tell the server of a VPN from other servers that the same program asks, such as for updates. The trial can't do that yet.
 

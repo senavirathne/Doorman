@@ -155,8 +155,20 @@ fn video_call(time: Duration) -> Plan {
     plan
 }
 
+/// The simulated line moves at the ticks of this PC's clock, and a real one doesn't. So each packet comes at another moment
+/// between two ticks. At the ticks, packets without Doorman would always come just before the line is full.
 fn every(pause: Duration, time: Duration) -> impl Iterator<Item = Duration> {
-    (0..).map(move |number| pause * number).take_while(move |at| *at < time)
+    let moment = move |number: u32| pause * number + Duration::from_micros(u64::from(number) * 1236 % 2000);
+    (0..).map(moment).take_while(move |at| *at < time)
+}
+
+/// `sleep` alone always ends at a tick.
+fn wait_until(moment: Instant) {
+    const TICK: Duration = Duration::from_millis(1);
+    thread::sleep(moment.saturating_duration_since(Instant::now() + TICK));
+    while Instant::now() < moment {
+        std::hint::spin_loop();
+    }
 }
 
 /// Fills the line with so many connections in each direction. Once it is full, the packets of the plan go over it, too.
@@ -246,7 +258,7 @@ fn echo(server: IpAddr, plan: &Plan) -> io::Result<Delays> {
     thread::scope(|scope| {
         let sending = scope.spawn(|| -> io::Result<()> {
             for (at, size) in plan {
-                thread::sleep(at.saturating_sub(start.elapsed()));
+                wait_until(start + *at);
                 let mut packet = [0; 1500];
                 packet[..8].copy_from_slice(&(start.elapsed().as_nanos() as u64).to_be_bytes());
                 socket.send(&packet[..*size])?;
