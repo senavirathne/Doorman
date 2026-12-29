@@ -41,7 +41,9 @@ pub fn origin(opening: Opening) -> io::Result<Option<Origin>> {
     let Program { process, path } = app_behind(opening.app.ok_or_else(unknown)?);
     let app: AppPath = path.parse().map_err(|_| unknown())?;
     let lineage = lineage(process);
-    let started_by = started_by(&lineage);
+    let is_from_inside = path == Program::FOR_VIRTUAL_MACHINES;
+    let started_by =
+        if is_from_inside { "a virtual machine, a container or WSL".to_string() } else { started_by(&lineage) };
     let processes = lineage.into_iter().map(u32::cast_signed).collect();
     Ok(Some(Origin { app, started_by, processes, address }))
 }

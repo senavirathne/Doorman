@@ -313,6 +313,26 @@ fn says_which_service_has_connected() {
     wait_until(|| Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap().any(is_named));
 }
 
+/// Windows passes on what comes from a container, a virtual machine or WSL, so no program has the connection.
+#[test]
+#[ignore = "takes over the network"]
+fn containers_get_through() {
+    let containers = "docker.exe";
+    let (image, load) = ("mcr.microsoft.com/windows/nanoserver:ltsc2025", ["curl.exe", "--silent", "--max-time", "20"]);
+    if Command::new(containers).arg("info").output().is_ok_and(|output| output.status.success()) {
+        run(containers, &["pull", "--quiet", image]);
+        let _doorman = Doorman::start("");
+        let load = [&["run", "--rm", image][..], &load, &["https://example.com"]].concat();
+        assert!(run(containers, &load).contains("Example Domain"));
+        let log: Vec<LoggedConnection> = Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap().collect();
+        let is_theirs = |connection: &&LoggedConnection| connection.program.name() == "winnat.sys";
+        let theirs = log.iter().rfind(is_theirs).unwrap();
+        assert_eq!(theirs.started_by, "a virtual machine, a container or WSL");
+    } else {
+        eprintln!("there are no containers on this PC");
+    }
+}
+
 /// Many apps show a page with a part of Edge that they all share. What that does counts for the app that has started it.
 #[test]
 #[ignore = "takes over the network"]

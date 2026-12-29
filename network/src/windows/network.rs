@@ -163,7 +163,8 @@ impl Network {
     }
 
     /// What has to happen to everything that goes directly, which Windows' filter does then. That is what goes to devices
-    /// nearby, and all the rest too while Doorman has to step aside. The first one that fits decides.
+    /// nearby, and all the rest too while Doorman has to step aside. For calls and the like, they always count everywhere. The
+    /// first one that fits decides.
     pub fn restrict_direct(&self, rules: Vec<Direct>) {
         self.wish(|wishes| wishes.restrictions.direct = rules);
     }
@@ -225,8 +226,8 @@ impl Network {
                 if let Ok(by) = name_of(filter) {
                     telling.ways.tell_who_blocks(&by);
                 }
-            } else if telling.blocking.has(filter) {
-                telling.tell_about(&decided, &told);
+            } else if telling.blocking.has(filter) && !telling.calls.have(decided.ends) {
+                telling.tell_about(&decided, &told); // but not about calls that `exchanges` has
             }
         })?;
         let doubting = ways.clone();

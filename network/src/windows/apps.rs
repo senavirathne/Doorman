@@ -51,7 +51,8 @@ struct Socket {
 }
 
 impl Look {
-    /// The program that has this end of a connection. None if Windows doesn't say, or if it is gone.
+    /// The program that has this end of a connection. None if Windows doesn't say, or if it is gone. If a TCP connection has no
+    /// program at all, then Windows passes it on for a virtual machine, a container or WSL.
     pub fn program_with(&self, protocol: Protocol, ends: Ends) -> Option<Program> {
         let is_ipv6 = ends.source.is_ipv6();
         let server = (protocol == Protocol::Tcp).then_some(ends.destination);
@@ -60,8 +61,12 @@ impl Look {
             sockets.find(|socket| socket.local.port() == ends.source.port() && socket.server == server)
         };
         // For UDP, one for IPv6 can also send over IPv4.
-        let socket = find(is_ipv6).or_else(|| if protocol == Protocol::Udp { find(true) } else { None })?;
-        self.program(socket.process)
+        let socket = find(is_ipv6).or_else(|| if protocol == Protocol::Udp { find(true) } else { None });
+        match (socket, protocol) {
+            (Some(socket), _) => self.program(socket.process),
+            (None, Protocol::Tcp) => Some(Program { process: 0, path: Program::FOR_VIRTUAL_MACHINES.to_string() }),
+            (None, Protocol::Udp) => None, // it can have closed it by now
+        }
     }
 
     /// The connections that apps have opened to others, past Doorman, each with its process. Those that somebody else has
@@ -159,6 +164,9 @@ impl From<&MIB_UDP6ROW_OWNER_PID> for Socket {
 }
 
 impl Program {
+    /// The part of Windows that passes on connections of virtual machines, containers and WSL.
+    pub const FOR_VIRTUAL_MACHINES: &str = r"C:\Windows\System32\drivers\winnat.sys";
+
     /// None if the process is gone, or if Windows doesn't say what it runs.
     pub fn of(process: u32) -> Option<Self> {
         path_of(process).map(|path| Self { process, path })

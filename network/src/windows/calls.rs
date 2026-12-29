@@ -125,6 +125,12 @@ impl Calls {
         self.permission.turned_away.lock().unwrap().clear();
     }
 
+    /// Whether this has begun here. The app's end comes first.
+    pub fn have(&self, ends: Ends) -> bool {
+        let call = self.open.lock().unwrap().get(&Key { app: ends.source, instead_of: None }).cloned();
+        call.is_some_and(|call| call.partners.lock().unwrap().contains_key(&ends.destination))
+    }
+
     /// What the apps exchange now. What Doorman refuses isn't there.
     pub fn list(&self) -> Vec<Exchange> {
         let open = self.open.lock().unwrap();

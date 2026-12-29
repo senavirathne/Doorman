@@ -8,7 +8,7 @@ use std::time::Instant;
 use std::{env, io, mem};
 
 use super::copies::{Copies, Others};
-use super::filter::{Condition, Direction, Filters, Verdict};
+use super::filter::{Condition, Direction, Filters, RULES, Verdict};
 use super::interfaces;
 use super::network::{Settings, nobody};
 use super::user::own_user;
@@ -46,8 +46,8 @@ pub struct Guard<'a> {
     copies: Option<Copies>,
     /// The filters that let Doorman ask whether somebody shuts it out, and what they were made from.
     question: Option<(Place, Filters)>,
-    /// All other filters, and what they were made from.
-    own: Option<(Situation, Filters)>,
+    /// All other filters, those with Doorman's rules at the end, and what they were made from.
+    own: Option<(Situation, [Filters; 2])>,
     /// Whether nothing restricts apps for sure. After a crash in strict mode, there can be filters from before.
     is_open: bool,
     blocking: Arc<Blocking>,
@@ -124,9 +124,11 @@ mod level {
     pub const STOPPED: u8 = 13;
     /// And the one above it.
     pub const RULES_OF_OTHERS: u8 = 11;
-    pub const DIRECT: u8 = 10;
     pub const EXCEPTIONS: u8 = 9;
     pub const ALL_THE_REST: u8 = 1;
+    /// These two are in the group with Doorman's rules.
+    pub const FREE: u8 = 15;
+    pub const RULES: u8 = 1;
 }
 
 impl<'a> Guard<'a> {
@@ -212,15 +214,20 @@ impl<'a> Guard<'a> {
         }
         self.is_open = false;
         let mut blocking = self.blocking.0.lock().unwrap();
-        let filters = Filters::of_doorman(situation.group, self.own.as_ref().map(|(_, filters)| filters))?;
-        let new = self.fill(&filters, &situation)?;
+        let before = |at: usize| self.own.as_ref().map(|(_, filters)| &filters[at]);
+        let filters = [Filters::of_doorman(situation.group, before(0))?, Filters::of_doorman(RULES, before(1))?];
+        let new = self.fill_rules(&filters[1], &situation)?;
+        self.fill(&filters[0], &situation)?;
         blocking[1] = mem::replace(&mut blocking[0], new);
         if self.settings.is_strict {
             // Without Doorman, nobody can use the address of a site, so nobody has to ask for it.
             let (older, stopped_ports) = Default::default();
             let restrictions = Restrictions { older, stopped_ports, ..situation.restrictions.clone() };
             let lasting = Situation { name_servers: Vec::new(), restrictions, ..situation.clone() };
-            Filters::replace_lasting(situation.group, |filters| self.fill(filters, &lasting).map(drop))?;
+            Filters::replace_lasting(situation.group, |[filters, rules]| {
+                self.fill_rules(rules, &lasting)?;
+                self.fill(filters, &lasting)
+            })?;
         } else if self.own.is_none() {
             Filters::remove_lasting()?; // it could have been strict before
         }
@@ -228,10 +235,8 @@ impl<'a> Guard<'a> {
         Ok(())
     }
 
-    /// Everything has to go through Doorman, except for this. Returns the numbers of the filters that block something that goes
-    /// directly.
-    fn fill(&self, filters: &Filters, situation: &Situation) -> io::Result<HashSet<u64>> {
-        let mut blocking = HashSet::new();
+    /// Everything has to go through Doorman, except for this.
+    fn fill(&self, filters: &Filters, situation: &Situation) -> io::Result<()> {
         let add = |verdict, level, conditions: &[Condition]| filters.add(verdict, level, Direction::Out, conditions);
         let except = |conditions: &[Condition]| add(Verdict::Permit, level::EXCEPTIONS, conditions);
         add(Verdict::Permit, level::WITHIN_THIS_PC, &[Condition::WithinThisPc])?;
@@ -256,7 +261,6 @@ impl<'a> Guard<'a> {
             for port in [67, 547] {
                 except(&[Condition::Protocol(UDP), Condition::ToPort(port)])?; // the own address (DHCP)
             }
-            blocking = self.fill_direct(filters, situation)?;
             for network in &situation.own_networks {
                 except(&[Condition::To(*network)])?;
             }
@@ -280,52 +284,62 @@ impl<'a> Guard<'a> {
                 add(Verdict::Block, level::ALL_THE_REST, &[])?;
             }
         }
-        Ok(blocking)
+        Ok(())
     }
 }
 
 impl Guard<'_> {
-    /// Those for many devices at once stay out of it. Apps look for others there, and every app needs that. So it is with the
-    /// questions for the addresses of sites.
-    fn fill_direct(&self, filters: &Filters, situation: &Situation) -> io::Result<HashSet<u64>> {
+    /// What Doorman's rules say about programs, addresses and ports, as far as it isn't Doorman itself that decides. Returns the
+    /// numbers of the filters that block something.
+    ///
+    /// Over UDP, they are also for what comes to Doorman: Windows knows the program of each packet, and Doorman would be too late
+    /// for one that quits at once. What goes to many devices together stays out of it. Apps look for others there, and every app
+    /// needs that. So it is with the questions for the addresses of sites, and with the own address (DHCP).
+    fn fill_rules(&self, filters: &Filters, situation: &Situation) -> io::Result<HashSet<u64>> {
         const SEARCH: u16 = 5353; // for the names of devices nearby
-        let nearby: Vec<Prefix> = situation.own_networks.iter().filter(|it| !it.is_for_all()).copied().collect();
-        let everywhere = if situation.access == Access::Aside { single_devices() } else { nearby.clone() };
-        let rules = &situation.restrictions.direct;
-        let mut blocking = HashSet::new();
-        if !rules.is_empty() {
-            for search in [Condition::ToPort(QUESTIONS), Condition::FromPort(SEARCH)] {
-                let conditions = [Condition::Protocol(UDP), search];
-                for direction in [Direction::Out, Direction::In] {
-                    filters.add_at(Verdict::Permit, (level::DIRECT, u32::MAX >> 8), direction, &conditions)?;
-                }
+        let (rules, mut blocking) = (&situation.restrictions.direct, HashSet::new());
+        if rules.is_empty() || !self.settings.only.is_empty() {
+            return Ok(blocking);
+        }
+        let udp = |port| vec![Condition::Protocol(UDP), port];
+        let ports = [QUESTIONS, 67, 547].map(|port| udp(Condition::ToPort(port)));
+        let free = [vec![Condition::WithinThisPc], own_service()?.to_vec(), udp(Condition::FromPort(SEARCH))];
+        for conditions in free.iter().chain(&ports) {
+            for direction in [Direction::Out, Direction::In] {
+                filters.add(Verdict::Permit, level::FREE, direction, conditions)?;
             }
         }
+        let nearby: Vec<Prefix> = situation.own_networks.iter().filter(|it| !it.is_for_all()).copied().collect();
+        let everywhere = single_devices();
         for (rule, position) in rules.iter().rev().zip(0..) {
             let programs = rule.programs.iter().flatten().filter(|path| Path::new(path).exists());
             let programs: Vec<Condition> = programs.cloned().map(Condition::App).collect();
             if rule.programs.is_some() && programs.is_empty() {
                 continue;
             }
-            for is_ipv4 in [true, false] {
-                let networks = if rule.is_only_nearby { &nearby } else { &everywhere };
-                let networks = networks.iter().filter(|network| network.address().is_ipv4() == is_ipv4);
-                let to = networks.filter_map(|network| rule.to.map_or(Some(*network), |to| to.and(*network)));
-                let to: Vec<Condition> = to.map(Condition::To).collect();
-                if to.is_empty() {
-                    continue;
+            let farthest = if rule.is_only_nearby { &nearby } else { &everywhere };
+            let goes_all = situation.access == Access::Aside;
+            let places = [(farthest, true), (if goes_all { farthest } else { &nearby }, false)];
+            for (networks, is_udp) in places.into_iter().filter(|(_, is_udp)| *is_udp || !rule.is_only_udp) {
+                for is_ipv4 in [true, false] {
+                    let networks = networks.iter().filter(|network| network.address().is_ipv4() == is_ipv4);
+                    let to = networks.filter_map(|network| rule.to.map_or(Some(*network), |to| to.and(*network)));
+                    let to: Vec<Condition> = to.map(Condition::To).collect();
+                    if to.is_empty() {
+                        continue;
+                    }
+                    let from_ports: Vec<Condition> = rule.from_ports.iter().copied().map(Condition::FromPort).collect();
+                    let port = rule.port.map(Condition::ToPort);
+                    let protocol = is_udp.then_some(Condition::Protocol(UDP));
+                    let conditions = [&programs[..], &from_ports, &to, port.as_slice(), protocol.as_slice()].concat();
+                    let verdict = if rule.blocks { Verdict::Block } else { Verdict::Permit };
+                    // Over UDP, others can also begin, such as the other phone in a call.
+                    let directions = if is_udp { &[Direction::Out, Direction::In][..] } else { &[Direction::Out] };
+                    for direction in directions {
+                        let numbers = filters.add_at(verdict, (level::RULES, position), *direction, &conditions)?;
+                        blocking.extend(numbers.into_iter().filter(|_| rule.blocks));
+                    }
                 }
-                let from_ports: Vec<Condition> = rule.from_ports.iter().copied().map(Condition::FromPort).collect();
-                let port = rule.port.map(Condition::ToPort);
-                let place = [&programs[..], &from_ports, &to, port.as_slice()].concat();
-                let udp = [&place[..], &[Condition::Protocol(UDP)]].concat();
-                let verdict = if rule.blocks { Verdict::Block } else { Verdict::Permit };
-                let position = (level::DIRECT, position);
-                // Over UDP, others can also begin, such as the other phone in a call.
-                let out = if rule.is_only_udp { &udp } else { &place };
-                let mut numbers = filters.add_at(verdict, position, Direction::Out, out)?;
-                numbers.extend(filters.add_at(verdict, position, Direction::In, &udp)?);
-                blocking.extend(numbers.into_iter().filter(|_| rule.blocks));
             }
         }
         Ok(blocking)

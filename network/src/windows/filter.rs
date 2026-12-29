@@ -51,6 +51,9 @@ use crate::routes::Prefix;
 /// the first one before the service of a VPN can. Else its kill switch would come first, and block all that goes to Doorman.
 /// The second number is for a new group, if the first one came too late.
 const DOORMAN: [u128; 2] = [0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c01, 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c10];
+/// Doorman's rules have a group of their own, right after that. Within one group, an "allow" ends the search, so nobody would ask
+/// what others say about the connection.
+pub(super) const RULES: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c20;
 const LAYERS: [GUID; 4] = [
     FWPM_LAYER_ALE_AUTH_CONNECT_V4,
     FWPM_LAYER_ALE_AUTH_CONNECT_V6,
@@ -105,6 +108,10 @@ pub struct Filters {
 const GENERATION_BITS: u32 = 36;
 const POSITION_BITS: u32 = 24;
 
+fn is_doormans(group: u128) -> bool {
+    group == RULES || DOORMAN.contains(&group)
+}
+
 impl Filters {
     /// Windows removes these filters when the program ends, whatever the reason. Each program has its own number. The group with
     /// the highest place comes first. That is Doorman's, unless somebody else has had this place before.
@@ -124,12 +131,16 @@ impl Filters {
 
     /// These stay when the program ends, and when Windows starts again. The ones before only go once all the new ones are
     /// there. So nothing gets out if the program crashes right now.
-    pub fn replace_lasting(group: u128, fill: impl FnOnce(&Self) -> io::Result<()>) -> io::Result<()> {
+    ///
+    /// The function gets those for Doorman's group, and those for its rules.
+    pub fn replace_lasting(group: u128, fill: impl FnOnce([&Self; 2]) -> io::Result<()>) -> io::Result<()> {
         let engine = Engine::open(0)?;
         let before = engine.own_filters()?;
-        let filters = Self { engine, group: GUID::from_u128(group), is_lasting: true, generation: 0 };
-        fill(&filters)?;
-        before.iter().filter(|filter| is_lasting(filter)).try_for_each(|filter| filters.engine.remove(filter.filterId))
+        let new = |group| -> io::Result<Self> {
+            Ok(Self { engine: Engine::open(0)?, group: GUID::from_u128(group), is_lasting: true, generation: 0 })
+        };
+        fill([&new(group)?, &new(RULES)?])?;
+        before.iter().filter(|filter| is_lasting(filter)).try_for_each(|filter| engine.remove(filter.filterId))
     }
 
     pub fn remove_lasting() -> io::Result<()> {
@@ -145,6 +156,7 @@ impl Filters {
         for number in DOORMAN {
             engine.add_group(GUID::from_u128(number), u16::MAX, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
         }
+        engine.add_group(GUID::from_u128(RULES), u16::MAX - 1, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
         let groups = engine.groups()?;
         let [mut best, mut other] = DOORMAN;
         if groups.get(&other) > groups.get(&best) {
@@ -158,7 +170,7 @@ impl Filters {
     pub fn forget() -> io::Result<()> {
         let engine = Engine::open(0)?;
         engine.own_filters()?.iter().try_for_each(|filter| engine.remove(filter.filterId))?;
-        DOORMAN.into_iter().try_for_each(|number| engine.remove_group(number))
+        DOORMAN.into_iter().chain([RULES]).try_for_each(|number| engine.remove_group(number))
     }
 
     /// The highest of the levels decides, from 15 to 0.
@@ -468,7 +480,7 @@ impl OwnFilters {
 }
 
 pub(super) fn is_own(filter: &FWPM_FILTER0) -> bool {
-    DOORMAN.contains(&number(&filter.subLayerKey))
+    is_doormans(number(&filter.subLayerKey))
 }
 
 fn is_lasting(filter: &FWPM_FILTER0) -> bool {
@@ -507,7 +519,7 @@ pub fn groups() -> io::Result<String> {
         groups.entry((Reverse(weight), group)).or_default()[action] += 1;
     }
     let lines = groups.iter().map(|((Reverse(weight), group), [permit, block, other])| {
-        let by = if DOORMAN.contains(group) { "Doorman" } else { "others" };
+        let by = if is_doormans(*group) { "Doorman" } else { "others" };
         format!("{weight:04x} {group:032x} {by}: {permit} permit, {block} block, {other} other\n")
     });
     Ok(lines.collect())
