@@ -1,4 +1,4 @@
-# Temporary: where do packets get lost with both directions at once?
+# Temporary: which of the first connections fail?
 name: Windows look
 
 on:
@@ -14,19 +14,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        line: [{ speed: 100, delay: 60 }, { speed: 1000, delay: 10 }]
         machine:
           - { runner: windows-2025, wintun: amd64 }
           - { runner: windows-11-arm, wintun: arm64 }
-    name: ${{ matrix.machine.runner }} ${{ matrix.line.speed }} Mbit/s ${{ matrix.line.delay }} ms
+    name: ${{ matrix.machine.runner }}
     runs-on: ${{ matrix.machine.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
-      - run: git apply .github/look/both.patch
       - run: cargo build --release
         working-directory: trial
       - run: ./get-wintun.ps1 ${{ matrix.machine.wintun }}
         working-directory: trial
-      - run: ./both.ps1 ${{ matrix.line.speed }} ${{ matrix.line.delay }}
+      - run: Copy-Item ../.github/look/ftp.ps1 .; ./ftp.ps1
         working-directory: trial
