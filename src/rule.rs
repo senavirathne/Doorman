@@ -160,6 +160,11 @@ impl Range {
         self.start
     }
 
+    /// How many bits its addresses share.
+    pub fn length(&self) -> u8 {
+        self.length
+    }
+
     pub(crate) fn is_everything(&self) -> bool {
         self.length == 0
     }

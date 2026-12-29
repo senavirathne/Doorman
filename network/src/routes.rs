@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::str::FromStr;
 
 /// All addresses that begin with the same bits, such as 198.18.0.0/15.
@@ -111,9 +111,9 @@ pub fn exits(routes: &[Route], covered: &[Prefix]) -> [Vec<u32>; 2] {
     })
 }
 
-/// Where the devices around this PC are, such as printers and the router.
+/// Where the devices around this PC are, such as printers and the router. The networks for all of them at once come first.
 pub fn own_networks(routes: &[Route]) -> Vec<Prefix> {
-    let always = ["224.0.0.0/4", "255.255.255.255/32", "169.254.0.0/16", "ff00::/8", "fe80::/10"];
+    let always = ["224.0.0.0/4", "255.255.255.255/32", "ff00::/8", "169.254.0.0/16", "fe80::/10"];
     let mut networks: Vec<Prefix> = always.iter().map(|text| text.parse().expect("these are prefixes")).collect();
     for network in routes.iter().filter(|route| route.is_own_network).map(|route| route.prefix) {
         let has_others = 0 < network.length && network.length < network.bits() - 1;
@@ -147,6 +147,17 @@ impl Prefix {
     pub fn contains(&self, address: IpAddr) -> bool {
         let differences = number(self.address) ^ number(address);
         self.address.is_ipv4() == address.is_ipv4() && differences & self.mask() == 0
+    }
+
+    /// Whether it is for many devices at once.
+    pub fn is_for_all(&self) -> bool {
+        self.address.is_multicast() || self.address == IpAddr::V4(Ipv4Addr::BROADCAST)
+    }
+
+    /// What both have in common. None if that is nothing.
+    pub fn and(self, other: Self) -> Option<Self> {
+        let (short, long) = if self.length < other.length { (self, other) } else { (other, self) };
+        short.contains(long.address).then_some(long)
     }
 
     /// Its halves. A single address has none, and stays as it is.

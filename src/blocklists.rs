@@ -48,6 +48,8 @@ pub struct Blocklist {
     domains: Names,
     /// All that are about more than just a host.
     others: Vec<Entry>,
+    /// Those of them that are about everything that a program does.
+    programs: Vec<App>,
 }
 
 /// What a server answers when Doorman asks for a list.
@@ -110,7 +112,13 @@ impl FromIterator<Entry> for Blocklist {
                 _ => others.push(entry),
             }
         }
-        Self { names: names.into(), domains: domains.into(), others }
+        let programs = others.iter().filter(|entry| entry.subject() == Subject::Program);
+        Self {
+            programs: programs.map(|entry| entry.app.clone()).collect(),
+            names: names.into(),
+            domains: domains.into(),
+            others,
+        }
     }
 }
 
@@ -122,6 +130,15 @@ impl Blocklist {
             return Some(Subject::Place);
         }
         self.others.iter().filter(|entry| entry.covers(connection, request)).map(Entry::subject).max()
+    }
+
+    /// Whether it is about everything that the program does.
+    pub(crate) fn has_program(&self, program: &AppPath) -> bool {
+        self.programs.iter().any(|app| app.includes(program))
+    }
+
+    pub(crate) fn has_programs(&self) -> bool {
+        !self.programs.is_empty()
     }
 
     fn has_domain_of(&self, host: &Hostname) -> bool {

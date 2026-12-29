@@ -342,26 +342,76 @@ impl Call {
     }
 }
 
-/// The app hears at once that it can't. When it may connect again, the same call goes on.
+/// An address in the network of this PC that has nobody. As if there were a phone, Windows sends what is for it.
+struct Phone(String);
+
+impl Phone {
+    fn new() -> Self {
+        let IpAddr::V4(own) = own_address() else { panic!("no IPv4 address") };
+        let [a, b, c, last] = own.octets();
+        let phone = Self(format!("{a}.{b}.{c}.{}", if last == 250 { 251 } else { 250 }));
+        powershell(&format!(
+            "$own = Get-NetIPAddress -IPAddress {own}; \
+             New-NetNeighbor -InterfaceIndex $own.InterfaceIndex -IPAddress {} -LinkLayerAddress 02-00-00-00-00-07 \
+             -State Permanent | Out-Null",
+            phone.0
+        ));
+        phone
+    }
+}
+
+impl Drop for Phone {
+    fn drop(&mut self) {
+        powershell(&format!("Remove-NetNeighbor -IPAddress {} -Confirm:$false", self.0));
+    }
+}
+
+/// Apps call a phone in the same network directly. The app hears at once that it can't. When it may connect again, the
+/// same call goes on.
 #[test]
 #[ignore = "takes over the network"]
 fn a_call_of_a_blocked_app_stops() {
+    let phone = Phone::new();
     let doorman = Doorman::start("");
     let program = this_program();
     let change = |action: &str| assert!(self::doorman(&[action, &program]).status().unwrap().success());
-    let address = "203.0.113.7:3478"; // nobody has it
-    let call = Call::to(address);
-    assert!(call.talks() && call.talks() && call.talks());
-    change("block");
-    wait_until(|| !call.talks());
-    doorman.expect(&format!("block {program} {address}"));
-    assert!(!call.talks(), "Doorman doesn't forget it");
-    assert!(
-        run("nslookup.exe", &["-type=A", "example.com", "1.1.1.1"]).matches("Address").count() >= 2,
-        "others go on"
-    );
-    change("remove");
-    wait_until(|| call.talks());
+    // Nobody has the first address.
+    for address in ["203.0.113.7:3478", &format!("{}:37145", phone.0)] {
+        let call = Call::to(address);
+        assert!(call.talks() && call.talks() && call.talks(), "{address}");
+        change("block");
+        wait_until(|| !call.talks());
+        doorman.expect(&format!("block {program} {address}"));
+        assert!(!call.talks(), "Doorman doesn't forget it");
+        let answer = run("nslookup.exe", &["-type=A", "example.com", "1.1.1.1"]);
+        assert!(answer.matches("Address").count() >= 2, "others go on");
+        change("remove");
+        wait_until(|| call.talks());
+    }
+}
+
+/// What goes to a printer or another PC at home doesn't pass Doorman on Windows, but the rules count there too.
+#[test]
+#[ignore = "takes over the network"]
+fn rules_count_for_devices_nearby() {
+    let phone = Phone::new();
+    let (program, web, other) = (this_program(), format!("{}:80", phone.0), format!("{}:9100", phone.0));
+    let doorman = Doorman::start(&format!("block {program} {web}"));
+    let refuses = |address: &str| {
+        let result = TcpStream::connect_timeout(&address.parse().unwrap(), Duration::from_secs(1));
+        result.is_err_and(|error| error.kind() == ErrorKind::PermissionDenied)
+    };
+    wait_until(|| refuses(&web));
+    doorman.expect(&format!("block {program} {web}"));
+    assert!(!refuses(&other), "that one just doesn't answer");
+    assert!(self::doorman(&["block", "*", &phone.0]).status().unwrap().success());
+    wait_until(|| refuses(&other));
+    assert!(self::doorman(&["allow", &program, &phone.0]).status().unwrap().success());
+    wait_until(|| !refuses(&other));
+    assert!(refuses(&web), "a rule with a port is more exact");
+    assert!(self::doorman(&["off"]).status().unwrap().success());
+    wait_until(|| !refuses(&web));
+    assert!(self::doorman(&["on"]).status().unwrap().success());
 }
 
 /// A connection that an app keeps open, as for its messages.

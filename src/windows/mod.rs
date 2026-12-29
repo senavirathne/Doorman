@@ -16,16 +16,18 @@ use std::time::Duration;
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, Check, Connection, Countries, Country, Download, Firewall, Flow,
-    Hostname, ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems, Profiles,
-    Question, Router, RulesFile, Server, Signer, Stopped, System, Unverified, WayOut, countries_path, note_problems,
-    problems_path, records_path, refuse_quic, rules_path,
+    Hostname, ListAddress, LocalClient, LocalListener, Moment, NearbyRule, NotChanged, OlderConnection, Origin,
+    Problems, Profiles, Question, Range, Router, RulesFile, Server, Signer, Stopped, System, Unverified, WayOut,
+    countries_path, note_problems, problems_path, records_path, refuse_quic, rules_path,
 };
 use doorman_network::packet::Ends;
-use doorman_network::windows::{Exchange, Look, Network, Opening, Settings, Stop, interfaces};
+use doorman_network::routes::Prefix;
+use doorman_network::windows::{BlockedNearby, Exchange, Look, Nearby, Network, Opening, Settings, Stop, interfaces};
 use tokio::io::DuplexStream;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::runtime::Runtime;
-use tokio::time::sleep;
+use tokio::task::spawn_blocking;
+use tokio::time::{sleep, timeout};
 use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
 
 /// The programs of VPNs that need help to reach their server. All others make a route to it themselves.
@@ -247,6 +249,14 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
             cut_off(&stopping, &stopped.borrow_and_update());
         }
     });
+    let noting = firewall.clone();
+    network.on_nearby(move |BlockedNearby { app, ends, is_udp }| {
+        let Ok(app) = app.parse::<AppPath>() else { return };
+        // Windows' filter writes the path in small letters. The process has it as people know it.
+        let known = processes::programs().into_iter().find(|program| *program == app);
+        noting.note_nearby(known.unwrap_or(app), ends.destination, is_udp);
+    });
+    runtime.spawn(restrict_nearby(firewall.clone(), network.clone()));
     runtime.spawn(answer_requests(firewall.clone()));
     runtime.spawn(firewall.clone().watch());
     runtime.spawn(firewall.clone().watch_flows());
@@ -265,6 +275,34 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
     log("stopped");
     runtime.shutdown_background();
     result
+}
+
+/// What goes to devices nearby doesn't pass Doorman. So Windows' own filter gets the rules for it: whenever they change, and
+/// also when another program starts that they could be about.
+async fn restrict_nearby(firewall: Arc<Firewall<ThisPc>>, network: Arc<Network>) {
+    let mut changes = firewall.rule_changes();
+    loop {
+        changes.borrow_and_update();
+        if !firewall.restricts_nearby() {
+            network.restrict_nearby(Vec::new());
+            let _ = changes.changed().await;
+            continue;
+        }
+        let programs = spawn_blocking(processes::programs).await.unwrap_or_default();
+        network.restrict_nearby(firewall.nearby(&programs).into_iter().filter_map(nearby).collect());
+        let _ = timeout(Duration::from_secs(1), changes.changed()).await;
+    }
+}
+
+fn nearby(rule: NearbyRule) -> Option<Nearby> {
+    let prefix = |range: Range| Prefix::new(range.start(), range.length());
+    Some(Nearby {
+        blocks: rule.action == Action::Block,
+        programs: rule.programs.map(|programs| programs.iter().map(AppPath::to_string).collect()),
+        to: rule.range.map_or(Some(None), |range| prefix(range).map(Some))?,
+        port: rule.port,
+        is_only_udp: rule.is_for_calls,
+    })
 }
 
 /// Any program can take the name for requests while Doorman doesn't run. That must not keep the firewall from its work.

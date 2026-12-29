@@ -38,6 +38,7 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FwpmSubLayerCreateEnumHandle0, FwpmSubLayerDeleteByKey0, FwpmSubLayerDestroyEnumHandle0, FwpmSubLayerEnum0,
     FwpmSubLayerGetByKey0,
 };
+use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
 use windows_sys::core::GUID;
 
@@ -162,6 +163,19 @@ impl Filters {
 
     /// The highest of the levels decides, from 15 to 0.
     pub fn add(&self, verdict: Verdict, level: u8, direction: Direction, conditions: &[Condition]) -> io::Result<()> {
+        self.add_at(verdict, (level, 0), direction, conditions).map(drop)
+    }
+
+    /// Within a level, the highest position decides. Of several conditions of the same kind, one has to be true. Returns the
+    /// numbers of the filters.
+    pub fn add_at(
+        &self,
+        verdict: Verdict,
+        place: (u8, u32),
+        direction: Direction,
+        conditions: &[Condition],
+    ) -> io::Result<Vec<u64>> {
+        let mut numbers = Vec::new();
         let is_for = |is_ipv4: bool| {
             !conditions.iter().any(|it| matches!(it, Condition::To(prefix) if prefix.address().is_ipv4() != is_ipv4))
         };
@@ -174,14 +188,14 @@ impl Filters {
         for (layer, is_ipv4) in layers.into_iter().zip([true, false]) {
             if is_for(is_ipv4) {
                 let lifetime = if self.is_lasting { FWPM_FILTER_FLAG_PERSISTENT } else { 0 };
-                self.add_with("Doorman", verdict, (level, 0), layer, lifetime, &mut conditions)?;
+                numbers.push(self.add_with("Doorman", verdict, place, layer, lifetime, &mut conditions)?);
                 if self.is_lasting {
                     // While Windows starts, its filter service isn't there yet. These filters are for that time.
-                    self.add_with("Doorman", verdict, (level, 0), layer, FWPM_FILTER_FLAG_BOOTTIME, &mut conditions)?;
+                    self.add_with("Doorman", verdict, place, layer, FWPM_FILTER_FLAG_BOOTTIME, &mut conditions)?;
                 }
             }
         }
-        Ok(())
+        Ok(numbers)
     }
 
     /// For conditions the way that Windows has them. Within a level, the highest position decides. Returns the number of the
@@ -509,6 +523,26 @@ pub struct Decided {
     pub ends: Ends,
     /// The filter that has blocked it, for `name_of`.
     pub filter: Option<u64>,
+}
+
+impl Decided {
+    /// The path of the program the way that people have it, but in small letters. None if Windows has no letter for its disk.
+    pub fn path(&self) -> Option<String> {
+        const NETWORK: &str = r"\device\mup\";
+        if let Some(rest) = self.app.strip_prefix(NETWORK) {
+            return Some(format!(r"\\{rest}"));
+        }
+        (b'A'..=b'Z').find_map(|letter| {
+            let (drive, mut device) = (format!("{}:", char::from(letter)), [0u16; 512]);
+            // SAFETY: the buffer has the stated length, and Windows ends the text with a 0.
+            let device = unsafe {
+                let length = QueryDosDeviceW(wide(&drive).as_ptr(), device.as_mut_ptr(), device.len() as u32);
+                if length == 0 { return None } else { text(device.as_ptr()) }
+            };
+            let rest = self.app.strip_prefix(&device.to_lowercase()).filter(|rest| rest.starts_with('\\'))?;
+            Some(drive + rest)
+        })
+    }
 }
 
 /// The names of a filter's group and of the filter itself, which their program has given them.

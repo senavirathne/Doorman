@@ -38,10 +38,10 @@ use crate::tunnel::{PATIENCE, ServerStream, Target};
 use crate::{
     Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Choice, Command, Connection,
     Contact, Country, Day, Days, Destination, Download, End, Flow, Host, Hostname, Limit, LimitEnded, LimitUse,
-    ListAddress, ListsInUse, LocalClient, LocalListener, LogLimit, LoggedConnection, MailAddress, Moment, News,
-    NotChanged, OlderConnection, OwnLists, Part, Paused, Profiles, Proxies, Proxy, ProxyName, ProxyPlace, ProxyTest,
-    Question, REPORT_ADDRESS, Reason, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step, Stopped,
-    StreamingSites, Undo, Warning, WayOut, http_path, http_request, icon_in_header, image_type, proxies_text,
+    ListAddress, ListsInUse, LocalClient, LocalListener, LogLimit, LoggedConnection, MailAddress, Moment, NearbyRule,
+    News, NotChanged, OlderConnection, OwnLists, Part, Paused, Profiles, Proxies, Proxy, ProxyName, ProxyPlace,
+    ProxyTest, Question, REPORT_ADDRESS, Reason, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step,
+    Stopped, StreamingSites, Undo, Warning, WayOut, http_path, http_request, icon_in_header, image_type, proxies_text,
     requested_host, uninstalled_text, without_details,
 };
 
@@ -478,6 +478,32 @@ impl<S: System> Firewall<S> {
                 }
             }
         }
+    }
+
+    /// What has to happen to everything that goes to devices nearby, for a system where that doesn't come here. It needs the
+    /// programs that run, because a rule can be for a whole folder.
+    pub fn nearby(&self, programs: &[AppPath]) -> Vec<NearbyRule> {
+        if !self.is_on() {
+            return Vec::new();
+        }
+        let listed =
+            programs.iter().filter(|program| self.blocklists.have_program(program)).cloned().collect::<Vec<_>>();
+        self.rules_in_force().nearby(programs, &listed)
+    }
+
+    /// Whether that can be anything at all, whatever runs. It stays so until the rules change.
+    pub fn restricts_nearby(&self) -> bool {
+        self.is_on() && (self.rules_in_force().restrict_nearby() || self.blocklists.have_programs())
+    }
+
+    /// Tells about each change of what is allowed.
+    pub fn rule_changes(&self) -> watch::Receiver<()> {
+        self.rule_changes.subscribe()
+    }
+
+    /// The system has blocked something that went to a device nearby.
+    pub fn note_nearby(&self, app: AppPath, address: SocketAddr, is_call: bool) {
+        self.note_stopped(&Connection { app, host: None, address, is_call }, None);
     }
 
     /// Answers `Activity::read` and the other functions that ask a running firewall.

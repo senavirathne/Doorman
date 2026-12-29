@@ -13,7 +13,7 @@ use tokio::time::Instant;
 use super::version::{Version, day_of};
 use super::{Blocklist, BlocklistStatus, Download, ListAddress, ListSource, OwnLists, Purpose, Subject};
 use crate::files::replace;
-use crate::{Connection, ListName, Moment};
+use crate::{AppPath, Connection, ListName, Moment};
 
 /// Large lists change every day, and each new version costs data.
 const MINUTES_BETWEEN_UPDATES: u32 = 7 * 24 * 60;
@@ -65,6 +65,15 @@ impl Blocklists {
         let lists = self.lists.lock().unwrap();
         let found = lists.iter().filter_map(|(source, list)| Some((list.entries.find(connection, request)?, source)));
         found.max_by_key(|(subject, _)| *subject).map(|(subject, source)| Listed { subject, list: source.to_string() })
+    }
+
+    /// Whether one of the lists is about everything that the program does.
+    pub(crate) fn have_program(&self, program: &AppPath) -> bool {
+        self.lists.lock().unwrap().values().any(|list| list.entries.has_program(program))
+    }
+
+    pub(crate) fn have_programs(&self) -> bool {
+        self.lists.lock().unwrap().values().any(|list| list.entries.has_programs())
     }
 
     /// First each purpose, and then each list.

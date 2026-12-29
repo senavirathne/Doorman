@@ -251,3 +251,26 @@ fn a_last_resort_leaves_every_other_way_first() {
         "both can be there"
     );
 }
+
+#[test]
+fn two_prefixes_have_the_narrower_one_in_common() {
+    let and = |one: &str, other: &str| {
+        let [one, other]: [Prefix; 2] = [one, other].map(|text| text.parse().unwrap());
+        assert_eq!(one.and(other), other.and(one));
+        one.and(other).map(|both| both.to_string())
+    };
+    assert_eq!(and("192.168.0.0/16", "192.168.1.0/24").as_deref(), Some("192.168.1.0/24"));
+    assert_eq!(and("192.168.1.0/24", "192.168.1.20/32").as_deref(), Some("192.168.1.20/32"));
+    assert_eq!(and("fe80::/10", "fe80::/10").as_deref(), Some("fe80::/10"));
+    assert_eq!(and("0.0.0.0/0", "10.0.0.0/8").as_deref(), Some("10.0.0.0/8"));
+    for (one, other) in [("192.168.1.0/24", "192.168.2.0/24"), ("0.0.0.0/0", "::/0"), ("10.0.0.1/32", "10.0.0.2/32")] {
+        assert_eq!(and(one, other), None, "{one} and {other}");
+    }
+}
+
+#[test]
+fn some_networks_are_for_all_devices_at_once() {
+    let is_for_all = |text: &str| text.parse::<Prefix>().unwrap().is_for_all();
+    assert!(["224.0.0.0/4", "255.255.255.255/32", "ff00::/8"].into_iter().all(is_for_all));
+    assert!(!["192.168.1.0/24", "169.254.0.0/16", "fe80::/10"].into_iter().any(is_for_all));
+}

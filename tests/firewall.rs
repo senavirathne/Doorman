@@ -712,6 +712,35 @@ async fn takes_over_a_connection_with_its_app() {
     assert_eq!(setup.recent().await, expected);
 }
 
+/// On Windows, what goes there doesn't come here.
+#[tokio::test]
+async fn says_what_has_to_happen_nearby() {
+    let setup = Setup::new("allow * *\nblock /usr/bin/curl *\n", None, &[]).await;
+    let programs = ["/usr/bin/curl", "/usr/bin/ssh"].map(|path| path.parse::<AppPath>().unwrap());
+    let blocked = || {
+        let rules = setup.firewall.nearby(&programs);
+        rules.into_iter().flat_map(|rule| rule.programs.unwrap()).map(|app| app.to_string()).collect::<Vec<_>>()
+    };
+    let mut changes = setup.firewall.rule_changes();
+    assert!(setup.firewall.restricts_nearby());
+    assert_eq!(blocked(), ["/usr/bin/curl"]);
+    setup.change("block /usr/bin/ssh calls").await.unwrap();
+    changes.changed().await.unwrap();
+    assert_eq!(blocked(), ["/usr/bin/ssh", "/usr/bin/curl"]);
+    setup.change("off").await.unwrap();
+    assert_eq!(blocked(), Vec::<String>::new());
+    assert!(!setup.firewall.restricts_nearby());
+
+    let phone = "192.168.1.20:37145".parse().unwrap();
+    setup.firewall.note_nearby(programs[1].clone(), phone, true);
+    let line = setup.log(1).await.pop().unwrap();
+    assert_eq!(
+        (line.program, line.address, line.is_call, line.action),
+        (programs[1].clone(), phone, true, Action::Block)
+    );
+    assert_eq!(setup.recent().await, ["block /usr/bin/ssh calls"]);
+}
+
 /// On Windows, a plain connection of Doorman's own would come back to it.
 #[tokio::test]
 async fn leaves_every_connection_to_the_system() {

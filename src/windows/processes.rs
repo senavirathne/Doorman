@@ -1,5 +1,6 @@
 //! What Windows knows about the running programs.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::iter;
 use std::mem;
@@ -49,6 +50,12 @@ pub fn with_origin(process: u32) -> String {
 pub fn is_running(app: &AppPath) -> bool {
     let is_of_app = |path: String| path.parse().is_ok_and(|program| app.contains(&program));
     all().into_iter().filter_map(Program::of).any(|program| is_of_app(program.path))
+}
+
+/// The programs that run right now.
+pub fn programs() -> Vec<AppPath> {
+    let programs: BTreeSet<String> = all().into_iter().filter_map(Program::of).map(|program| program.path).collect();
+    programs.into_iter().filter_map(|path| path.parse().ok()).collect()
 }
 
 /// The nearest first.
