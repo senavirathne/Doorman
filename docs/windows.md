@@ -142,6 +142,14 @@ Don't expect any of them to stop SmartScreen's warning on the first day. That ne
 
 **My suggestion:** a private beta without a signature, for a few people who know about the warning. Then ask SignPath. If it says no, take Certum.
 
+## What stays as a limit
+
+- **An encrypted name (ECH)** hides the site. Doorman then shows an unknown site.
+- **After installing Doorman next to a VPN whose service keeps the first place,** sites can't be blocked while that VPN is on, until Windows starts again.
+- **While a kill switch is on,** rules of Windows' own firewall for an app don't count if this app goes through Doorman. Doorman could take these rules over.
+- **WireGuard's first connection to a new server** takes 5 seconds longer. After that, Doorman knows the server.
+- **Doorman has to know the programs of VPNs.** The final version needs a list, and a question for others.
+
 ## Not tried
 
 - **Memory Integrity:** with it, Windows doesn't start in the virtual machine, even without Doorman. Wintun has Microsoft's signature for tested drivers, and [the test for Memory Integrity](https://learn.microsoft.com/windows-hardware/test/hlk/testref/driver-compatibility-with-device-guard) is part of that. A real PC has to confirm it.
