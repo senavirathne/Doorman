@@ -8,18 +8,21 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::packet::Ends;
+use crate::routes::Prefix;
 use crate::translation::Translation;
 
 pub struct Redirect {
     listener: SocketAddr,
     /// Nobody has this address.
     guest: IpAddr,
+    /// The smallest one that has both.
+    network: Prefix,
     translation: Mutex<Translation>,
 }
 
 impl Redirect {
     pub fn new(listener: SocketAddr, guest: IpAddr) -> Self {
-        Self { listener, guest, translation: Mutex::default() }
+        Self { listener, guest, network: Prefix::of_two(guest), translation: Mutex::default() }
     }
 
     /// Where a packet has to go instead. None if it belongs to no connection that began here.
@@ -32,9 +35,10 @@ impl Redirect {
         Some(Ends { source: SocketAddr::new(self.guest, port), destination: self.listener })
     }
 
-    /// Whether the packet is for the address that nobody has, and no answer of the listener.
+    /// Whether the packet is for the adapter's own network, where nobody else is, and no answer of the listener. Windows looks
+    /// for others there.
     pub fn is_for_nobody(&self, ends: Ends) -> bool {
-        ends.destination.ip() == self.guest && !self.is_answer(ends)
+        self.network.contains(ends.destination.ip()) && !self.is_answer(ends)
     }
 
     /// Whether the packet comes from the listener.

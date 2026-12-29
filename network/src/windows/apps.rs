@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP_STATE_ESTAB, MIB_TCP_STATE_TIME_WAIT, MIB_TCP6ROW_OWNER_PID,
+    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP_STATE_SYN_SENT, MIB_TCP_STATE_TIME_WAIT, MIB_TCP6ROW_OWNER_PID,
     MIB_TCPROW_OWNER_PID, MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
@@ -124,9 +124,9 @@ fn end(address: impl Into<IpAddr>, port: u32) -> SocketAddr {
     SocketAddr::new(address.into(), u16::from_be(port as u16))
 }
 
-/// Both sides know of it, and at least one of them can still send something.
+/// Somebody has asked for it, and at least one side can still send something.
 fn is_open(state: u32) -> bool {
-    (MIB_TCP_STATE_ESTAB as u32..MIB_TCP_STATE_TIME_WAIT as u32).contains(&state)
+    (MIB_TCP_STATE_SYN_SENT as u32..MIB_TCP_STATE_TIME_WAIT as u32).contains(&state)
 }
 
 impl From<&MIB_TCPROW_OWNER_PID> for Socket {

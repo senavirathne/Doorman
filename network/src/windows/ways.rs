@@ -86,7 +86,7 @@ impl Ways {
             others: RwLock::default(),
             names: RwLock::default(),
             announced: Mutex::default(),
-            access: Mutex::new(Access::Open),
+            access: Mutex::new(Access::Aside), // until somebody says that Doorman is ready
             was_told: AtomicBool::new(false),
             changes: Changes::new()?,
             doubt: Event::new()?,

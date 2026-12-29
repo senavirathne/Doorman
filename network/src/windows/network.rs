@@ -188,18 +188,24 @@ impl Network {
         let (newcomers, welcomed) = channel();
         let relay = Arc::new(Relay::new(self.clone(), redirects, newcomers));
         let adapt = |guard: &mut Guard| {
-            let Wishes { is_off, restrictions } = self.wishes.lock().unwrap().clone();
-            let access = if is_off {
+            let Wishes { is_off, mut restrictions } = self.wishes.lock().unwrap().clone();
+            if is_off {
                 guard.rest(ways.exits()?)?;
-                Access::Off { stay: relay.are_open() }
-            } else {
-                let restrictions =
-                    if guard.is_open() && self.settings.only.is_empty() { self.spare_open() } else { restrictions };
-                guard.update(restrictions, &ways.others(), ways.name_servers(), ways.exits()?)?
-            };
-            ways.set_access(access)
+                return ways.set_access(Access::Off { stay: relay.are_open() });
+            }
+            let access = guard.ask(ways.exits()?)?;
+            if access == Access::Aside {
+                // Apps connect without Doorman then. That has to work before their way leads there.
+                guard.restrict(access, restrictions, &ways.others(), ways.name_servers())?;
+                return ways.set_access(access);
+            }
+            // The other way round: once new connections come to Doorman, the ones around it can stop.
+            ways.set_access(access)?;
+            if guard.is_open() && self.settings.only.is_empty() {
+                restrictions = self.spare_open();
+            }
+            guard.restrict(access, restrictions, &ways.others(), ways.name_servers())
         };
-        adapt(&mut guard)?;
 
         let (telling, told) = (self.clone(), Mutex::default());
         let watch = Watch::new(false, move |decided| {
@@ -222,7 +228,7 @@ impl Network {
 
         // Leads apps here until somebody stops it.
         let lead = || {
-            ways.update()?;
+            adapt(&mut guard)?;
             if self.settings.only.is_empty() {
                 ways.announce_names()?;
             }

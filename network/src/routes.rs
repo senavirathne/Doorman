@@ -151,6 +151,16 @@ impl Prefix {
         Self { address, length: if address.is_ipv4() { 32 } else { 128 } }
     }
 
+    /// The network of an adapter that has only one neighbor, given one of the two.
+    pub fn of_two(address: IpAddr) -> Self {
+        let length = if address.is_ipv4() { 30 } else { 126 };
+        let start = match address {
+            IpAddr::V4(address) => IpAddr::V4((u32::from(address) & !3).into()),
+            IpAddr::V6(address) => IpAddr::V6((u128::from(address) & !3).into()),
+        };
+        Self { address: start, length }
+    }
+
     pub fn address(&self) -> IpAddr {
         self.address
     }

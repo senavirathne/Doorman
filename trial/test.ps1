@@ -73,7 +73,7 @@ function Wait-Turn([string]$to, [int]$count) { Wait-Until 12 { @(Get-Log | Selec
 Check 'on: the site is blocked' { (Get-Site blocked.test) -match 'reset|Recv failure' }
 Check 'off: the site opens' { (Wait-Turn Off 1) -and (Get-Site blocked.test) -eq 'This is blocked.test.' }
 Check 'the open download goes on' { $before = Get-Size; Start-Sleep 2; (Get-Size) -gt $before }
-Check 'on: the site is blocked again' { (Wait-Turn Open 1) -and (Get-Site blocked.test) -match 'reset|Recv failure' }
+Check 'on: the site is blocked again' { (Wait-Turn Open 2) -and (Get-Site blocked.test) -match 'reset|Recv failure' }
 Check 'the open download goes on' { $before = Get-Size; Start-Sleep 2; (Get-Size) -gt $before }
 $download.WaitForExit()
 $packets.WaitForExit()

@@ -27,6 +27,8 @@ pub struct Direct {
     pub blocks: bool,
     /// The paths of the programs. None for all of them.
     pub programs: Option<Vec<String>>,
+    /// The ports on this PC that it is about. Empty for all of them.
+    pub from_ports: Vec<u16>,
     /// None for all devices.
     pub to: Option<Prefix>,
     pub port: Option<u16>,
@@ -42,6 +44,8 @@ pub struct Guard<'a> {
     address: IpAddr,
     /// What others say about connections through Doorman.
     copies: Option<Copies>,
+    /// The filters that let Doorman ask whether somebody shuts it out, and what they were made from.
+    question: Option<(Place, Filters)>,
     /// All other filters, and what they were made from.
     own: Option<(Situation, Filters)>,
     /// Whether nothing restricts apps for sure. After a crash in strict mode, there can be filters from before.
@@ -63,21 +67,27 @@ pub struct Restrictions {
     pub older: BTreeSet<Ends>,
 }
 
+/// Where Doorman's filters are.
+#[derive(Clone, Copy, PartialEq)]
+struct Place {
+    /// Doorman's own one.
+    group: u128,
+    comes_first: bool,
+    /// Whether Doorman knows all that others block. Else they have to keep the last word themselves.
+    are_rules_complete: bool,
+}
+
 /// What the other filters depend on.
 #[derive(Clone, PartialEq)]
 struct Situation {
-    /// Doorman's own one.
     group: u128,
+    /// How apps get to Doorman.
+    access: Access,
     /// Apps may go to all of these without Doorman.
     own_networks: Vec<Prefix>,
     vpn_servers: Vec<IpAddr>,
     /// Windows asks each of them through the adapter that it belongs to, such as one of a company's VPN.
     name_servers: Vec<IpAddr>,
-    /// Whether Doorman knows all that others block. Else they have to keep the last word themselves.
-    are_rules_complete: bool,
-    comes_first: bool,
-    /// Whether somebody blocks the way to Doorman.
-    is_shut_out: bool,
     restrictions: Restrictions,
 }
 
@@ -111,34 +121,42 @@ mod level {
 impl<'a> Guard<'a> {
     /// The adapter has this address. The last one gets the numbers of the filters that block something that goes directly.
     pub fn new(settings: &'a Settings, adapter: u64, address: IpAddr, blocking: Arc<Mutex<HashSet<u64>>>) -> Self {
-        Self { settings, adapter, address, copies: None, own: None, is_open: false, blocking }
+        Self { settings, adapter, address, copies: None, question: None, own: None, is_open: false, blocking }
     }
 
-    /// Without Doorman, connections would leave over these exits.
-    pub fn update(
+    /// Finds out how apps get to Doorman. Without it, connections would leave over these exits.
+    pub fn ask(&mut self, exits: [Vec<Exit>; 2]) -> io::Result<Access> {
+        let (group, comes_first) = Filters::take_place()?;
+        let are_rules_complete = self.update_copies(group, exits)?;
+        let place = Place { group, comes_first, are_rules_complete };
+        if self.question.as_ref().is_none_or(|(before, _)| *before != place) {
+            let filters = Filters::of_doorman(group, self.question.as_ref().map(|(_, filters)| filters))?;
+            let [program, user] = own_service()?;
+            let question = [Condition::Through(self.adapter), program, user];
+            let permit = if are_rules_complete { Verdict::PermitForGood } else { Verdict::Permit };
+            filters.add(permit, level::QUESTION, Direction::Out, &question)?;
+            filters.add(Verdict::PermitForGood, level::QUESTION, Direction::In, &question)?;
+            self.question = Some((place, filters));
+        }
+        Ok(match (interfaces::is_refused(nobody(self.address)), self.settings.is_strict) {
+            (false, _) => Access::Open,
+            (true, false) => Access::Aside,
+            (true, true) => Access::Closed,
+        })
+    }
+
+    /// From now on, everything has to go through Doorman, except for what doesn't need it.
+    pub fn restrict(
         &mut self,
+        access: Access,
         restrictions: Restrictions,
         routes: &[Route],
         mut name_servers: Vec<IpAddr>,
-        exits: [Vec<Exit>; 2],
-    ) -> io::Result<Access> {
-        let (group, comes_first) = Filters::take_place()?;
-        let are_rules_complete = self.update_copies(group, exits)?;
+    ) -> io::Result<()> {
         name_servers.sort();
-        let mut situation = Situation {
-            group,
-            own_networks: own_networks(routes),
-            vpn_servers: on_their_own(routes),
-            name_servers,
-            are_rules_complete,
-            comes_first,
-            is_shut_out: self.own.as_ref().is_some_and(|(before, _)| before.is_shut_out),
-            restrictions,
-        };
-        self.adapt_to(&situation)?;
-        situation.is_shut_out = interfaces::is_refused(nobody(self.address));
-        self.adapt_to(&situation)?;
-        Ok(self.access(&situation))
+        let (own_networks, vpn_servers) = (own_networks(routes), on_their_own(routes));
+        let group = Filters::take_place()?.0;
+        self.adapt_to(Situation { group, access, own_networks, vpn_servers, name_servers, restrictions })
     }
 
     /// Whether nothing restricts apps right now, as far as Doorman knows.
@@ -177,27 +195,14 @@ impl<'a> Guard<'a> {
         Ok(())
     }
 
-    fn access(&self, situation: &Situation) -> Access {
-        match (situation.is_shut_out, self.settings.is_strict) {
-            (false, _) => Access::Open,
-            (true, false) => Access::Aside,
-            (true, true) => Access::Closed,
-        }
-    }
-
-    fn adapt_to(&mut self, situation: &Situation) -> io::Result<()> {
-        if self.own.as_ref().is_some_and(|(before, _)| before == situation) {
+    fn adapt_to(&mut self, situation: Situation) -> io::Result<()> {
+        if self.own.as_ref().is_some_and(|(before, _)| *before == situation) {
             return Ok(());
         }
         self.is_open = false;
         self.blocking.lock().unwrap().clear();
         let filters = Filters::of_doorman(situation.group, self.own.as_ref().map(|(_, filters)| filters))?;
-        let [program, user] = own_service()?;
-        let question = [Condition::Through(self.adapter), program, user];
-        let permit = if situation.are_rules_complete { Verdict::PermitForGood } else { Verdict::Permit };
-        filters.add(permit, level::QUESTION, Direction::Out, &question)?;
-        filters.add(Verdict::PermitForGood, level::QUESTION, Direction::In, &question)?;
-        self.fill(&filters, situation)?;
+        self.fill(&filters, &situation)?;
         if self.settings.is_strict {
             // Without Doorman, nobody can use the address of a site, so nobody has to ask for it.
             let (older, stopped_ports) = Default::default();
@@ -207,7 +212,7 @@ impl<'a> Guard<'a> {
         } else if self.own.is_none() {
             Filters::remove_lasting()?; // it could have been strict before
         }
-        self.own = Some((situation.clone(), filters)); // the ones before go now, all at once
+        self.own = Some((situation, filters)); // the ones before go now, all at once
         Ok(())
     }
 
@@ -257,7 +262,7 @@ impl<'a> Guard<'a> {
                 let ports = [Condition::FromPort(source.port()), Condition::ToPort(destination.port())];
                 except(&[&[Condition::Protocol(TCP), to][..], &ports].concat())?;
             }
-            if self.access(situation) != Access::Aside {
+            if situation.access != Access::Aside {
                 add(Verdict::Block, level::ALL_THE_REST, &[])?;
             }
         }
@@ -271,7 +276,7 @@ impl Guard<'_> {
     fn fill_direct(&self, filters: &Filters, situation: &Situation) -> io::Result<()> {
         const SEARCH: u16 = 5353; // for the names of devices nearby
         let nearby: Vec<Prefix> = situation.own_networks.iter().filter(|it| !it.is_for_all()).copied().collect();
-        let everywhere = if self.access(situation) == Access::Aside { single_devices() } else { nearby.clone() };
+        let everywhere = if situation.access == Access::Aside { single_devices() } else { nearby.clone() };
         let rules = &situation.restrictions.direct;
         let mut blocking = HashSet::new();
         if !rules.is_empty() {
@@ -296,7 +301,9 @@ impl Guard<'_> {
                 if to.is_empty() {
                     continue;
                 }
-                let place = [&programs[..], &to, rule.port.map(Condition::ToPort).as_slice()].concat();
+                let from_ports: Vec<Condition> = rule.from_ports.iter().copied().map(Condition::FromPort).collect();
+                let port = rule.port.map(Condition::ToPort);
+                let place = [&programs[..], &from_ports, &to, port.as_slice()].concat();
                 let udp = [&place[..], &[Condition::Protocol(UDP)]].concat();
                 let verdict = if rule.blocks { Verdict::Block } else { Verdict::Permit };
                 let position = (level::DIRECT, position);
