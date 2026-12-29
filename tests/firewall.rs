@@ -17,7 +17,7 @@ use doorman::{
     LoggedConnection, Mac, MailAddress, Moment, Network, NewLimit, News, NotChanged, OlderConnection, Origin, OwnLists,
     Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, REPORT_ADDRESS, Router, RulesFile,
     Scope, Server, Settings, Signer, Site, Snapshot, Snapshots, Stopped, StreamingSites, Subject, Unverified,
-    WarningKind, WayOut, read_text, summarize, uninstalled_text, user_folder,
+    WarningKind, WayOut, command_line, read_text, summarize, uninstalled_text, user_folder,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, copy_bidirectional, duplex};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
@@ -3729,7 +3729,7 @@ async fn a_question_goes_away_with_the_program_that_asks() {
 
 /// For a command. The paths of Windows have backslashes.
 fn quoted(file: &Path) -> String {
-    shell_words::quote(&file.display().to_string()).into_owned()
+    command_line::quote(&file.display().to_string()).into_owned()
 }
 
 /// The file could change between the question and the import, and Doorman reads as root.

@@ -13,7 +13,7 @@ mod blocklists;
 mod calendar;
 mod calls;
 mod changes;
-mod command_line;
+pub mod command_line;
 mod companies;
 mod connect;
 mod connection_log;

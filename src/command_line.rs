@@ -9,7 +9,7 @@ use shell_words::ParseError;
 use crate::AppPath;
 
 /// Takes a command apart. In a path of Windows, a backslash is only a backslash.
-pub(crate) fn split(command: &str) -> Result<Vec<String>, ParseError> {
+pub fn split(command: &str) -> Result<Vec<String>, ParseError> {
     // Until the next space, or in quotes until they end.
     static PATHS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"(^|\s)([A-Za-z]:|\\)\\\S*|"([A-Za-z]:|\\)\\[^"]*"#).unwrap());
@@ -18,7 +18,7 @@ pub(crate) fn split(command: &str) -> Result<Vec<String>, ParseError> {
 }
 
 /// Puts a word into quotes if it needs some. PowerShell and the older command prompt of Windows both take double ones.
-pub(crate) fn quote(word: &str) -> Cow<'_, str> {
+pub fn quote(word: &str) -> Cow<'_, str> {
     let is_path_of_windows = AppPath::is_begun_by(word) && !word.starts_with('/');
     if !is_path_of_windows {
         return shell_words::quote(word);
@@ -27,6 +27,6 @@ pub(crate) fn quote(word: &str) -> Cow<'_, str> {
     if word.chars().all(is_plain) { word.into() } else { format!("\"{word}\"").into() }
 }
 
-pub(crate) fn join(words: impl IntoIterator<Item = impl AsRef<str>>) -> String {
+pub fn join(words: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     words.into_iter().map(|word| quote(word.as_ref()).into_owned()).collect::<Vec<_>>().join(" ")
 }

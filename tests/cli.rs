@@ -7,7 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use doorman::{AiChanges, AppPath, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP, Snapshot, VERSION, is_root};
+use doorman::{
+    AiChanges, AppPath, HELP, Moment, Options, Prompt, Purpose, SHORT_HELP, Snapshot, VERSION, command_line, is_root,
+};
 use private::{ONLY_THE_OWNER, readers};
 
 /// A folder of its own for each test, removed afterwards.
@@ -38,7 +40,7 @@ fn real(path: &Path) -> AppPath {
 /// The file that brings back what was there before. The command for that is ready to paste, although the path has a space.
 fn copy_named_in(answer: &str) -> PathBuf {
     let (_, command) = answer.rsplit_once("What was there before is saved. To go back: doorman import ").expect(answer);
-    let words = shell_words::split(command).unwrap();
+    let words = command_line::split(command).unwrap();
     assert_eq!(words.len(), 1, "{command}");
     words[0].clone().into()
 }

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use doorman::{
     AiChanges, Automatic, Changes, Choice, Moment, Options, Preview, Profiles, Question, Router, Settings, Snapshot,
-    Snapshots, read_text,
+    Snapshots, command_line, read_text,
 };
 
 /// What someone has set up, in the words of the commands. The programs are there on every machine.
@@ -502,7 +502,7 @@ fn people_can_go_back() {
         assert_ne!(mac.files(), before, "{change}");
         let (time, file) = saved.list().remove(0);
         assert_eq!(time, now());
-        let import = format!("import {}", shell_words::quote(&file.display().to_string()));
+        let import = format!("import {}", command_line::quote(&file.display().to_string()));
         let expected = format!("What was there before is saved. To go back: doorman {import}\n");
         assert!(answer.ends_with(&expected), "{change}: {answer}");
         assert_eq!(read_text(&file).unwrap().parse::<Snapshot>().unwrap(), first, "with the settings of the user");
