@@ -69,12 +69,12 @@ impl<'a> Guard<'a> {
         let to_doorman = [Condition::Through(self.adapter), own_program()?];
         filters.add(Verdict::PermitForGood, 15, Direction::In, &to_doorman)?;
         self.fill(&mut filters, &situation, true)?;
-        self.filters = Some(filters); // the old ones only end now
         if self.settings.is_strict {
             // Without Doorman, nobody can use the address of a site, so nobody has to ask for it.
             let situation = Situation { name_servers: Vec::new(), ..situation.clone() };
-            Filters::replace_lasting(|filters| self.fill(filters, &situation, false))?;
+            filters.replace_lasting(|filters| self.fill(filters, &situation, false))?;
         }
+        self.filters = Some(filters); // the old ones only end now
         self.situation = situation;
         Ok(self.access(&self.situation))
     }

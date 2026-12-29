@@ -121,6 +121,7 @@ Over all of this, ping and tracert worked, devices at home stayed reachable, oth
 
 - **Doorman's group of filters has to come first, and stays.** Windows gives the highest weight only once. WireGuard gives it back when it disconnects, but the service of Mullvad keeps it all the time. So Doorman's service starts early, together with Windows' own firewall, and takes that place before anything else.
 - **Windows blocks UDP without telling the program.** A VPN then waits for 5 seconds until it tries again. So Doorman lets the programs of VPNs through from the start.
+- **Others keep the last word.** Doorman permits the way to its adapter, but doesn't force it. So the rules of Windows' own firewall still count, such as a blocked app. Only while a kill switch is on, Doorman has to force it. In that time, such rules don't count for apps that go through Doorman.
 - **Normal mode:** all filters, routes and the adapter belong to the process. Windows removes them when it ends, whatever the reason.
 - **Strict mode** adds filters that stay, also after a restart. Doorman exchanges them in one step. At first, a crash in the middle left the network open.
 

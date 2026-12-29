@@ -38,7 +38,6 @@ use crate::routes::Prefix;
 /// highest one, and the next one gets less. So Doorman's has to be there before that of a VPN, whose kill switch would block
 /// all that goes to Doorman. The second number is for a new group, if the first one came too late.
 const DOORMAN: [u128; 2] = [0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c01, 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c10];
-const LASTING: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c02;
 /// The numbers of the lasting filters follow this one.
 const LASTING_FILTERS: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e9000;
 const MOST_LASTING_FILTERS: u128 = 1000;
@@ -116,14 +115,13 @@ impl Filters {
     }
 
     /// These filters stay when the program ends, and when Windows starts again. They take the place of those before in one
-    /// step. So there is always one of both, even if the program crashes right now.
-    pub fn replace_lasting(fill: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
+    /// step. So there is always one of both, even if the program crashes right now. They are in the same group, so that the
+    /// others can permit more while the program runs.
+    pub fn replace_lasting(&self, fill: impl FnOnce(&mut Self) -> io::Result<()>) -> io::Result<()> {
         let engine = Engine::open(0)?;
         engine.begin()?;
         engine.remove_lasting()?;
-        let group = GUID::from_u128(LASTING);
-        engine.add_group(group, u16::MAX - 16, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
-        let mut filters = Self { engine, group, is_lasting: true, count: 0 };
+        let mut filters = Self { engine, group: self.group, is_lasting: true, count: 0 };
         fill(&mut filters)?;
         filters.engine.commit()
     }
@@ -341,7 +339,7 @@ impl Engine {
             // SAFETY: the engine is open.
             ignoring(FILTER_NOT_FOUND, unsafe { FwpmFilterDeleteByKey0(self.0, &key) })?;
         }
-        self.remove_group(LASTING)
+        Ok(())
     }
 
     fn add_group(&self, group: GUID, weight: u16, flags: u32) -> io::Result<()> {
