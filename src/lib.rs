@@ -86,7 +86,7 @@ pub use calendar::{Day, Days, Moment};
 pub use changes::{Changes, how_to_go_back, read_list};
 pub use companies::{KnownHost, Ownership, Role, Source};
 pub use connect::{connect_from, usual_source};
-pub use connection_log::{Log, LoggedConnection, script_of, short_names};
+pub use connection_log::{Log, LoggedConnection, script_of, script_on_windows, short_names};
 pub use contacts::{Contact, Relation, Tallies, contacts_csv};
 pub use countries::{Countries, Country};
 pub use data_use::{DataUse, DayUse, PlaceUse, size};

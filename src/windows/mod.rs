@@ -111,11 +111,17 @@ impl System for ThisPc {
     }
 
     fn routers(&self) -> Vec<Router> {
-        Vec::new()
+        let ways = self.network.ways_out().into_iter();
+        ways.filter_map(|way| interfaces::card_of(way.router, way.interface).map(Router::from)).collect()
     }
 
     fn way_out(&self) -> Option<WayOut> {
-        None
+        let ways = self.network.ways_out().into_iter();
+        let mut ways = ways.filter_map(|way| match way.router {
+            IpAddr::V4(router) => Some(WayOut { interface: way.interface as u16, router }),
+            IpAddr::V6(_) => None,
+        });
+        ways.next()
     }
 
     fn is_running(&self, app: &AppPath) -> bool {

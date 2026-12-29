@@ -15,9 +15,9 @@ use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, ERROR_OBJECT_ALREADY_EXIST
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     ConvertInterfaceAliasToLuid, ConvertInterfaceLuidToIndex, CreateIpForwardEntry2, CreateUnicastIpAddressEntry,
     DeleteIpForwardEntry2, FreeMibTable, GetIfEntry2, GetIpForwardTable2, GetIpInterfaceEntry, GetIpInterfaceTable,
-    GetUnicastIpAddressTable, InitializeIpForwardEntry, InitializeIpInterfaceEntry, InitializeUnicastIpAddressEntry,
-    MIB_IF_ROW2, MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW, MIB_IPINTERFACE_TABLE,
-    MIB_UNICASTIPADDRESS_ROW, MIB_UNICASTIPADDRESS_TABLE, SetIpInterfaceEntry,
+    GetIpNetEntry2, GetUnicastIpAddressTable, InitializeIpForwardEntry, InitializeIpInterfaceEntry,
+    InitializeUnicastIpAddressEntry, MIB_IF_ROW2, MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_ROW,
+    MIB_IPINTERFACE_TABLE, MIB_IPNET_ROW2, MIB_UNICASTIPADDRESS_ROW, MIB_UNICASTIPADDRESS_TABLE, SetIpInterfaceEntry,
 };
 use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows_sys::Win32::Networking::WinSock::{
@@ -239,6 +239,20 @@ pub fn named(name: &str) -> io::Result<u64> {
         check(ConvertInterfaceAliasToLuid(wide(name).as_ptr(), &mut luid))?;
         Ok(luid.Value)
     }
+}
+
+/// The number that the network card of a device nearby has. None if this PC hasn't talked to it lately.
+pub fn card_of(device: IpAddr, interface: u32) -> Option<[u8; 6]> {
+    // SAFETY: the empty row is valid. Windows finds the device by its address, and fills the rest.
+    let row = unsafe {
+        let mut row: MIB_IPNET_ROW2 = mem::zeroed();
+        row.Address = to_windows(device);
+        row.InterfaceIndex = interface;
+        check(GetIpNetEntry2(&mut row)).ok()?;
+        row
+    };
+    let card = *row.PhysicalAddress.first_chunk()?;
+    (row.PhysicalAddressLength == 6 && card != [0; 6]).then_some(card)
 }
 
 /// Whether somebody blocks connections to this server, such as a kill switch. Then Windows refuses them at once.

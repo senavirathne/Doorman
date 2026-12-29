@@ -6,15 +6,19 @@ use std::iter;
 use std::mem;
 use std::net::SocketAddr;
 use std::ptr;
+use std::slice;
 
-use doorman::{AppPath, Origin};
-use doorman_network::windows::{Opening, Program};
-use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+use doorman::{AppPath, Origin, script_on_windows};
+use doorman_network::windows::{Opening, Program, wide};
+use windows_sys::Wdk::System::Threading::{
+    NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
+};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, LocalFree, UNICODE_STRING};
 use windows_sys::Win32::System::ProcessStatus::EnumProcesses;
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
 
 /// With these, Windows starts what people open, and what runs by itself.
 const STARTERS: [&str; 6] = [
@@ -33,7 +37,7 @@ pub fn origin(opening: Opening) -> io::Result<Option<Origin>> {
     let Program { process, path } = opening.app.ok_or_else(unknown)?;
     let app: AppPath = path.parse().map_err(|_| unknown())?;
     let lineage = lineage(process);
-    let started_by = names(&lineage[1..]);
+    let started_by = started_by(&lineage);
     let processes = lineage.into_iter().map(u32::cast_signed).collect();
     Ok(Some(Origin { app, started_by, processes, address }))
 }
@@ -42,8 +46,46 @@ pub fn origin(opening: Opening) -> io::Result<Option<Origin>> {
 pub fn with_origin(process: u32) -> String {
     let lineage = lineage(process);
     let own = Program::of(std::process::id()).map(|own| own.path);
-    let is_command = Program::of(process).map(|program| program.path) == own;
-    names(&lineage[usize::from(is_command)..])
+    let program = Program::of(process).map(|program| program.path).filter(|path| Some(path) != own.as_ref());
+    // A script says more than the program that runs it, and is there already.
+    let program = program.filter(|_| script(process).is_none());
+    let parts = [program, Some(started_by(&lineage))].into_iter().flatten().filter(|part| !part.is_empty());
+    parts.collect::<Vec<_>>().join(" < ")
+}
+
+/// The scripts and programs that led to the first of these processes, the nearest first.
+fn started_by(lineage: &[u32]) -> String {
+    let name = |process: &u32| {
+        let program = Program::of(*process)?.path;
+        Some(script(*process).map_or(program.clone(), |script| format!("{script} ({program})")))
+    };
+    let own = lineage.first().and_then(|process| script(*process));
+    own.into_iter().chain(lineage.iter().skip(1).map_while(name)).collect::<Vec<_>>().join(" < ")
+}
+
+/// The script that the process runs, if it is a shell or another interpreter.
+fn script(process: u32) -> Option<String> {
+    script_on_windows(&words(&Process::open(process)?.command_line()?))
+}
+
+/// The parts of a command line, as Windows divides it.
+fn words(command_line: &str) -> Vec<String> {
+    let (line, mut count) = (wide(command_line), 0);
+    // SAFETY: the line ends with a 0. Windows hands over so many texts that end with a 0 too, and takes them back once.
+    unsafe {
+        let words = CommandLineToArgvW(line.as_ptr(), &mut count);
+        if words.is_null() {
+            return Vec::new();
+        }
+        let word = |at: usize| {
+            let word = *words.add(at);
+            let length = (0..).take_while(|&at| *word.add(at) != 0).count();
+            String::from_utf16_lossy(slice::from_raw_parts(word, length))
+        };
+        let result = (0..count.max(0) as usize).map(word).collect();
+        LocalFree(words.cast());
+        result
+    }
 }
 
 /// Whether any of the app's programs runs.
@@ -56,12 +98,6 @@ pub fn is_running(app: &AppPath) -> bool {
 pub fn programs() -> Vec<AppPath> {
     let programs: BTreeSet<String> = all().into_iter().filter_map(Program::of).map(|program| program.path).collect();
     programs.into_iter().filter_map(|path| path.parse().ok()).collect()
-}
-
-/// The nearest first.
-fn names(processes: &[u32]) -> String {
-    let programs = processes.iter().map_while(|process| Program::of(*process));
-    programs.map(|program| program.path).collect::<Vec<_>>().join(" < ")
 }
 
 /// A process and those that led to it, the nearest first. Ends at what Windows starts everything else with.
@@ -109,6 +145,22 @@ impl Process {
             (information, result)
         };
         (result == 0).then_some(information.InheritedFromUniqueProcessId as u32)
+    }
+
+    /// None if nobody may know it, as for parts of Windows.
+    fn command_line(&self) -> Option<String> {
+        const MOST: usize = 65_536; // bytes, more than a line can have
+        let (mut buffer, mut length) = (vec![0u64; MOST / 8 + 2], 0);
+        // SAFETY: the buffer has the stated size. Windows writes the place and the length of the text in front of the text.
+        unsafe {
+            let (kind, size) = (ProcessCommandLineInformation, size_of_val(buffer.as_slice()) as u32);
+            let result = NtQueryInformationProcess(self.0, kind, buffer.as_mut_ptr().cast(), size, &mut length);
+            let text = buffer.as_ptr().cast::<UNICODE_STRING>().read();
+            if result != 0 || text.Buffer.is_null() {
+                return None;
+            }
+            Some(String::from_utf16_lossy(slice::from_raw_parts(text.Buffer, usize::from(text.Length) / 2)))
+        }
     }
 
     /// When it has started.

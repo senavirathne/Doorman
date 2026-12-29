@@ -39,6 +39,12 @@ pub struct WayOut {
     pub router: Ipv4Addr,
 }
 
+impl From<[u8; 6]> for Router {
+    fn from(address: [u8; 6]) -> Self {
+        Self(address)
+    }
+}
+
 impl Router {
     /// Asks a running firewall for the routers that connect this Mac to the internet. The one in use comes first.
     pub fn read(socket: impl AsRef<Path>) -> io::Result<Vec<Self>> {

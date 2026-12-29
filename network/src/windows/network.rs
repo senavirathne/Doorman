@@ -30,7 +30,7 @@ use crate::log::problem;
 use crate::packet::{Ends, Packet, Protocol};
 use crate::ping::Ping;
 use crate::redirect::Redirect;
-use crate::routes::Prefix;
+use crate::routes::{Prefix, Way, ways_out};
 
 const ADAPTER: u128 = 0x2c9e1b74_31d5_4c0e_8f0a_5b1f6d9a7e01;
 /// In bytes, for packets that wait in the adapter.
@@ -289,6 +289,11 @@ impl Network {
         let connection = connecting.await.expect("no part of this panics")?;
         connection.set_nonblocking(true)?;
         TcpStream::from_std(connection)
+    }
+
+    /// The routers that lead to the internet over IPv4, each with the number of its adapter. The one in use comes first.
+    pub fn ways_out(&self) -> Vec<Way> {
+        ways_out(&self.ways.others())
     }
 
     /// The number of the adapter that leads to a server without Doorman. None if there is no way.

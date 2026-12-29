@@ -391,6 +391,43 @@ pub fn script_of(process: &[u8]) -> Option<String> {
     None
 }
 
+/// The same on Windows, from the words of a command line. Programs there have many options with a value of their own, so the
+/// ending says what a script is.
+pub fn script_on_windows(words: &[String]) -> Option<String> {
+    const INTERPRETERS: [&str; 14] = [
+        "bash",
+        "cmd",
+        "cscript",
+        "node",
+        "perl",
+        "php",
+        "powershell",
+        "pwsh",
+        "py",
+        "python",
+        "pythonw",
+        "ruby",
+        "sh",
+        "wscript",
+    ];
+    const ENDINGS: [&str; 15] =
+        ["bat", "cjs", "cmd", "js", "mjs", "php", "pl", "ps1", "py", "pyw", "rb", "sh", "ts", "vbs", "wsf"];
+    // What comes after these is a command.
+    const COMMANDS: [&str; 8] = ["-c", "-command", "-e", "-ec", "-enc", "-encodedcommand", "-m", "--eval"];
+    let (program, words) = words.split_first()?;
+    let program = program.rsplit(['\\', '/']).next()?.to_lowercase();
+    if !INTERPRETERS.contains(&program.trim_end_matches(".exe")) {
+        return None;
+    }
+    let is_script = |word: &str| {
+        let ending = word.rsplit_once('.').map(|(_, ending)| ending.to_lowercase());
+        ending.is_some_and(|ending| ENDINGS.contains(&ending.as_str()))
+    };
+    let words = words.iter().take_while(|word| !COMMANDS.contains(&word.to_lowercase().as_str()));
+    let script = words.map(|word| word.trim_matches('"')).find(|word| is_script(word))?;
+    Some(script.replace(char::is_control, " "))
+}
+
 impl FromStr for LoggedConnection {
     type Err = Invalid;
 

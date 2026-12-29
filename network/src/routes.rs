@@ -67,6 +67,14 @@ fn best<'a>(routes: impl Iterator<Item = &'a Route>, address: IpAddr) -> Option<
     leading.min_by_key(|route| (Reverse(route.prefix.length), route.metric))
 }
 
+/// The routers that lead to the internet over IPv4. The one in use comes first.
+pub fn ways_out(routes: &[Route]) -> Vec<Way> {
+    let is_way_out = |route: &&Route| route.prefix.length == 0 && route.prefix.address.is_ipv4() && !route.is_ignored;
+    let mut routes: Vec<&Route> = routes.iter().filter(is_way_out).collect();
+    routes.sort_by_key(|route| route.metric);
+    routes.into_iter().filter_map(Route::way).collect()
+}
+
 /// The addresses that have a route of their own over a router. Programs make such a route to the server of a VPN, so that
 /// its packets don't go into the VPN again.
 pub fn on_their_own(routes: &[Route]) -> Vec<IpAddr> {

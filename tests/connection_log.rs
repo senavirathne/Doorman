@@ -2,7 +2,7 @@
 
 use doorman::{
     Action, Countries, Day, Filter, LoggedConnection, Moment, Signer, Summary, Unverified, csv, http_path, is_browser,
-    question_for_ai, script_of, short_names, summarize,
+    question_for_ai, script_of, script_on_windows, short_names, summarize,
 };
 
 fn logged(line: &str) -> LoggedConnection {
@@ -331,4 +331,44 @@ fn knows_web_browsers() {
         "/Applications/Google Chrome.app/Contents/Helpers/Google Chrome Helper.app/Contents/MacOS/Helper"
     ));
     assert!(!is_browser("/usr/bin/curl"));
+}
+
+/// Commands stay out, because they can hold passwords.
+#[test]
+fn finds_the_script_in_a_command_line_of_windows() {
+    let script = |line: &[&str]| script_on_windows(&line.iter().map(|word| word.to_string()).collect::<Vec<_>>());
+    for (line, expected) in [
+        (
+            &[
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                r"C:\Tools\backup.ps1",
+                "-Key",
+                "a",
+            ][..],
+            r"C:\Tools\backup.ps1",
+        ),
+        (&[r"C:\Program Files\PowerShell\7\pwsh.exe", r".\update.PS1"], r".\update.PS1"),
+        (&[r"C:\Windows\system32\cmd.exe", "/c", "\"C:\\My tools\\start.bat\"", "secret"], r"C:\My tools\start.bat"),
+        (&["python", "-u", "get.py", "--token", "abc"], "get.py"),
+        (&["node", "server.mjs"], "server.mjs"),
+        (&["wscript.exe", "//B", r"C:\login.vbs"], r"C:\login.vbs"),
+    ] {
+        assert_eq!(script(line).as_deref(), Some(expected), "{line:?}");
+    }
+    for line in [
+        &["powershell", "-Command", "Invoke-WebRequest https://a.example/x.ps1?key=1"][..],
+        &["powershell", "-enc", "SQBFAFgA.ps1"],
+        &["cmd.exe", "/c", "curl https://me:secret@a.example/"],
+        &["python", "-m", "http.server"],
+        &["python", "-c", "import x.py"],
+        &["notepad.exe", "backup.ps1"],
+        &["cmd.exe"],
+        &[],
+    ] {
+        assert_eq!(script(line), None, "{line:?}");
+    }
 }

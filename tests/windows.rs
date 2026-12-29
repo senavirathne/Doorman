@@ -18,7 +18,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use doorman::{ACTIVITY_SOCKET, Activity, AppPath, Days, Log, LoggedConnection, PlaceUse, Signer, Unverified};
+use doorman::{ACTIVITY_SOCKET, Activity, AppPath, Days, Log, LoggedConnection, PlaceUse, Router, Signer, Unverified};
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
 use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
@@ -250,6 +250,31 @@ fn shows_the_latest_connections() {
     let last = log.iter().rfind(|connection| connection.program.as_str().eq_ignore_ascii_case(CURL)).unwrap();
     assert_eq!(last.url().as_deref(), Some("http://example.com/page"));
     assert!(last.started_by.starts_with(&this_program()), "{last}");
+}
+
+/// This explains a connection that nobody expects.
+#[test]
+#[ignore = "takes over the network"]
+fn logs_the_script_behind_a_connection() {
+    let _doorman = Doorman::start("");
+    let file = env::temp_dir().join("doorman test.ps1");
+    fs::write(&file, format!("& {CURL} --silent --output NUL 'http://example.com/page?secret'\n")).unwrap();
+    let script = file.display().to_string();
+    run(POWERSHELL, &["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &script]);
+    fs::remove_file(file).unwrap();
+    let log: Vec<LoggedConnection> = Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap().collect();
+    let last = log.iter().rfind(|connection| connection.program.as_str().eq_ignore_ascii_case(CURL)).unwrap();
+    let expected = format!("{script} ({POWERSHELL}) < {}", this_program());
+    assert!(last.started_by.to_lowercase().starts_with(&expected.to_lowercase()), "{last}, not {expected}");
+    assert!(last.sent > 50 && last.received > 100, "{last}");
+}
+
+/// By its router, so that a profile can be for it.
+#[test]
+#[ignore = "takes over the network"]
+fn recognizes_the_network() {
+    let _doorman = Doorman::start("");
+    assert!(!Router::read(ACTIVITY_SOCKET).unwrap().is_empty());
 }
 
 /// Most of Windows' own programs are signed together, in a catalog.

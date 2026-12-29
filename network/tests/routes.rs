@@ -2,6 +2,7 @@ use std::net::IpAddr;
 
 use doorman_network::routes::{
     Prefix, Route, Way, exits, last_resort, on_their_own, own_networks, to_cover, way_only_to, way_outside, way_to,
+    ways_out,
 };
 
 const DOORMAN: u32 = 9;
@@ -273,4 +274,20 @@ fn some_networks_are_for_all_devices_at_once() {
     let is_for_all = |text: &str| text.parse::<Prefix>().unwrap().is_for_all();
     assert!(["224.0.0.0/4", "255.255.255.255/32", "ff00::/8"].into_iter().all(is_for_all));
     assert!(!["192.168.1.0/24", "169.254.0.0/16", "fe80::/10"].into_iter().any(is_for_all));
+}
+
+/// This is how Doorman recognizes a network.
+#[test]
+fn the_router_in_use_comes_first() {
+    let over = |router: &str, route: Route| Route { router: Some(router.parse().unwrap()), ..route };
+    let routes = [
+        over("192.168.1.1", route("0.0.0.0/0", WIFI, 50)),
+        over("10.0.0.1", route("0.0.0.0/0", ETHERNET, 25)),
+        over("fe80::1", route("::/0", ETHERNET, 25)),
+        over("10.0.0.2", route("10.20.0.0/16", ETHERNET, 25)),
+        route("0.0.0.0/0", VPN, 5),
+    ];
+    let routers: Vec<String> = ways_out(&routes).iter().map(|way| way.router.to_string()).collect();
+    assert_eq!(routers, ["10.0.0.1", "192.168.1.1"]);
+    assert_eq!(ways_out(&routes[2..]), []);
 }
