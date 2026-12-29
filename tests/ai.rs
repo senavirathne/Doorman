@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use doorman::{AiApps, AiChange, AiChanges, Moment, Options, Profiles, Undo};
+use doorman::{AiApps, AiChange, AiChanges, Moment, Options, Profiles, Undo, command_line};
 
 const WHATSAPP: &str = "/Applications/WhatsApp.app";
 const RULES: &str = "\
@@ -37,7 +37,7 @@ impl Folder {
 
     /// As when an AI runs `doorman` with these words.
     fn run(&self, words: &str, minute: u8) -> Result<Vec<AiChange>, String> {
-        let options = Options::parse(shell_words::split(words).unwrap()).unwrap();
+        let options = Options::parse(command_line::split(words).unwrap()).unwrap();
         AiChanges::new(self.path()).make(options.step, BY, at(minute))
     }
 

@@ -84,13 +84,13 @@ impl Mac {
 
     /// As someone types it in Terminal, and then approves it.
     fn run(&self, command: &str) -> Result<String, String> {
-        let step = Options::parse(shell_words::split(command).unwrap()).unwrap().step;
+        let step = Options::parse(command_line::split(command).unwrap()).unwrap().step;
         self.changes(|changes| changes.make(step)).map_err(|error| error.to_string())
     }
 
     /// What someone has to approve.
     fn question(&self, command: &str) -> Result<Question, String> {
-        let step = Options::parse(shell_words::split(command).unwrap()).unwrap().step;
+        let step = Options::parse(command_line::split(command).unwrap()).unwrap().step;
         self.changes(|changes| Question::new(&step, changes, None, ""))
     }
 

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use doorman::{
     Action, App, AppPath, Choice, Column, Command, Day, Days, Destination, End, Filter, GroupBy, HELP, Host, KeepLog,
     Kind, LogForm, LogRequest, Moment, Options, Part, Prompt, ProxyName, ProxyPlace, ProxyRule, Reset, SHORT_HELP,
-    Setting, SiteName, SpeedUnit, Step, Undo, Way,
+    Setting, SiteName, SpeedUnit, Step, Undo, Way, command_line,
 };
 
 fn command(arguments: &[&str]) -> Command {
@@ -670,7 +670,7 @@ fn the_skill_names_commands_that_exist() {
     let commands: Vec<&str> = skill.split('`').filter(|part| part.starts_with("doorman ")).collect();
     assert!(commands.len() >= 8);
     for command in commands {
-        let words = shell_words::split(&command.replace("<command>", "rules").replace(['<', '>'], "")).unwrap();
+        let words = command_line::split(&command.replace("<command>", "rules").replace(['<', '>'], "")).unwrap();
         assert!(Options::parse(&words[1..]).is_ok(), "{command}");
     }
 }
@@ -725,7 +725,7 @@ fn the_help_shows_every_command() {
     let examples: Vec<&str> = examples.lines().filter_map(|line| line.trim().strip_prefix("doorman ")).collect();
     assert!(examples.len() >= 8);
     for example in examples {
-        let words = shell_words::split(example).unwrap();
+        let words = command_line::split(example).unwrap();
         assert!(
             Options::parse(&words).is_ok(),
             "{example}: {}",
@@ -743,7 +743,7 @@ fn the_short_help_is_short_and_its_examples_work() {
     let examples: Vec<&str> = examples.collect();
     assert!(examples.len() >= 12, "{examples:?}");
     for example in examples {
-        assert!(Options::parse(shell_words::split(example).unwrap()).is_ok(), "{example}");
+        assert!(Options::parse(command_line::split(example).unwrap()).is_ok(), "{example}");
     }
     assert_eq!(
         (command(&[]), command(&["help"]), command(&["help", "all"])),

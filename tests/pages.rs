@@ -7,7 +7,7 @@ use std::fs;
 use doorman::{
     AiChanges, Blocklist, BlocklistStatus, Countries, Filter, GUIDE, HELP, LIST_FORMAT, LogLimit, LoggedConnection,
     Moment, OWN_PAGES, Options, OwnList, Period, Prompt, Purpose, RELEASES, Rules, Settings, Snapshot, VERSION,
-    Warning, WarningKind, csv, question_for_ai, summarize,
+    Warning, WarningKind, command_line, csv, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -2732,7 +2732,7 @@ fn an_ai_can_learn_the_commands() {
     let commands: Vec<String> = commands.collect();
     assert!(commands.len() == 5, "{page}");
     for command in commands {
-        let words = shell_words::split(command.strip_prefix("doorman ").unwrap()).unwrap();
+        let words = command_line::split(command.strip_prefix("doorman ").unwrap()).unwrap();
         assert!(Options::parse(words).is_ok(), "{command}");
     }
     let page = mac.click(&page, "Copy the instructions");
@@ -2974,7 +2974,7 @@ fn people_choose_what_an_ai_may_restrict() {
     assert!(tag(&page, "An AI may restrict WhatsApp").is_none(), "it hasn't used any data: {page}");
 
     let make = |words: &str| {
-        let options = Options::parse(shell_words::split(words).unwrap()).unwrap();
+        let options = Options::parse(command_line::split(words).unwrap()).unwrap();
         AiChanges::new(&rules).make(options.step, "/opt/claude", "2026-12-22 14:01:00".parse().unwrap()).unwrap()
     };
     make("block '/Applications/Google Chrome.app' ads.example.com");

@@ -7,7 +7,9 @@ use std::cell::RefCell;
 use std::fs;
 use std::rc::Rc;
 
-use doorman::{AiApps, AiChanges, Blocklist, Kind, ListsInUse, Options, Pages, Period, Profiles, Purpose, VERSION};
+use doorman::{
+    AiApps, AiChanges, Blocklist, Kind, ListsInUse, Options, Pages, Period, Profiles, Purpose, VERSION, command_line,
+};
 
 use fake_desktop::{FakeDesktop, choice, link, open, state, tag, texts};
 
@@ -841,7 +843,7 @@ fn what_an_ai_has_changed_is_on_the_first_page() {
     let changes = AiChanges::new(&rules);
     AiApps::new(&rules).add(&EDGE.parse().unwrap()).unwrap();
     let make = |words: &str| {
-        let options = Options::parse(shell_words::split(words).unwrap()).unwrap();
+        let options = Options::parse(command_line::split(words).unwrap()).unwrap();
         changes.make(options.step, "/opt/claude", "2026-12-22 14:01:00".parse().unwrap()).unwrap()
     };
     assert!(!mac.open("doorman://window/").contains("Changed by an AI"));

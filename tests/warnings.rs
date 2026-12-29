@@ -4,7 +4,7 @@ use std::fs;
 
 use doorman::{
     Action, Connection, Dismissed, Hostname, LoggedConnection, Options, Purpose, Rules, Tallies, Warning, WarningKind,
-    warnings_text,
+    command_line, warnings_text,
 };
 
 const WEATHER: &str = "/Applications/Weather.app/Contents/MacOS/Weather";
@@ -214,7 +214,7 @@ fn the_text_says_what_to_do() {
     ];
     for command in commands {
         assert!(text.contains(command), "{command}: {text}");
-        let words = shell_words::split(command.strip_prefix("doorman ").unwrap()).unwrap();
+        let words = command_line::split(command.strip_prefix("doorman ").unwrap()).unwrap();
         assert!(Options::parse(&words).is_ok(), "{command}");
     }
     assert_eq!(warnings_text(&[]), "Nothing is worth a look right now.\n");

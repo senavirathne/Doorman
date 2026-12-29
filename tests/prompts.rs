@@ -1,11 +1,11 @@
 //! The ready questions for an AI. It follows them to the letter, so every command in them has to be right.
 
-use doorman::{Options, Prompt};
+use doorman::{Options, Prompt, command_line};
 
 /// The commands in a text, such as in `such as: doorman off, or: doorman on`.
 fn commands(text: &str) -> Vec<Vec<String>> {
     let parts = text.lines().flat_map(|line| line.split(": doorman ").skip(1));
-    let command = |part: &str| shell_words::split(part.split(", or").next().unwrap().split(", and").next().unwrap());
+    let command = |part: &str| command_line::split(part.split(", or").next().unwrap().split(", and").next().unwrap());
     parts.map(|part| command(part).unwrap()).collect()
 }
 

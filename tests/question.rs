@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use doorman::{Ask, Changes, LogSize, Moment, NotChanged, Options, Question};
+use doorman::{Ask, Changes, LogSize, Moment, NotChanged, Options, Question, command_line};
 
 fn now() -> Moment {
     "2026-12-24 14:00:00".parse().unwrap()
@@ -23,7 +23,7 @@ fn asked_by(words: &[&str], by: &str) -> Result<Question, String> {
 
 /// As someone types it in Terminal.
 fn text(command: &str) -> String {
-    let words = shell_words::split(command).unwrap();
+    let words = command_line::split(command).unwrap();
     let question = asked_by(&words.iter().map(String::as_str).collect::<Vec<_>>(), "").unwrap();
     assert_eq!(question.list, None, "it fits");
     question.text
@@ -140,7 +140,7 @@ fn it_says_each_change_in_plain_words() {
 #[test]
 fn nobody_is_asked_about_a_time_that_never_comes() {
     let ask = |command: &str| {
-        let words = shell_words::split(command).unwrap();
+        let words = command_line::split(command).unwrap();
         asked_by(&words.iter().map(String::as_str).collect::<Vec<_>>(), "").map(drop)
     };
     let is_over = "That time is over already, so choose a later one.";
@@ -179,7 +179,7 @@ fn nobody_is_asked_about_a_time_that_never_comes() {
 #[test]
 fn nobody_is_asked_about_a_place_that_cannot_exist() {
     let ask = |command: &str| {
-        let words = shell_words::split(command).unwrap();
+        let words = command_line::split(command).unwrap();
         asked_by(&words.iter().map(String::as_str).collect::<Vec<_>>(), "").map(drop)
     };
     let no_host = |host: &str| {
