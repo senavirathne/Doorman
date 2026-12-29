@@ -3,7 +3,8 @@
 //! It asks groups of filters one after another. Within a group, the filter with the highest weight decides. If a group blocks
 //! a connection, that is final. If one permits it for good, those after it can't block it any more.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
 use std::io;
 use std::mem;
@@ -494,6 +495,27 @@ impl Drop for Engine {
 
 fn ignoring(expected: u32, result: u32) -> io::Result<()> {
     if result == expected { Ok(()) } else { check(result) }
+}
+
+/// All groups that decide about new connections over IPv4, in the order in which Windows asks them.
+pub fn groups() -> io::Result<String> {
+    let engine = Engine::open(0)?;
+    let (weights, found) = (engine.groups()?, engine.filters(LAYERS[0])?);
+    let mut groups: BTreeMap<_, [usize; 3]> = BTreeMap::new();
+    for filter in found.iter() {
+        let group = number(&filter.subLayerKey);
+        let action = match filter.action.r#type {
+            FWP_ACTION_PERMIT => 0,
+            FWP_ACTION_BLOCK => 1,
+            _ => 2,
+        };
+        groups.entry((Reverse(weights.get(&group)), group)).or_default()[action] += 1;
+    }
+    let line = |((Reverse(weight), group), [permit, block, other]): (&(_, u128), &[usize; 3])| {
+        let (weight, by) = (weight.copied().unwrap_or_default(), if is_own(*group) { "Doorman" } else { "others" });
+        format!("{weight:04x} {group:032x} {by}: {permit} permit, {block} block, {other} other\n")
+    };
+    Ok(groups.iter().map(line).collect())
 }
 
 /// What the filter has decided about a connection.

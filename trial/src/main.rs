@@ -73,7 +73,7 @@ mod on_windows {
 
     use doorman_trial::log;
     use doorman_trial::routes::Prefix;
-    use doorman_trial::windows::filter::{Condition, Direction, Filters, Verdict, Watch, name_of};
+    use doorman_trial::windows::filter::{Condition, Direction, Filters, Verdict, Watch, groups, name_of};
     use doorman_trial::windows::{adapter_named, run, service, world};
 
     use super::{HELP, seconds};
@@ -87,6 +87,7 @@ mod on_windows {
             "stop" => Ok(run::stop()?),
             "filter" => filter(words),
             "forget" => Ok(Filters::forget()?),
+            "groups" => Ok(print!("{}", groups()?)),
             "remove-driver" => Ok(run::remove_driver()?),
             "world" => {
                 let [speed, delay, time] = words else { return Err(HELP.into()) };

@@ -43,7 +43,12 @@ function Compare-Answers([string]$when) {
     Check "${when}: each app gets to the same places as without Doorman ($(@($without -match '^111').Count) of $($apps.Count) get everywhere)" { "$with" -eq "$without" }
     if ("$with" -ne "$without") {
         Compare-Object $without $with | ForEach-Object { Write-Host "        $(if ($_.SideIndicator -eq '<=') { 'without' } else { 'with   ' })  $($_.InputObject)" }
-        Get-Log | Select-Object -Last 5 | ForEach-Object { Write-Host "        $_" }
+        # Who blocks, and in which order Windows asks.
+        $watch = Start-Trial watch 'filter', '--watch', '--seconds', 3
+        $null = Get-Answers
+        $null = $watch.WaitForExit(8000)
+        Get-Content "$out/watch.txt" | Select-String '^blocked' | ForEach-Object { "        $(($_ -split "`t")[1] -replace '.*\\') $(($_ -split "`t")[4..5] -join ' ')" } | Sort-Object -Unique | Select-Object -First 12 | Write-Host
+        & $trial groups | Write-Host
     }
     Stop-Doorman $doorman
 }
@@ -74,10 +79,10 @@ foreach ($when in $others.Keys) {
 
 Write-Host '== Changes while Doorman runs'
 $doorman = Start-Doorman
-function Measure-Change([string]$what, [scriptblock]$change, [scriptblock]$test) {
+function Measure-Change([string]$what, [scriptblock]$change, [scriptblock]$isDone) {
     & $change
     $start = Get-Date
-    Check $what { Wait-Until 5 $test }
+    Check $what { Wait-Until 5 $isDone }
     Write-Host "        after $([int]((Get-Date) - $start).TotalMilliseconds) ms"
 }
 $new = @{ DisplayName = 'Trial: new'; Direction = 'Outbound'; Action = 'Block'; Program = $apps['free'] }
