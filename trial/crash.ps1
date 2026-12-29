@@ -21,6 +21,7 @@ function Install-Service([string]$restart, [string[]]$options) {
 function Get-ServiceProcess { Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name = 'DoormanTrial'").ProcessId }
 
 function Uninstall-Service {
+    (Get-Service DoormanTrial).WaitForStatus('Running', '00:00:20') # Windows stops no service that still starts
     Stop-Service DoormanTrial
     Remove-Service DoormanTrial
 }
