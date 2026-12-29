@@ -423,7 +423,7 @@ async fn says_why_a_proxy_does_not_work() {
     tokio::spawn(async move {
         loop {
             let (mut stream, _) = web_server.accept().await.unwrap();
-            stream.read(&mut [0; 1_000]).await.unwrap();
+            assert!(stream.read(&mut [0; 1_000]).await.unwrap() > 0);
             stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await.unwrap();
         }
     });
