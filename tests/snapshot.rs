@@ -111,7 +111,7 @@ impl Mac {
             let folder = if entry.is_dir() { fs::read_dir(&entry).unwrap().collect() } else { Vec::new() };
             let inside = folder.into_iter().map(|file| file.unwrap().path());
             for file in inside.chain(entry.is_file().then(|| entry.clone())) {
-                let name = file.strip_prefix(&self.0).unwrap().display().to_string();
+                let name = file.strip_prefix(&self.0).unwrap().display().to_string().replace('\\', "/");
                 files.insert(name, fs::read_to_string(&file).unwrap());
             }
         }
@@ -502,10 +502,11 @@ fn people_can_go_back() {
         assert_ne!(mac.files(), before, "{change}");
         let (time, file) = saved.list().remove(0);
         assert_eq!(time, now());
-        let expected = format!("What was there before is saved. To go back: doorman import {}\n", file.display());
+        let import = format!("import {}", shell_words::quote(&file.display().to_string()));
+        let expected = format!("What was there before is saved. To go back: doorman {import}\n");
         assert!(answer.ends_with(&expected), "{change}: {answer}");
         assert_eq!(read_text(&file).unwrap().parse::<Snapshot>().unwrap(), first, "with the settings of the user");
-        mac.run(&format!("import {}", file.display())).unwrap();
+        mac.run(&import).unwrap();
         assert_eq!(in_order(&mac), in_order(&Mac::with("back-same", &SETUP)), "{change}");
     }
     let count = saved.list().len();

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::{self, BufRead as _, ErrorKind, Read as _, Write as _};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -369,7 +369,10 @@ impl Setup {
     }
 
     async fn start(mac: FakeMac, rules: PathBuf) -> Self {
-        let (socket, usage) = (rules.with_extension("sock"), rules.with_extension("usage"));
+        // After a restart in a test, the firewall from before is still there.
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        let socket = rules.with_extension(format!("{}.sock", COUNT.fetch_add(1, Ordering::Relaxed)));
+        let usage = rules.with_extension("usage");
         let activity_listener = LocalListener::bind(&socket).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -2711,6 +2714,7 @@ async fn only_the_seconds_of_a_download_count() {
     let server = listener.local_addr().unwrap();
     tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
+        stream.read_exact(&mut [0; 5]).await.unwrap(); // an end with something unread is an error
         for _ in 0..2 {
             stream.write_all(&[7; 1_000_000]).await.unwrap();
             for _ in 0..10 {
@@ -3297,9 +3301,8 @@ fn own_user() -> u32 {
 fn own_user() -> u32 {
     let mut session = 0;
     // SAFETY: Windows fills the number.
-    let result = unsafe {
-        windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(std::process::id(), &mut session)
-    };
+    let result =
+        unsafe { windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId(std::process::id(), &mut session) };
     assert_ne!(result, 0);
     session
 }
@@ -3452,6 +3455,11 @@ async fn a_question_goes_away_with_the_program_that_asks() {
     assert_eq!(setup.rules(), "allow * *\nblock /usr/bin/env *\n");
 }
 
+/// For a command. The paths of Windows have backslashes.
+fn quoted(file: &Path) -> String {
+    shell_words::quote(&file.display().to_string()).into_owned()
+}
+
 /// The file could change between the question and the import, and Doorman reads as root.
 #[tokio::test]
 async fn an_imported_list_is_the_one_that_was_approved() {
@@ -3459,7 +3467,7 @@ async fn an_imported_list_is_the_one_that_was_approved() {
     let file = setup.usage.with_extension("list");
     fs::write(&file, "ads.example.com\ntrack.example.com\n").unwrap();
     setup.mac.thinks.store(true, Ordering::Relaxed);
-    let import = format!("import-blocklist 'My ads' {}", file.display());
+    let import = format!("import-blocklist 'My ads' {}", quoted(&file));
     let other = async {
         tokio::time::sleep(Duration::from_millis(300)).await;
         fs::write(&file, "*.com\n").unwrap();
@@ -3488,11 +3496,11 @@ async fn a_saved_state_takes_the_place_of_the_present_one() {
     assert!(setup.reaches("ads.com").await);
     setup.questions();
 
-    let import = format!("import {}", file.display());
+    let import = format!("import {}", quoted(&file));
     let saved = Snapshots::of_mac(&setup.rules);
     let answer = setup.change(&import).await.unwrap();
     let copy = saved.list().remove(0).1;
-    assert_eq!(answer, format!("What was there before is saved. To go back: doorman import {}\n", copy.display()));
+    assert_eq!(answer, format!("What was there before is saved. To go back: doorman import {}\n", quoted(&copy)));
     let questions = setup.questions();
     let question = questions.last().unwrap();
     assert!(question.starts_with("load the state from today "), "{question}");

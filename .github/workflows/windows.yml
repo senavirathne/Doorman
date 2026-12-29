@@ -27,4 +27,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: cargo clippy --all-targets -- -D warnings
+      # The tests are about programs that every Mac has. Without them, Doorman would say that they aren't there.
+      - run: New-Item -Force /usr/bin/curl, /usr/bin/env, /bin/sh
       - run: cargo test --no-fail-fast

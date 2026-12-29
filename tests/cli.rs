@@ -17,7 +17,8 @@ impl Folder {
     fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!("doorman-cli-{name}-{}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
-        Self(path.canonicalize().unwrap())
+        // On a Mac, that folder is behind a link. On Windows, this would only write the same path in another way.
+        Self(if cfg!(windows) { path } else { path.canonicalize().unwrap() })
     }
 
     fn doorman(&self, arguments: &[&str]) -> Output {
@@ -27,6 +28,14 @@ impl Folder {
     fn rules(&self) -> PathBuf {
         self.0.join("rules")
     }
+}
+
+/// The file that brings back what was there before. The command for that is ready to paste, although the path has a space.
+fn copy_named_in(answer: &str) -> PathBuf {
+    let (_, command) = answer.rsplit_once("What was there before is saved. To go back: doorman import ").expect(answer);
+    let words = shell_words::split(command).unwrap();
+    assert_eq!(words.len(), 1, "{command}");
+    words[0].clone().into()
 }
 
 impl Drop for Folder {
@@ -332,26 +341,23 @@ fn saves_the_state_and_loads_it_again() {
 
     fs::write(folder.rules(), "allow * *\n").unwrap();
     let (is_loaded, answer) = run(&["import", path]);
-    let saved = folder.0.join("rules.saved");
-    let expected = format!(
-        "Loading {path} changes this:\n1. block env (/usr/bin/env) at a.com, in the profile “Default”\n\n\
-         What was there before is saved. To go back: doorman import {}/",
-        saved.display()
-    );
-    assert!(is_loaded && answer.starts_with(&expected), "{answer}");
+    let changes =
+        format!("Loading {path} changes this:\n1. block env (/usr/bin/env) at a.com, in the profile “Default”\n\nWhat");
+    assert!(is_loaded && answer.starts_with(&changes), "{answer}");
+    let copy = copy_named_in(&answer);
+    assert_eq!(copy.parent(), Some(&*folder.0.join("rules.saved")));
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "allow * *\nblock /usr/bin/env a.com\n");
     let nothing = "doorman: Doorman is already set up like this, so there is nothing to load.\n";
     assert_eq!(run(&["import", path]), (false, nothing.to_string()));
     let missing = folder.0.join("nothing.txt").display().to_string();
-    assert!(run(&["import", &missing]).1.starts_with(&format!("doorman: {missing}: No such file")));
+    assert!(run(&["import", &missing]).1.starts_with(&format!("doorman: {missing}: ")));
 
-    let (_, go_back) = answer.trim_end().rsplit_once(' ').unwrap();
-    assert!(run(&["import", go_back]).0);
+    assert!(run(&["import", copy.to_str().unwrap()]).0);
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), "allow * *\n");
 }
 
 /// Homebrew's commands are links, and macOS reports the program they lead to.
-#[cfg(unix)]
+#[cfg(unix)] // the paths of apps on Windows come in step 3
 #[test]
 fn a_rule_for_a_link_applies_to_the_program_behind_it() {
     let folder = Folder::new("link");
@@ -410,7 +416,8 @@ fn the_settings_belong_to_whoever_runs_the_command() {
     let folder = Folder::new("settings");
     let doorman = |arguments: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_doorman"));
-        let output = command.env("HOME", &folder.0).args(arguments).output().unwrap();
+        // Windows has another name for it.
+        let output = command.env("HOME", &folder.0).env("USERPROFILE", &folder.0).args(arguments).output().unwrap();
         String::from_utf8([output.stdout, output.stderr].concat()).unwrap()
     };
     assert_eq!(
@@ -427,8 +434,7 @@ fn the_settings_belong_to_whoever_runs_the_command() {
         );
         let answer = doorman(&["reset", "settings"]);
         let saved = folder.0.join("Library/Application Support/Doorman/saved");
-        let expected = format!("What was there before is saved. To go back: doorman import '{}/", saved.display());
-        assert!(answer.starts_with(&expected), "ready to paste, although the path has a space: {answer}");
+        assert_eq!(copy_named_in(&answer).parent(), Some(&*saved));
         assert_eq!(doorman(&["reset", "settings"]), "", "nothing is left to reset");
         assert_eq!(fs::read_dir(saved).unwrap().count(), 1);
     }
@@ -575,6 +581,7 @@ fn no_profile_means_that_doorman_is_off() {
 
 /// Whatever the window can do. It uses these commands itself.
 #[test]
+#[cfg_attr(windows, ignore = "the paths of apps on Windows come in step 3")]
 fn sets_up_another_profile_in_one_go() {
     let folder = Folder::new("do");
     let doorman = |arguments: &[&str]| {

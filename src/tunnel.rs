@@ -104,9 +104,11 @@ impl Proxy {
         });
         let late = |_| problem(format!("nothing answers at {}", self.place()));
         connected.await.map_err(late)?.map_err(|error: io::Error| match error.kind() {
-            ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe => {
-                problem("it has closed the connection")
-            }
+            // Windows says "aborted" for some of them.
+            ErrorKind::UnexpectedEof
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::BrokenPipe => problem("it has closed the connection"),
             _ => error,
         })
     }
@@ -131,7 +133,7 @@ impl Proxy {
             ErrorKind::ConnectionRefused | ErrorKind::TimedOut | ErrorKind::HostUnreachable => {
                 problem(format!("nothing answers at {}", self.place()))
             }
-            ErrorKind::ConnectionReset => problem("it has closed the connection"),
+            ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted => problem("it has closed the connection"),
             _ => error,
         }
     }
