@@ -14,7 +14,7 @@ use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSoc
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,7 @@ static PAGE: [u8; 1_000_000] = [b'x'; 1_000_000];
 struct Doorman {
     process: Child,
     log: Receiver<String>,
+    _end: Sender<()>,
 }
 
 impl Doorman {
@@ -49,7 +50,7 @@ impl Doorman {
                 let _ = sender.send(line);
             }
         });
-        let doorman = Self { process, log };
+        let doorman = Self { log, _end: end_later(process.id()), process };
         doorman.expect("started");
         doorman
     }
@@ -140,6 +141,21 @@ fn refuses_quic(address: &str) -> bool {
     socket.recv(&mut [0; 100]).is_ok()
 }
 
+/// Ends a firewall that hangs, until somebody drops the result. Otherwise nobody could reach this PC anymore, so nobody would
+/// learn why.
+fn end_later(process: u32) -> Sender<()> {
+    const LONGEST_TEST: Duration = Duration::from_secs(150);
+    let (is_over, over) = channel();
+    thread::spawn(move || {
+        if over.recv_timeout(LONGEST_TEST) == Err(RecvTimeoutError::Timeout) {
+            eprintln!("Doorman hangs, so the test ends it");
+            run("taskkill.exe", &["/F", "/PID", &process.to_string()]);
+        }
+    });
+    is_over
+}
+
+#[track_caller]
 fn wait_until(condition: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(15);
     while !condition() {
@@ -634,8 +650,12 @@ fn runs_as_a_service() {
     let command = format!("\"{program}\" --rules \"{}\" run", rules_file().display());
     run("sc.exe", &["create", "Doorman", "binPath=", &command]);
     let started = doorman(&["start"]).output().unwrap();
+    let state = run("sc.exe", &["queryex", "Doorman"]);
+    let process =
+        state.lines().find_map(|line| line.trim().strip_prefix("PID")?.split(':').nth(1)?.trim().parse().ok());
+    let _end = process.map(end_later);
     let is_blocked = !loads_with_curl("https://example.com");
-    let is_running = run("sc.exe", &["query", "Doorman"]).contains("RUNNING");
+    let is_running = state.contains("RUNNING");
     let recent = Activity::read(ACTIVITY_SOCKET).map(|activity| activity.recent.len());
     let quit = doorman(&["quit"]).output().unwrap();
     let has_stopped = run("sc.exe", &["query", "Doorman"]).contains("STOPPED");
