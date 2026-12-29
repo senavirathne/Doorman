@@ -37,14 +37,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Intel/AMD, machine: windows-2025, wintun: amd64 }
-          - { name: ARM, machine: windows-11-arm, wintun: arm64 }
+          - { name: Intel/AMD, machine: windows-2025, wintun: amd64, xray: '64' }
+          - { name: ARM, machine: windows-11-arm, wintun: arm64, xray: arm64-v8a }
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - run: cargo build --bins
       - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/debug/
+      # A VLESS server that others have written, for the test of the proxies, as on the Macs.
+      - run: |
+          $address = 'https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-${{ matrix.xray }}.zip'
+          Invoke-WebRequest $address -OutFile "$env:RUNNER_TEMP/xray.zip"
+          Expand-Archive "$env:RUNNER_TEMP/xray.zip" "$env:RUNNER_TEMP/xray"
+          "XRAY=$env:RUNNER_TEMP\xray\xray.exe" >> $env:GITHUB_ENV
       - run: cargo test --test windows -- --ignored --test-threads 1 --nocapture
         timeout-minutes: 15
 

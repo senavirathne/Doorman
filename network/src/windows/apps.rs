@@ -81,6 +81,15 @@ impl Look {
         sockets().filter(is_from_app).filter_map(with_program).collect()
     }
 
+    /// The program that accepts connections at one of this PC's own addresses.
+    pub fn server_at(&self, address: SocketAddr) -> Option<Program> {
+        // A socket for IPv6 can also accept those over IPv4.
+        let sockets = [address.is_ipv6(), true].into_iter().flat_map(|is_ipv6| self.sockets(Protocol::Tcp, is_ipv6));
+        let mut on_port = sockets.filter(|socket| socket.is_listening() && socket.local.port() == address.port());
+        let server = on_port.find(|it| it.local.ip().is_unspecified() || it.local.ip() == address.ip())?;
+        self.program(server.process)
+    }
+
     /// The ports that programs have open for UDP, wherever they send to.
     pub fn udp_ports(&self) -> Vec<(Program, u16)> {
         let sockets = [false, true].into_iter().flat_map(|is_ipv6| self.sockets(Protocol::Udp, is_ipv6));

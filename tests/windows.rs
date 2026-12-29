@@ -18,7 +18,10 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use doorman::{ACTIVITY_SOCKET, Activity, AppPath, Days, Log, LoggedConnection, PlaceUse, Router, Signer, Unverified};
+use doorman::{
+    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, Days, Log, LoggedConnection, PlaceUse, Router, Signer, Site,
+    Unverified,
+};
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
 use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
@@ -530,6 +533,123 @@ fn a_connection_from_before_its_start_ends_with_its_app() {
     assert!(start.elapsed() < Duration::from_secs(1), "the app hears it, and doesn't wait for an answer");
     change("remove");
     assert!(Messages::to("1.1.1.1:80").go_on());
+}
+
+/// A program that runs beside the test.
+struct Helper(Child);
+
+impl Helper {
+    fn start(program: &str, arguments: &[&str]) -> Self {
+        Self(Command::new(program).args(arguments).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap())
+    }
+
+    /// Waits until it accepts connections at this port.
+    fn at(self, port: u16) -> Self {
+        wait_until(|| TcpStream::connect(("127.0.0.1", port)).is_ok());
+        self
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// One speaks HTTP over TLS, and the others VLESS over TLS, also in a WebSocket.
+#[test]
+#[ignore = "takes over the network"]
+fn chosen_apps_connect_through_a_proxy() {
+    const ID: &str = "d342d11e-d424-4583-b36e-524ab1f0afa4";
+    let _doorman = Doorman::start("");
+    let folder = env::temp_dir().join("doorman-proxies");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    let file = |name: &str| folder.join(name).to_str().unwrap().to_string();
+    let change = |arguments: &[&str]| {
+        let output = doorman(arguments).output().unwrap();
+        assert!(output.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let asked = || fs::read_to_string(file("asked")).unwrap_or_default().replace('\r', "");
+
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/proxies.py");
+    let _with_tls = Helper::start("python.exe", &[script, folder.to_str().unwrap()]).at(18443);
+    run("certutil.exe", &["-addstore", "-f", "Root", &file("ca.pem")]);
+    change(&["proxy", "add", "tls", "https://me:secret@localhost:18443"]);
+    assert!(change(&["proxy", "test", "tls"]).starts_with("The proxy tls works."));
+    change(&["proxy", "use", "tls", CURL]);
+    assert_loads("https://example.com");
+    assert_eq!(asked(), "captive.apple.com:80\nexample.com:443\n");
+    assert!(loads_with_dotnet("https://example.com"));
+    assert_eq!(asked().lines().count(), 2, "another app connects directly");
+    change(&["proxy", "use", "tls", "*"]);
+    assert!(loads_with_dotnet("https://example.com"), "the proxy's own connections go directly");
+    assert!(asked().lines().filter(|line| *line == "example.com:443").count() >= 2);
+    let log = change(&["log"]);
+    assert!(log.lines().any(|line| line.contains("curl.exe") && line.ends_with(",tls")), "{log}");
+    change(&["proxy", "forget", "*"]);
+
+    // Its certificate is for another name.
+    change(&["proxy", "add", "tls", "https://me:secret@127.0.0.1:18443"]);
+    assert!(!loads_with_curl("https://example.com"), "it never connects directly instead");
+    let problem = doorman(&["proxy", "test", "tls"]).output().unwrap().stderr;
+    assert_eq!(String::from_utf8(problem).unwrap().trim(), "doorman: its certificate isn’t valid");
+
+    let xray = env::var("XRAY").expect("the path of an Xray for the test");
+    let path = |name: &str| file(name).replace('\\', "/");
+    let inbound = |port: u16, network: &str| {
+        format!(
+            r#"{{"listen":"127.0.0.1","port":{port},"protocol":"vless","settings":{{"clients":[{{"id":"{ID}"}}],"decryption":"none"}},"streamSettings":{{"network":"{network}","security":"tls","tlsSettings":{{"certificates":[{{"certificateFile":"{}","keyFile":"{}"}}]}},"wsSettings":{{"path":"/chat"}}}}}}"#,
+            path("server.pem"),
+            path("server.key")
+        )
+    };
+    let (tcp, web_socket) = (inbound(18444, "tcp"), inbound(18445, "ws"));
+    fs::write(
+        file("xray.json"),
+        format!(r#"{{"inbounds":[{tcp},{web_socket}],"outbounds":[{{"protocol":"freedom"}}]}}"#),
+    )
+    .unwrap();
+    let _server = Helper::start(&xray, &["run", "-c", &file("xray.json")]).at(18445);
+    for address in [
+        format!("vless://{ID}@localhost:18444?security=tls&type=tcp"),
+        format!("vless://{ID}@localhost:18445?security=tls&type=ws&path=%2Fchat"),
+    ] {
+        change(&["proxy", "add", "tls", &address]);
+        assert!(change(&["proxy", "test", "tls"]).starts_with("The proxy tls works."));
+        change(&["proxy", "use", "tls", "*"]);
+        assert_loads("https://example.com");
+        let large = curl(&["--output", "NUL", "--write-out", "%{size_download}", LARGE_FILE]);
+        assert!(large.trim().parse::<u64>().unwrap() > 900_000, "{large}");
+    }
+    run("certutil.exe", &["-delstore", "Root", "Doorman Test CA"]);
+    fs::remove_file(rules_file().with_extension("proxies")).unwrap();
+}
+
+/// Doorman's own downloads: a list with thousands of hosts, and the icon of a site that an app has used.
+#[test]
+#[ignore = "takes over the network"]
+fn gets_blocklists_and_icons() {
+    const LIST: &str = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
+    let _doorman = Doorman::start("");
+    assert_loads("https://www.python.org");
+    assert!(doorman(&["add-blocklist", LIST]).status().unwrap().success());
+    let list = || {
+        let lists = BlocklistStatus::read(ACTIVITY_SOCKET).unwrap();
+        lists.into_iter().find(|list| list.source.to_string() == LIST).unwrap()
+    };
+    wait_until(|| BlocklistStatus::read(ACTIVITY_SOCKET).is_ok_and(|lists| !lists.is_empty()) && !list().waits);
+    assert!(list().entries > 50_000, "{:?}", list());
+    assert!(!loads_with_curl("https://ad.doubleclick.net"));
+    assert_loads("https://example.com");
+    BlocklistStatus::update(ACTIVITY_SOCKET).unwrap();
+    wait_until(|| !list().waits);
+    assert_eq!(list().problem, None, "the server still has the same version");
+    let icon = Site::of(&"www.python.org".parse().unwrap()).icon(ACTIVITY_SOCKET).unwrap();
+    assert!(icon.len() > 100, "{}", icon.len());
+    assert!(doorman(&["delete-blocklist", LIST]).status().unwrap().success());
 }
 
 #[test]

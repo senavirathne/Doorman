@@ -1,4 +1,4 @@
-"""Proxies for the tests on a Mac: `proxies.py <folder>`. One speaks HTTP over TLS, for me:secret at localhost:18443. It
+"""Proxies for the tests on a Mac or on Windows: `proxies.py <folder>`. One speaks HTTP over TLS, for me:secret at localhost:18443. It
 writes what it is asked for into the file `asked`. The certificates come from an authority of its own, `ca.pem`."""
 
 import os
@@ -23,8 +23,11 @@ subjectAltName = DNS:localhost
 """
 
 
+OPENSSL = "/usr/bin/openssl" if os.path.exists("/usr/bin/openssl") else "openssl"
+
+
 def openssl(*arguments):
-    subprocess.run(["/usr/bin/openssl", *arguments], check=True, stderr=subprocess.DEVNULL)
+    subprocess.run([OPENSSL, *arguments], check=True, stderr=subprocess.DEVNULL)
 
 
 def make_certificates():

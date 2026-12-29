@@ -4,6 +4,8 @@ mod files;
 mod processes;
 mod service;
 mod signature;
+mod tls;
+mod web;
 
 pub use service::{quit, start};
 
@@ -139,8 +141,8 @@ impl System for ThisPc {
         Ok((host.as_str(), 0).to_socket_addrs()?.map(|address| address.ip()).collect())
     }
 
-    fn page(&self, _: &str) -> io::Result<Vec<u8>> {
-        Err(io::ErrorKind::Unsupported.into())
+    fn page(&self, address: &str) -> io::Result<Vec<u8>> {
+        web::page(address)
     }
 
     /// They pass Doorman's network, which knows their apps already.
@@ -164,8 +166,9 @@ impl System for ThisPc {
         Ok(open.filter(|(program, _)| program.path.parse().as_ref() == Ok(app)).map(|(_, port)| port).collect())
     }
 
-    fn server_at(&self, _: SocketAddr) -> Option<Server> {
-        None
+    fn server_at(&self, address: SocketAddr) -> Option<Server> {
+        let program = Look::default().server_at(address)?;
+        Some(Server { process: program.process.cast_signed(), app: program.path.parse().ok()? })
     }
 
     /// Reads the table when someone needs it for the first time.
@@ -174,8 +177,8 @@ impl System for ThisPc {
         TABLE.get_or_init(|| Countries::load(countries_path()).unwrap_or_default()).find(address)
     }
 
-    async fn connect_tls(&self, _: SocketAddr, _: String) -> io::Result<DuplexStream> {
-        Err(io::ErrorKind::Unsupported.into())
+    async fn connect_tls(&self, address: SocketAddr, name: String) -> io::Result<DuplexStream> {
+        tls::connect(self.connect(None, address).await?, &name).await
     }
 
     fn older_connections(&self) -> io::Result<Vec<OlderConnection>> {
@@ -185,8 +188,8 @@ impl System for ThisPc {
         Ok(older.collect())
     }
 
-    fn download(&self, _: &ListAddress, _: Option<&str>) -> io::Result<Download> {
-        Err(io::ErrorKind::Unsupported.into())
+    fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download> {
+        web::download(address, known)
     }
 }
 
