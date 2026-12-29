@@ -7,7 +7,7 @@ This is step 1 of the Windows version, from December 2026. It compares two ways 
 **Doorman is feasible on Windows. I recommend to use both ways together: Windows' own filter for apps, and Wintun for sites.**
 
 - **Windows' own filter** (Windows Filtering Platform, WFP) blocks apps in the kernel. It can't tell sites apart, and can't limit downloads.
-- **Wintun**, a virtual network adapter, brings every connection to Doorman. Sites, speed limits, questions and the log need that. It costs about 0.1 ms.
+- **Wintun**, a virtual network adapter, brings every connection to Doorman. Sites, speed limits, questions and the log need that. It costs about 0.1 ms of latency, and 1 to 2 ms for a new connection.
 
 All targets are met, on Intel/AMD and ARM. Two things are open: Doorman needs a signature, and some tests need real PCs. Both are described below.
 
@@ -33,27 +33,32 @@ A test network with a line of a fixed speed and delay, in turns with and without
 
 | | Target | Intel/AMD, 100 Mbit/s | Intel/AMD, 1 Gbit/s | ARM, 100 Mbit/s | ARM, 1 Gbit/s |
 |---|---|---|---|---|---|
-| Download | less than 5 % slower | +0.1 % (−1.1) | 0.0 % (−0.1) | +0.3 % (−0.2) | 0.0 % (−0.1) |
-| Upload | less than 5 % slower | +0.8 % (−0.9) | not slower¹ (−0.3) | −0.2 % (−1.8) | −0.2 % (−0.2) |
-| Latency, slowest 5 % | below +3 ms | +0.1 ms (0.2) | +0.1 ms (0.2) | +0.1 ms (0.1) | +0.1 ms (0.1) |
-| Latency on a full line, slowest 5 % | below +10 ms | +0.4 ms (0.9) | +1.1 ms (4.3) | +0.9 ms (2.9) | +1.5 ms (9.0)² |
-| Lost on a full line, without and with Doorman | no measurable difference | 0 and 0 of 11,200 | 1 and 1 of 16,800 | 0 and 1 of 11,200 | 0 and 1 of 16,800 |
-| Processor, idle | below 1 % | 0.00 % (0.01) | 0.00 % (0.03) | 0.00 % (0.01) | 0.01 % (0.01) |
+| Download | less than 5 % slower | +0.3 % (−0.2) | 0.0 % (−0.1) | +0.1 % (−0.4) | 0.0 % (−0.1) |
+| Upload | less than 5 % slower | −0.3 % (−1.7) | not slower¹ (−0.1) | +0.8 % (−1.5) | 0.0 % (−0.3) |
+| Latency, slowest 5 % | below +3 ms | +0.1 ms (0.2) | +0.1 ms (0.2) | +0.1 ms (0.2) | +0.1 ms (0.2) |
+| Latency on a full line, slowest 5 % | below +10 ms | +0.1 ms (2.0) | +2.5 ms (5.7) | +0.3 ms (1.0) | +1.3 ms (7.7)² |
+| Lost on a full line, without and with Doorman | no measurable difference | 0 and 2 of 11,200 | 1 and 2 of 16,800 | 0 and 0 of 11,200 | 0 and 1 of 16,800 |
+| Processor, idle | below 1 % | 0.00 % (0.01) | 0.00 % (0.01) | 0.00 % (0.01) | 0.00 % (0.01) |
 | Network back after a crash | within 5 s | 0.1 s at most | | 0.1 s at most | |
 | *Also measured:* | | | | | |
-| First answer on a new connection | | +1.0 ms (1.4) | +0.8 ms (1.1) | +1.2 ms (1.4) | +0.7 ms (1.1) |
-| The same, slowest 5 % | | +2.9 ms (8.2) | +6.4 ms (12.2) | +3.9 ms (5.7) | +2.2 ms (3.0) |
-| Processor during the measurements | | 1.3 % (2.1) | 7.9 % (11.0) | 1.9 % (2.2) | 11.2 % (11.4) |
-| Time of one core for a gigabyte | | 8 s (12) | 4 s (6) | 12 s (13) | 5 s (6) |
-| Wake-ups each second, idle | | 0.8 (2.0) | 1.1 (1.8) | 2.4 (3.2) | 2.4 (3.8) |
-| Memory at most | | 31 MB | 31 MB | 33 MB | 33 MB |
+| First answer on a new connection | | +1.2 ms (1.6) | +1.4 ms (2.0) | +1.4 ms (1.6) | +0.9 ms (1.1) |
+| The same, slowest 5 % | | +1.2 ms (1.7) | +2.0 ms (2.3) | +1.4 ms (1.7) | +1.1 ms (1.2) |
+| A page with 50 new connections at once, until the last answer | | +9 ms (11) | +13 ms (21) | +12 ms (13) | +21 ms (22) |
+| The same, slowest 5 % | | +10 ms (14) | +18 ms (26) | +14 ms (15) | +20 ms (22) |
+| Processor during the measurements | | 1.8 % (2.4) | 10.0 % (11.6) | 2.5 % (2.7) | 11.3 % (11.7) |
+| Time of one core for a gigabyte | | 11 s (15) | 5 s (6) | 16 s (17) | 6 s (6) |
+| Wake-ups each second, idle³ | | 0.9 (1.2) | 0.9 (1.2) | 1.4 (2.9) | 1.5 (1.8) |
+| Memory at most | | 34 MB | 34 MB | 36 MB | 35 MB |
 
 ¹ In most rounds, the test network itself was slower without Doorman.\
-² The full line of the test network already varies between 26 and 58 ms without Doorman.
+² The full line of the test network already varies between 35 and 54 ms without Doorman.\
+³ From the last four rounds. Before, the count began too early, while Doorman still looks at the network more often.
 
-**What a battery feels:** an hour of HD video, about 3 GB, needs 12 to 36 seconds of one core. Without traffic, Doorman does next to nothing.
+**What a battery feels:** an hour of HD video, about 3 GB, needs 15 to 50 seconds of one core. Without traffic, Doorman wakes up one to three times a second.
 
-**A long line** (100 Mbit/s, 120 ms there and back) shows the same for speed and latency. When it was completely full, single packets got lost: 29 of 32,000 without Doorman, and 42 with it. This difference can be chance.
+**A long line** (100 Mbit/s, 120 ms there and back) shows the same for speed and latency.
+
+**Lost packets:** over all measurements, also on the long line, 11 of 72,000 without Doorman and 16 with it. This difference can be chance.
 
 These are GitHub's virtual machines with four processor cores. The processor numbers are shares of all four.
 
@@ -61,39 +66,45 @@ These are GitHub's virtual machines with four processor cores. The processor num
 
 Everything here passed on Windows Server 2025 (Intel/AMD) and Windows 11 25H2 (ARM), or on Windows 11 26H2 (Intel/AMD) where it says so.
 
-**Apps and sites.** curl, PowerShell, Git, Node, Python and Edge loaded real sites through Doorman, together with all other traffic of the PC. Over all runs, these were about 3,800 connections. Doorman knew the app of each one. It knew the site of all but 82: Edge had encrypted 79 of the names, and closed 3 connections without sending anything. A file of 8 MB arrived unchanged. In the test network, blocking and limiting worked over IPv4 and IPv6, also for one of several sites at the same address.
+**Apps and sites.** curl, PowerShell, Git, Node, Python and Edge loaded real sites through Doorman, together with all other traffic of the PC. Over all runs, these were 6,749 connections. Doorman knew the app of each one. It knew the site of all but 159: Edge had encrypted 153 of the names, and 6 connections ended before anything was sent. A file of 8 MB arrived unchanged. In the test network, blocking and limiting worked over IPv4 and IPv6, also for one of several sites at the same address.
 
 **Encrypted connections.** Doorman reads the name of a site from the first bytes, as on the Mac. That also works if the browser asks for addresses in secret (DoH). QUIC gets refused by the same code as on the Mac, and Edge uses TCP instead. Without the refusal, QUIC passes Doorman too. Only an encrypted name (ECH) stays unknown.
 
-**Crashes.** In 102 crashes, the network was back after 0.03 to 0.1 seconds, and Doorman after another 1.1 to 1.3 seconds, because Windows starts the service again. In strict mode, nothing got out until Doorman was back, also after twelve crashes at random moments. Installations that were cut off midway left nothing behind.
+**Crashes.** In 186 crashes, the network was back after 0.03 to 0.1 seconds, and Doorman after another 1.1 to 1.5 seconds, because Windows starts the service again. In strict mode, nothing got out until Doorman was back, also after twelve crashes at random moments. Installations that were cut off midway left nothing behind.
 
 **Rules for drivers.** Windows 11 has a policy of Microsoft on its disk that no longer lets old drivers in. Windows switches it on by itself after a while. I switched it on by hand, in Windows 11 26H2 with Secure Boot: Wintun loaded, also after a new installation, and Windows noted nothing against it. Where I forbade Wintun, Windows refused it, so the test itself works.
 
 **Networks, sleep and power.** GitHub's own Windows machines can't restart, sleep or change their network. So I installed Windows 11 26H2 in a virtual machine. Its Wi-Fi is a second network card.
 
-| What happens | Sites answer after | Without Doorman |
+| What happens | With Doorman, sites answer after | Without Doorman |
 |---|---|---|
-| The cable is pulled, Wi-Fi goes on | 0.1 s | 0.1 s |
-| The cable is back | 0.1 s | 0.1 s |
+| The cable is pulled, Wi-Fi goes on | 0.2 s | 0.2 s |
+| The cable is back | 0.1 s | 0.2 s |
 | Both are gone, then the cable is back | 0.3 s | 0.3 s |
-| Another place with another network | 4 s | 6 s |
+| Another place with another network | 5 s | 6 s |
 | Doorman crashes | 0.1 s, with Doorman again after 2 s | |
-| Hibernation | 2 s after waking up | |
+| Hibernation | 0.5 to 0.9 s after waking up | |
 | Power failure | Doorman runs before the desktop is there | |
+| Start of Windows, until the desktop | 9 s | 9 s |
 
-Over all of this, ping and tracert worked, devices at home stayed reachable, others reached a server on the PC, and blocked sites stayed blocked. Strict mode kept the network closed after a crash, after a restart without Doorman, and after a power failure. One command opens it again.
+These are the middle values of the last runs. Over all of this, ping and tracert worked, devices at home stayed reachable, others reached a server on the PC, and blocked sites stayed blocked. Strict mode kept the network closed after a crash, after a restart without Doorman, and after a power failure. One command opens it again.
 
-**VPNs.** I tried each of these in Windows 11 26H2, in three orders: Doorman gets installed while the VPN is on, the VPN connects while Doorman runs, and Doorman starts again while the VPN is on. Sites answered through the VPN, and nothing went past it. Mullvad is the app of a commercial VPN. It also takes a server of one's own, so I needed no account.
+**VPNs.** I tried each of these in Windows 11 26H2, with a server 40 ms away, in three orders: Doorman gets installed while the VPN is on, the VPN connects while Doorman runs, and Doorman starts again while the VPN is on. Sites answered through the VPN, and nothing went past it. That also worked for apps that can choose between IPv4 and IPv6 while the VPN only has one of them. Mullvad is the app of a commercial VPN. It also takes a server of one's own, so I needed no account.
 
-| | From "Connect" until sites answer | Without Doorman |
+| From "Connect" until sites answer | With Doorman | Without Doorman |
 |---|---|---|
-| WireGuard with its kill switch | @A | @a |
-| WireGuard without a kill switch | @B | @b |
-| Mullvad, with its kill switch | @C | @c |
-| OpenVPN | @D | @d |
-| OpenVPN that blocks other DNS servers | @E | @e |
-| Windows' own VPN (IKEv2, with certificates) | @F | @f |
-| WireGuard, only for the network of a company | @G | @g |
+| WireGuard with its kill switch | 1.0 s, the first time 6.1 s | 2.0 s |
+| WireGuard without a kill switch | 1.2 s | 0.8 s |
+| Mullvad, with its kill switch | 2.5 s, the first time 6.7 s | 2.5 s |
+| OpenVPN | 4.1 s | 4.4 s |
+| OpenVPN that blocks other DNS servers | 3.8 s | 5.4 s |
+| Windows' own VPN (IKEv2, with certificates) | 1.6 s | 1.2 s |
+| WireGuard, only for the network of a company | 1.2 s | 0.7 s |
+| *At another place, while the VPN is on:* | | |
+| WireGuard with its kill switch | 3.7 s | 5.3 s |
+| Mullvad, the middle of 16 moves | 8.9 s (4.5 to 11.0) | 6.1 s (4.5 to 11.0) |
+
+If Doorman gets installed or starts again while a VPN is on, sites answer after less than a second. The same is true when the VPN ends.
 
 **A kill switch that was there first** also blocks what apps send to Doorman. This happens if Doorman gets installed after such a VPN. Then Doorman steps aside within a second: apps use the VPN without it, blocked apps stay blocked, and Doorman says why. Sites can't be blocked in that time. In strict mode, nothing gets out instead. From the next start of Windows on, Doorman comes first, and all of it works together with the VPN. The kill switch still applies to everything that leaves the PC, also to Doorman.
 
@@ -106,7 +117,7 @@ Over all of this, ping and tracert worked, devices at home stayed reachable, oth
 - **Doorman waits when the adapter is full**, up to 10 ms. On an overloaded PC, it lost a few hundred packets before.
 - **Connections to servers are opened on a thread that waits.** tokio's own way sometimes lost a tick of Windows' clock, up to 25 ms.
 - **Nothing that can wait may run where connections wait.** At first, Doorman wrote its log there. Windows sometimes needed up to 0.8 s for a single line, and a web page with 50 new connections took 0.1 to 0.6 s longer. Now a thread of its own writes the log.
-- **One look at Windows' list of connections has to do for all new ones.** Windows doesn't tell about a single connection. With thousands of them, each look takes 1 to 3 ms.
+- **One look at Windows' list of connections has to do for all new ones.** Windows doesn't tell about a single connection. With thousands of them, each look takes 1 to 5 ms.
 - **An encrypted name (ECH) is an unknown site.** Doorman only sees a stand-in, such as `cloudflare-ech.com`. A rule can be for unknown sites.
 
 **Networks**
@@ -116,11 +127,13 @@ Over all of this, ping and tracert worked, devices at home stayed reachable, oth
 - **Doorman's adapter gets the DNS servers that Windows prefers.** Those of a company's VPN know the company's names, for example. After a change of network, Windows still asks the old servers for a moment. Doorman then asks a new one instead.
 - **A VPN's own packets go around Doorman.** Otherwise, they would go into the VPN again. Programs give a VPN's server a route of its own over the router, and Doorman leaves such routes alone. WireGuard makes none, so Doorman makes it. For that, it has to know the programs of VPNs.
 - **Doorman's own connections only have a permission that others can overrule.** So a VPN's kill switch also applies to Doorman.
+- **Windows' own VPN makes Windows ignore the other ways to the internet,** but they stay in the list. Doorman has to ignore them too. Else it accepts connections over IPv6 that can't go anywhere, and apps don't try IPv4.
 
 **Filters and crashes**
 
 - **Doorman's group of filters has to come first, and stays.** Windows gives the highest weight only once. WireGuard gives it back when it disconnects, but the service of Mullvad keeps it all the time. So Doorman's service starts early, together with Windows' own firewall, and takes that place before anything else.
 - **Windows blocks UDP without telling the program.** A VPN then waits for 5 seconds until it tries again. So Doorman lets the programs of VPNs through from the start.
+- **Doorman asks Windows what a kill switch blocks,** by trying to connect. If a VPN has no IPv6, for example, Doorman leaves IPv6 alone. Then apps notice at once that they need IPv4.
 - **Others keep the last word.** Doorman permits the way to its adapter, but doesn't force it. So the rules of Windows' own firewall still count, such as a blocked app. Only while a kill switch is on, Doorman has to force it. In that time, such rules don't count for apps that go through Doorman.
 - **Normal mode:** all filters, routes and the adapter belong to the process. Windows removes them when it ends, whatever the reason.
 - **Strict mode** adds filters that stay, also after a restart. Doorman exchanges them in one step. At first, a crash in the middle left the network open.
@@ -147,8 +160,10 @@ Don't expect any of them to stop SmartScreen's warning on the first day. That ne
 - **An encrypted name (ECH)** hides the site. Doorman then shows an unknown site.
 - **After installing Doorman next to a VPN whose service keeps the first place,** sites can't be blocked while that VPN is on, until Windows starts again.
 - **While a kill switch is on,** rules of Windows' own firewall for an app don't count if this app goes through Doorman. Doorman could take these rules over.
-- **WireGuard's first connection to a new server** takes 5 seconds longer. After that, Doorman knows the server.
-- **Doorman has to know the programs of VPNs.** The final version needs a list, and a question for others.
+- **The first connection of WireGuard or Mullvad to a new server** takes 4 to 5 seconds longer. After that, Doorman knows the server.
+- **Mullvad at another place** often takes 9 to 11 seconds. IPv6 is ready there before IPv4, so its app starts too early, and waits for 4 seconds until it tries again. This happened in 12 of 16 moves with Doorman, and in 8 of 16 without it. The difference can be chance.
+- **If a site doesn't answer over IPv6** although the network has it, the trial doesn't try IPv4 for the app. The Mac version does, and this code is shared.
+- **Doorman has to know the programs of VPNs.** The final version needs a list, and a question for others. It also has to tell the server of a VPN from other servers that the same program asks, such as for updates. The trial can't do that yet.
 
 ## Not tried
 
@@ -166,4 +181,4 @@ Don't expect any of them to stop SmartScreen's warning on the first day. That ne
 Each push to the branch `windows` that changes the trial starts these tests on GitHub:
 
 - [`windows-trial.yml`](../.github/workflows/windows-trial.yml) runs on Windows Server 2025 (Intel/AMD) and Windows 11 (ARM): `test.ps1` (apps, sites, limits), `filter.ps1` (WFP alone), `crash.ps1`, `policy.ps1` (rules for drivers), `internet.ps1` (real apps and sites) and `measure.ps1`.
-- [`windows-11.yml`](../.github/workflows/windows-11.yml) installs the evaluation version of Windows 11 in a virtual machine: networks, power, VPNs and Microsoft's policy for drivers.
+- [`windows-11.yml`](../.github/workflows/windows-11.yml) installs the evaluation version of Windows 11 in a virtual machine: networks, power, VPNs, the app of a commercial VPN, and Microsoft's policy for drivers.
