@@ -54,9 +54,14 @@ pub fn rules_path() -> PathBuf {
     folder().join("doorman.rules")
 }
 
+/// The data use, the log of connections and the like go into this folder.
+pub fn records_path() -> PathBuf {
+    folder().join("records")
+}
+
 /// Where the firewall writes what went wrong.
 pub fn problems_path() -> PathBuf {
-    folder().join("doorman.log")
+    records_path().join("problems.log")
 }
 
 /// The table of countries, which comes with the program.

@@ -15,6 +15,6 @@ use windows as system;
 
 pub use system::{
     ACTIVITY_SOCKET, LocalClient, LocalListener, LocalStream, countries_path, create_private, is_root, problems_path,
-    read_hidden, rules_path,
+    read_hidden, records_path, rules_path,
 };
 pub(crate) use system::{link, local_time, random, user_of};

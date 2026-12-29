@@ -25,6 +25,11 @@ pub fn rules_path() -> PathBuf {
     "/etc/doorman.rules".into()
 }
 
+/// The data use, the log of connections and the like go into this folder.
+pub fn records_path() -> PathBuf {
+    "/var/db/doorman".into()
+}
+
 /// Where the firewall writes what went wrong.
 pub fn problems_path() -> PathBuf {
     "/var/log/doorman.log".into()

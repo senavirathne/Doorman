@@ -6,6 +6,8 @@
 #[cfg(target_os = "macos")]
 mod macos;
 mod sending;
+#[cfg(windows)]
+mod windows;
 
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
@@ -397,33 +399,35 @@ fn explain_if_off(error: io::Error) -> io::Error {
 
 #[cfg(target_os = "macos")]
 use macos::{ask_administrator, own_addresses, quit, run as run_firewall, start, uninstall};
+#[cfg(windows)]
+use windows::{ask_administrator, own_addresses, quit, run as run_firewall, start, uninstall};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn run_firewall(_: RulesFile) -> io::Result<()> {
-    Err(io::Error::new(ErrorKind::Unsupported, "the firewall runs only on macOS"))
+    Err(io::Error::new(ErrorKind::Unsupported, "the firewall runs only on macOS and Windows"))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn own_addresses() -> Vec<std::net::IpAddr> {
     Vec::new()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn quit() -> io::Result<()> {
     Err(ErrorKind::Unsupported.into())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn uninstall(_: bool) -> io::Result<()> {
     Err(ErrorKind::Unsupported.into())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn start() -> io::Result<()> {
     Err(ErrorKind::Unsupported.into())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn ask_administrator(_: &str, _: &[&str]) -> io::Result<String> {
     Err(ErrorKind::Unsupported.into())
 }

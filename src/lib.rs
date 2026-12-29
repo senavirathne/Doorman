@@ -108,7 +108,7 @@ pub use pages::{Desktop, PageAnswer, Pages};
 pub use pattern::Pattern;
 pub use pause::{Pause, PauseTime};
 pub use problem_report::{Facts, Link, MailAddress, ProblemReport, REPORT_ADDRESS, State, Way, latest_connections};
-pub use problems::{Problems, without_details};
+pub use problems::{Problems, note_problems, without_details};
 pub use profiles::{Choice, Kind, Profile, Profiles, UnknownKind};
 pub use prompts::{Prompt, prompts_text};
 pub use proxy::{Proxies, Proxy, ProxyPlace, ProxyRule, ProxyTest};
@@ -132,7 +132,7 @@ pub use speed::{Speed, SpeedLimit};
 pub use streaming::{HeavyAddress, StreamingAddress, StreamingSites, heavy_addresses, typed_address, typed_site};
 pub use system::{
     ACTIVITY_SOCKET, LocalClient, LocalListener, LocalStream, countries_path, create_private, is_root, problems_path,
-    read_hidden, rules_path,
+    read_hidden, records_path, rules_path,
 };
 pub use terminal::{
     Status, ai_changes_text, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,

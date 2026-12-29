@@ -30,13 +30,13 @@ use std::os::fd::AsFd;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::{mem, panic, ptr};
+use std::{mem, ptr};
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Countries, Country, Download, Firewall, Flow, Hostname,
     ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems, Profiles, Question,
-    Router, RulesFile, Server, Signer, System, WayOut, connect_from, countries_path, problems_path, refuse_quic,
-    usual_source, without_details,
+    Router, RulesFile, Server, Signer, System, WayOut, connect_from, countries_path, note_problems, problems_path,
+    records_path, refuse_quic, usual_source,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::io::DuplexStream;
@@ -44,9 +44,6 @@ use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
-
-/// The data use and the log of connections go here.
-const RECORDS: &str = "/var/db/doorman";
 
 struct ThisMac;
 
@@ -110,7 +107,7 @@ impl System for ThisMac {
     }
 
     fn free_space(&self) -> io::Result<u64> {
-        let folder = CString::new(RECORDS)?;
+        let folder = CString::new(records_path().into_os_string().into_encoded_bytes())?;
         // SAFETY: the path and the result outlive the call, and all zeros are a valid `statfs`.
         let disk = unsafe {
             let mut disk: libc::statfs = mem::zeroed();
@@ -191,15 +188,7 @@ impl System for ThisMac {
 
 /// Runs until launchd or Control-C stops it.
 pub fn run(rules: RulesFile) -> io::Result<()> {
-    // A mistake in the code ends one of many tasks, and the others go on. So nobody would hear of it.
-    panic::set_hook(Box::new(|panic| {
-        let place = panic.location().map(ToString::to_string).unwrap_or_default();
-        log_problem(&format!("a mistake in the code, at {place}"), &panic.to_string());
-    }));
-    run_firewall(rules).inspect_err(|error| {
-        let (problem, details) = without_details(error);
-        log_problem(&format!("can't go on: {problem}"), &details);
-    })
+    note_problems(log_problem, || run_firewall(rules))
 }
 
 fn run_firewall(rules: RulesFile) -> io::Result<()> {
@@ -226,8 +215,9 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
         quic_v6: quic_v6.local_addr()?.port(),
     };
     let requests = request_listener()?;
-    fs::create_dir_all(RECORDS)?;
-    fs::set_permissions(RECORDS, Permissions::from_mode(0o700))?;
+    let records = records_path();
+    fs::create_dir_all(&records)?;
+    fs::set_permissions(&records, Permissions::from_mode(0o700))?;
     if mac_has_restarted()? {
         Profiles::new(rules.path()).end_rules_until_restart()?;
     }
@@ -236,7 +226,7 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
 
-    let firewall = Arc::new(Firewall::new(ThisMac, rules, RECORDS));
+    let firewall = Arc::new(Firewall::new(ThisMac, rules, records));
     let switch = firewall.switch();
     // Only while a profile is in use. Without one, it is as if Doorman weren't there.
     let redirect = |is_on: bool| is_on.then(|| PacketFilter::redirect(ports, firewall.stopped())).transpose();
@@ -287,7 +277,7 @@ fn mac_has_restarted() -> io::Result<bool> {
         // SAFETY: the buffer has the length that `length` holds.
         unsafe { libc::sysctlbyname(c"kern.bootsessionuuid".as_ptr(), buffer, length, ptr::null_mut(), 0) }
     })?;
-    let file = Path::new(RECORDS).join("boot");
+    let file = records_path().join("boot");
     let last = fs::read(&file).ok();
     fs::write(file, &current)?;
     Ok(last != Some(current))

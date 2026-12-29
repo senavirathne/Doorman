@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::{self, ErrorKind};
+use std::panic;
 use std::path::PathBuf;
 
 use crate::Moment;
@@ -14,6 +15,19 @@ pub fn without_details(error: &io::Error) -> (String, String) {
     let error = error.to_string();
     let (problem, line) = error.split_once(", found ").unwrap_or((&error, ""));
     (problem.to_string(), line.to_string())
+}
+
+/// Runs the firewall. If it can't go on, or if one of its many tasks ends because of a mistake in the code, that gets noted.
+/// Nobody would hear of it otherwise. The function takes the problem and its details.
+pub fn note_problems(note: fn(&str, &str), run: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    panic::set_hook(Box::new(move |panic| {
+        let place = panic.location().map(ToString::to_string).unwrap_or_default();
+        note(&format!("a mistake in the code, at {place}"), &panic.to_string());
+    }));
+    run().inspect_err(|error| {
+        let (problem, details) = without_details(error);
+        note(&format!("can't go on: {problem}"), &details);
+    })
 }
 
 pub struct Problems {
