@@ -359,6 +359,8 @@ pub fn own_addresses() -> Vec<IpAddr> {
     addresses.filter(|address| !address.is_loopback()).collect()
 }
 
+pub use web::page;
+
 pub fn uninstall(_: bool) -> io::Result<()> {
     Err(io::Error::other("Doorman has no installer for Windows yet"))
 }

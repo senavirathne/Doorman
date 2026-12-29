@@ -325,12 +325,58 @@ fn a_web_view_counts_as_its_app() {
     doorman.expect(&format!("block {program} {}:69", phone.0));
 }
 
-/// By its router, so that a profile can be for it.
+/// By its router. So a profile can be for it, and Doorman uses it there by itself.
 #[test]
 #[ignore = "takes over the network"]
-fn recognizes_the_network() {
-    let _doorman = Doorman::start("");
+fn uses_a_profile_on_its_network() {
+    let _profiles = Profile;
+    let firewall = Doorman::start("");
     assert!(!Router::read(ACTIVITY_SOCKET).unwrap().is_empty());
+    for command in [
+        &["add-profile", "Office", "block-list"][..],
+        &["block", CURL, "example.com", "--profile", "Office"],
+        &["add-network", "Office", "Work"],
+    ] {
+        assert!(doorman(command).status().unwrap().success(), "{command:?}");
+    }
+    firewall.expect("uses the profile Office from now on");
+    assert!(!loads_with_curl("https://example.com"));
+    assert!(loads_with_dotnet("https://example.com"));
+}
+
+/// The profiles of a test, which go with it.
+struct Profile;
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(rules_file().with_extension("profiles"));
+    }
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn a_rule_ends_when_its_app_quits() {
+    const PING: &str = r"C:\Windows\System32\PING.EXE";
+    let _doorman = Doorman::start("");
+    let mut ping = Command::new(PING).args(["-n", "5", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
+    assert!(doorman(&["block", PING, "until", "quit"]).status().unwrap().success());
+    let has_rule = || fs::read_to_string(rules_file()).unwrap().contains("until quit");
+    thread::sleep(Duration::from_secs(2));
+    assert!(has_rule());
+    ping.wait().unwrap();
+    wait_until(|| !has_rule());
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn an_app_stops_at_its_data_limit() {
+    let _doorman = Doorman::start("");
+    assert!(doorman(&["limit", "Default", CURL, "1", "MB", "for", "1", "h"]).status().unwrap().success());
+    assert_loads("https://example.com");
+    curl(&["--output", "NUL", LARGE_FILE]);
+    curl(&["--output", "NUL", LARGE_FILE]);
+    wait_until(|| !loads_with_curl("https://example.com"));
+    assert!(loads_with_dotnet("https://example.com"), "the others go on");
 }
 
 /// Most of Windows' own programs are signed together, in a catalog.
