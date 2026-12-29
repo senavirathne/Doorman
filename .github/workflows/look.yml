@@ -1,0 +1,25 @@
+# Only for now: how do containers and WSL get to the internet while Doorman runs?
+name: Look
+
+on:
+  push:
+    branches: [windows]
+    paths: [.github/workflows/look.yml, look/**]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: look-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo build --bin doorman
+      - run: trial/get-wintun.ps1 amd64 target/debug/
+      - run: look/look.ps1
+        timeout-minutes: 10
