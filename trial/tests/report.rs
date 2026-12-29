@@ -14,13 +14,14 @@ fn load(download: f64, upload: f64) -> Load {
 fn measurement() -> Measurement {
     Measurement {
         idle: delays(20.0),
+        busy: delays(20.0),
         connecting: delays(20.0),
         new_connections: delays(40.0),
         page: delays(60.0),
         download: load(100.0, 0.0),
         upload: load(0.0, 100.0),
-        both: load(90.0, 90.0),
-        call: load(90.0, 90.0),
+        both: Some(load(90.0, 90.0)),
+        call: Some(load(90.0, 90.0)),
     }
 }
 
@@ -59,14 +60,15 @@ fn the_same_speed_meets_all_targets() {
 fn each_target_counts() {
     assert_eq!(missed(|it, _| it.download.download = 94.0).len(), 1);
     assert_eq!(missed(|it, _| it.download.download = 96.0).len(), 0);
-    assert_eq!(missed(|it, _| it.both.upload = 80.0).len(), 1);
+    assert_eq!(missed(|it, _| it.both = Some(load(90.0, 80.0))).len(), 1);
     assert_eq!(missed(|it, _| it.idle = delays(22.1)).len(), 1);
     assert_eq!(missed(|it, _| it.idle = delays(21.9)).len(), 0);
     for change in [
         |it: &mut Measurement| it.download.packets = delays(41.0),
         |it: &mut Measurement| it.upload.packets = delays(41.0),
-        |it: &mut Measurement| it.both.packets = delays(41.0),
-        |it: &mut Measurement| it.call.packets = delays(41.0),
+        |it: &mut Measurement| it.both.as_mut().unwrap().packets = delays(41.0),
+        |it: &mut Measurement| it.call.as_mut().unwrap().packets = delays(41.0),
+        |it: &mut Measurement| it.busy = delays(31.0),
     ] {
         assert_eq!(missed(|it, _| change(it)).len(), 1);
     }
@@ -98,6 +100,16 @@ fn one_slow_round_does_not_count() {
 /// A packet or two more get lost by chance. So all rounds count together, and only a clear difference is a missed target.
 #[test]
 fn lost_packets_only_count_if_it_is_no_chance() {
-    assert_eq!(missed(|it, round| it.both.packets.lost = usize::from(round < 3)).len(), 0, "3 of 10,000");
-    assert_eq!(missed(|it, _| it.both.packets.lost = 5).len(), 1, "20 of 10,000");
+    assert_eq!(missed(|it, round| it.upload.packets.lost = usize::from(round < 3)).len(), 0, "3 of 10,000");
+    assert_eq!(missed(|it, _| it.upload.packets.lost = 5).len(), 1, "20 of 10,000");
+}
+
+/// Such as on a line that is too fast for the test network in both directions at once.
+#[test]
+fn what_was_not_measured_is_not_in_the_report() {
+    let one_way = |it: &mut Measurement| (it.both, it.call) = (None, None);
+    let mut results = results(|it, _| one_way(it));
+    results.rounds.iter_mut().for_each(|round| one_way(&mut round.without));
+    let report = report("", &[results]);
+    assert!(report.missed.is_empty() && !report.text.contains("both"), "{}", report.text);
 }

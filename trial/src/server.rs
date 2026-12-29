@@ -3,7 +3,7 @@
 
 use std::io;
 use std::net::IpAddr;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -61,6 +61,11 @@ pub async fn serve(mut stream: TcpStream, port: u16) -> io::Result<()> {
     };
     match request.split(' ').nth(1).unwrap_or_default().split_at_checked("/download".len()) {
         Some(("/download", bytes)) => send(&mut stream, bytes.trim_start_matches('/').parse().ok()).await,
+        // Takes nothing more, as if its disk were too slow.
+        _ if request.starts_with("POST /stall") => {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            Ok(())
+        }
         _ if request.starts_with("POST") || request.starts_with("PUT") => {
             if field("Expect").is_some() {
                 stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await?;

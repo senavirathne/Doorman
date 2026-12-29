@@ -2,9 +2,10 @@
 
 use std::net::IpAddr;
 use std::path::Path;
+use std::time::Instant;
 use std::{env, io};
 
-use super::copies::{Others, Outline};
+use super::copies::{Copies, Others};
 use super::filter::{Condition, Direction, Filters, Verdict};
 use super::network;
 use super::run::{Settings, nobody};
@@ -18,20 +19,16 @@ pub struct Guard<'a> {
     adapter: u64,
     address: IpAddr,
     /// What others say about connections through Doorman.
-    rules: Option<Set<Outline>>,
-    exceptions: Option<Set<Situation>>,
-}
-
-/// Filters, and what they were made from. They stay until that changes.
-struct Set<T> {
-    source: T,
-    group: u128,
-    filters: Filters,
+    copies: Option<Copies>,
+    /// All other filters, and what they were made from.
+    own: Option<(Situation, Filters)>,
 }
 
 /// What the other filters depend on.
 #[derive(Clone, PartialEq)]
 struct Situation {
+    /// Doorman's own one.
+    group: u128,
     /// Apps may go to all of these without Doorman.
     own_networks: Vec<Prefix>,
     vpn_servers: Vec<IpAddr>,
@@ -62,15 +59,16 @@ mod level {
     pub const QUESTION: u8 = 15;
     pub const WITHIN_THIS_PC: u8 = 14;
     pub const BLOCKED_APPS: u8 = 13;
-    pub const RULES_OF_OTHERS: u8 = 12;
-    pub const EXCEPTIONS: u8 = 11;
+    /// And the one above it.
+    pub const RULES_OF_OTHERS: u8 = 11;
+    pub const EXCEPTIONS: u8 = 10;
     pub const ALL_THE_REST: u8 = 1;
 }
 
 impl<'a> Guard<'a> {
     /// The adapter has this address.
     pub fn new(settings: &'a Settings, adapter: u64, address: IpAddr) -> Self {
-        Self { settings, adapter, address, rules: None, exceptions: None }
+        Self { settings, adapter, address, copies: None, own: None }
     }
 
     /// Without Doorman, connections would leave over these exits.
@@ -83,25 +81,27 @@ impl<'a> Guard<'a> {
         let (group, comes_first) = Filters::take_place()?;
         let others = Others::read()?;
         let rules = others.rules(&exits);
-        let source = rules.outline();
-        if !self.rules.as_ref().is_some_and(|before| before.group == group && before.source == source) {
-            let filters = Filters::of_doorman(group, self.rules.as_ref().map(|before| &before.filters))?;
-            rules.add_to(&filters, level::RULES_OF_OTHERS, self.adapter)?;
-            self.rules = Some(Set { source, group, filters }); // the ones before go now, all at once
-            log!("rules of others\t{rules}");
+        let copies = match &mut self.copies {
+            Some(copies) if copies.group == group => copies,
+            _ => self.copies.insert(Copies::new(group, level::RULES_OF_OTHERS, self.adapter)?),
+        };
+        let start = Instant::now();
+        if copies.update(&rules)? {
+            log!("rules of others\t{rules}\tafter {} ms", start.elapsed().as_millis());
         }
         name_servers.sort();
         let mut situation = Situation {
+            group,
             own_networks: own_networks(routes),
             vpn_servers: on_their_own(routes),
             name_servers,
             are_rules_complete: rules.are_complete(),
             comes_first,
-            is_shut_out: self.exceptions.as_ref().is_some_and(|before| before.source.is_shut_out),
+            is_shut_out: self.own.as_ref().is_some_and(|(before, _)| before.is_shut_out),
         };
-        self.adapt_to(group, situation.clone())?;
+        self.adapt_to(&situation)?;
         situation.is_shut_out = network::is_refused(nobody(self.address));
-        self.adapt_to(group, situation.clone())?;
+        self.adapt_to(&situation)?;
         Ok(self.access(&situation))
     }
 
@@ -113,22 +113,22 @@ impl<'a> Guard<'a> {
         }
     }
 
-    fn adapt_to(&mut self, group: u128, situation: Situation) -> io::Result<()> {
-        if self.exceptions.as_ref().is_some_and(|before| before.group == group && before.source == situation) {
+    fn adapt_to(&mut self, situation: &Situation) -> io::Result<()> {
+        if self.own.as_ref().is_some_and(|(before, _)| before == situation) {
             return Ok(());
         }
-        let filters = Filters::of_doorman(group, self.exceptions.as_ref().map(|before| &before.filters))?;
+        let filters = Filters::of_doorman(situation.group, self.own.as_ref().map(|(_, filters)| filters))?;
         let question = [Condition::Through(self.adapter), own_program()?];
         let permit = if situation.are_rules_complete { Verdict::PermitForGood } else { Verdict::Permit };
         filters.add(permit, level::QUESTION, Direction::Out, &question)?;
         filters.add(Verdict::PermitForGood, level::QUESTION, Direction::In, &question)?;
-        self.fill(&filters, &situation)?;
+        self.fill(&filters, situation)?;
         if self.settings.is_strict {
             // Without Doorman, nobody can use the address of a site, so nobody has to ask for it.
             let without_names = Situation { name_servers: Vec::new(), ..situation.clone() };
-            Filters::replace_lasting(group, |filters| self.fill(filters, &without_names))?;
+            Filters::replace_lasting(situation.group, |filters| self.fill(filters, &without_names))?;
         }
-        self.exceptions = Some(Set { source: situation, group, filters });
+        self.own = Some((situation.clone(), filters)); // the ones before go now, all at once
         Ok(())
     }
 

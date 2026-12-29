@@ -1,6 +1,8 @@
 # measure.ps1 <Mbit/s> <delay in ms, each way> <rounds>: measures the test network without Doorman and with it, in turns.
-# Saves the results for the report.
+# Saves the results for the report. These computers also have to be the internet, and that is too much for them with a gigabit in
+# both directions at once.
 param([Parameter(Mandatory)][int]$speed, [Parameter(Mandatory)][double]$delay, [int]$rounds = 4)
+$options = @(if ($speed -ge 1000) { '--one-way' })
 . $PSScriptRoot/common.ps1
 
 $measure = "$out/Measure.exe"
@@ -9,7 +11,7 @@ $world = Start-Trial world 'world', $speed, $delay, 1700
 $used = @() # by Doorman, for each round
 
 function Measure-Without {
-    & $measure measure 198.18.0.10 5 | ConvertFrom-Json
+    & $measure measure 198.18.0.10 5 @options | ConvertFrom-Json
     if ($LASTEXITCODE) {
         if ($doorman) { Get-Log | Select-Object -Last 12 | Write-Host }
         throw "The measurement has failed $(if ($doorman) { 'with' } else { 'without' }) Doorman"
@@ -23,7 +25,7 @@ function Measure-With {
     $time = ((Get-Date) - $start).TotalSeconds
     $doorman.Refresh()
     $seconds = ($doorman.TotalProcessorTime - $before).TotalSeconds
-    # The line is full four times, for six seconds each.
+    # Each time, the line is full for six seconds.
     $gigabytes = ('download', 'upload', 'both', 'call' | ForEach-Object { $result.$_.download + $result.$_.upload } | Measure-Object -Sum).Sum * 6 / 8000
     $script:used += [pscustomobject]@{ processor = $seconds / $time / $env:NUMBER_OF_PROCESSORS * 100; for_a_gigabyte = $seconds / $gigabytes; memory = $doorman.PeakWorkingSet64 / 1MB }
     Stop-Doorman $doorman

@@ -10,11 +10,14 @@ use doorman_trial::{log, measure, server};
 
 const HELP: &str = "\
 trial serve <address>              the servers of the test network, for a real line
-trial measure <address> <seconds>  how fast the network to those servers is
+trial measure <address> <seconds> [--one-way]
+    how fast the network to those servers is, also in both directions at once
 trial call <address> <count>       sends a packet from so many sockets, and says their ports
 trial answers <address> <seconds>  how fast small packets come back
 trial pause <address> <count> <MB> <seconds>
     apps that download so much, and then stop reading for so long
+trial stall <address> <count> <seconds>
+    apps that upload to a server which has stopped reading
 trial report <version> <file>...   compares what measure.ps1 has saved, and fails if a target is missed
 trial quick <address> <count>      so many programs that send something and quit at once
 
@@ -56,8 +59,9 @@ fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
             println!("{}", report.text);
             if report.missed.is_empty() { Ok(()) } else { Err("a target is missed".into()) }
         }
-        ["measure", address, time] => {
-            println!("{}", serde_json::to_string(&measure::measure(address.parse()?, seconds(time)?)?)?);
+        ["measure", address, time, ref options @ ..] => {
+            let has_both = !options.contains(&"--one-way");
+            println!("{}", serde_json::to_string(&measure::measure(address.parse()?, seconds(time)?, has_both)?)?);
             Ok(())
         }
         ["answers", address, time] => {
@@ -68,6 +72,7 @@ fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
             let bytes = megabytes.parse::<usize>()? << 20;
             Ok(measure::pause(address.parse()?, count.parse()?, bytes, seconds(time)?)?)
         }
+        ["stall", address, count, time] => Ok(measure::stall(address.parse()?, count.parse()?, seconds(time)?)?),
         ["quick", address, count] => {
             let mut programs = Vec::new();
             for _ in 0..count.parse()? {

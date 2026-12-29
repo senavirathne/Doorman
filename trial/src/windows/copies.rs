@@ -1,7 +1,7 @@
 //! Copies the filters of others for the connections through Doorman's adapter. See `others`.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::c_void;
 use std::fmt;
 use std::io;
@@ -85,18 +85,11 @@ fn in_order<T: Clone>(mut rules: Vec<(Reverse<u64>, Rule<T>)>) -> Vec<Rule<T>> {
     rules.into_iter().map(|(_, rule)| rule).collect()
 }
 
-/// One list for IPv4, and one for IPv6.
+/// For IPv4 and IPv6.
 pub struct Rules<'a> {
     lists: [Combined<&'a FWPM_FILTER_CONDITION0>; 2],
     /// The name of a filter that runs code of another program. Nobody can tell what that would say.
     code: Option<String>,
-}
-
-/// It is the same for the same rules.
-#[derive(PartialEq)]
-pub struct Outline {
-    lists: [Vec<Rule<()>>; 2],
-    are_complete: bool,
 }
 
 impl Rules<'_> {
@@ -105,38 +98,108 @@ impl Rules<'_> {
         self.code.is_none() && self.lists.iter().all(|list| list.is_exact)
     }
 
-    pub fn outline(&self) -> Outline {
-        let lists = self.lists.each_ref().map(|list| list.rules.iter().map(Rule::outline).collect());
-        Outline { lists, are_complete: self.are_complete() }
-    }
-
-    /// For the connections through this adapter.
-    pub fn add_to(&self, filters: &Filters, level: u8, adapter: u64) -> io::Result<()> {
-        let through_adapter = Value::of(&Condition::Through(adapter))?;
-        let permit = if self.are_complete() { Verdict::PermitForGood } else { Verdict::Permit };
-        for (list, layer) in self.lists.iter().zip(LAYERS) {
-            for (rule, position) in list.rules.iter().rev().zip(0..) {
-                let narrowed: Vec<_> = rule.conditions.iter().map(Narrowed::of).collect();
-                let conditions = rule.conditions.iter().zip(&narrowed);
-                let conditions = conditions.map(|(it, part)| part.as_ref().map_or(*it.original, |it| it.condition()));
-                let mut conditions: Vec<_> = conditions.chain([through_adapter.condition()]).collect();
-                let (name, verdict) = if rule.blocks { (&*rule.name, Verdict::Block) } else { ("Doorman", permit) };
-                filters.add_with(name, verdict, (level, position), layer, 0, &mut conditions)?;
-            }
-        }
-        Ok(())
+    /// Each with its family: 0 is IPv4, and 1 is IPv6.
+    fn always_blocked(&self) -> impl Iterator<Item = (usize, &Rule<&FWPM_FILTER_CONDITION0>)> {
+        self.lists
+            .iter()
+            .enumerate()
+            .flat_map(|(family, list)| list.always_blocked.iter().map(move |rule| (family, rule)))
     }
 }
 
 impl fmt::Display for Rules<'_> {
     fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
-        let [ipv4, ipv6] = &self.lists;
-        write!(to, "{} for IPv4, {} for IPv6", ipv4.rules.len(), ipv6.rules.len())?;
+        let lists: usize = self.lists.iter().map(|list| list.rules.len()).sum();
+        write!(to, "{} always block, and {lists} have exceptions", self.always_blocked().count())?;
         match &self.code {
             Some(name) => write!(to, ", and code of another program: {name}"),
             None if !self.are_complete() => write!(to, ", and some that Doorman can’t combine"),
             None => Ok(()),
         }
+    }
+}
+
+/// Doorman's filters for the rules of others. They are only for the connections through its adapter.
+pub struct Copies {
+    pub group: u128,
+    level: u8,
+    adapter: u64,
+    /// The numbers of these filters. They can come and go one by one, because each of them only blocks.
+    always_blocked: HashMap<(usize, Rule<()>), u64>,
+    filters: Filters,
+    list: Option<List>,
+}
+
+/// These filters only change together.
+struct List {
+    /// What they were made from.
+    rules: [Vec<Rule<()>>; 2],
+    are_complete: bool,
+    filters: Filters,
+}
+
+impl Copies {
+    /// The next level above has to be free, too.
+    pub fn new(group: u128, level: u8, adapter: u64) -> io::Result<Self> {
+        let filters = Filters::of_doorman(group, None)?;
+        Ok(Self { group, level, adapter, always_blocked: HashMap::new(), filters, list: None })
+    }
+
+    /// In this order, nothing gets through in between that the rules block before and after. Returns whether anything has
+    /// changed.
+    pub fn update(&mut self, rules: &Rules) -> io::Result<bool> {
+        let mut has_changed = false;
+        let mut wanted = HashSet::new();
+        for (family, rule) in rules.always_blocked() {
+            let key = (family, rule.outline());
+            if !self.always_blocked.contains_key(&key) {
+                let number = self.add(&self.filters, rule, Verdict::Block, (self.level + 1, 0), family)?;
+                self.always_blocked.insert(key.clone(), number);
+                has_changed = true;
+            }
+            wanted.insert(key);
+        }
+        has_changed |= self.update_list(rules)?;
+        for (_, number) in self.always_blocked.extract_if(|key, _| !wanted.contains(key)) {
+            self.filters.remove(number)?;
+            has_changed = true;
+        }
+        Ok(has_changed)
+    }
+
+    fn update_list(&mut self, new: &Rules) -> io::Result<bool> {
+        let rules = new.lists.each_ref().map(|list| list.rules.iter().map(Rule::outline).collect::<Vec<_>>());
+        let are_complete = new.are_complete();
+        if self.list.as_ref().is_some_and(|list| list.rules == rules && list.are_complete == are_complete) {
+            return Ok(false);
+        }
+        let permit = if are_complete { Verdict::PermitForGood } else { Verdict::Permit };
+        let filters = Filters::of_doorman(self.group, self.list.as_ref().map(|list| &list.filters))?;
+        for (family, list) in new.lists.iter().enumerate() {
+            for (rule, position) in list.rules.iter().rev().zip(0..) {
+                let verdict = if rule.blocks { Verdict::Block } else { permit };
+                self.add(&filters, rule, verdict, (self.level, position), family)?;
+            }
+        }
+        self.list = Some(List { rules, are_complete, filters }); // the ones before go now, all at once
+        Ok(true)
+    }
+
+    fn add(
+        &self,
+        filters: &Filters,
+        rule: &Rule<&FWPM_FILTER_CONDITION0>,
+        verdict: Verdict,
+        place: (u8, u32),
+        family: usize,
+    ) -> io::Result<u64> {
+        let through_adapter = Value::of(&Condition::Through(self.adapter))?;
+        let narrowed: Vec<_> = rule.conditions.iter().map(Narrowed::of).collect();
+        let conditions = rule.conditions.iter().zip(&narrowed);
+        let conditions = conditions.map(|(it, part)| part.as_ref().map_or(*it.original, |it| it.condition()));
+        let mut conditions: Vec<_> = conditions.chain([through_adapter.condition()]).collect();
+        let name = if rule.blocks { &rule.name } else { "Doorman" };
+        filters.add_with(name, verdict, place, LAYERS[family], 0, &mut conditions)
     }
 }
 

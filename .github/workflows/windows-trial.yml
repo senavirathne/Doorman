@@ -69,6 +69,7 @@ jobs:
         kind: [x64, ARM64]
         line:
           - { speed: 100, delay: 10, rounds: 4 }
+          - { speed: 300, delay: 5, rounds: 4 }
           - { speed: 1000, delay: 2, rounds: 6 }
           - { speed: 100, delay: 60, rounds: 4 }
         include:
@@ -110,7 +111,7 @@ jobs:
       - run: |
           $version = "version [${{ github.sha }}](https://github.com/${{ github.repository }}/commit/${{ github.sha }}) in [this run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})"
           $files = (Get-ChildItem results/*.json).FullName
-          if ($files.Count -ne 6) { throw "There are only $($files.Count) of 6 results" }
+          if ($files.Count -ne 8) { throw "There are only $($files.Count) of 8 results" }
           & target/release/doorman-trial.exe report $version @files | Tee-Object report.md
           $result = $LASTEXITCODE
           Get-Content report.md | Add-Content $env:GITHUB_STEP_SUMMARY

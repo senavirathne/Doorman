@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [networks, power, vpn, vpn-app, integrity]
+        part: [networks, power, speed, vpn, vpn-app, integrity]
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
@@ -41,7 +41,7 @@ jobs:
         run: |
           rustup target add x86_64-pc-windows-gnu
           cargo build --release --target x86_64-pc-windows-gnu
-          cp target/x86_64-pc-windows-gnu/release/doorman-trial.exe facts.ps1 "$WORK/files/"
+          cp target/x86_64-pc-windows-gnu/release/doorman-trial.exe facts.ps1 common.ps1 pause.ps1 measure.ps1 "$WORK/files/"
 
       - name: Test
         run: python3 -u trial/vm/test.py "$WORK" ${{ matrix.part }}

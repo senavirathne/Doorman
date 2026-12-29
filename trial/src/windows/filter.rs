@@ -121,7 +121,7 @@ impl Filters {
         let before = engine.own_filters()?;
         let filters = Self { engine, group: GUID::from_u128(group), is_lasting: true, generation: 0 };
         fill(&filters)?;
-        before.iter().filter(|filter| is_lasting(filter)).try_for_each(|filter| filters.engine.remove(filter))
+        before.iter().filter(|filter| is_lasting(filter)).try_for_each(|filter| filters.engine.remove(filter.filterId))
     }
 
     pub fn remove_lasting() -> io::Result<()> {
@@ -149,7 +149,7 @@ impl Filters {
     /// Nothing of Doorman is left. This is for when it doesn't run, such as when it gets uninstalled.
     pub fn forget() -> io::Result<()> {
         let engine = Engine::open(0)?;
-        engine.own_filters()?.iter().try_for_each(|filter| engine.remove(filter))?;
+        engine.own_filters()?.iter().try_for_each(|filter| engine.remove(filter.filterId))?;
         DOORMAN.into_iter().try_for_each(|number| engine.remove_group(number))
     }
 
@@ -177,7 +177,8 @@ impl Filters {
         Ok(())
     }
 
-    /// For conditions the way that Windows has them. Within a level, the highest position decides.
+    /// For conditions the way that Windows has them. Within a level, the highest position decides. Returns the number of the
+    /// filter.
     pub(super) fn add_with(
         &self,
         name: &str,
@@ -186,7 +187,7 @@ impl Filters {
         layer: GUID,
         lifetime: u32,
         conditions: &mut [FWPM_FILTER_CONDITION0],
-    ) -> io::Result<()> {
+    ) -> io::Result<u64> {
         let mut name = wide(name);
         let mut weight = (u64::from(level) << GENERATION_BITS | self.generation) << POSITION_BITS | u64::from(position);
         // SAFETY: the empty structure is valid.
@@ -208,6 +209,10 @@ impl Filters {
             Verdict::Block => FWP_ACTION_BLOCK,
         };
         self.engine.add(&filter)
+    }
+
+    pub(super) fn remove(&self, number: u64) -> io::Result<()> {
+        self.engine.remove(number)
     }
 }
 
@@ -326,14 +331,16 @@ impl Engine {
         self.0
     }
 
-    fn add(&self, filter: &FWPM_FILTER0) -> io::Result<()> {
+    fn add(&self, filter: &FWPM_FILTER0) -> io::Result<u64> {
+        let mut number = 0;
         // SAFETY: the engine is open, and all that the filter points to is there during the call.
-        check(unsafe { FwpmFilterAdd0(self.0, filter, ptr::null_mut(), ptr::null_mut()) })
+        check(unsafe { FwpmFilterAdd0(self.0, filter, ptr::null_mut(), &mut number) })?;
+        Ok(number)
     }
 
-    fn remove(&self, filter: &FWPM_FILTER0) -> io::Result<()> {
+    fn remove(&self, number: u64) -> io::Result<()> {
         // SAFETY: the engine is open.
-        ignoring(FILTER_NOT_FOUND, unsafe { FwpmFilterDeleteById0(self.0, filter.filterId) })
+        ignoring(FILTER_NOT_FOUND, unsafe { FwpmFilterDeleteById0(self.0, number) })
     }
 
     /// All filters for one kind of decision.

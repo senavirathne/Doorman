@@ -19,8 +19,8 @@ function Get-Truth {
         $ports, $sites = @{}, @{}
         foreach ($event in $log.events) {
             $what = $event.params
-            if ($event.type -eq $type.TCP_CONNECT -and $what.source_address) {
-                $ports[$event.source.id] = [int]($what.source_address -replace '.*:')
+            if ($event.type -eq $type.TCP_CONNECT -and $what.local_address) {
+                $ports[$event.source.id] = [int]($what.local_address -replace '.*:')
             } elseif ($event.type -eq $type.HTTP2_SESSION -and $what.host) {
                 $sites[$event.source.id] = $what.host -replace ':443$'
             } elseif ($event.type -eq $type.HTTP2_SESSION_INITIALIZED -and $ports[$what.source_dependency.id]) {

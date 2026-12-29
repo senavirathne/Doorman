@@ -1,6 +1,6 @@
 //! Which filters of others count for connections through Doorman.
 
-use doorman_trial::others::{Condition, Exit, Property, Question, Rule, Values, combine, counts};
+use doorman_trial::others::{Combined, Condition, Exit, Property, Question, Rule, Values, combine, counts};
 
 const WIFI: Exit = Exit { luid: 71, index: 5, kind: 71, tunnel: 0, profile: 2 };
 const VPN: Exit = Exit { luid: 53, index: 9, kind: 53, tunnel: 0, profile: 1 };
@@ -129,6 +129,13 @@ impl Connection {
     }
 }
 
+impl Connection {
+    fn is_blocked_with(&self, all: &Combined<()>) -> bool {
+        let is_always_blocked = all.always_blocked.iter().any(|rule| self.is_blocked_by(std::slice::from_ref(rule)));
+        is_always_blocked || self.is_blocked_by(&all.rules)
+    }
+}
+
 fn to(app: u8, port: u128) -> Connection {
     Connection { app, port, users: Vec::new() }
 }
@@ -136,8 +143,8 @@ fn to(app: u8, port: u128) -> Connection {
 #[test]
 fn what_one_group_blocks_is_blocked() {
     let all = combine(vec![vec![block(&[app(1)])], vec![block(&[ports(80, 80)])]]);
-    assert!(to(1, 443).is_blocked_by(&all.rules) && to(2, 80).is_blocked_by(&all.rules));
-    assert!(!to(2, 443).is_blocked_by(&all.rules) && all.is_exact);
+    assert!(to(1, 443).is_blocked_with(&all) && to(2, 80).is_blocked_with(&all));
+    assert!(!to(2, 443).is_blocked_with(&all) && all.is_exact);
 }
 
 /// Windows takes no notice of a permit for good after any other permit. So there may only be one kind.
@@ -145,22 +152,26 @@ fn what_one_group_blocks_is_blocked() {
 fn the_list_ends_with_the_permit_for_all_that_nobody_blocks() {
     assert_eq!(combine::<()>(vec![]).rules, [permit(&[])]);
     let all = combine(vec![vec![block(&[app(1)]), permit(&[app(2)]), permit(&[])]]);
-    assert_eq!(all.rules, [block(&[app(1)]), permit(&[])], "nobody would block app 2");
+    assert_eq!(
+        (all.always_blocked, all.rules),
+        (vec![block(&[app(1)])], vec![permit(&[])]),
+        "nobody would block app 2"
+    );
 }
 
 #[test]
 fn an_exception_only_counts_in_its_own_group() {
     let only_app_1 = vec![permit(&[app(1)]), block(&[])];
     let all = combine(vec![only_app_1, vec![permit(&[app(2)]), block(&[ports(80, 80)])]]);
-    assert!(!to(1, 443).is_blocked_by(&all.rules) && to(1, 80).is_blocked_by(&all.rules));
-    assert!(to(2, 443).is_blocked_by(&all.rules) && to(2, 80).is_blocked_by(&all.rules));
+    assert!(!to(1, 443).is_blocked_with(&all) && to(1, 80).is_blocked_with(&all));
+    assert!(to(2, 443).is_blocked_with(&all) && to(2, 80).is_blocked_with(&all));
 }
 
 /// While the VPN is on, its kill switch lets everything through it.
 #[test]
 fn after_a_rule_for_everything_no_other_counts() {
     let all = combine(vec![vec![permit(&[]), block(&[])], vec![block(&[app(1)])]]);
-    assert!(to(1, 80).is_blocked_by(&all.rules) && !to(2, 80).is_blocked_by(&all.rules));
+    assert!(to(1, 80).is_blocked_with(&all) && !to(2, 80).is_blocked_with(&all));
 }
 
 /// As on each PC: Windows lets some services only use some ports, and lets apps from its store only do what they may.
@@ -175,10 +186,10 @@ fn rules_for_users_of_several_groups_go_together() {
     let store_apps = vec![permit(&[store_app.clone(), users(MAY_USE_THE_INTERNET)]), block(&[store_app])];
     let all = combine(vec![store_apps, services, vec![block(&[app(7)])]]);
     let by = |users: &[u8], port| Connection { app: 1, port, users: users.to_vec() };
-    assert!(!by(&[SERVICE, SERVICES], 80).is_blocked_by(&all.rules));
-    assert!(by(&[SERVICE, SERVICES], 81).is_blocked_by(&all.rules));
-    assert!(!by(&[STORE_APP, MAY_USE_THE_INTERNET], 80).is_blocked_by(&all.rules));
-    assert!(by(&[STORE_APP], 80).is_blocked_by(&all.rules) && !by(&[], 80).is_blocked_by(&all.rules));
+    assert!(!by(&[SERVICE, SERVICES], 80).is_blocked_with(&all));
+    assert!(by(&[SERVICE, SERVICES], 81).is_blocked_with(&all));
+    assert!(!by(&[STORE_APP, MAY_USE_THE_INTERNET], 80).is_blocked_with(&all));
+    assert!(by(&[STORE_APP], 80).is_blocked_with(&all) && !by(&[], 80).is_blocked_with(&all));
     assert!(all.is_exact);
 }
 
@@ -208,7 +219,7 @@ fn the_list_stays_short_on_a_real_pc() {
     let all = combine(vec![kill_switch, store_apps, services, firewall]);
     assert!(all.is_exact && all.rules.len() < 1000, "{} rules", all.rules.len());
 
-    let by = |app, users: &[u8], port| Connection { app, port, users: users.to_vec() }.is_blocked_by(&all.rules);
+    let by = |app, users: &[u8], port| Connection { app, port, users: users.to_vec() }.is_blocked_with(&all);
     assert!(!by(SVCHOST, &[7, ALL_SERVICES], 7) && by(SVCHOST, &[7, ALL_SERVICES], 8));
     assert!(!by(1, &[], 443) && by(1, &[], 53) && by(201, &[], 443) && by(203, &[], 443));
     assert!(
@@ -252,7 +263,7 @@ fn the_list_blocks_exactly_what_one_of_the_groups_blocks() {
             let users = (0..3).filter(|list| number >> list & 1 == 1).collect();
             let connection = Connection { app: (number >> 6) as u8, port: number >> 3 & 7, users };
             let expected = groups.iter().any(|group| connection.is_blocked_by(group));
-            let is_blocked = connection.is_blocked_by(&all.rules);
+            let is_blocked = connection.is_blocked_with(&all);
             blocked += u32::from(expected);
             // Doorman may be stricter where it can't tell which users two lists have in common.
             let is_right = if has_users { is_blocked || !expected } else { is_blocked == expected };

@@ -4,7 +4,7 @@ use std::fmt::Write;
 
 use serde::{Deserialize, Serialize};
 
-use crate::measure::{Delays, Load, Measurement};
+use crate::measure::{Delays, Measurement};
 
 /// What one computer has measured over one line.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -37,31 +37,30 @@ pub struct Report {
     pub missed: Vec<String>,
 }
 
-type Speed = fn(&Measurement) -> f64;
-type Answers = fn(&Measurement) -> &Delays;
+type Speed = fn(&Measurement) -> Option<f64>;
+type Answers = fn(&Measurement) -> Option<&Delays>;
 
 const SPEEDS: [(&str, Speed); 4] = [
-    ("Download", |it| it.download.download),
-    ("Upload", |it| it.upload.upload),
-    ("Download while an upload runs", |it| it.both.download),
-    ("Upload while a download runs", |it| it.both.upload),
+    ("Download", |it| Some(it.download.download)),
+    ("Upload", |it| Some(it.upload.upload)),
+    ("Download while an upload runs", |it| Some(it.both.as_ref()?.download)),
+    ("Upload while a download runs", |it| Some(it.both.as_ref()?.upload)),
 ];
 /// In percent.
 const LEAST_SPEED: f64 = -5.0;
 
 /// With the most milliseconds that Doorman may add, if there is a target.
-const ANSWERS: [(&str, Answers, Option<f64>); 8] = [
-    ("A game, idle line", |it| &it.idle, Some(2.0)),
-    ("A game during a download", |it| &it.download.packets, Some(10.0)),
-    ("A game during an upload", |it| &it.upload.packets, Some(10.0)),
-    ("A game during both", |it| &it.both.packets, Some(10.0)),
-    ("A video call during both", |it| &it.call.packets, Some(10.0)),
-    ("Opening a connection", |it| &it.connecting, None),
-    ("First answer of a new connection", |it| &it.new_connections, None),
-    ("A page with 50 connections", |it| &it.page, None),
+const ANSWERS: [(&str, Answers, Option<f64>); 9] = [
+    ("A game, idle line", |it| Some(&it.idle), Some(2.0)),
+    ("A game, busy processor", |it| Some(&it.busy), Some(10.0)),
+    ("A game during a download", |it| Some(&it.download.packets), Some(10.0)),
+    ("A game during an upload", |it| Some(&it.upload.packets), Some(10.0)),
+    ("A game during both", |it| Some(&it.both.as_ref()?.packets), Some(10.0)),
+    ("A video call during both", |it| Some(&it.call.as_ref()?.packets), Some(10.0)),
+    ("Opening a connection", |it| Some(&it.connecting), None),
+    ("First answer of a new connection", |it| Some(&it.new_connections), None),
+    ("A page with 50 connections", |it| Some(&it.page), None),
 ];
-
-const LOADS: [fn(&Measurement) -> &Load; 4] = [|it| &it.download, |it| &it.upload, |it| &it.both, |it| &it.call];
 /// So many percent of the packets more may get lost.
 const MOST_LOST: f64 = 0.05;
 /// If chance alone does the same more often than this, it doesn't count.
@@ -99,7 +98,7 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
     writeln!(text, "\n### {line}: {machine}\n\n{} rounds.\n", rounds.len())?;
     writeln!(text, "| | Without | With Doorman | Difference | Target | |\n|---|--:|--:|--:|--:|---|")?;
     for (what, speed) in SPEEDS {
-        let (without, with) = medians(rounds, speed);
+        let Some((without, with)) = medians(rounds, speed) else { continue };
         let change = (with - without) / without * 100.0;
         let result = check(what, change > LEAST_SPEED);
         writeln!(
@@ -108,7 +107,7 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
         )?;
     }
     for (what, answers, most) in ANSWERS {
-        let (without, with) = medians(rounds, |it| answers(it).slow);
+        let Some((without, with)) = medians(rounds, |it| Some(answers(it)?.slow)) else { continue };
         let change = with - without;
         let (target, result) = match most {
             Some(most) => (format!("below {most:+} ms"), check(what, change < most)),
@@ -118,8 +117,11 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
     }
 
     let count = |way: fn(&Round) -> &Measurement, number: fn(&Delays) -> usize| -> usize {
-        let measurements = rounds.iter().map(way);
-        measurements.map(|it| LOADS.iter().map(|load| number(&load(it).packets)).sum::<usize>()).sum()
+        let loads = rounds
+            .iter()
+            .map(way)
+            .flat_map(|it| [Some(&it.download), Some(&it.upload), it.both.as_ref(), it.call.as_ref()]);
+        loads.flatten().map(|load| number(&load.packets)).sum()
     };
     let sent = count(|round| &round.with, |packets| packets.sent);
     let without = count(|round| &round.without, |packets| packets.lost);
@@ -144,13 +146,14 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
     )
 }
 
-fn medians(rounds: &[Round], value: impl Fn(&Measurement) -> f64) -> (f64, f64) {
+/// Without and with Doorman. None if this wasn't measured.
+fn medians(rounds: &[Round], value: impl Fn(&Measurement) -> Option<f64>) -> Option<(f64, f64)> {
     let of = |way: fn(&Round) -> &Measurement| {
-        let mut values: Vec<f64> = rounds.iter().map(|round| value(way(round))).collect();
+        let mut values: Vec<f64> = rounds.iter().map(|round| value(way(round))).collect::<Option<_>>()?;
         values.sort_by(f64::total_cmp);
-        (values[(values.len() - 1) / 2] + values[values.len() / 2]) / 2.0
+        Some((values[(values.len() - 1) / 2] + values[values.len() / 2]) / 2.0)
     };
-    (of(|round| &round.without), of(|round| &round.with))
+    of(|round| &round.without).zip(of(|round| &round.with))
 }
 
 /// How probable at least so many losses with Doorman are, if each loss is as probable with it as without it.

@@ -66,7 +66,7 @@ impl Question {
 }
 
 /// It holds if one of its conditions holds for each field that they are about.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Rule<T> {
     pub name: String,
     /// Else it permits.
@@ -75,7 +75,7 @@ pub struct Rule<T> {
 }
 
 /// Such as “the port is 80”.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Condition<T> {
     pub field: u128,
     pub values: Values,
@@ -83,7 +83,7 @@ pub struct Condition<T> {
     pub original: T,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Values {
     /// Numbers, from the first to the last one, such as ports and addresses.
     Range(u128, u128),
@@ -93,17 +93,19 @@ pub enum Values {
     Unclear(Vec<u8>),
 }
 
-/// The first rule that holds decides, and the last one permits everything.
 #[derive(Debug)]
 pub struct Combined<T> {
+    /// What these rules block is blocked, whatever the others say. Their order doesn't matter.
+    pub always_blocked: Vec<Rule<T>>,
+    /// For all the rest, the first one that holds decides. The last one permits everything.
     pub rules: Vec<Rule<T>>,
     /// Else it lacks something that a group blocks.
     pub is_exact: bool,
 }
 
-/// One list that blocks whatever one of the groups blocks.
+/// Blocks whatever one of the groups blocks.
 pub fn combine<T: Clone>(groups: Vec<Vec<Rule<T>>>) -> Combined<T> {
-    let mut combined = Combined { rules: Vec::new(), is_exact: true };
+    let mut combined = Combined { always_blocked: Vec::new(), rules: Vec::new(), is_exact: true };
     combined.add(&[], groups);
     combined
 }
@@ -138,7 +140,7 @@ impl<T: Clone> Combined<T> {
         let mut rest: Vec<Rule<T>> = Vec::new();
         for rule in group {
             if rule.blocks && !rest.iter().any(|before| !before.blocks && before.shares_connections_with(&rule)) {
-                self.rules.push(rule);
+                self.always_blocked.push(rule);
             } else {
                 rest.push(rule);
             }

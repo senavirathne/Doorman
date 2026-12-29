@@ -21,6 +21,8 @@ const LONGEST: Duration = Duration::from_secs(2);
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Measurement {
     pub idle: Delays,
+    /// On an idle line, while other programs keep the whole processor busy.
+    pub busy: Delays,
     /// Until a new connection is open.
     pub connecting: Delays,
     /// Until it has its first answer.
@@ -29,9 +31,9 @@ pub struct Measurement {
     pub page: Delays,
     pub download: Load,
     pub upload: Load,
-    pub both: Load,
-    /// Both at once again, with a video call instead of small packets.
-    pub call: Load,
+    /// Both directions at once: with small packets, and with a video call. None if the test network can't do that.
+    pub both: Option<Load>,
+    pub call: Option<Load>,
 }
 
 /// What a full line leaves for something else, such as a game.
@@ -53,19 +55,38 @@ pub struct Delays {
     pub lost: usize,
 }
 
-/// Takes about six times as long.
-pub fn measure(server: IpAddr, time: Duration) -> io::Result<Measurement> {
+/// Takes about seven times as long.
+pub fn measure(server: IpAddr, time: Duration, has_both: bool) -> io::Result<Measurement> {
     let (small, call) = (small_packets(time), video_call(time));
     let [connecting, new_connections] = named("new connections", connect(server, 100))?;
     Ok(Measurement {
         idle: named("idle", echo(server, &small))?,
+        busy: named("busy processor", with_busy_processor(|| echo(server, &small)))?,
         connecting,
         new_connections,
         page: named("pages", pages(server, 20))?,
         download: named("download", fill(server, CONNECTIONS, 0, &small))?,
         upload: named("upload", fill(server, 0, CONNECTIONS, &small))?,
-        both: named("both directions", fill(server, CONNECTIONS, CONNECTIONS, &small))?,
-        call: named("a call during both directions", fill(server, CONNECTIONS, CONNECTIONS, &call))?,
+        both: has_both.then(|| named("both directions", fill(server, CONNECTIONS, CONNECTIONS, &small))).transpose()?,
+        call: has_both.then(|| named("a call", fill(server, CONNECTIONS, CONNECTIONS, &call))).transpose()?,
+    })
+}
+
+/// As with a game or a compiler, each core has something to do all the time.
+fn with_busy_processor<T>(work: impl FnOnce() -> T) -> T {
+    let is_over = AtomicBool::new(false);
+    thread::scope(|scope| {
+        for _ in 0..thread::available_parallelism().map_or(1, usize::from) {
+            scope.spawn(|| {
+                while !is_over.load(Ordering::Relaxed) {
+                    std::hint::black_box((0..10_000_u64).fold(1, |sum: u64, number| sum.rotate_left(5) ^ number));
+                }
+            });
+        }
+        thread::sleep(Duration::from_millis(500));
+        let result = work();
+        is_over.store(true, Ordering::Relaxed);
+        result
     })
 }
 
@@ -92,6 +113,23 @@ pub fn pause(server: IpAddr, count: usize, bytes: usize, time: Duration) -> io::
     });
     let connections = connections.collect::<io::Result<Vec<_>>>()?;
     println!("paused");
+    thread::sleep(time);
+    drop(connections);
+    Ok(())
+}
+
+/// Apps that upload as fast as they can to a server that has stopped reading.
+pub fn stall(server: IpAddr, count: usize, time: Duration) -> io::Result<()> {
+    let connections = (0..count).map(|_| {
+        let mut stream = TcpStream::connect((server, WEB))?;
+        stream.write_all(b"POST /stall HTTP/1.1\r\nHost: stalled.example\r\n\r\n")?;
+        stream.set_write_timeout(Some(Duration::from_millis(200)))?;
+        let block = vec![b'x'; 256 << 10];
+        while stream.write(&block).is_ok() {}
+        Ok(stream)
+    });
+    let connections = connections.collect::<io::Result<Vec<_>>>()?;
+    println!("stalled");
     thread::sleep(time);
     drop(connections);
     Ok(())

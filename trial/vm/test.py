@@ -299,6 +299,23 @@ def is_closed():
     return state == "Stopped" and not works() and blocked()
 
 
+def test_speed():
+    """In a virtual machine within another one, the numbers only tell something in comparison: without and with Doorman."""
+    run(r"""
+    Uninstall
+    New-Item C:\trial\target\release -ItemType Directory -Force | Out-Null
+    Copy-Item C:\trial\doorman-trial.exe, C:\trial\wintun.dll C:\trial\target\release
+    foreach ($file in 'common.ps1', 'pause.ps1', 'measure.ps1') { curl.exe --silent --fail --output "C:\trial\$file" "http://192.168.100.1:8000/$file" }
+    """)
+    script = r"C:\trial\powershell\pwsh.exe -NoProfile -ExecutionPolicy Bypass -File C:\trial"
+    title("Apps and servers that stop reading")
+    output = run(script + r"\pause.ps1", 900)
+    check("others are not affected", "with Doorman" in output and "FAILED" not in output)
+    title("100 Mbit/s, 10 ms each way")
+    output = run(script + r"\measure.ps1 100 10 2", 900)
+    check("no target is missed", "All targets are met" in output)
+
+
 def test_integrity():
     title("The driver policy that enforces")
     run(r"""
@@ -601,7 +618,14 @@ def answers(name, app="curl.exe"):
 
 
 set_up()
-{"networks": test_networks, "power": test_power, "vpn": test_vpn, "vpn-app": test_vpn_app, "integrity": test_integrity}[part]()
+{
+    "networks": test_networks,
+    "power": test_power,
+    "speed": test_speed,
+    "vpn": test_vpn,
+    "vpn-app": test_vpn_app,
+    "integrity": test_integrity,
+}[part]()
 print(f"\n{len(failed)} failed")
 for what in failed:
     print(f"        {what}")

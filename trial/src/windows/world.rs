@@ -45,7 +45,7 @@ pub fn run(settings: &Settings) -> io::Result<()> {
     filters.add(Verdict::PermitForGood, 15, Direction::In, &[Condition::Through(adapter.luid())])?;
 
     let runtime = Runtime::new()?;
-    let (listeners, redirects) = run::listen(&runtime, ADDRESSES)?;
+    let (listeners, redirects) = run::listen(&runtime, ADDRESSES, None)?;
     let redirects = Arc::new(redirects);
     for (listener, number) in listeners.into_iter().zip(0..) {
         runtime.spawn(accept(listener, redirects.clone(), number));
