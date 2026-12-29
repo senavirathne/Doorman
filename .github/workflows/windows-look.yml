@@ -1,4 +1,4 @@
-# Temporary: how Windows' own filter decides.
+# Temporary: does the lock of Windows' filter stay after a crash?
 name: Windows look
 
 on:
@@ -14,10 +14,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, windows-11-arm]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+        mode: [strict, normal]
+        seed: [1, 2]
+        machine:
+          - { runner: windows-2025, wintun: amd64 }
+          - { runner: windows-11-arm, wintun: arm64 }
+    name: ${{ matrix.machine.runner }} ${{ matrix.mode }} ${{ matrix.seed }}
+    runs-on: ${{ matrix.machine.runner }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
-      - run: cargo run
+      - run: cargo build --release
+        working-directory: trial
+      - run: cargo build --release
+        working-directory: .github/look
+      - run: ./get-wintun.ps1 ${{ matrix.machine.wintun }}
+        working-directory: trial
+      - run: ./locks.ps1 ${{ matrix.seed }} ${{ matrix.mode }}
         working-directory: .github/look
