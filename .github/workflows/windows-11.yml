@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [networks, power, vpn, integrity]
+        part: [networks, power, vpn, vpn-app, integrity]
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:

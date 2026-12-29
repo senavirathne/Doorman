@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test.py <folder> <networks|power|vpn|integrity>: tries the trial on a desktop Windows 11 with Secure Boot."""
+"""test.py <folder> <networks|power|vpn|vpn-app|integrity>: tries the trial on a desktop Windows 11 with Secure Boot."""
 
 import hashlib
 import re
@@ -667,7 +667,7 @@ if machine.is_running():
     clean_up()
 else:
     set_up()
-{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity, "commercial": lambda: (test_vpn_app(), test_vpn())}[part]()
+{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity, "vpn-app": test_vpn_app, "commercial": lambda: (test_vpn_app(), test_vpn())}[part]()
 print(f"\n{len(failed)} failed")
 for what in failed:
     print(f"        {what}")
