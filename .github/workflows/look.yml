@@ -1,4 +1,4 @@
-# Only for now: does WSL get to the internet while it mirrors the networks of the PC, and Doorman runs?
+# Only for now: does Windows still know that a connection is metered while Doorman runs?
 name: Look
 
 on:
@@ -15,11 +15,18 @@ concurrency:
 
 jobs:
   look:
-    runs-on: windows-2025
-    timeout-minutes: 20
+    name: ${{ matrix.machine }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { machine: windows-2025, wintun: amd64 }
+          - { machine: windows-11-arm, wintun: arm64 }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - run: cargo build --bin doorman
-      - run: trial/get-wintun.ps1 amd64 target/debug/
+      - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/debug/
       - run: look/look.ps1
-        timeout-minutes: 10
+        timeout-minutes: 6
