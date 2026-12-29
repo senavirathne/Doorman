@@ -4,6 +4,10 @@
 set -euo pipefail
 work=$1; files=$work/files; server=203.0.113.11
 
+# A real server is some way off, and a VPN needs several answers from it until it is ready.
+sudo modprobe sch_netem || sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null
+for cable in tap1 tap2; do sudo tc qdisc replace dev $cable root netem delay 40ms; done
+
 # WireGuard
 sudo modprobe wireguard
 key() { umask 077; wg genkey >"$work/$1.key"; wg pubkey <"$work/$1.key" >"$work/$1.pub"; }
