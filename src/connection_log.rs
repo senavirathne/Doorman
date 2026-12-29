@@ -234,6 +234,11 @@ impl ConnectionLog {
         }
     }
 
+    /// Another entry knows more about this connection.
+    pub(crate) fn withdraw(&mut self, traffic: &Arc<Traffic>) {
+        self.open.retain(|open| !Arc::ptr_eq(&open.traffic, traffic));
+    }
+
     /// Measures the last second.
     pub(crate) fn tick(&mut self, now: Moment) {
         self.open.iter_mut().for_each(|open| open.measure(&mut self.gauges));

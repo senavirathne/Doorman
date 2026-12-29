@@ -740,7 +740,7 @@ An alert closes by itself when a command answers it. Two questions need someone 
 
 1. macOS has a packet filter, `pf`. Doorman has it send each new outgoing TCP connection to Doorman first.
 2. The kernel's socket table says which app made the connection, and where to.
-3. The app's first bytes name the host it wants, in TLS and in HTTP. Doorman can't read encrypted content.
+3. The app's first bytes name the host it wants, in TLS and in HTTP. Doorman can't read encrypted content. If an app says nothing for a second, Doorman already connects it, because in some protocols the server speaks first, such as with mail. As soon as the app names a host, the rules decide again, before any of its data leaves your Mac.
 4. The rules decide, or you do. Doorman then connects to the server and passes the data along, or it resets the connection. When the rules change, it resets the open connections that are now blocked.
 5. If the server doesn't answer within 0.4 seconds, Doorman also tries the host's other addresses, such as an IPv6 address when only IPv6 works on your network. The rules apply to each of them, and it stays on the network that the app uses, such as your VPN. If nothing answers within 20 seconds, it resets the connection.
 

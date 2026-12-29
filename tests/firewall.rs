@@ -282,6 +282,8 @@ fn older(app: &str, port: u16, remote: &str) -> OlderConnection {
     OlderConnection { app: app.parse().unwrap(), local, remote: remote.parse().unwrap() }
 }
 
+/// Longer than Doorman waits for what an app says first.
+const LATE: Duration = Duration::from_millis(1_300);
 const LAST_OF_JANUARY: Day = Day { year: 2027, month: 1, day: 31 };
 
 fn on(day: Day) -> Moment {
@@ -478,6 +480,13 @@ impl Setup {
         exchange(self.connect().await, page.as_bytes()).await.is_ok()
     }
 
+    /// As an app that opens a connection before it needs it. Doorman waits a second for its first bytes.
+    async fn exchange_late(&self, bytes: &[u8]) -> io::Result<Vec<u8>> {
+        let app = self.connect().await;
+        tokio::time::sleep(LATE).await;
+        exchange(app, bytes).await
+    }
+
     /// Whether curl gets through, with this signature.
     async fn passes(&self, signer: &str) -> bool {
         *self.mac.signer.lock().unwrap() = signer.parse().unwrap();
@@ -542,6 +551,58 @@ fn echo(listener: TcpListener) -> SocketAddr {
     address
 }
 
+/// Sends everything back on its first connection, and refuses any other.
+struct OneConnection {
+    address: SocketAddr,
+}
+
+impl OneConnection {
+    async fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            drop(listener);
+            let mut received = Vec::new();
+            stream.read_to_end(&mut received).await.unwrap();
+            stream.write_all(&received).await.unwrap();
+        });
+        Self { address }
+    }
+}
+
+/// Sends everything back, and remembers what has come on each connection, once that has ended.
+struct Recorder {
+    address: SocketAddr,
+    connections: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl Recorder {
+    async fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (address, connections) = (listener.local_addr().unwrap(), Arc::<Mutex<Vec<_>>>::default());
+        let all = connections.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let all = all.clone();
+                tokio::spawn(async move {
+                    let mut received = Vec::new();
+                    stream.read_to_end(&mut received).await.unwrap();
+                    all.lock().unwrap().push(received.clone());
+                    stream.write_all(&received).await.unwrap();
+                });
+            }
+        });
+        Self { address, connections }
+    }
+
+    /// Without the connections on which nothing came.
+    fn received(&self) -> Vec<Vec<u8>> {
+        self.connections.lock().unwrap().iter().filter(|received| !received.is_empty()).cloned().collect()
+    }
+}
+
 /// Answers at once, rather than when all is there.
 async fn parrot() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -563,6 +624,10 @@ async fn exchange(mut stream: TcpStream, bytes: &[u8]) -> io::Result<Vec<u8>> {
     stream.shutdown().await?;
     stream.read_to_end(&mut received).await?;
     Ok(received)
+}
+
+fn page(host: &str) -> Vec<u8> {
+    format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n").into_bytes()
 }
 
 fn answer(action: Action, scope: Scope) -> Option<Answer> {
@@ -610,6 +675,134 @@ async fn decides_by_the_host_the_app_asks_for() {
         log,
         [format!("allow /usr/bin/curl example.com:{port}"), format!("block /usr/bin/curl x.ads.com:{port}")]
     );
+}
+
+/// Browsers open connections before they need them.
+#[tokio::test]
+async fn an_app_can_name_its_host_late() {
+    let server = Recorder::new().await;
+    let setup = Setup::new("allow * *\nblock * *.ads.com\n", Some(server.address), &[]).await;
+    let (allowed, blocked) = (page("example.com"), page("x.ads.com"));
+    let (allowed, blocked) = tokio::join!(setup.exchange_late(&allowed), setup.exchange_late(&blocked));
+    assert_eq!(allowed.unwrap(), page("example.com"));
+    assert_eq!(blocked.unwrap_err().kind(), ErrorKind::ConnectionReset);
+    assert_eq!(server.received(), [page("example.com")], "nothing of the blocked page has left this Mac");
+    let log = setup.log(1).await;
+    let line = |action| log.iter().find(|line| line.action == action).unwrap();
+    let (allowed, blocked) = (line(Action::Allow), line(Action::Block));
+    assert_eq!(allowed.url().unwrap(), format!("http://example.com:{}/", server.address.port()));
+    let length = page("example.com").len() as u64;
+    assert_eq!((allowed.sent, allowed.received), (length, length));
+    assert_eq!(blocked.host.as_ref().unwrap().as_str(), "x.ads.com");
+    assert_eq!(log.len(), 2, "{log:?}");
+}
+
+/// Everything that depends on the site works as if the app had named it at once.
+#[tokio::test]
+async fn a_late_name_counts_as_much_as_one_in_time() {
+    let rules = "allow * *\nslow * *.video.com to 1.6 Mbit/s\nlimit site:big.com 1 KB a day\n";
+    let setup = Setup::new(rules, Some(echo_server().await), &[]).await;
+    setup.import("ads.com\nhttp://news.com/ads/*\n").await;
+    let (listed, advertisement) = (page("ads.com"), b"GET /ads/1 HTTP/1.1\r\nHost: news.com\r\n\r\n");
+    let big = [page("big.com"), vec![7; 2_000]].concat();
+    let (listed, advertisement, big) =
+        tokio::join!(setup.exchange_late(&listed), setup.exchange_late(advertisement), setup.exchange_late(&big));
+    assert!(listed.is_err() && advertisement.is_err() && big.is_ok());
+
+    let video = [page("a.video.com"), vec![7; 200_000]].concat();
+    let app = setup.connect().await;
+    tokio::time::sleep(LATE).await;
+    let start = Instant::now();
+    assert!(exchange(app, &video).await.unwrap() == video, "nothing gets lost");
+    let elapsed = start.elapsed().as_secs_f64();
+    assert!(elapsed > 1.5, "400 KB at 200 KB/s took {elapsed} s");
+
+    let big = setup.exchange_late(&page("big.com")).await;
+    assert!(big.is_err(), "the site is over its limit");
+}
+
+#[tokio::test]
+async fn someone_is_asked_about_a_late_name() {
+    let answers = [answer(Action::Allow, Scope::Now), answer(Action::Block, Scope::Host)];
+    let setup = Setup::new("", Some(echo_server().await), &answers).await;
+    assert!(setup.exchange_late(&page("example.com")).await.is_err());
+    assert_eq!((setup.alerts(), setup.rules().as_str()), (2, "block /usr/bin/curl example.com\n"));
+}
+
+/// Nobody can answer before that has come.
+#[tokio::test]
+async fn an_app_can_take_a_break_before_it_names_its_host() {
+    let server = Recorder::new().await;
+    let setup = Setup::new("allow * *\nblock * *.ads.com\n", Some(server.address), &[]).await;
+    let in_two_parts = async |host: &str| {
+        let (page, mut app) = (page(host), setup.connect().await);
+        let (begin, rest) = page.split_at(20);
+        app.write_all(begin).await.unwrap();
+        tokio::time::sleep(LATE).await;
+        exchange(app, rest).await
+    };
+    let (allowed, blocked) = tokio::join!(in_two_parts("example.com"), in_two_parts("x.ads.com"));
+    assert!(allowed.unwrap().starts_with(b"GET") && blocked.is_err());
+    assert_eq!(server.received(), [page("example.com")]);
+}
+
+/// Such as a device that wants to hear `GET`, and nothing else.
+#[tokio::test]
+async fn what_only_looks_like_a_page_gets_through() {
+    let setup = Setup::new("allow * *\n", Some(parrot().await), &[]).await;
+    let mut answers = Vec::new();
+    for begin in ["GET", "GET key\n", "\u{16}device"] {
+        let mut app = setup.connect().await;
+        app.write_all(begin.as_bytes()).await.unwrap();
+        let mut answer = vec![0; begin.len()];
+        timeout(Duration::from_secs(3), app.read_exact(&mut answer)).await.expect(begin).unwrap();
+        answers.push(String::from_utf8(answer).unwrap());
+    }
+    assert_eq!(answers, ["GET", "GET key\n", "\u{16}device"]);
+}
+
+/// Such as an upload with FTP, or what someone types into `nc`. Many such servers take only one connection.
+#[tokio::test]
+async fn a_late_app_keeps_its_connection() {
+    let setup = |server: SocketAddr| Setup::new("allow * *\n", Some(server), &[]);
+    let (one, two) = (OneConnection::new().await, OneConnection::new().await);
+    let (without_name, with_name) = (setup(one.address).await, setup(two.address).await);
+    let page = page("example.com");
+    let (hello, received) = tokio::join!(without_name.exchange_late(b"hello"), with_name.exchange_late(&page));
+    assert_eq!((hello.unwrap(), received.unwrap()), (b"hello".to_vec(), page));
+    for (setup, host) in [(without_name, None), (with_name, Some("example.com"))] {
+        let log = setup.log(1).await;
+        let lines: Vec<_> = log.iter().map(|line| (line.host.as_ref().map(|host| host.as_str()), line.sent)).collect();
+        assert_eq!(lines.len(), 1, "one connection, and one line about it: {lines:?}");
+        assert!(lines[0].0 == host && lines[0].1 > 0, "{lines:?}");
+    }
+}
+
+/// One connection to the server is enough for that.
+#[tokio::test]
+async fn an_app_can_leave_without_a_word() {
+    let server = Recorder::new().await;
+    let setup = Setup::new("allow * *\n", Some(server.address), &[]).await;
+    assert_eq!(setup.exchange_late(b"").await.unwrap(), b"");
+    assert_eq!(*server.connections.lock().unwrap(), [b""]);
+}
+
+/// As many do after a while. An app doesn't always notice before it speaks.
+#[tokio::test]
+async fn a_late_name_counts_although_the_server_has_left() {
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let setup = Setup::new("allow * *\nblock * *.ads.com\n", Some(server.local_addr().unwrap()), &[]).await;
+    for host in ["example.com", "x.ads.com"] {
+        let mut app = setup.connect().await;
+        let (mut stream, _) = server.accept().await.unwrap();
+        stream.shutdown().await.unwrap();
+        assert_eq!(app.read(&mut [0]).await.unwrap(), 0, "the app hears that at once");
+        app.write_all(&page(host)).await.unwrap();
+        app.shutdown().await.unwrap();
+        let mut received = Vec::new();
+        stream.read_to_end(&mut received).await.unwrap();
+        assert_eq!(received, if host == "example.com" { page(host) } else { Vec::new() });
+    }
 }
 
 #[tokio::test]
@@ -1995,6 +2188,8 @@ async fn a_call_over_tcp_stops_too() {
     assert!(
         exchange(setup.connect().await, &STUN).await.is_err() && exchange(setup.connect().await, b"hi").await.is_ok()
     );
+    let (late_call, late) = tokio::join!(setup.exchange_late(&STUN), setup.exchange_late(b"hi"));
+    assert!(late_call.is_err() && late.is_ok());
 
     // Nobody answers there, but Doorman decides before that.
     let relay =

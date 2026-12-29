@@ -53,6 +53,11 @@ pub(crate) async fn connect(first: Route, others: impl Future<Output = Vec<Route
     server.ok_or_else(|| failure.unwrap_or_else(|| ErrorKind::TimedOut.into()))
 }
 
+/// Waits until the other side says something, and leaves that to be read. False if it leaves without a word.
+pub(crate) async fn speaks(stream: &TcpStream) -> bool {
+    matches!(stream.peek(&mut [0]).await, Ok(1..))
+}
+
 async fn first_that_answers(routes: impl Future<Output = Vec<Route>>) -> Option<TcpStream> {
     let mut attempts = JoinSet::new();
     for route in routes.await {

@@ -21,7 +21,7 @@ use crate::activity::Recent;
 use crate::approval::Request;
 use crate::blocklists::{Blocklists, Listed};
 use crate::calls::CallServers;
-use crate::connect::{Route, connect, usual_source};
+use crate::connect::{Route, connect, speaks, usual_source};
 use crate::connection_log::{ConnectionLog, Traffic};
 use crate::data_use::Meter;
 use crate::flows::OpenFlows;
@@ -29,6 +29,7 @@ use crate::icons::{Icons, host_of};
 use crate::limit::Stage;
 use crate::log_notice::LogNotices;
 use crate::problem_report::READ_REPORT_ADDRESS;
+use crate::requested_host::needs_the_rest;
 use crate::reset::should_forget;
 use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
@@ -42,7 +43,8 @@ use crate::{
     uninstalled_text, without_details,
 };
 
-/// How long an app gets to name its host. In some protocols, such as SMTP, the server speaks first.
+/// How long Doorman waits for an app to speak, until it connects to the server. In some protocols, such as SMTP, the server
+/// speaks first.
 const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(1);
 /// macOS mostly needs some milliseconds to check a signature, but sometimes many seconds. Few connections depend on it.
 const SIGNER_PATIENCE: Duration = Duration::from_secs(1);
@@ -250,6 +252,16 @@ pub struct Firewall<M> {
     rule_changes: watch::Sender<()>,
     /// Whether a profile is in use.
     switch: watch::Sender<bool>,
+}
+
+/// How a connection begins.
+struct Beginning {
+    /// What the app says first. Empty if it is silent.
+    first_bytes: Vec<u8>,
+    /// The host that it names.
+    host: Option<Hostname>,
+    /// Already connected if the app was silent at first.
+    server: Option<TcpStream>,
 }
 
 /// What the rules and lists say about a connection.
@@ -1148,25 +1160,45 @@ impl<M: Mac> Firewall<M> {
             self.mac.log("an app has closed its connection already");
             return Ok(());
         };
+        let (sender, signer) = watch::channel(None);
         let (firewall, asked) = (self.clone(), origin.clone());
-        let signer = spawn_blocking(move || firewall.mac.signer(&asked)); // it finds out while the app sends
-        let (first_bytes, host) = first_bytes(app).await?;
-        let Origin { app: program, address, .. } = &origin;
-        let is_call = self.call_servers.lock().unwrap().have(program, *address, &first_bytes);
-        let connection = Connection { app: program.clone(), host, address: *address, is_call };
+        spawn_blocking(move || sender.send(Some(firewall.mac.signer(&asked)))); // it finds out while the app sends
+        let (first_bytes, host) = read_first_bytes(app).await?;
+        let mut next = Some(Beginning { first_bytes, host, server: None });
+        while let Some(beginning) = next {
+            next = self.admit(app, app_end.ip(), &origin, signer.clone(), beginning).await?;
+        }
+        Ok(())
+    }
+
+    /// Decides about a connection, and passes its data on until it ends. Browsers open connections before they need them, and
+    /// some name the host only when they do. Then this returns how the connection really begins: that can lead to another
+    /// decision, and nothing has been passed on yet.
+    async fn admit(
+        self: &Arc<Self>,
+        app: &mut TcpStream,
+        from: IpAddr,
+        origin: &Origin,
+        mut signer: watch::Receiver<Option<Signer>>,
+        Beginning { mut first_bytes, host, server }: Beginning,
+    ) -> io::Result<Option<Beginning>> {
+        let Origin { app: program, address, .. } = origin;
+        let is_call = |first_bytes: &[u8]| self.call_servers.lock().unwrap().have(program, *address, first_bytes);
+        let connection = Connection { app: program.clone(), host, address: *address, is_call: is_call(&first_bytes) };
         let rule_changes = self.rule_changes.subscribe(); // before the decision, so none goes unnoticed
         let decision = self.decide(&connection, http_request(&first_bytes).as_deref());
         let depends_on_signer = decision
             .as_ref()
             .is_none_or(|decision| decision.action == Action::Allow && self.app_with_rule(&connection).is_some());
         let patience = if depends_on_signer { Duration::MAX } else { SIGNER_PATIENCE };
-        let signer = timeout(patience, signer).await.ok().and_then(Result::ok);
+        let found = timeout(patience, signer.wait_for(Option::is_some)).await;
+        let signer = found.ok().and_then(Result::ok).and_then(|signer| signer.clone());
         let decision = match decision {
             Some(Decision { action: Action::Allow, .. }) if !self.is_genuine(&connection, signer.as_ref()).await => {
                 Decision::from(Action::Block)
             }
             Some(decision) => decision,
-            None => Decision::from(self.ask(&connection, &origin, signer.as_ref()).await),
+            None => Decision::from(self.ask(&connection, origin, signer.as_ref()).await),
         };
         let Decision { action, list } = decision;
         self.report(action, &connection, &origin.started_by);
@@ -1176,11 +1208,11 @@ impl<M: Mac> Firewall<M> {
             is_open: false,
             action,
             program: connection.app.clone(),
-            started_by: origin.started_by,
+            started_by: origin.started_by.clone(),
             signer,
             host: connection.host.clone(),
             address: connection.address,
-            is_call,
+            is_call: connection.is_call,
             path: http_path(&first_bytes),
             sent: 0,
             received: 0,
@@ -1225,15 +1257,31 @@ impl<M: Mac> Firewall<M> {
         pace.set(self.throttles_for(&connection));
         let result = tokio::select! {
             result = async {
-                let server = self.reach(&connection, app_end.ip(), &traffic).await?;
-                relay(app, server, &first_bytes, count, &pace, may_send).await
+                let server = match server {
+                    Some(server) => server,
+                    None => self.reach(&connection, from, &traffic).await?,
+                };
+                if first_bytes.is_empty() && app_speaks_first(app, &server).await? {
+                    let host;
+                    (first_bytes, host) = read_first_bytes(app).await?;
+                    if host.is_some() || is_call(&first_bytes) != connection.is_call {
+                        return Ok(Some(Beginning { first_bytes, host, server: Some(server) }));
+                    }
+                }
+                relay(app, server, &first_bytes, count, &pace, may_send).await?;
+                Ok(None)
             } => result,
             list = self.follow_rules(&connection, rule_changes, &pace) => {
                 block(logged.path.clone(), list);
                 Err(io::ErrorKind::PermissionDenied.into())
             }
         };
-        self.log.lock().unwrap().end(&traffic);
+        let mut log = self.log.lock().unwrap();
+        if matches!(result, Ok(Some(_))) {
+            log.withdraw(&traffic)
+        } else {
+            log.end(&traffic)
+        }
         result
     }
 
@@ -1484,19 +1532,34 @@ pub(crate) fn random_code() -> io::Result<String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Reads until the app has named its host, or has had its chance to.
-async fn first_bytes(app: &mut TcpStream) -> io::Result<(Vec<u8>, Option<Hostname>)> {
+/// Reads what an app says first, until that names the host it wants, or no host. Empty if the app is silent.
+async fn read_first_bytes(app: &mut TcpStream) -> io::Result<(Vec<u8>, Option<Hostname>)> {
     let mut bytes = Vec::with_capacity(4096);
-    let read = async {
-        while app.read_buf(&mut bytes).await? > 0 && bytes.len() < FIRST_BYTES_LIMIT {
-            if let Ok(host) = requested_host(&bytes) {
-                return Ok(host);
-            }
+    while bytes.len() < FIRST_BYTES_LIMIT {
+        let patience = if needs_the_rest(&bytes) { Duration::MAX } else { FIRST_BYTES_TIMEOUT };
+        let Ok(length) = timeout(patience, app.read_buf(&mut bytes)).await else { break };
+        if length? == 0 {
+            break;
         }
-        Ok(None)
+        if let Ok(host) = requested_host(&bytes) {
+            return Ok((bytes, host));
+        }
+    }
+    Ok((bytes, None))
+}
+
+/// Waits until a silent app or its server says something. Says whether it is the app.
+async fn app_speaks_first(app: &mut TcpStream, server: &TcpStream) -> io::Result<bool> {
+    let has_server_spoken = tokio::select! {
+        biased;
+        is_app = speaks(app) => return Ok(is_app),
+        is_server = speaks(server) => is_server,
     };
-    let host = timeout(FIRST_BYTES_TIMEOUT, read).await.unwrap_or(Ok(None));
-    host.map(|host| (bytes, host))
+    if has_server_spoken {
+        return Ok(false);
+    }
+    app.shutdown().await?; // the server has left without a word, but the app may still speak
+    Ok(speaks(app).await)
 }
 
 /// Where the bytes of a connection are added up.
