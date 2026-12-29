@@ -3,7 +3,7 @@
 [Install](#install) · [Simple and advanced](#simple-and-advanced) · [Your approval](#your-approval) · [Menu bar](#menu-bar) · [Settings](#settings) · [About](#about) · [Profiles](#profiles) · [Data use](#data-use) · [Speed limits](#speed-limits) · [Large downloads](#large-downloads) · [Calls](#calls) · [Connections](#connections) · [Blocklists](#blocklists) · [Rules](#rules) · [Terminal and AI](#terminal-and-ai) · [How it works](#how-it-works) · [Limits](#limits) · [Turn off](#turn-off) · [Remove](#remove) · [Credits](#credits) · [Development](#development)
 
 > [!NOTE]
-> This guide is about version 0.7.6. In earlier versions, some things look different.
+> This guide is about version 0.7.7. In earlier versions, some things look different.
 >
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 
