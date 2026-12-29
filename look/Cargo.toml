@@ -1,0 +1,10 @@
+[package]
+name = "look"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[target.'cfg(windows)'.dependencies]
+doorman-network = { path = "../network" }
