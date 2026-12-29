@@ -27,7 +27,8 @@ function Milliseconds([double]$most, [scriptblock]$test) {
 function Install([string]$options) {
     Uninstall
     Remove-Item $log -ErrorAction SilentlyContinue
-    New-Service DoormanTrial -BinaryPathName "`"$trial`" service --log $log $options" -StartupType Automatic | Out-Null
+    New-Service DoormanTrial -BinaryPathName "`"$trial`" service --log $log $options" -StartupType Automatic -DependsOn BFE | Out-Null
+    sc.exe config DoormanTrial group= NetworkProvider | Out-Null  # so it starts early, right after Windows' filter
     sc.exe failure DoormanTrial reset= 0 actions= restart/1000/restart/1000/restart/1000 | Out-Null
     Start-Service DoormanTrial
 }
@@ -506,6 +507,7 @@ def test_vpn():
     run(down + "; Uninstall")
 
 
+# Its service always runs, and gives its filters the first place in Windows. The commands ask it, with a time limit.
 MULLVAD = r"""
 $mullvad = 'C:\Program Files\Mullvad VPN\resources\mullvad.exe'
 function Vpn([string]$words) {
@@ -514,33 +516,24 @@ function Vpn([string]$words) {
     if (-not $command.WaitForExit(15000)) { $command.Kill(); "${words}: no answer" }
     Get-Content C:\trial\vpn.txt, C:\trial\vpn-errors.txt
 }
-function Groups {
-    Remove-Item C:\trial\wfp.xml -ErrorAction SilentlyContinue
-    netsh.exe wfp show state file=C:\trial\wfp.xml | Out-Null
-    $state = Get-Content C:\trial\wfp.xml -Raw
-    $groups = [regex]::Matches($state, '(?s)<subLayerKey>[^<]*</subLayerKey>\s*<displayData>\s*<name>([^<]*)</name>.*?<weight>(\d+)</weight>')
-    $groups | Sort-Object { [int]$_.Groups[2].Value } -Descending | Select-Object -First 6 | ForEach-Object { '{0:x4} {1}' -f [int]$_.Groups[2].Value, $_.Groups[1].Value }
-}
+"""
+# The groups of Windows' filter, by weight.
+GROUPS = r"""
+Remove-Item C:\trial\wfp.xml -ErrorAction SilentlyContinue
+netsh.exe wfp show state file=C:\trial\wfp.xml | Out-Null
+$groups = [regex]::Matches((Get-Content C:\trial\wfp.xml -Raw), '(?s)<subLayerKey>[^<]*</subLayerKey>\s*<displayData>\s*<name>([^<]*)</name>.*?<weight>(\d+)</weight>')
+$groups | Sort-Object { [int]$_.Groups[2].Value } -Descending | Select-Object -First 4 | ForEach-Object { '{0:x4} {1}' -f [int]$_.Groups[2].Value, $_.Groups[1].Value }
 """
 
 
-def test_commercial():
-    """An experiment: the app of a commercial VPN, with my own server, because an account costs money."""
+def test_vpn_app():
+    """The app of a commercial VPN. An account would cost money, but it also takes my own server."""
     subprocess.run([f"{HERE}/vpn.sh", work], check=True)
     key, server = ((machine.work / name).read_text().strip() for name in ("user.key", "server.pub"))
+    up, down = MULLVAD + "Vpn connect", MULLVAD + "Vpn disconnect; Start-Sleep 2"
+    options = r'--vpn "C:\Program Files\Mullvad VPN\resources\mullvad-daemon.exe"'
 
-    def look(what):
-        title(what)
-        run(MULLVAD + "Vpn 'status -v'; Groups")
-        sites = {name: answers(name) for name in ("open.test", "only-vpn.test", "blocked.test")}
-        print(f"        {sites}")
-        run("Get-Content $log -ErrorAction SilentlyContinue | Select-String 'problem|VPN|aside|back' | Select-Object -Last 4")
-
-    def vpn(*words, wait=6):
-        for word in words:
-            run(MULLVAD + f"Vpn '{word}'")
-        time.sleep(wait)
-
+    title("Mullvad, which was there before Doorman")
     run("Uninstall")
     run(MULLVAD + f"""
     Set-Content C:\\trial\\key.txt '{key}'
@@ -549,37 +542,48 @@ def test_commercial():
         $installer = Start-Process C:\\trial\\mullvad.exe /S -PassThru
         "the installer has ended: $($installer.WaitForExit(240000))"
     }}
-    Get-Service *mullvad* | Format-Table Name, Status, StartType
+    Restart-Service MullvadVPN
+    Start-Sleep 5
+    Vpn 'lockdown-mode set off'
+    Vpn 'relay set custom --v4-gateway 10.9.0.1 203.0.113.11 51820 {server} 10.9.0.2'
     """, 330)
-    vpn("lockdown-mode set off", "disconnect")
-    look("Without Doorman: only installed")
-    vpn("lockdown-mode set on")
-    look("Without Doorman: the kill switch without a VPN")
-    vpn(f"relay set custom --v4-gateway 10.9.0.1 203.0.113.11 51820 {server} 10.9.0.2")
-    vpn("relay get", "connect", wait=10)
-    look("Without Doorman: connected")
-    vpn("disconnect", "lockdown-mode set off")
+    run(up)
+    time_needed = until_sites_answer(30, "only-vpn.test")
+    check(f"without Doorman, sites answer through the VPN after {time_needed} ms", time_needed.isdigit())
+    run(doorman(options))
+    run(GROUPS)
+    check_aside(options)
+    run(down)
+    time_needed = until_sites_answer(30)
+    check_vpn(f"the VPN ends: sites answer after {time_needed} ms", time_needed.isdigit())
+    check("the blocked site doesn't", not answers("blocked.test"))
+    run(up)
+    time_needed = until_sites_answer(30, "only-vpn.test")
+    check_vpn(f"the VPN connects again: sites answer through it after {time_needed} ms", time_needed.isdigit())
+    check("the blocked app gets nowhere", not answers("open.test", BLOCKED_APP))
 
-    run(doorman())
-    look("Doorman gets installed while the VPN's service runs, not connected")
-    vpn("connect", wait=10)
-    look("Doorman runs, and the VPN connects")
-    run("Restart-Service DoormanTrial; Start-Sleep 3")
-    look("Doorman starts again while the VPN is on")
-    vpn("disconnect", "lockdown-mode set on")
-    look("Doorman runs, and the kill switch is on without a VPN")
-    vpn("lockdown-mode set off")
-    look("Doorman runs, and the kill switch is off again")
-
-    run("shutdown.exe /r /t 3")
+    title("The same after a restart of Windows")
+    run(down + "; shutdown.exe /r /t 3")
     machine.wait_until_ready(600)
-    time.sleep(15)
-    look("After a restart of Windows")
-    vpn("connect", wait=10)
-    look("After a restart, and the VPN connects")
-    vpn("disconnect")
-    look("The VPN has ended")
-    run("Get-CimInstance Win32_Service -Filter \"Name = 'DoormanTrial' or Name like '%mullvad%'\" | ForEach-Object { '{0} started {1}' -f $_.Name, (Get-Process -Id $_.ProcessId).StartTime.ToString('HH:mm:ss.fff') }")
+    time.sleep(10)
+    groups = run(GROUPS)
+    check("Doorman's filters come first", "ffff Doorman" in groups)
+    run(up)
+    check_through_vpn("the VPN connects")
+    run("Restart-Service DoormanTrial")
+    check_through_vpn("Doorman starts again while the VPN is on")
+    run(MULLVAD + "Vpn 'lockdown-mode set on'; Vpn disconnect; Start-Sleep 2")
+    check("the kill switch is on without the VPN: nothing gets out", not answers("open.test"))
+    check_no_leaks()
+    run(MULLVAD + "Vpn 'lockdown-mode set off'")
+    time_needed = until_sites_answer(30)
+    check_vpn(f"the kill switch is off: sites answer after {time_needed} ms", time_needed.isdigit())
+    check("the blocked site doesn't", not answers("blocked.test"))
+    run("Uninstall")
+    run(up)
+    time_needed = until_sites_answer(30, "only-vpn.test")
+    check(f"without Doorman, the VPN works as before, after {time_needed} ms", time_needed.isdigit())
+    run(down)
 
 
 def answers(name, app="curl.exe"):
@@ -591,7 +595,7 @@ if machine.is_running():
     clean_up()
 else:
     set_up()
-{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity, "commercial": test_commercial}[part]()
+{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity, "commercial": test_vpn_app}[part]()
 print(f"\n{len(failed)} failed")
 for what in failed:
     print(f"        {what}")
