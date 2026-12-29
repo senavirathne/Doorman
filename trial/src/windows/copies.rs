@@ -97,23 +97,18 @@ impl Rules<'_> {
         self.code.is_none() && self.lists.iter().all(|list| list.is_exact)
     }
 
-    /// For the connections through this adapter. The weight goes from 0 to 15.
-    pub fn add_to(&self, filters: &Filters, weight: u8, adapter: u64) -> io::Result<()> {
+    /// For the connections through this adapter.
+    pub fn add_to(&self, filters: &Filters, level: u8, adapter: u64) -> io::Result<()> {
         let through_adapter = Value::of(&Condition::Through(adapter))?;
         let permit = if self.are_complete() { Verdict::PermitForGood } else { Verdict::Permit };
         for (list, layer) in self.lists.iter().zip(LAYERS) {
-            for (rule, after) in list.rules.iter().rev().zip(0..) {
-                let mut weight = u64::from(weight) << 60 | after;
-                // SAFETY: the empty value is valid, and the number stays during the call.
-                let mut place: FWP_VALUE0 = unsafe { mem::zeroed() };
-                place.r#type = FWP_UINT64;
-                place.Anonymous.uint64 = &mut weight;
+            for (rule, position) in list.rules.iter().rev().zip(0..) {
                 let narrowed: Vec<_> = rule.conditions.iter().map(Narrowed::of).collect();
                 let conditions = rule.conditions.iter().zip(&narrowed);
                 let conditions = conditions.map(|(it, part)| part.as_ref().map_or(*it.original, |it| it.condition()));
                 let mut conditions: Vec<_> = conditions.chain([through_adapter.condition()]).collect();
                 let (name, verdict) = if rule.blocks { (&*rule.name, Verdict::Block) } else { ("Doorman", permit) };
-                filters.add_with(name, verdict, place, layer, 0, &mut conditions)?;
+                filters.add_with(name, verdict, (level, position), layer, 0, &mut conditions)?;
             }
         }
         Ok(())

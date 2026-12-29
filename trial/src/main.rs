@@ -128,7 +128,7 @@ mod on_windows {
     }
 
     fn filter(words: &[String]) -> Result<(), Box<dyn Error>> {
-        let mut filters = Filters::while_running(FILTERS)?;
+        let filters = Filters::while_running(FILTERS)?;
         let (mut words, mut time, mut watch) = (words.iter(), None, None);
         while let Some(option) = words.next() {
             let mut value = || words.next().ok_or(HELP);

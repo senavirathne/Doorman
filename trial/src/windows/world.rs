@@ -41,7 +41,7 @@ pub struct Settings {
 pub fn run(settings: &Settings) -> io::Result<()> {
     let adapter = Arc::new(Adapter::create(&run::library()?, "Doorman test network", ADAPTER)?);
     run::set_up(&adapter, ADDRESSES, MTU)?;
-    let mut filters = Filters::while_running(FILTERS)?;
+    let filters = Filters::while_running(FILTERS)?;
     filters.add(Verdict::PermitForGood, 15, Direction::In, &[Condition::Through(adapter.luid())])?;
 
     let runtime = Runtime::new()?;

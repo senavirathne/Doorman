@@ -61,7 +61,7 @@ Check 'someone who stops Doorman has the whole network again' { Test-Site blocke
 $random = [Random]::new(5)
 function Invoke-Crash([string[]]$words) {
     $process = Start-Process $trial ($words + $scope) -PassThru -NoNewWindow -RedirectStandardOutput "$out/midway.txt" -RedirectStandardError "$out/midway-errors.txt"
-    Start-Sleep -Milliseconds $random.Next(20, 1800)
+    Start-Sleep -Milliseconds $random.Next(20, 1200)
     $process.Kill()
     $process.WaitForExit()
 }
@@ -71,10 +71,10 @@ $doorman = Start-Trial doorman (@('run', '--strict') + $scope)
 $doorman.Kill()
 Start-Sleep 1
 Check 'nothing gets out' { -not (Test-Site) }
-$open = foreach ($round in 1..12) { Invoke-Crash 'run', '--strict'; if (Test-Site) { $round } }
-Check "nothing gets out after twelve more crashes, whenever they come $($open -join ', ')" { -not $open }
-& $trial forget
-Check 'one command brings the network back' { Test-Site }
+$open = foreach ($round in 1..30) { Invoke-Crash 'run', '--strict'; if (Test-Site) { $round } }
+Check "nothing gets out after thirty more crashes, whenever they come $($open -join ', ')" { -not $open }
+Check "Windows' filter still takes changes" { & $trial forget; $LASTEXITCODE -eq 0 }
+Check 'this one command brings the network back' { Test-Site }
 
 Write-Host '== An installation that ends midway'
 Check 'the driver can be removed' { $world.Kill(); $world.WaitForExit(); Start-Sleep 1; & $trial remove-driver; $LASTEXITCODE -eq 0 }

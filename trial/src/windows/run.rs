@@ -127,7 +127,7 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     relay.calls.report_open();
     runtime.shutdown_timeout(Duration::from_millis(500));
     if settings.is_strict {
-        Filters::lasting()?.commit()?; // someone has stopped Doorman, so the restrictions end too
+        Filters::remove_lasting()?; // someone has stopped Doorman, so the restrictions end too
     }
     log!(
         "stopped\t{} packets lost for want of room, {} of calls that Windows didn't take",

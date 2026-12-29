@@ -4,6 +4,8 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::{env, io};
 
+use windows_sys::core::GUID;
+
 use super::copies::Others;
 use super::filter::{Condition, Direction, Filters, Verdict};
 use super::network;
@@ -63,7 +65,7 @@ impl<'a> Guard<'a> {
         exits: [Vec<Exit>; 2],
     ) -> io::Result<Access> {
         name_servers.sort();
-        let comes_first = Filters::take_place()?;
+        let (group, comes_first) = Filters::take_place()?;
         let others = Others::read()?;
         let mut situation = Situation {
             own_networks: own_networks(routes),
@@ -74,9 +76,9 @@ impl<'a> Guard<'a> {
             comes_first,
             is_shut_out: self.situation.is_shut_out,
         };
-        self.adapt_to(&situation, &others)?;
+        self.adapt_to(group, &situation, &others)?;
         situation.is_shut_out = network::is_refused(nobody(self.address));
-        self.adapt_to(&situation, &others)?;
+        self.adapt_to(group, &situation, &others)?;
         Ok(self.access())
     }
 
@@ -88,12 +90,12 @@ impl<'a> Guard<'a> {
         }
     }
 
-    fn adapt_to(&mut self, situation: &Situation, others: &Others) -> io::Result<()> {
+    fn adapt_to(&mut self, group: GUID, situation: &Situation, others: &Others) -> io::Result<()> {
         if *situation == self.situation && self.filters.is_some() {
             return Ok(());
         }
         self.situation = situation.clone();
-        let mut filters = Filters::of_doorman()?;
+        let filters = Filters::of_doorman(group, self.filters.as_ref())?;
         let rules = others.rules(&situation.exits);
         rules.add_to(&filters, 12, self.adapter)?;
         // This is how Doorman finds out whether somebody else blocks the way.
@@ -101,23 +103,20 @@ impl<'a> Guard<'a> {
         let permit = if rules.are_complete() { Verdict::PermitForGood } else { Verdict::Permit };
         filters.add(permit, 15, Direction::Out, &question)?;
         filters.add(Verdict::PermitForGood, 15, Direction::In, &question)?;
-        self.fill(&mut filters, situation)?;
-        filters.commit()?;
+        self.fill(&filters, situation)?;
+        self.filters = Some(filters); // the ones before go now, all at once
         if self.settings.is_strict {
             // Without Doorman, nobody can use the address of a site, so nobody has to ask for it.
-            let mut lasting = Filters::lasting()?;
-            self.fill(&mut lasting, &Situation { name_servers: Vec::new(), ..situation.clone() })?;
-            lasting.commit()?;
+            let without_names = Situation { name_servers: Vec::new(), ..situation.clone() };
+            Filters::replace_lasting(group, |filters| self.fill(filters, &without_names))?;
         }
-        self.filters = Some(filters); // the old ones only end now
         log!("rules of others\t{rules}");
         Ok(())
     }
 
     /// Everything has to go through Doorman, except for this.
-    fn fill(&self, filters: &mut Filters, situation: &Situation) -> io::Result<()> {
-        let mut add =
-            |verdict, weight, conditions: &[Condition]| filters.add(verdict, weight, Direction::Out, conditions);
+    fn fill(&self, filters: &Filters, situation: &Situation) -> io::Result<()> {
+        let add = |verdict, level, conditions: &[Condition]| filters.add(verdict, level, Direction::Out, conditions);
         add(Verdict::Permit, 14, &[Condition::WithinThisPc])?;
         for app in &self.settings.rules.blocked_apps {
             add(Verdict::Block, 13, &[Condition::App(app.clone())])?;

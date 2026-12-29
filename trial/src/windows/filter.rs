@@ -3,6 +3,10 @@
 //! It asks groups of filters one after another. Within a group, the filter with the highest weight decides. If a group blocks
 //! a connection, that is final. If one permits it for good, those after it can't block it any more. That only works for the
 //! first group that permits it, whatever Microsoft's documentation says.
+//!
+//! Doorman never holds the lock of the filter, so it has no transactions (`FwpmTransactionBegin0`). If a program gets killed
+//! while it holds the lock, Windows can wait for itself, for up to an hour. Then nobody can change a filter, not even Windows'
+//! own firewall.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
@@ -31,7 +35,6 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FwpmFilterDestroyEnumHandle0, FwpmFilterEnum0, FwpmFilterGetById0, FwpmFreeMemory0, FwpmGetAppIdFromFileName0,
     FwpmNetEventSubscribe4, FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0, FwpmSubLayerCreateEnumHandle0,
     FwpmSubLayerDeleteByKey0, FwpmSubLayerDestroyEnumHandle0, FwpmSubLayerEnum0, FwpmSubLayerGetByKey0,
-    FwpmTransactionBegin0, FwpmTransactionCommit0,
 };
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
 use windows_sys::core::GUID;
@@ -42,7 +45,8 @@ use crate::routes::Prefix;
 
 /// Doorman's group comes first and stays, also without any filter in it. Windows gives each place only once. So Doorman takes
 /// the first one before the service of a VPN can. Else its kill switch would come first, and block all that goes to Doorman.
-const DOORMAN: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c01;
+/// The second number is for a new group, if the first one came too late.
+const DOORMAN: [u128; 2] = [0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c01, 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c10];
 const LAYERS: [GUID; 4] = [
     FWPM_LAYER_ALE_AUTH_CONNECT_V4,
     FWPM_LAYER_ALE_AUTH_CONNECT_V6,
@@ -51,7 +55,9 @@ const LAYERS: [GUID; 4] = [
 ];
 
 const ALREADY_EXISTS: u32 = 0x8032_0009;
+const FILTER_NOT_FOUND: u32 = 0x8032_0003;
 const SUBLAYER_NOT_FOUND: u32 = 0x8032_0007;
+const IN_USE: u32 = 0x8032_000a;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -84,7 +90,12 @@ pub struct Filters {
     engine: Engine,
     group: GUID,
     is_lasting: bool,
+    /// Counts down, so that each set of filters comes after the ones before it.
+    generation: u64,
 }
+
+const GENERATION_BITS: u32 = 36;
+const POSITION_BITS: u32 = 24;
 
 impl Filters {
     /// Windows removes these filters when the program ends, whatever the reason. Each program has its own number. They come
@@ -92,61 +103,57 @@ impl Filters {
     pub fn while_running(number: u128) -> io::Result<Self> {
         let (engine, group) = (Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?, GUID::from_u128(number));
         engine.add_group(group, u16::MAX - 64, 0)?;
-        Ok(Self { engine, group, is_lasting: false })
+        Ok(Self { engine, group, is_lasting: false, generation: 0 })
     }
 
-    /// The same for Doorman, in its own group. They only count from `commit` on, all of them at once.
-    pub fn of_doorman() -> io::Result<Self> {
-        let engine = Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?;
-        engine.begin()?;
-        Ok(Self { engine, group: GUID::from_u128(DOORMAN), is_lasting: false })
+    /// The same for Doorman, in its group. If there are some already, then the new ones come after them, and only decide once
+    /// those are gone. So all filters change in one step.
+    pub fn of_doorman(group: GUID, before: Option<&Self>) -> io::Result<Self> {
+        let generation = before.map_or(1 << GENERATION_BITS, |before| before.generation) - 1;
+        Ok(Self { engine: Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?, group, is_lasting: false, generation })
     }
 
-    /// These stay when the program ends, and when Windows starts again. From `commit` on, they take the place of those
-    /// before in one step. So there is always one of both, even if the program crashes right now.
-    pub fn lasting() -> io::Result<Self> {
+    /// These stay when the program ends, and when Windows starts again. The ones before only go once all the new ones are
+    /// there. So nothing gets out if the program crashes right now.
+    pub fn replace_lasting(group: GUID, fill: impl FnOnce(&Self) -> io::Result<()>) -> io::Result<()> {
         let engine = Engine::open(0)?;
-        engine.begin()?;
         let before = engine.own_filters()?;
-        before.iter().filter(|filter| is_lasting(filter)).try_for_each(|filter| engine.remove(filter))?;
-        Ok(Self { engine, group: GUID::from_u128(DOORMAN), is_lasting: true })
+        let filters = Self { engine, group, is_lasting: true, generation: 0 };
+        fill(&filters)?;
+        before.iter().filter(|filter| is_lasting(filter)).try_for_each(|filter| filters.engine.remove(filter))
     }
 
-    pub fn commit(&self) -> io::Result<()> {
-        self.engine.commit()
+    pub fn remove_lasting() -> io::Result<()> {
+        Self::replace_lasting(GUID::from_u128(DOORMAN[0]), |_| Ok(()))
     }
 
     /// Takes the first place for Doorman's group, if it is free. The service of a VPN can also want it, and keep it all the
     /// time. So Doorman does this before anything else. Once it has the first place, it keeps it, also after a restart of
-    /// Windows. Returns whether Doorman comes first.
-    pub fn take_place() -> io::Result<bool> {
+    /// Windows. Returns the group, and whether it comes first.
+    pub fn take_place() -> io::Result<(GUID, bool)> {
         let engine = Engine::open(0)?;
-        let is_first = |groups: &HashMap<u128, u16>| groups.get(&DOORMAN) == Some(&u16::MAX);
-        let groups = engine.groups()?;
-        if groups.contains_key(&DOORMAN) && groups.values().any(|weight| *weight == u16::MAX) {
-            return Ok(is_first(&groups));
+        // A group that is there already keeps its place. The other one gets the first place, if that is free by now.
+        for number in DOORMAN {
+            engine.add_group(GUID::from_u128(number), u16::MAX, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
         }
-        engine.renew_group()?;
-        Ok(is_first(&engine.groups()?))
+        let groups = engine.groups()?;
+        let [mut best, mut other] = DOORMAN;
+        if groups.get(&other) > groups.get(&best) {
+            mem::swap(&mut best, &mut other);
+        }
+        engine.remove_group(other)?; // if it is still in use, then the next time
+        Ok((GUID::from_u128(best), groups.get(&best) == Some(&u16::MAX)))
     }
 
     /// Nothing of Doorman is left. This is for when it doesn't run, such as when it gets uninstalled.
     pub fn forget() -> io::Result<()> {
         let engine = Engine::open(0)?;
-        engine.begin()?;
         engine.own_filters()?.iter().try_for_each(|filter| engine.remove(filter))?;
-        engine.remove_group()?;
-        engine.commit()
+        DOORMAN.into_iter().try_for_each(|number| engine.remove_group(number))
     }
 
-    /// The weight goes from 0 to 15.
-    pub fn add(
-        &mut self,
-        verdict: Verdict,
-        weight: u8,
-        direction: Direction,
-        conditions: &[Condition],
-    ) -> io::Result<()> {
+    /// The highest of the levels decides, from 15 to 0.
+    pub fn add(&self, verdict: Verdict, level: u8, direction: Direction, conditions: &[Condition]) -> io::Result<()> {
         let is_for = |is_ipv4: bool| {
             !conditions.iter().any(|it| matches!(it, Condition::To(prefix) if prefix.address().is_ipv4() != is_ipv4))
         };
@@ -156,40 +163,38 @@ impl Filters {
         };
         let values = conditions.iter().map(Value::of).collect::<io::Result<Vec<Value>>>()?;
         let mut conditions: Vec<FWPM_FILTER_CONDITION0> = values.iter().map(Value::condition).collect();
-        // SAFETY: the empty value is valid.
-        let mut place: FWP_VALUE0 = unsafe { mem::zeroed() };
-        place.r#type = FWP_UINT8;
-        place.Anonymous.uint8 = weight;
         for (layer, is_ipv4) in layers.into_iter().zip([true, false]) {
             if is_for(is_ipv4) {
                 let lifetime = if self.is_lasting { FWPM_FILTER_FLAG_PERSISTENT } else { 0 };
-                self.add_with("Doorman", verdict, place, layer, lifetime, &mut conditions)?;
+                self.add_with("Doorman", verdict, (level, 0), layer, lifetime, &mut conditions)?;
                 if self.is_lasting {
                     // While Windows starts, its filter service isn't there yet. These filters are for that time.
-                    self.add_with("Doorman", verdict, place, layer, FWPM_FILTER_FLAG_BOOTTIME, &mut conditions)?;
+                    self.add_with("Doorman", verdict, (level, 0), layer, FWPM_FILTER_FLAG_BOOTTIME, &mut conditions)?;
                 }
             }
         }
         Ok(())
     }
 
-    /// For conditions the way that Windows has them.
+    /// For conditions the way that Windows has them. Within a level, the highest position decides.
     pub(super) fn add_with(
         &self,
         name: &str,
         verdict: Verdict,
-        weight: FWP_VALUE0,
+        (level, position): (u8, u32),
         layer: GUID,
         lifetime: u32,
         conditions: &mut [FWPM_FILTER_CONDITION0],
     ) -> io::Result<()> {
         let mut name = wide(name);
+        let mut weight = (u64::from(level) << GENERATION_BITS | self.generation) << POSITION_BITS | u64::from(position);
         // SAFETY: the empty structure is valid.
         let mut filter: FWPM_FILTER0 = unsafe { mem::zeroed() };
         filter.displayData.name = name.as_mut_ptr();
         filter.layerKey = layer;
         filter.subLayerKey = self.group;
-        filter.weight = weight;
+        filter.weight.r#type = FWP_UINT64;
+        filter.weight.Anonymous.uint64 = &mut weight;
         filter.numFilterConditions = conditions.len() as u32;
         filter.filterCondition = conditions.as_mut_ptr();
         filter.flags = lifetime;
@@ -311,7 +316,6 @@ impl Engine {
         unsafe {
             let mut session: FWPM_SESSION0 = mem::zeroed();
             session.flags = flags;
-            session.txnWaitTimeoutInMSec = 5_000;
             check(FwpmEngineOpen0(ptr::null(), RPC_C_AUTHN_DEFAULT as u32, ptr::null(), &session, &mut engine))?;
         }
         Ok(Self(engine))
@@ -321,17 +325,6 @@ impl Engine {
         self.0
     }
 
-    /// What follows only counts from `commit` on, all of it at once. Without that, Windows takes it back.
-    fn begin(&self) -> io::Result<()> {
-        // SAFETY: the engine is open.
-        check(unsafe { FwpmTransactionBegin0(self.0, 0) })
-    }
-
-    fn commit(&self) -> io::Result<()> {
-        // SAFETY: the engine is open.
-        check(unsafe { FwpmTransactionCommit0(self.0) })
-    }
-
     fn add(&self, filter: &FWPM_FILTER0) -> io::Result<()> {
         // SAFETY: the engine is open, and all that the filter points to is there during the call.
         check(unsafe { FwpmFilterAdd0(self.0, filter, ptr::null_mut(), ptr::null_mut()) })
@@ -339,7 +332,7 @@ impl Engine {
 
     fn remove(&self, filter: &FWPM_FILTER0) -> io::Result<()> {
         // SAFETY: the engine is open.
-        check(unsafe { FwpmFilterDeleteById0(self.0, filter.filterId) })
+        ignoring(FILTER_NOT_FOUND, unsafe { FwpmFilterDeleteById0(self.0, filter.filterId) })
     }
 
     /// All filters for one kind of decision.
@@ -379,20 +372,11 @@ impl Engine {
         }
     }
 
-    /// Doorman's group gets the highest place that is free. All of it happens in one step, and the lasting filters go on.
-    fn renew_group(&self) -> io::Result<()> {
-        self.begin()?;
-        let filters = self.own_filters()?;
-        filters.iter().try_for_each(|filter| self.remove(filter))?;
-        self.remove_group()?;
-        self.add_group(GUID::from_u128(DOORMAN), u16::MAX, FWPM_SUBLAYER_FLAG_PERSISTENT)?;
-        filters.iter().filter(|filter| is_lasting(filter)).try_for_each(|filter| self.add(filter))?;
-        self.commit()
-    }
-
-    fn remove_group(&self) -> io::Result<()> {
+    /// Unless some filters are still in it.
+    fn remove_group(&self, number: u128) -> io::Result<()> {
         // SAFETY: the engine is open.
-        ignoring(SUBLAYER_NOT_FOUND, unsafe { FwpmSubLayerDeleteByKey0(self.0, &GUID::from_u128(DOORMAN)) })
+        let error = unsafe { FwpmSubLayerDeleteByKey0(self.0, &GUID::from_u128(number)) };
+        if error == IN_USE { Ok(()) } else { ignoring(SUBLAYER_NOT_FOUND, error) }
     }
 
     fn add_group(&self, group: GUID, weight: u16, flags: u32) -> io::Result<()> {
@@ -438,7 +422,7 @@ impl OwnFilters {
 }
 
 pub(super) fn is_own(filter: &FWPM_FILTER0) -> bool {
-    number(&filter.subLayerKey) == DOORMAN
+    DOORMAN.contains(&number(&filter.subLayerKey))
 }
 
 fn is_lasting(filter: &FWPM_FILTER0) -> bool {
@@ -477,7 +461,7 @@ pub fn groups() -> io::Result<String> {
         groups.entry((Reverse(weight), group)).or_default()[action] += 1;
     }
     let lines = groups.iter().map(|((Reverse(weight), group), [permit, block, other])| {
-        let by = if *group == DOORMAN { "Doorman" } else { "others" };
+        let by = if DOORMAN.contains(group) { "Doorman" } else { "others" };
         format!("{weight:04x} {group:032x} {by}: {permit} permit, {block} block, {other} other\n")
     });
     Ok(lines.collect())
