@@ -3,6 +3,7 @@
 mod files;
 mod processes;
 mod service;
+mod signature;
 
 pub use service::{quit, start};
 
@@ -15,10 +16,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use doorman::{
-    ACTIVITY_SOCKET, Action, Answer, AppPath, Check, Connection, Countries, Country, Download, Firewall, Flow,
-    Hostname, ListAddress, LocalClient, LocalListener, Moment, NearbyRule, NotChanged, OlderConnection, Origin,
-    Problems, Profiles, Question, Range, Router, RulesFile, Server, Signer, Stopped, System, Unverified, WayOut,
-    countries_path, note_problems, problems_path, records_path, refuse_quic, rules_path,
+    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Countries, Country, Download, Firewall, Flow, Hostname,
+    ListAddress, LocalClient, LocalListener, Moment, NearbyRule, NotChanged, OlderConnection, Origin, Problems,
+    Profiles, Question, Range, Router, RulesFile, Server, Signer, Stopped, System, WayOut, countries_path,
+    note_problems, problems_path, records_path, refuse_quic, rules_path,
 };
 use doorman_network::packet::Ends;
 use doorman_network::routes::Prefix;
@@ -56,8 +57,8 @@ impl System for ThisPc {
         own_addresses().contains(&address)
     }
 
-    fn signer(&self, _: &Origin) -> Signer {
-        Unverified::Unavailable { check: Check::Process, code: 0 }.into()
+    fn signer(&self, origin: &Origin) -> Signer {
+        signature::signer(origin.app.as_str())
     }
 
     fn own_app(&self, _: &LocalClient) -> Option<[u32; 8]> {

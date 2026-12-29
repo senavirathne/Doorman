@@ -18,7 +18,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use doorman::{ACTIVITY_SOCKET, Activity, AppPath, Days, Log, LoggedConnection, PlaceUse};
+use doorman::{ACTIVITY_SOCKET, Activity, AppPath, Days, Log, LoggedConnection, PlaceUse, Signer, Unverified};
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
 use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
@@ -250,6 +250,25 @@ fn shows_the_latest_connections() {
     let last = log.iter().rfind(|connection| connection.program.as_str().eq_ignore_ascii_case(CURL)).unwrap();
     assert_eq!(last.url().as_deref(), Some("http://example.com/page"));
     assert!(last.started_by.starts_with(&this_program()), "{last}");
+}
+
+/// Most of Windows' own programs are signed together, in a catalog.
+#[test]
+#[ignore = "takes over the network"]
+fn knows_who_has_signed_a_program() {
+    let _doorman = Doorman::start("");
+    assert_loads("http://example.com");
+    assert!(loads_with_dotnet("http://example.com"));
+    request("1.1.1.1:80").unwrap();
+    let log: Vec<LoggedConnection> = Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap().collect();
+    let signer = |program: &str| {
+        let last = log.iter().rfind(|connection| connection.program.as_str().eq_ignore_ascii_case(program)).unwrap();
+        last.signer.clone().unwrap()
+    };
+    let microsoft = signer(CURL);
+    assert!(matches!(&microsoft, Signer::Developer { name, .. } if name == "Microsoft Corporation"), "{microsoft}");
+    assert_eq!(signer(POWERSHELL), microsoft);
+    assert_eq!(signer(&this_program()), Unverified::Unsigned.into());
 }
 
 fn data_used_by_curl() -> u64 {

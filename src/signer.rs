@@ -7,6 +7,8 @@ use std::io;
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use sha2::{Digest, Sha256};
+
 use crate::{AppPath, Invalid};
 
 const FILE: &str = "signers";
@@ -88,12 +90,15 @@ impl Signer {
     pub fn developer(certificate: &str, team: &str) -> Self {
         let name = certificate.split_once(": ").map_or("App Store", |(_, name)| name);
         let name = name.rsplit_once(" (").map_or(name, |(name, _)| name);
-        let is_plain = |letter: &char| !letter.is_control();
-        let words = name.split_whitespace().map(|word| word.chars().filter(is_plain).collect::<String>());
-        Self::Developer {
-            name: words.collect::<Vec<_>>().join(" "),
-            team: team.replace(|letter: char| !letter.is_ascii_alphanumeric(), ""),
-        }
+        Self::Developer { name: plain(name), team: team.replace(|letter: char| !letter.is_ascii_alphanumeric(), "") }
+    }
+
+    /// From a certificate on Windows, which has no number for a developer. So one is made from what stays the same in the next
+    /// certificate: the name of the company, and its town, state and country.
+    pub fn publisher(name: &str, place: [&str; 3]) -> Self {
+        let digest = Sha256::digest([&[name][..], &place].concat().join("\n"));
+        let team = digest[..5].iter().map(|byte| format!("{byte:02X}")).collect();
+        Self::Developer { name: plain(name), team }
     }
 
     /// The certificate of a developer can be a new one, and the error of an invalid signature another one.
@@ -106,7 +111,44 @@ impl Signer {
     }
 }
 
+/// On one line, and without anything that nobody sees.
+fn plain(name: &str) -> String {
+    let is_plain = |letter: &char| !letter.is_control();
+    let words = name.split_whitespace().map(|word| word.chars().filter(is_plain).collect::<String>());
+    words.collect::<Vec<_>>().join(" ")
+}
+
 impl Unverified {
+    /// What an error of Windows says about the program.
+    pub fn because_of_windows(check: Check, code: i32) -> Self {
+        // From <winerror.h>
+        const UNSIGNED: [u32; 3] = [
+            0x800b_0100, // no signature
+            0x800b_0001, // nobody knows how such a file would be signed
+            0x800b_0003,
+        ];
+        const INVALID: [u32; 4] = [
+            0x8009_6010, // the program has been changed
+            0x800b_010c, // the certificate has been taken back
+            0x800b_0111, // Windows, or the owner of the PC, doesn't trust it
+            0x800b_0004,
+        ];
+        const UNTRUSTED: [u32; 6] = [
+            0x800b_0109, // nobody confirms the certificate
+            0x800b_010a,
+            0x800b_0112,
+            0x800b_0101, // it has expired, and nobody says when the program was signed
+            0x800b_0110, // it isn't for programs
+            0x8009_2026, // it is too weak
+        ];
+        match code.cast_unsigned() {
+            code if UNSIGNED.contains(&code) => Self::Unsigned,
+            code if UNTRUSTED.contains(&code) => Self::Certificate,
+            invalid if INVALID.contains(&invalid) => Self::Invalid { check, code },
+            _ => Self::Unavailable { check, code },
+        }
+    }
+
     /// What an error of Apple's framework says about the program. Most say something about the check only.
     pub fn because(check: Check, code: i32) -> Self {
         // From <Security/CSCommon.h>, and the last one from <Security/cssmapple.h>

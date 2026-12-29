@@ -83,3 +83,37 @@ fn a_certificate_names_the_developer() {
     assert_eq!(name("Apple Mac OS Application Signing"), "App Store (G7HH3F8CAK)");
     assert_eq!(name("Developer ID Application: \u{7}Tab\there (G7HH3F8CAK)"), "Tab here (G7HH3F8CAK)");
 }
+
+/// Windows has no number for a developer. A new certificate of the same company has to count as the same signer.
+#[test]
+fn a_publisher_on_windows_is_recognized_again() {
+    let mozilla = Signer::publisher("Mozilla Corporation", ["San Francisco", "California", "US"]);
+    assert_eq!(mozilla, Signer::publisher("Mozilla Corporation", ["San Francisco", "California", "US"]));
+    let others = [
+        ("Mozilla Corporation", ["San Francisco", "California", "DE"]),
+        ("Mozilla Corp", ["San Francisco", "California", "US"]),
+    ];
+    for (name, place) in others {
+        assert_ne!(mozilla, Signer::publisher(name, place));
+    }
+    let text = mozilla.to_string();
+    assert!(
+        text.starts_with("Mozilla Corporation (") && text.len() == "Mozilla Corporation (0123456789)".len(),
+        "{text}"
+    );
+    assert_eq!(text.parse(), Ok(mozilla), "it can be saved");
+}
+
+#[test]
+fn an_error_of_windows_says_what_is_wrong() {
+    let because = |code: u32| Unverified::because_of_windows(Check::Program, code.cast_signed());
+    assert_eq!(because(0x800b_0100), Unverified::Unsigned);
+    assert_eq!(because(0x800b_0109), Unverified::Certificate);
+    assert!(
+        matches!(because(0x8009_6010), Unverified::Invalid { check: Check::Program, .. }),
+        "somebody has changed it"
+    );
+    let busy = because(0x8007_0020);
+    assert!(matches!(busy, Unverified::Unavailable { .. }), "another program uses the file, which says nothing");
+    assert!(!Signer::from(busy).is_conclusive());
+}
