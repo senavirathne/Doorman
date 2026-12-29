@@ -34,12 +34,13 @@ use std::{mem, panic, ptr};
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, COUNTRIES, Connection, Countries, Country, Download, Firewall, Flow,
-    Hostname, ListAddress, LocalClient, LocalListener, Mac, Moment, NotChanged, OlderConnection, Origin, PROBLEMS,
-    Problems, Profiles, Question, Router, RulesFile, Server, Signer, WayOut, refuse_quic, without_details,
+    Hostname, ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, PROBLEMS, Problems,
+    Profiles, Question, Router, RulesFile, Server, Signer, System, WayOut, connect_from, refuse_quic, usual_source,
+    without_details,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::io::DuplexStream;
-use tokio::net::{TcpListener, UdpSocket};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
@@ -49,9 +50,13 @@ const RECORDS: &str = "/var/db/doorman";
 
 struct ThisMac;
 
-impl Mac for ThisMac {
-    fn origin(&self, app_end: SocketAddr) -> io::Result<Option<Origin>> {
-        processes::origin(app_end)
+impl System for ThisMac {
+    async fn connect(&self, from: Option<IpAddr>, to: SocketAddr) -> io::Result<TcpStream> {
+        connect_from(from, to).await
+    }
+
+    fn network(&self, from: Option<IpAddr>, to: SocketAddr) -> Option<String> {
+        networks::interface(from.or_else(|| usual_source(to))?)
     }
 
     fn signer(&self, origin: &Origin) -> Signer {
@@ -145,8 +150,8 @@ impl Mac for ThisMac {
         Ok((host.as_str(), 0).to_socket_addrs()?.map(|address| address.ip()).collect())
     }
 
-    fn interface(&self, own_address: IpAddr) -> Option<String> {
-        networks::interface(own_address)
+    fn is_own_address(&self, address: IpAddr) -> bool {
+        networks::interface(address).is_some()
     }
 
     fn page(&self, address: &str) -> io::Result<Vec<u8>> {
@@ -239,8 +244,8 @@ async fn guard(rules: RulesFile) -> io::Result<()> {
     log("started");
     tokio::spawn(firewall.clone().follow_app());
     tokio::select! {
-        () = firewall.clone().guard(tcp_v4) => {}
-        () = firewall.clone().guard(tcp_v6) => {}
+        () = firewall.clone().guard(tcp_v4, processes::origin) => {}
+        () = firewall.clone().guard(tcp_v6, processes::origin) => {}
         () = firewall.clone().answer_requests(requests) => {}
         () = firewall.clone().watch() => {}
         () = firewall.clone().watch_flows() => {}

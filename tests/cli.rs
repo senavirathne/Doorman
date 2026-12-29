@@ -112,7 +112,7 @@ fn a_rule_that_is_over_already_changes_nothing() {
         "limit Default 1 GB until 2020-01-01 10:00",
         "do 'block /usr/bin/curl' 'block /usr/bin/curl until 2020-01-01 10:00'",
     ] {
-        let words = shell_words::split(command).unwrap();
+        let words = command_line::split(command).unwrap();
         let output = folder.doorman(&words.iter().map(String::as_str).collect::<Vec<_>>());
         assert!(!output.status.success(), "{command}");
         assert_eq!(fs::read_to_string(folder.rules()).unwrap(), rule, "{command}");
@@ -207,7 +207,7 @@ fn says_which_part_of_a_web_address_it_uses() {
 fn says_that_no_app_is_there_yet() {
     let folder = Folder::new("missing-app");
     let said = |command: &str| {
-        let words = shell_words::split(command).unwrap();
+        let words = command_line::split(command).unwrap();
         let output = folder.doorman(&words.iter().map(String::as_str).collect::<Vec<_>>());
         assert!(output.status.success(), "{command}: {}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8(output.stdout).unwrap()

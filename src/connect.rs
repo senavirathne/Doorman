@@ -16,33 +16,24 @@ const HEAD_START: Duration = Duration::from_millis(400);
 /// Then the app hears that nothing answers. macOS would try for 75 seconds.
 const PATIENCE: Duration = Duration::from_secs(20);
 
-/// A way to a server.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Route {
-    /// This computer's own address. It decides through which network the data goes, such as a VPN.
-    pub(crate) from: IpAddr,
-    pub(crate) to: SocketAddr,
-}
-
-impl Route {
-    async fn connect(self) -> io::Result<TcpStream> {
-        let socket = if self.to.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
-        socket.bind(SocketAddr::new(self.from, 0))?;
-        socket.connect(self.to).await
-    }
-}
-
-/// Uses the first route, unless it fails or takes long. Then the others get a chance too, and what answers first counts.
-/// Nobody has to find them before that.
-pub(crate) async fn connect(first: Route, others: impl Future<Output = Vec<Route>>) -> io::Result<TcpStream> {
-    let direct = first.connect();
+/// Uses the first address, unless it fails or takes long. Then the others get a chance too, and what answers first counts.
+/// Nobody has to find them before that. The function tries one of them.
+pub(crate) async fn connect<Attempt>(
+    first: SocketAddr,
+    others: impl Future<Output = Vec<SocketAddr>>,
+    attempt: impl Fn(SocketAddr) -> Attempt,
+) -> io::Result<TcpStream>
+where
+    Attempt: Future<Output = io::Result<TcpStream>> + Send + 'static,
+{
+    let direct = attempt(first);
     tokio::pin!(direct);
     let failure = match timeout(HEAD_START, &mut direct).await {
         Ok(Ok(server)) => return Ok(server),
         Ok(Err(error)) => Some(error),
         Err(_) => None, // it goes on trying
     };
-    let others = async { first_that_works(others.await.into_iter().map(Route::connect)).await };
+    let others = async { first_that_works(others.await.into_iter().map(attempt)).await };
     let server = timeout(PATIENCE, async {
         tokio::select! {
             Ok(server) = &mut direct, if failure.is_none() => Some(server),
@@ -80,6 +71,16 @@ where
             _ => {} // it goes on trying
         }
     }
+}
+
+/// Connects from one of this computer's own addresses, or from the usual one. It decides through which network the data goes,
+/// such as a VPN.
+pub async fn connect_from(from: Option<IpAddr>, to: SocketAddr) -> io::Result<TcpStream> {
+    let socket = if to.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
+    if let Some(from) = from {
+        socket.bind(SocketAddr::new(from, 0))?;
+    }
+    socket.connect(to).await
 }
 
 /// The own address that this computer uses for a server. This sends nothing.

@@ -350,7 +350,7 @@ async fn passes(address: &str, target: &str) -> Result<(), String> {
         assert!(back == data, "nothing gets lost or changed");
     }
     let look_up = async |host: Hostname| panic!("it is at an address, not at {host}");
-    let connected = proxy(address).connect(&to(target), look_up, no_tls).await;
+    let connected = proxy(address).connect(&to(target), look_up, TcpStream::connect::<SocketAddr>, no_tls).await;
     match connected.map_err(|error| error.to_string())? {
         ServerStream::Tcp(stream) => talk(stream).await,
         ServerStream::Pipe(stream) => talk(stream).await,

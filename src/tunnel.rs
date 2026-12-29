@@ -76,22 +76,24 @@ impl fmt::Display for Target {
 }
 
 impl Proxy {
-    /// Connects to the target. The functions look up the addresses of the proxy's name, and connect to one of them with TLS,
-    /// where the certificate has to be for a name. An error says what is wrong with the proxy, such as `it doesn’t accept
+    /// Connects to the target. The functions look up the addresses of the proxy's name, and connect to one of them, also with
+    /// TLS, where the certificate has to be for a name. An error says what is wrong with the proxy, such as `it doesn’t accept
     /// the name and password`.
-    pub async fn connect<Tls>(
+    pub async fn connect<Plain, Tls>(
         &self,
         target: &Target,
         look_up: impl AsyncFnOnce(Hostname) -> io::Result<Vec<IpAddr>>,
+        plain: impl Fn(SocketAddr) -> Plain,
         with_tls: impl Fn(SocketAddr, String) -> Tls,
     ) -> io::Result<ServerStream>
     where
+        Plain: Future<Output = io::Result<TcpStream>> + Send + 'static,
         Tls: Future<Output = io::Result<DuplexStream>> + Send + 'static,
     {
         let connected = timeout(PATIENCE, async {
             let addresses = self.addresses(look_up).await?;
             let Some(name) = &self.certificate else {
-                let connected = first_that_works(addresses.into_iter().map(TcpStream::connect)).await;
+                let connected = first_that_works(addresses.into_iter().map(plain)).await;
                 let mut stream = connected.map_err(|error| self.explain(error))?;
                 stream.set_nodelay(true)?;
                 greet(&mut stream, &self.protocol, target).await?;

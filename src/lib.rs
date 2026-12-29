@@ -84,7 +84,7 @@ pub use blocklists::{
 pub use calendar::{Day, Days, Moment};
 pub use changes::{Changes, how_to_go_back, read_list};
 pub use companies::{KnownHost, Ownership, Role, Source};
-pub use connect::usual_source;
+pub use connect::{connect_from, usual_source};
 pub use connection_log::{Log, LoggedConnection, script_of, short_names};
 pub use contacts::{Contact, Relation, Tallies, contacts_csv};
 pub use countries::{COUNTRIES, Countries, Country};
@@ -93,7 +93,7 @@ pub use download_speed::{AveragedOver, Downloaded};
 pub use explanation::{Advice, Cause, Explanation};
 pub use exported::{Exported, user_folder};
 pub use files::read_text;
-pub use firewall::{Answer, Firewall, Mac, Origin, Scope, Server};
+pub use firewall::{Answer, Firewall, Origin, Scope, Server, System};
 pub use flows::{Flow, OlderConnection, Stopped, connections, flows};
 pub use icons::{icon_in_header, image_type};
 pub use imitation::imitated;

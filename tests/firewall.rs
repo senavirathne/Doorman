@@ -14,10 +14,10 @@ use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, Country, DataUse, Day, DayUse,
     Days, Difference, Download, Downloaded, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress,
     ListName, ListSource, ListsInUse, LocalClient, LocalListener, LocalStream, Log, LogLimit, LogNotice, LogSize,
-    LoggedConnection, Mac, MailAddress, Moment, Network, NewLimit, News, NotChanged, OlderConnection, Origin, OwnLists,
+    LoggedConnection, MailAddress, Moment, Network, NewLimit, News, NotChanged, OlderConnection, Origin, OwnLists,
     Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, REPORT_ADDRESS, Router, RulesFile,
-    Scope, Server, Settings, Signer, Site, Snapshot, Snapshots, Stopped, StreamingSites, Subject, Unverified,
-    WarningKind, WayOut, command_line, read_text, summarize, uninstalled_text, user_folder,
+    Scope, Server, Settings, Signer, Site, Snapshot, Snapshots, Stopped, StreamingSites, Subject, System, Unverified,
+    WarningKind, WayOut, command_line, connect_from, read_text, summarize, uninstalled_text, user_folder, usual_source,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, copy_bidirectional, duplex};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
@@ -27,6 +27,8 @@ use tokio::time::timeout;
 
 /// Who was asked, and what.
 type Asked = (Option<u32>, Question);
+/// From an own address, or from the usual one, to a server.
+type Route = (Option<IpAddr>, SocketAddr);
 
 /// Every connection comes from this app, at first curl, and wants to reach `server`.
 #[derive(Clone)]
@@ -86,6 +88,8 @@ struct FakeMac {
     looks: Arc<AtomicU32>,
     /// The bytes that are left on the disk.
     free_space: Arc<AtomicU64>,
+    /// How Doorman has connected.
+    connected: Arc<Mutex<Vec<Route>>>,
 }
 
 /// What Doorman has told the person at the Mac, until it's over.
@@ -99,6 +103,12 @@ impl FakeMac {
         self.notices.lock().unwrap().iter().map(|notice| notice.title.clone()).collect()
     }
 
+    fn origin(&self) -> io::Result<Option<Origin>> {
+        let address = self.server.ok_or_else(|| io::Error::other("no such process"))?;
+        let (app, processes) = (self.app.lock().unwrap().parse().ok(), self.processes.lock().unwrap().clone());
+        Ok(app.map(|app| Origin { app, started_by: "/bin/zsh".into(), processes, address }))
+    }
+
     /// If nobody closes one.
     fn open_notices(&self) -> Vec<String> {
         let notices = self.notices.lock().unwrap();
@@ -106,7 +116,7 @@ impl FakeMac {
     }
 }
 
-impl Mac for FakeMac {
+impl System for FakeMac {
     fn approve(&self, user: Option<u32>, question: &Question, is_over: &dyn Fn() -> bool) -> Result<(), NotChanged> {
         self.questions.lock().unwrap().push((user, question.clone()));
         while self.thinks.load(Ordering::Relaxed) {
@@ -130,12 +140,6 @@ impl Mac for FakeMac {
     fn uninstall(&self, everything: bool) -> io::Result<()> {
         *self.uninstalled.lock().unwrap() = Some(everything);
         Ok(())
-    }
-
-    fn origin(&self, _client: SocketAddr) -> io::Result<Option<Origin>> {
-        let address = self.server.ok_or_else(|| io::Error::other("no such process"))?;
-        let (app, processes) = (self.app.lock().unwrap().parse().ok(), self.processes.lock().unwrap().clone());
-        Ok(app.map(|app| Origin { app, started_by: "/bin/zsh".into(), processes, address }))
     }
 
     fn signer(&self, _: &Origin) -> Signer {
@@ -185,8 +189,18 @@ impl Mac for FakeMac {
         Ok(self.addresses.lock().unwrap().clone())
     }
 
-    fn interface(&self, own_address: IpAddr) -> Option<String> {
+    async fn connect(&self, from: Option<IpAddr>, to: SocketAddr) -> io::Result<TcpStream> {
+        self.connected.lock().unwrap().push((from, to));
+        connect_from(from, to).await
+    }
+
+    fn network(&self, from: Option<IpAddr>, to: SocketAddr) -> Option<String> {
+        let own_address = from.or_else(|| usual_source(to))?;
         Some(self.interfaces.lock().unwrap().get(&own_address).cloned().unwrap_or("en0".into()))
+    }
+
+    fn is_own_address(&self, _: IpAddr) -> bool {
+        true
     }
 
     fn page(&self, address: &str) -> io::Result<Vec<u8>> {
@@ -366,6 +380,7 @@ impl Setup {
             older_connections: Arc::new(Mutex::new(Some(Vec::new()))),
             looks: Arc::default(),
             free_space: Arc::new(AtomicU64::new(100_000_000_000)),
+            connected: Arc::default(),
         };
         Self::start(mac, path).await
     }
@@ -384,7 +399,8 @@ impl Setup {
         tokio::spawn(firewall.clone().watch_flows());
         tokio::spawn(firewall.clone().follow_app());
         tokio::spawn(firewall.clone().keep_blocklists());
-        tokio::spawn(firewall.clone().guard(listener));
+        let system = mac.clone();
+        tokio::spawn(firewall.clone().guard(listener, move |_| system.origin()));
         Self { mac, rules, socket, usage, address, firewall }
     }
 
@@ -436,7 +452,7 @@ impl Setup {
 
     /// As when someone runs `doorman` with these words.
     async fn change(&self, words: &str) -> Result<String, String> {
-        let (socket, words) = (self.socket.clone(), shell_words::split(words).unwrap());
+        let (socket, words) = (self.socket.clone(), command_line::split(words).unwrap());
         let result = spawn_blocking(move || doorman::change(socket, &words)).await.unwrap();
         result.map_err(|problem| problem.to_string())
     }
@@ -671,6 +687,43 @@ async fn relays_an_allowed_connection_unchanged() {
     let setup = Setup::new("allow * *\n", Some(echo_server().await), &[]).await;
     let sent: Vec<u8> = (0..8_000_000u32).map(|number| (number % 251) as u8).collect();
     assert!(exchange(setup.connect().await, &sent).await.unwrap() == sent);
+}
+
+/// On Windows, the network hands each connection over with its app. Nobody has to look for that.
+#[tokio::test]
+async fn takes_over_a_connection_with_its_app() {
+    let server = echo_server().await;
+    let setup = Setup::new("allow * *\nblock C:\\Program Files\\Tool\\tool.exe *\n", None, &[]).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let exchange_as = async |program: &str| {
+        let (app, taken) = tokio::join!(TcpStream::connect(listener.local_addr().unwrap()), listener.accept());
+        let (taken, app_end) = taken.unwrap();
+        let program = program.parse().unwrap();
+        let origin = Origin { app: program, started_by: String::new(), processes: Vec::new(), address: server };
+        tokio::spawn(setup.firewall.clone().handle(taken, app_end, || Ok(Some(origin))));
+        exchange(app.unwrap(), b"hello").await
+    };
+    assert_eq!(exchange_as(r"C:\Windows\System32\curl.exe").await.unwrap(), b"hello");
+    assert!(exchange_as(r"C:\Program Files\Tool\tool.exe").await.is_err());
+    let expected = [
+        format!(r"block C:\Program Files\Tool\tool.exe {server}"),
+        format!(r"allow C:\Windows\System32\curl.exe {server}"),
+    ];
+    assert_eq!(setup.recent().await, expected);
+}
+
+/// On Windows, a plain connection of Doorman's own would come back to it.
+#[tokio::test]
+async fn leaves_every_connection_to_the_system() {
+    let (server, (port, _)) = (echo_server().await, socks_proxy().await);
+    let setup = Setup::new("allow * *\n", Some(server), &[]).await;
+    assert!(exchange(setup.connect().await, b"hello").await.is_ok());
+    setup.change(&format!("proxy add work socks5://127.0.0.1:{port}")).await.unwrap();
+    setup.change("proxy use work *").await.unwrap();
+    assert!(exchange(setup.connect().await, b"hello").await.is_ok());
+    let here = IpAddr::from(Ipv4Addr::LOCALHOST);
+    let expected = [(Some(here), server), (None, SocketAddr::new(here, port))];
+    assert_eq!(*setup.mac.connected.lock().unwrap(), expected, "a proxy is reached the usual way");
 }
 
 #[tokio::test]
