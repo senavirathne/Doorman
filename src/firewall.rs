@@ -1393,6 +1393,7 @@ impl<M: Mac> Firewall<M> {
 
     async fn serve(self: &Arc<Self>, app: &mut TcpStream) -> io::Result<()> {
         let app_end = app.peer_addr()?;
+        app.set_nodelay(true)?; // macOS refuses that once both sides have finished
         let firewall = self.clone();
         let origin = spawn_blocking(move || firewall.mac.origin(app_end)).await?.inspect_err(|error| {
             let (reason, found) = without_details(error);
@@ -1436,7 +1437,7 @@ impl<M: Mac> Firewall<M> {
         };
         // The site must not see this Mac if it needs a proxy.
         if first_bytes.is_empty() && WEB_PORTS.contains(&address.port()) && way().depends_on_site {
-            if !speaks(app).await {
+            if !speaks(app).await? {
                 return Ok(None);
             }
             let (first_bytes, host) = read_first_bytes(app).await?;
@@ -1831,14 +1832,14 @@ async fn read_first_bytes(app: &mut TcpStream) -> io::Result<(Vec<u8>, Option<Ho
 async fn app_speaks_first(app: &mut TcpStream, server: &mut ServerStream) -> io::Result<bool> {
     let has_server_spoken = tokio::select! {
         biased;
-        is_app = speaks(app) => return Ok(is_app),
-        is_server = server.speaks() => is_server,
+        is_app = speaks(app) => return is_app,
+        is_server = server.speaks() => is_server?,
     };
     if has_server_spoken {
         return Ok(false);
     }
     app.shutdown().await?; // the server has left without a word, but the app may still speak
-    Ok(speaks(app).await)
+    speaks(app).await
 }
 
 /// Where the bytes of a connection are added up.
@@ -1857,7 +1858,6 @@ async fn relay(
     pace: &Pace,
     may_send: impl Fn(&[u8]) -> bool,
 ) -> io::Result<()> {
-    app.set_nodelay(true)?;
     match server {
         ServerStream::Tcp(mut server) => {
             server.set_nodelay(true)?;
