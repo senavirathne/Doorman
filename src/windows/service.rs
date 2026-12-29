@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use doorman::{ACTIVITY_SOCKET, Activity};
 use doorman_network::windows::{Stop, wide};
 use windows_sys::Win32::Foundation::{
     ERROR_CALL_NOT_IMPLEMENTED, ERROR_FAILED_SERVICE_CONTROLLER_CONNECT, ERROR_SERVICE_ALREADY_RUNNING,
@@ -125,24 +124,20 @@ unsafe extern "system" fn on_console(_: u32) -> BOOL {
 /// Stops the firewall, which puts the network back. It stays installed, so it is back when Windows restarts.
 pub fn quit() -> io::Result<()> {
     let service = Handle::of_service(SERVICE_STOP | SERVICE_QUERY_STATUS)?;
+    // Windows doesn't let a service stop while it starts.
+    wait_until(|| Ok(service.state()? != SERVICE_START_PENDING), "the firewall doesn't start")?;
     let mut status = SERVICE_STATUS::default();
     // SAFETY: the service is open, and Windows fills the status.
     if unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut status) } == 0 {
         let error = io::Error::last_os_error();
         return if error.raw_os_error() == Some(ERROR_SERVICE_NOT_ACTIVE as i32) { Ok(()) } else { Err(error) };
     }
-    let has_stopped = || {
-        let mut status = SERVICE_STATUS::default();
-        // SAFETY: as above.
-        unsafe { QueryServiceStatus(service.0, &mut status) };
-        status.dwCurrentState == SERVICE_STOPPED
-    };
-    wait_until(has_stopped, "the firewall doesn't stop")
+    wait_until(|| Ok(service.state()? == SERVICE_STOPPED), "the firewall doesn't stop")
 }
 
-/// Starts the firewall again. Returns once it answers.
+/// Starts the firewall again. Returns once it works.
 pub fn start() -> io::Result<()> {
-    let service = Handle::of_service(SERVICE_START)?;
+    let service = Handle::of_service(SERVICE_START | SERVICE_QUERY_STATUS)?;
     // SAFETY: the service is open, and gets no words.
     if unsafe { StartServiceW(service.0, 0, ptr::null()) } == 0 {
         let error = io::Error::last_os_error();
@@ -150,7 +145,12 @@ pub fn start() -> io::Result<()> {
             return Err(error);
         }
     }
-    wait_until(|| Activity::read(ACTIVITY_SOCKET).is_ok(), "the firewall doesn't start")
+    let problem = "the firewall doesn't start";
+    let is_running = || match service.state()? {
+        SERVICE_STOPPED => Err(io::Error::other(problem)),
+        state => Ok(state == SERVICE_RUNNING),
+    };
+    wait_until(is_running, problem)
 }
 
 struct Handle(SC_HANDLE);
@@ -167,6 +167,13 @@ impl Handle {
     fn of(handle: SC_HANDLE) -> io::Result<Self> {
         if handle.is_null() { Err(io::Error::last_os_error()) } else { Ok(Self(handle)) }
     }
+
+    fn state(&self) -> io::Result<u32> {
+        let mut status = SERVICE_STATUS::default();
+        // SAFETY: the service is open, and Windows fills the status.
+        let result = unsafe { QueryServiceStatus(self.0, &mut status) };
+        if result == 0 { Err(io::Error::last_os_error()) } else { Ok(status.dwCurrentState) }
+    }
 }
 
 impl Drop for Handle {
@@ -176,13 +183,13 @@ impl Drop for Handle {
     }
 }
 
-fn wait_until(condition: impl Fn() -> bool, problem: &str) -> io::Result<()> {
+fn wait_until(condition: impl Fn() -> io::Result<bool>, problem: &str) -> io::Result<()> {
     let start = Instant::now();
-    while !condition() {
+    while !condition()? {
         if start.elapsed() > PATIENCE {
             return Err(io::Error::other(problem));
         }
-        sleep(Duration::from_millis(200));
+        sleep(Duration::from_millis(50));
     }
     Ok(())
 }
