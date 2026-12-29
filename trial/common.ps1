@@ -35,9 +35,9 @@ function Start-Trial([string]$name, [string[]]$words) {
     $process
 }
 
-function Stop-Doorman($process) {
+function Stop-Doorman($process, [int]$seconds = 5) {
     & $trial stop
-    if (-not $process.WaitForExit(15000)) { throw "Doorman doesn't end" }
+    if (-not $process.WaitForExit($seconds * 1000)) { throw "Doorman doesn't end" }
 }
 
 # Asks a server of the test network for its page. The name decides which site that is.

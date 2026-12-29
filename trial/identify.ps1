@@ -9,6 +9,7 @@ function Show-Results([string]$what, [int]$right, [int]$wrong, [int]$unknown) {
 
 # Twelve apps at once, with 25 sites each. As on the internet, many sites have the same address. Each name says which app
 # has asked for it.
+$folder = (Resolve-Path $out).Path
 $apps = 1..12 | ForEach-Object { Copy-Item $curl "$out/app-$_.exe" -Force; (Resolve-Path "$out/app-$_.exe").Path }
 function Test-Apps([string]$what, [string]$scheme, [string[]]$addresses) {
     $port = if ($scheme -eq 'https') { 443 } else { 80 }
@@ -24,15 +25,18 @@ function Test-Apps([string]$what, [string]$scheme, [string[]]$addresses) {
         Start-Process $app '--parallel', '--parallel-immediate', '--silent', '--max-time', 3, '--config', "$out/$name.cfg" -RedirectStandardOutput "$out/$name.txt" -PassThru -NoNewWindow
     }
     $started | Wait-Process -Timeout 60
-    Start-Sleep 7 # the log waits for Windows' own events
-    $lines = @(Get-Log | Select-Object -Skip $before | Select-String "^tcp`t" | ForEach-Object { , ($_.Line -split "`t") })
-    $sites = $lines | Where-Object { $_[3] -match '^site-\d+\.(app-\d+)\.test$' } | ForEach-Object { @{ site = $_[3]; app = $_[1]; right = "$out\$($Matches[1]).exe" } }
-    $right = @($sites | Where-Object { $_.app -eq (Resolve-Path $_.right).Path }).Count
-    $unknown = @($sites | Where-Object { $_.app -eq '?' }).Count
-    Show-Results "$what, apps of $($sites.Count) connections" $right ($sites.Count - $right - $unknown) $unknown
-    $different = @($sites.site | Sort-Object -Unique).Count
-    $unknown = @($lines | Where-Object { $_[3] -eq '?' -and $_[1] -in $apps }).Count
-    Show-Results "$what, sites of 300 connections" $different (300 - $different - $unknown) $unknown
+    $lines = { @(Get-Log | Select-Object -Skip $before | Select-String "^tcp`t" | ForEach-Object { , ($_.Line -split "`t") } | Where-Object { $_[1] -in $apps -or $_[3] -match '\.app-\d+\.test$' }) }
+    $null = Wait-Until 20 { (& $lines).Count -ge 300 } # the log waits for Windows' own events
+    $apps_right = $sites_right = $wrong_apps = $wrong_sites = 0
+    foreach ($line in & $lines) {
+        $app, $site = $line[1], $line[3]
+        $name = if ($site -match '^site-\d+\.(app-\d+)\.test$') { $Matches[1] }
+        $is_app = $name -and $app -eq "$folder\$name.exe"
+        if ($is_app) { $apps_right++; $sites_right++ } elseif ($app -ne '?' -and $site -ne '?') { $wrong_apps++; $wrong_sites++; Write-Host "        $app at $site" }
+        elseif ($app -ne '?') { $apps_right++ } elseif ($site -ne '?') { $sites_right++ }
+    }
+    Show-Results "$what, apps of 300 connections" $apps_right $wrong_apps (300 - $apps_right - $wrong_apps)
+    Show-Results "$what, sites of 300 connections" $sites_right $wrong_sites (300 - $sites_right - $wrong_sites)
 }
 
 Write-Host '== Twelve apps at once, 25 sites each'

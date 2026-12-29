@@ -144,7 +144,11 @@ Measure-Change 'everything gets blocked that no rule allows' { Set-Default Block
 Check 'an app with a rule still gets through' { Wait-Until 5 { Test-App 'allowed' } }
 Start-Sleep 3
 Get-Log | Select-String '^rules of others' | ForEach-Object { Write-Host "        $_" }
-Stop-Doorman $doorman
+$start = Get-Date
+& $trial stop
+Check 'when Doorman ends, apps get out at once' { Start-Sleep 1; Test-App 'allowed' }
+$null = $doorman.WaitForExit(60000)
+Write-Host "        Doorman has cleaned up after $([int]((Get-Date) - $start).TotalSeconds) s"
 
 $world.Kill()
 exit $failed

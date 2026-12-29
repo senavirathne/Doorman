@@ -18,10 +18,11 @@ pub struct Guard<'a> {
     settings: &'a Settings,
     adapter: u64,
     address: IpAddr,
+    /// All filters except for the copies, and what they were made from. At the end, they go first, so that apps get out again at
+    /// once. With thousands of copies, Windows needs seconds to remove those.
+    own: Option<(Situation, Filters)>,
     /// What others say about connections through Doorman.
     copies: Option<Copies>,
-    /// All other filters, and what they were made from.
-    own: Option<(Situation, Filters)>,
 }
 
 /// What the other filters depend on.

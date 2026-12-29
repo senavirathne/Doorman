@@ -15,10 +15,14 @@ function Measure-Others([string]$what, [string[]]$words) {
     Check ("{0}: {1} of {2} small packets lost, slowest 5 % {3:0.0} ms, download {4:0} Mbit/s" -f $what, $answers.lost, $answers.sent, $answers.slow, $speed) { $page -and $answers.lost -le 2 -and $answers.slow -lt 25 -and $speed -gt 200 }
 }
 
+$paused = @(4, 100), @(50, 1)
+# Data that an app doesn't read stays in the adapter on Windows Server, until that is full. Windows 11 doesn't do that.
+if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { $paused += , @(300, 0) } else { Write-Host '300 apps are only for Windows 11' }
+
 foreach ($when in 'without', 'with') {
     Write-Host "== $when Doorman"
     if ($when -eq 'with') { $doorman = Start-Trial doorman (@('run') + $scope + '--seconds', 500) }
-    foreach ($pair in @(4, 100), @(50, 1), @(300, 0)) {
+    foreach ($pair in $paused) {
         Measure-Others "$($pair[0]) apps have stopped reading after $($pair[1]) MB" 'pause', '198.18.0.10', $pair[0], $pair[1], 30
     }
     foreach ($count in 1, 4, 20, 100) { Measure-Others "$count servers have stopped reading" 'stall', '198.18.0.10', $count, 30 }
