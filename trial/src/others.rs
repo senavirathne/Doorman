@@ -5,6 +5,9 @@
 //! Each of them has groups of rules. In a group, the first rule that holds decides, and a connection needs every group. In
 //! Doorman's own group, it is one list for all of them.
 
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap};
+
 /// An adapter over which connections leave without Doorman.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Exit {
@@ -106,8 +109,35 @@ pub struct Combined<T> {
 /// Blocks whatever one of the groups blocks.
 pub fn combine<T: Clone>(groups: Vec<Vec<Rule<T>>>) -> Combined<T> {
     let mut combined = Combined { always_blocked: Vec::new(), rules: Vec::new(), is_exact: true };
-    combined.add(&[], groups);
+    let shorter = |group: Vec<Rule<T>>| group.chunk_by(|one, next| one.blocks == next.blocks).flat_map(join).collect();
+    combined.add(&[], groups.into_iter().map(shorter).collect());
     combined
+}
+
+/// Rules that only differ in one field, such as the app, become one. Windows needs seconds to change thousands of them. All of
+/// these have to block, or all have to permit, so that their order doesn't matter.
+fn join<T: Clone>(rules: &[Rule<T>]) -> Vec<Rule<T>> {
+    let fields: BTreeSet<u128> = rules.iter().flat_map(|rule| &rule.conditions).map(|it| it.field).collect();
+    let mut rules = rules.to_vec();
+    for field in fields {
+        let mut joined: Vec<Rule<T>> = Vec::new();
+        let mut places: HashMap<Vec<Condition<()>>, usize> = HashMap::new();
+        for rule in rules {
+            let (about, others): (Vec<_>, Vec<_>) =
+                rule.outline().conditions.into_iter().partition(|it| it.field == field);
+            let is_clear = !about.is_empty() && !about.iter().any(|it| matches!(it.values, Values::Unclear(_)));
+            match places.entry(others) {
+                Entry::Occupied(place) if is_clear => joined[*place.get()].add(rule, field),
+                Entry::Vacant(place) if is_clear => {
+                    place.insert(joined.len());
+                    joined.push(rule);
+                }
+                _ => joined.push(rule),
+            }
+        }
+        rules = joined;
+    }
+    rules
 }
 
 impl<T: Clone> Combined<T> {
@@ -180,6 +210,20 @@ fn clearest<T: Clone>(groups: &[Vec<Rule<T>>]) -> usize {
 }
 
 impl<T: Clone> Rule<T> {
+    /// The other one only differs in this field. Windows needs all conditions about the same field next to each other.
+    fn add(&mut self, other: Self, field: u128) {
+        const AND_OTHERS: &str = " and others";
+        if self.name != other.name && !self.name.ends_with(AND_OTHERS) {
+            self.name.push_str(AND_OTHERS);
+        }
+        let end = self.conditions.iter().rposition(|it| it.field == field).map_or(0, |last| last + 1);
+        let is_new = |it: &Condition<T>| {
+            !self.conditions.iter().any(|known| (known.field, &known.values) == (it.field, &it.values))
+        };
+        let new: Vec<_> = other.conditions.into_iter().filter(|it| it.field == field && is_new(it)).collect();
+        self.conditions.splice(end..end, new);
+    }
+
     /// To compare it with another one.
     pub fn outline(&self) -> Rule<()> {
         let conditions =

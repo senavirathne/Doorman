@@ -201,6 +201,37 @@ fn doorman_says_if_it_cannot_combine_them() {
     assert!(!combine(vec![group(1), group(3)]).is_exact);
 }
 
+/// Windows needs seconds to change thousands of rules.
+#[test]
+fn rules_that_only_differ_in_the_app_become_one() {
+    let firewall = vec![block(&[app(1)]), block(&[app(2)]), permit(&[app(3)]), permit(&[app(4)]), block(&[])];
+    let all = combine(vec![firewall]);
+    assert_eq!(all.always_blocked, [block(&[app(1), app(2)])]);
+    assert_eq!(all.rules, [permit(&[app(3), app(4)]), block(&[]), permit(&[])]);
+    // Windows needs all conditions about the same field next to each other.
+    let at_port_80 = |number| block(&[app(number), ports(80, 80)]);
+    let all = combine(vec![vec![at_port_80(1), at_port_80(2)]]);
+    assert_eq!(all.always_blocked, [block(&[app(1), app(2), ports(80, 80)])]);
+    let named = |name: &str, number| Rule { name: name.into(), ..block(&[app(number)]) };
+    let all = combine(vec![vec![named("a", 1), named("b", 2), named("c", 3)]]);
+    assert_eq!(all.always_blocked[0].name, "a and others");
+}
+
+#[test]
+fn other_rules_stay_as_they_are() {
+    let for_all = permit(&[ports(80, 80)]);
+    let group = vec![
+        permit(&[app(1), ports(53, 53)]),
+        permit(&[app(2), ports(80, 80)]),
+        for_all.clone(),
+        block(&[app(3)]),
+        permit(&[app(4), ports(53, 53)]),
+        block(&[]),
+    ];
+    let with_last = group.iter().cloned().chain([permit(&[])]);
+    assert_eq!(combine(vec![group.clone()]).rules, with_last.collect::<Vec<_>>());
+}
+
 /// The groups that Windows 11 has, with a firewall that only lets 200 apps out, and the kill switch of a VPN that is on.
 #[test]
 fn the_list_stays_short_on_a_real_pc() {
@@ -217,7 +248,7 @@ fn the_list_stays_short_on_a_real_pc() {
     firewall.push(block(&[]));
     let kill_switch = vec![block(&[ports(53, 53)]), permit(&[]), block(&[])];
     let all = combine(vec![kill_switch, store_apps, services, firewall]);
-    assert!(all.is_exact && all.rules.len() < 1000, "{} rules", all.rules.len());
+    assert!(all.is_exact && all.rules.len() < 150, "{} rules", all.rules.len());
 
     let by = |app, users: &[u8], port| Connection { app, port, users: users.to_vec() }.is_blocked_with(&all);
     assert!(!by(SVCHOST, &[7, ALL_SERVICES], 7) && by(SVCHOST, &[7, ALL_SERVICES], 8));
