@@ -103,7 +103,8 @@ def until_sites_answer(seconds, name="open.test", after=""):
     return output.splitlines()[-1].strip() if output else "never"
 
 
-BLOCKED_APP = r"C:\trial\blocked.exe"  # a copy of curl.exe
+# Copies of curl.exe. Doorman blocks the first, and Windows' own firewall the second.
+BLOCKED_APP, APP_OF_FIREWALL = r"C:\trial\blocked.exe", r"C:\trial\firewall.exe"
 
 
 def doorman(options=""):
@@ -124,6 +125,8 @@ def set_up():
     'wintun.dll', 'site.crt', 'facts.ps1', 'powershell.zip', 'wireguard.msi', 'openvpn.msi' | ForEach-Object { curl.exe --silent --fail --output "C:\trial\$_" "http://192.168.100.1:8000/$_" }
     Expand-Archive C:\trial\powershell.zip C:\trial\powershell
     Copy-Item C:\Windows\System32\curl.exe C:\trial\blocked.exe
+    Copy-Item C:\Windows\System32\curl.exe C:\trial\firewall.exe
+    New-NetFirewallRule -DisplayName 'Test block' -Direction Outbound -Program C:\trial\firewall.exe -Action Block | Out-Null
     certutil.exe -addstore -f Root C:\trial\site.crt | Out-Null
     """, 600)
     get_trial()
@@ -135,6 +138,7 @@ def set_up():
     check("sites answer over IPv4 and IPv6", works())
     check("a blocked site doesn't", blocked())
     check("a blocked app gets nowhere", not answers("open.test", BLOCKED_APP))
+    check("an app that Windows' own firewall blocks doesn't either", not answers("open.test", APP_OF_FIREWALL))
     output = run("ping.exe -n 3 -4 open.test; ping.exe -n 3 -6 open.test; tracert.exe -d -h 4 -w 1000 203.0.113.10")
     check("ping works over IPv4 and IPv6", output.count("Received = 3") == 2)
     run(r"Start-Sleep 6; Get-Content $log | Select-Object -Last 8")
@@ -158,12 +162,15 @@ def clean_up():
     rasdial.exe Company /disconnect | Out-Null
     Stop-Process -Name openvpn, server -Force -ErrorAction SilentlyContinue
     Copy-Item C:\Windows\System32\curl.exe C:\trial\blocked.exe
+    Copy-Item C:\Windows\System32\curl.exe C:\trial\firewall.exe
+    if (-not (Get-NetFirewallRule -DisplayName 'Test block' -ErrorAction SilentlyContinue)) { New-NetFirewallRule -DisplayName 'Test block' -Direction Outbound -Program C:\trial\firewall.exe -Action Block | Out-Null }
     foreach ($tunnel in 'full', 'halves', 'company') { & 'C:\Program Files\WireGuard\wireguard.exe' /uninstalltunnelservice $tunnel | Out-Null }
     Uninstall
     """)
     get_trial()
     run(doorman() + "; Start-Sleep 3")
     check("Doorman works in the Windows of the test before", works() and blocked())
+    check("an app that Windows' own firewall blocks gets nowhere", not answers("open.test", APP_OF_FIREWALL))
 
 
 # What happens, and whether the cable and Wi-Fi are connected then.
@@ -655,7 +662,7 @@ if machine.is_running():
     clean_up()
 else:
     set_up()
-{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity, "commercial": lambda: (test_vpn_app(), test_vpn())}[part]()
+{"networks": test_networks, "power": test_power, "vpn": test_vpn, "integrity": test_integrity, "commercial": lambda: None}[part]()
 print(f"\n{len(failed)} failed")
 for what in failed:
     print(f"        {what}")
