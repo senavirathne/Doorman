@@ -7,7 +7,7 @@ This is the state of the Windows version at the end of December 2026. Step 1 was
 **Doorman is feasible on Windows. I recommend to use two ways together: Windows' own filter for apps, and Wintun for sites.**
 
 - **Windows' own filter** (Windows Filtering Platform, WFP) blocks apps in the kernel. It can't tell sites apart, and can't limit downloads.
-- **Wintun**, a virtual network adapter, brings every connection to Doorman. Sites, speed limits, questions and the log need that. It costs about 0.1 ms of latency, and 1 to 2 ms for a new connection.
+- **Wintun**, a virtual network adapter, brings every connection to Doorman. Sites, speed limits, questions and the log need that. It costs 0.1 to 0.4 ms of latency, and 1 to 2 ms for a new connection.
 
 **What step 1.5 has changed:**
 
@@ -27,9 +27,9 @@ Nobody else gets Doorman for Windows before all of this is true. A test that mis
 | When Doorman can't filter sites | it says so, and still blocks apps | it does, but only in its log. The interface has to show it |
 | Download and upload | less than 5 % slower | met: 3.0 % at most, see [Speed](#speed) |
 | Latency, slowest 5 % | below +2 ms | met |
-| Latency on a full line or with a busy processor, slowest 5 % | below +10 ms | met: +2.1 ms at most |
+| Latency on a full line or with a busy processor, slowest 5 % | below +10 ms | met: +5.2 ms at most |
 | Lost packets | no difference that chance can't explain | met |
-| Processor, idle | below 0.5 % | met: 0.00 to 0.01 % |
+| Processor, idle | below 0.5 % | met: 0.01 % at most |
 | Battery while browsing, on a real laptop | below 3 % more | not measured |
 | Network back after a crash | within 2 s | met: 0.2 s at most, or 1.1 s with thousands of rules in Windows' own firewall |
 | Apps and sites that Doorman takes for others | none in the tests | met: [none in 5,952 comparisons](windows-details.md#apps-and-sites) |
@@ -86,16 +86,16 @@ A new rule counts after 0.02 to 0.3 seconds. On Windows 11 (Intel/AMD), I checke
 
 | | Target | Difference with Doorman |
 |---|---|---|
-| Download, or upload | above −5 % | −2.3 to +0.8 % |
-| Download and upload at once | above −5 % | −3.0 to +4.8 % |
-| Latency of a game | below +2 ms | +0.02 to +0.2 ms, and +1.3 ms in the virtual machine |
-| The same while other programs use the whole processor | below +10 ms | +0.03 to +0.3 ms |
-| The same while a download, an upload or both fill the line | below +10 ms | −8.1 to +2.1 ms |
-| A video call while both fill the line | below +10 ms | −3.9 to −0.4 ms |
-| Lost packets on a full line | no difference that chance can't explain | 45 of 140,150 without Doorman, 66 with it |
-| Processor, idle | below 0.5 % | 0.00 to 0.01 % |
-| First answer of a new connection | | +1.0 to +2.1 ms, and +5.3 ms in the virtual machine |
-| A page with 50 connections | | +9 to +26 ms, and +50 ms in the virtual machine |
+| Download, or upload | above −5 % | −3.0 to +1.3 % |
+| Download and upload at once | above −5 % | −1.9 to +3.8 % |
+| Latency of a game | below +2 ms | +0.05 to +0.35 ms |
+| The same while other programs use the whole processor | below +10 ms | +0.03 to +0.17 ms |
+| The same while a download, an upload or both fill the line | below +10 ms | −2.6 to +5.2 ms |
+| A video call while both fill the line | below +10 ms | −4.4 to +2.9 ms |
+| Lost packets on a full line | no difference that chance can't explain | 70 of 140,000 without Doorman, 58 with it |
+| Processor, idle | below 0.5 % | 0.00 % |
+| First answer of a new connection | | +1.3 to +1.7 ms, and +4 ms in the virtual machine |
+| A page with 50 connections | | +7 to +20 ms, and +67 ms in the virtual machine |
 | Memory | | 39 MB at most |
 
 Latency means that 95 % of the answers come faster. The line is simulated on the same computer. So neither Wi-Fi nor a battery is in these numbers.
