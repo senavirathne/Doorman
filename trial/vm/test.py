@@ -256,16 +256,18 @@ def test_power():
     title("Sleep")
     run("powercfg.exe /availablesleepstates")
     before = run("(ServiceProcess).Id", quiet=True)
-    # The task only starts the sleep a moment later, so that this one can still answer.
     run("powercfg.exe /hibernate on; schtasks.exe /create /f /tn Sleep /sc once /st 23:59 /ru SYSTEM "
-        "/tr 'cmd.exe /c ping.exe -n 6 127.0.0.1 & shutdown.exe /h' | Out-Null; schtasks.exe /run /tn Sleep | Out-Null", quiet=True)
+        "/tr 'cmd.exe /c ping.exe -n 6 127.0.0.1 & shutdown.exe /h' | Out-Null", quiet=True)
     try:
-        machine.process.wait(240)  # it has written its memory to the disk
-        print("        asleep")
-        machine.start()
-        machine.wait_until_awake(400)
-        output = until_sites_answer(30)
-        check(f"after waking up, sites answer after {output} ms", output.isdigit() and int(output) < 15000)
+        for _ in range(3):
+            # The task only starts the sleep a moment later, so that this one can still answer.
+            run("(Get-Content $log).Count | Set-Content C:\\trial\\seen.txt; schtasks.exe /run /tn Sleep | Out-Null", quiet=True)
+            machine.process.wait(240)  # it has written its memory to the disk
+            machine.start()
+            machine.wait_until_awake(400)
+            output = until_sites_answer(30)
+            check(f"after waking up, sites answer after {output} ms", output.isdigit() and int(output) < 5000)
+            run("Get-Content $log | Select-Object -Skip (Get-Content C:\\trial\\seen.txt) | Select-String '^(network|rules|problem)' | Select-Object -Last 12")
         check("over IPv4 and IPv6", works())
         check("the same Doorman still runs", run("(ServiceProcess).Id", quiet=True) == before)
         check("the blocked site stays blocked", blocked())
