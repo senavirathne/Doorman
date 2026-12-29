@@ -37,7 +37,7 @@ const TIME_WITH_KILL_SWITCH: u32 = 2_000;
 const CHANGE: u32 = WAIT_OBJECT_0 + 1;
 /// Where Windows' own VPN (IKEv2) agrees on the keys with its server.
 const KEYS: [u16; 2] = [500, 4500];
-const WINDOWS_SERVICES: &str = r"C:\Windows\System32\svchost.exe";
+pub const WINDOWS_SERVICES: &str = r"C:\Windows\System32\svchost.exe";
 /// Nobody has these addresses. The way to them is the one to the internet.
 const SOMEWHERE: [SocketAddr; 2] = [
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 443),
@@ -270,7 +270,12 @@ impl Ways {
             let events = [stop, self.changes.event.0, self.doubt.0];
             // SAFETY: all of them are open.
             match unsafe { WaitForMultipleObjects(3, events.as_ptr(), 0, time) } {
-                WAIT_OBJECT_0 => return self.remove_ways(),
+                WAIT_OBJECT_0 => {
+                    if let Err(error) = self.remove_ways() {
+                        log!("problem\tcan’t leave the ways as they were: {error}");
+                    }
+                    return Ok(());
+                }
                 CHANGE => {
                     thread::sleep(PAUSE);
                     looks = MORE_LOOKS;

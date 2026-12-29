@@ -7,6 +7,7 @@ use std::{env, io};
 
 use super::filter::{Condition, Direction, Filters, Verdict};
 use super::run::{Settings, nobody};
+use super::ways::WINDOWS_SERVICES;
 use crate::name_servers::QUESTIONS;
 use crate::routes::{Prefix, Route, on_their_own, own_networks};
 
@@ -100,7 +101,15 @@ impl<'a> Guard<'a> {
         }
         if is_running {
             let verdict = if access == Access::ForGood { Verdict::PermitForGood } else { Verdict::Permit };
-            add(verdict, 12, &[Condition::Through(self.adapter)])?;
+            add(verdict, 11, &[Condition::Through(self.adapter)])?;
+            // Some VPNs only block the questions for the addresses of sites, on all adapters but their own. Windows asks
+            // for all apps, and what Doorman then sends can still be blocked.
+            let windows = Condition::App(WINDOWS_SERVICES.to_string());
+            add(
+                Verdict::PermitForGood,
+                12,
+                &[Condition::Through(self.adapter), windows, Condition::ToPort(QUESTIONS)],
+            )?;
         }
         for prefix in &self.settings.only {
             add(Verdict::Block, 1, &[Condition::To(*prefix)])?;

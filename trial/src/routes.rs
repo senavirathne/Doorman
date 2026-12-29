@@ -43,9 +43,15 @@ pub fn way_to(routes: &[Route], address: IpAddr) -> Option<u32> {
 }
 
 /// The way that the packets of a VPN have to take to its server. They can't go through the VPN itself, but only over a
-/// router. A way only to this server doesn't count, because it can be one from the network before.
+/// router. That is a device around this PC. Some tunnels also name one, but it isn't. A way only to this server doesn't
+/// count, because it can be one from the network before.
 pub fn way_outside(routes: &[Route], server: IpAddr) -> Option<Way> {
-    best(routes.iter().filter(|route| route.prefix != Prefix::only(server) && route.router.is_some()), server)?.way()
+    let is_around = |way: Way| {
+        let mut own = routes.iter().filter(|route| route.is_own_network && route.interface == way.interface);
+        own.any(|network| network.prefix != Prefix::only(way.router) && network.prefix.contains(way.router))
+    };
+    let leads_outside = |route: &&Route| route.prefix != Prefix::only(server) && route.way().is_some_and(is_around);
+    best(routes.iter().filter(leads_outside), server)?.way()
 }
 
 /// The way only to this server, if somebody has made one.

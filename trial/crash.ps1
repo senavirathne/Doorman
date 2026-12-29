@@ -110,4 +110,5 @@ $world.WaitForExit()
 Start-Sleep 1
 & $trial remove-driver
 Check 'the driver is gone' { -not (pnputil.exe /enum-drivers | Select-String 'wintun') }
+if ($script:failed) { Get-Content $log | Select-Object -Last 20 | Write-Host }
 exit $script:failed
