@@ -378,6 +378,20 @@ fn a_rule_for_a_link_applies_to_the_program_behind_it() {
     assert_eq!(fs::read_to_string(folder.rules()).unwrap(), format!("block {} *\n", real(&program)));
 }
 
+/// Programs from the Store have a stand-in for each user, with a name that is easy to type. Windows 11 comes with some of them.
+#[cfg(windows)]
+#[test]
+fn a_rule_for_a_stand_in_applies_to_the_program_from_the_store() {
+    let folder = Folder::new("stand-in");
+    let stand_ins = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join(r"Microsoft\WindowsApps");
+    let programs = fs::read_dir(stand_ins).into_iter().flatten().flatten().map(|entry| entry.path());
+    let mut programs = programs.filter(|path| path.extension().is_some_and(|it| it == "exe"));
+    let Some(stand_in) = programs.next() else { return eprintln!("there is none on this PC") };
+    assert!(folder.doorman(&["block", stand_in.to_str().unwrap()]).status.success());
+    let rule = fs::read_to_string(folder.rules()).unwrap();
+    assert!(rule.starts_with(r"block C:\Program Files\WindowsApps\"), "{}: {rule}", stand_in.display());
+}
+
 /// Many apps have a folder for each version there, and the rule is for all of them.
 #[cfg(windows)]
 #[test]

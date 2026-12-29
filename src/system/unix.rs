@@ -85,6 +85,11 @@ pub fn create_private(file: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).mode(0o600).open(file)
 }
 
+/// Only Windows has other stand-ins for programs than links.
+pub(crate) fn program_behind(_: &Path) -> Option<PathBuf> {
+    None
+}
+
 /// Such as `macOS 26.1, Apple silicon`.
 pub(crate) fn this_system() -> String {
     let answer = Command::new("/usr/bin/sw_vers").arg("-productVersion").output();

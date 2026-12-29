@@ -7,6 +7,7 @@ use std::io::{self, Read, Write};
 use std::iter;
 use std::mem;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr;
@@ -28,14 +29,19 @@ use windows_sys::Win32::Security::Cryptography::ProcessPrng;
 use windows_sys::Win32::Security::{
     GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
 };
-use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
+use windows_sys::Win32::Storage::FileSystem::{
+    CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Console::{
     ENABLE_ECHO_INPUT, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
 };
+use windows_sys::Win32::System::IO::DeviceIoControl;
+use windows_sys::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
 use windows_sys::Win32::System::Pipes::GetNamedPipeClientSessionId;
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_APPEXECLINK;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath};
 use windows_sys::core::{BOOL, PCWSTR};
@@ -219,6 +225,29 @@ pub fn create_private(file: &Path) -> io::Result<File> {
         LocalFree(descriptor);
         result
     }
+}
+
+/// A program from the Store has a stand-in in the folder `Microsoft\\WindowsApps` of each user, which has a name that is easy to
+/// type. It says where the program is.
+pub(crate) fn program_behind(stand_in: &Path) -> Option<PathBuf> {
+    const KIND: u32 = IO_REPARSE_TAG_APPEXECLINK;
+    const HEADER: usize = 12; // the kind, the length, and a version of its format
+    let options = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS;
+    let file = File::options().read(true).custom_flags(options).open(stand_in).ok()?;
+    let (mut data, mut length) = (vec![0u8; 16 * 1024], 0);
+    let (buffer, size, none) = (data.as_mut_ptr().cast(), data.len() as u32, ptr::null_mut());
+    // SAFETY: the buffer has the stated size, and the file is open.
+    let result = unsafe {
+        DeviceIoControl(file.as_raw_handle(), FSCTL_GET_REPARSE_POINT, none, 0, buffer, size, &mut length, none.cast())
+    };
+    data.truncate(length as usize);
+    if result == 0 || data.first_chunk().copied().map(u32::from_le_bytes) != Some(KIND) {
+        return None;
+    }
+    // The package, its app, and the path of the program, each with a 0 at the end
+    let letters: Vec<u16> = data.get(HEADER..)?.as_chunks().0.iter().copied().map(u16::from_le_bytes).collect();
+    let path = OsString::from_wide(letters.split(|&letter| letter == 0).nth(2)?);
+    (!path.is_empty()).then(|| path.into())
 }
 
 /// Such as `Windows 11 Pro 24H2, Intel/AMD`.

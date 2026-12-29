@@ -5,9 +5,10 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::path::Path;
 use std::str::FromStr;
 
-use crate::{Invalid, Pattern};
+use crate::{Invalid, Pattern, system};
 
 /// The full path of a program, an app bundle or a folder. On Windows, two paths are the same if they only differ in upper and
 /// lower case, or in the version of the app, which often has a folder of its own.
@@ -42,9 +43,10 @@ impl AppPath {
         self.identity().len()
     }
 
-    /// Follows symbolic links. The path of a Mac leads nowhere on Windows, and the other way round.
+    /// Follows links. The path of a Mac leads nowhere on Windows, and the other way round.
     pub(crate) fn real(self) -> Self {
-        let target = fs::canonicalize(&self.text).ok().and_then(|target| target.to_str()?.parse::<Self>().ok());
+        let target = fs::canonicalize(&self.text).ok().or_else(|| system::program_behind(Path::new(&self.text)));
+        let target = target.and_then(|target| target.to_str()?.parse::<Self>().ok());
         target.filter(|target| target.is_of_windows() == self.is_of_windows()).unwrap_or(self)
     }
 
