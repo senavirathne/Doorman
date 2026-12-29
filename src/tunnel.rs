@@ -7,12 +7,14 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, duplex, split};
+use tokio::io::{
+    AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, DuplexStream, duplex, split,
+};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio::time::{sleep, timeout};
 
-use crate::connect::first_that_works;
+use crate::connect::{first_that_works, speaks};
 use crate::proxy::{Login, Protocol, Proxy, UserId, WebSocket};
 use crate::requested_host::is_for_proxy;
 use crate::{Connection, Hostname};
@@ -37,7 +39,17 @@ pub enum Target {
 /// Leads to the server, directly or through a proxy.
 pub enum ServerStream {
     Tcp(TcpStream),
-    Pipe(DuplexStream),
+    Pipe(BufReader<DuplexStream>),
+}
+
+impl ServerStream {
+    /// Waits until the server says something, and leaves that to be read. False if it leaves without a word.
+    pub(crate) async fn speaks(&mut self) -> bool {
+        match self {
+            Self::Tcp(stream) => speaks(stream).await,
+            Self::Pipe(stream) => stream.fill_buf().await.is_ok_and(|bytes| !bytes.is_empty()),
+        }
+    }
 }
 
 impl Target {
@@ -99,7 +111,7 @@ impl Proxy {
                     stream
                 }
             };
-            Ok(ServerStream::Pipe(stream))
+            Ok(ServerStream::Pipe(BufReader::new(stream)))
         });
         let late = |_| problem(format!("nothing answers at {}", self.place()));
         connected.await.map_err(late)?.map_err(|error: io::Error| match error.kind() {

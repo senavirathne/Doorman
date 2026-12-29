@@ -54,6 +54,11 @@ pub(crate) async fn connect(first: Route, others: impl Future<Output = Vec<Route
     server.ok_or_else(|| failure.unwrap_or_else(|| ErrorKind::TimedOut.into()))
 }
 
+/// Waits until the other side says something, and leaves that to be read. False if it leaves without a word.
+pub(crate) async fn speaks(stream: &TcpStream) -> bool {
+    matches!(stream.peek(&mut [0]).await, Ok(1..))
+}
+
 /// Begins one attempt after the other, and returns what works first. An error is the one of the last that has failed.
 pub(crate) async fn first_that_works<T, Attempt>(attempts: impl IntoIterator<Item = Attempt>) -> io::Result<T>
 where

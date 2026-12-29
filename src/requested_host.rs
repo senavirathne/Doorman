@@ -28,6 +28,12 @@ pub(crate) fn is_for_proxy(bytes: &[u8]) -> bool {
     target.is_some_and(|target| !matches!(target.first(), None | Some(b'/' | b'*')))
 }
 
+/// Whether this is certainly the beginning of a TLS handshake or of a request in HTTP. No server answers before it has the
+/// rest.
+pub(crate) fn needs_the_rest(bytes: &[u8]) -> bool {
+    matches!(bytes, [HANDSHAKE_RECORD, 3, 0..=4, ..]) || http_request(bytes).is_some()
+}
+
 /// The path of the page that a request in plain HTTP is for. What follows a question mark is left out, because
 /// it can hold passwords.
 pub fn http_path(bytes: &[u8]) -> Option<String> {

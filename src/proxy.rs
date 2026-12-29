@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crate::rule::{Specificity, specificity};
 use crate::tunnel::PATIENCE;
-use crate::{App, Connection, Country, Destination, Host, Hostname, Invalid, ProxyName, activity};
+use crate::{App, AppPath, Connection, Country, Destination, Host, Hostname, Invalid, ProxyName, activity};
 
 /// How to reach a proxy, such as `socks5://me:secret@127.0.0.1:1080`. Only `with_secrets` shows the secrets.
 #[derive(Clone, PartialEq, Eq)]
@@ -166,11 +166,21 @@ impl ProxyRule {
             ProxyPlace::To(destination) => destination.includes(connection),
             ProxyPlace::In(place) => country == Some(*place),
         };
-        let is_app = match &self.app {
-            App::Any => !FIRST_STEPS.contains(&connection.app.bundle().as_str()),
-            app => app.includes(&connection.app),
-        };
-        is_there && is_app
+        is_there && self.is_for(&connection.app)
+    }
+
+    /// Whether it is for a site, and this can be a connection to it. The app hasn't named its host yet.
+    pub(crate) fn could_cover(&self, connection: &Connection) -> bool {
+        let ProxyPlace::To(Destination { host, port }) = &self.place else { return false };
+        let has_name = matches!(host, Host::Site(_) | Host::Domain(_) | Host::Pattern(_) | Host::Name(_));
+        has_name && port.is_none_or(|port| port == connection.address.port()) && self.is_for(&connection.app)
+    }
+
+    fn is_for(&self, app: &AppPath) -> bool {
+        match &self.app {
+            App::Any => !FIRST_STEPS.contains(&app.bundle().as_str()),
+            chosen => chosen.includes(app),
+        }
     }
 
     /// How narrow it is. A country is narrower than everywhere, and wider than any site.
