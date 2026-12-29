@@ -5,7 +5,7 @@
 > [!NOTE]
 > Doorman is built for macOS 13 and later. It is tested on macOS 15 and 26, on Macs with Apple silicon and Intel. GitHub, which runs the tests, has no Macs with other versions.
 >
-> This guide is about version 0.7.6. In earlier versions, some things look different. The beta version 0.8 has more, and [looks different in some places](#the-beta).
+> This guide is about version 0.7.7. In earlier versions, some things look different. The beta version 0.8 has more, and [looks different in some places](#the-beta).
 
 ## Install
 
