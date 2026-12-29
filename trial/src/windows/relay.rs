@@ -34,7 +34,8 @@ use crate::{Hostname, SpeedLimit};
 
 /// On these ports, apps speak first, and say which site they want.
 const SITES: [u16; 4] = [80, 443, 8080, 8443];
-const LONGEST_SILENCE: Duration = Duration::from_millis(500);
+/// On a PC with too much to do, it can take a second until an app says that. After this time, its site stays unknown.
+const LONGEST_SILENCE: Duration = Duration::from_secs(5);
 
 pub(crate) struct Relay {
     pub adapter: Arc<Adapter>,

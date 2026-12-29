@@ -24,6 +24,17 @@ Check 'Doorman knows the app and the site' { Wait-Until 7 { @(Get-Log | Select-S
 Check 'a blocked site is out of reach over IPv4' { (Get-Site blocked.test) -match 'reset|Recv failure' }
 Check 'a blocked site is out of reach over IPv6' { (Get-Site www.blocked.test '[2001:db8::10]') -match 'reset|Recv failure' }
 Check 'another site at the same address is not' { (Get-Site notblocked.test) -eq 'This is notblocked.test.' }
+function Get-SiteLate([string]$name) {
+    $client = [Net.Sockets.TcpClient]::new('198.18.0.10', 80)
+    try {
+        Start-Sleep 2
+        $stream = $client.GetStream()
+        $stream.ReadTimeout = 5000
+        $stream.Write([Text.Encoding]::ASCII.GetBytes("GET / HTTP/1.1`r`nHost: $name`r`nConnection: close`r`n`r`n"))
+        [IO.StreamReader]::new($stream).ReadToEnd()
+    } catch { "$_" } finally { $client.Dispose() }
+}
+Check 'a blocked site stays out of reach if the app waits until it says which one it wants' { (Get-SiteLate blocked.test) -notmatch 'This is' -and (Get-SiteLate open.test) -match 'This is open' }
 Check 'a blocked app is out of reach of all sites' { (Get-Site open.test -program $otherCurl) -match 'connect' }
 Check 'over IPv6 too' { (Get-Site open.test '[2001:db8::10]' $otherCurl) -match 'connect' }
 foreach ($address in '198.18.0.10', '[2001:db8::10]') {

@@ -31,7 +31,7 @@ Nobody else gets Doorman for Windows before all of this is true. A test that mis
 | Lost packets | no difference that chance can't explain | met in each measurement. All of them together show [a small one](#what-stays-as-a-limit) |
 | Processor, idle | below 0.5 % | met: 0.00 to 0.01 % |
 | Battery while browsing, on a real laptop | below 3 % more | not measured |
-| Network back after a crash | within 2 s | met: 0.2 s at most, or 0.9 s with thousands of rules in Windows' own firewall |
+| Network back after a crash | within 2 s | met: 0.2 s at most, or 1.1 s with thousands of rules in Windows' own firewall |
 | Apps and sites that Doorman takes for others | none in the tests | met: [none in 5,952 comparisons](windows-details.md#apps-and-sites) |
 | Installer and programs | signed, so that nobody has to switch off a protection of Windows | not yet |
 | Real laptops | Intel, AMD and Snapdragon, with Secure Boot, Memory Integrity, Wi-Fi, standby, VPNs and an update of Windows | not yet |
@@ -73,7 +73,7 @@ An app that Windows' own firewall blocks has to stay blocked, whatever Doorman d
 
 A new rule counts after 0.02 to 0.3 seconds. On Windows 11 (Intel/AMD), I checked it in 20 situations with VPNs. An app that Windows' own firewall blocks got nowhere in any of them.
 
-**With three thousand rules,** a change still counts after 0.3 seconds at most. Rules that only differ in the app become one in Doorman's list. When Doorman ends or crashes, apps get out again within a second.
+**With three thousand rules and a list of 20,000 blocked addresses,** a change still counts after 0.5 seconds. Rules that only differ in the app become one in Doorman's list. When Doorman ends, apps get out again after 0.1 seconds, and after a crash, 1.1 seconds at most.
 
 **Two things that Microsoft doesn't document:**
 
@@ -126,6 +126,7 @@ In both cases, GitHub builds what gets signed, and a person approves each versio
 ## What stays as a limit
 
 - **An encrypted name (ECH)** hides the site. Doorman then shows an unknown site.
+- **An app that says its site late** gets an unknown one after 5 seconds, so a rule for that site doesn't stop it. The shared firewall of step 2 has to check the name whenever it comes.
 - **After installing Doorman next to a VPN whose service keeps the first place,** sites can't be blocked while that VPN is on, until Windows starts again.
 - **With several ways out at once,** such as a company's VPN next to the usual network, the stricter answer counts. An app that is only blocked in public networks is then blocked everywhere, if one of the two is public.
 - **Code of another firewall in the filter** can't be copied. Doorman then steps aside if it blocks the way.
