@@ -1994,6 +1994,7 @@ async fn pass(
     pace: &Pace,
     may_pass: impl Fn(&[u8]) -> bool,
 ) -> io::Result<()> {
+    const MOST: usize = 64 * 1024; // with more, an app would wait longer until it can go on
     let mut buffer = vec![0; 16 * 1024];
     loop {
         let portion = pace.portion().min(buffer.len());
@@ -2007,5 +2008,8 @@ async fn pass(
         pace.pass(length).await;
         to.write_all(&buffer[..length]).await?;
         count(length);
+        if length == buffer.len() && length < MOST {
+            buffer = vec![0; length * 2]; // most connections never need so much
+        }
     }
 }

@@ -95,3 +95,6 @@ jobs:
       - run: trial/get-wintun.ps1 ${{ matrix.wintun }}
       - run: trial/measure.ps1 ${{ matrix.line.speed }} ${{ matrix.line.delay }} 4 target/release/doorman.exe
       - run: trial/target/release/doorman-trial.exe report 'the firewall itself' (Get-Item trial/results/*.json).FullName
+      # If a target is missed, each round tells whether that is chance.
+      - if: failure()
+        run: Get-Content trial/results/*.json
