@@ -10,8 +10,8 @@ function Get-Page([string]$address, [string[]]$options) {
     Get-Content "$file.txt" -Raw
 }
 
-# The site of each connection that Edge has made, by its port on this PC and the server's address. Edge writes down itself what
-# it does.
+# The sites of each connection that Edge has made, by its port on this PC and the server's address. Later connections can have the
+# same ends again. Edge writes down itself what it does.
 function Get-Truth {
     $truth = @{}
     foreach ($file in Get-ChildItem "$out/edge-*.json") {
@@ -25,7 +25,7 @@ function Get-Truth {
             } elseif ($event.type -eq $type.HTTP2_SESSION -and $what.host) {
                 $sites[$event.source.id] = $what.host -replace ':443$'
             } elseif ($event.type -eq $type.HTTP2_SESSION_INITIALIZED -and $ends[$what.source_dependency.id]) {
-                $truth[$ends[$what.source_dependency.id]] = $sites[$event.source.id]
+                $truth[$ends[$what.source_dependency.id]] += @($sites[$event.source.id])
             }
         }
     }
@@ -33,8 +33,8 @@ function Get-Truth {
 }
 
 # Right, wrong, or unknown?
-function Get-Result([string]$says, [string]$is) {
-    if ($says -eq '?') { 'unknown' } elseif ($says -eq $is) { 'right' } else { Write-Host "        says $says, is $is"; 'wrong' }
+function Get-Result([string]$says, [string[]]$is) {
+    if ($says -eq '?') { 'unknown' } elseif ($is -contains $says) { 'right' } else { Write-Host "        says $says, is $is"; 'wrong' }
 }
 
 function Show-Results([string]$what, [object[]]$results, [string]$witness) {

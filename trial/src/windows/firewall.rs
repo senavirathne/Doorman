@@ -64,7 +64,7 @@ pub fn run(settings: Settings, on_ready: impl FnOnce()) -> io::Result<()> {
             stop.set();
         });
     }
-    let network = Arc::new(Network::new(network)?);
+    let network = Arc::new(Network::new(network, runtime.handle().clone())?);
     network.block(blocked_apps);
     if let Some(turn) = turns {
         let network = network.clone();
@@ -84,8 +84,7 @@ pub fn run(settings: Settings, on_ready: impl FnOnce()) -> io::Result<()> {
             reported.insert(decided.ends, (decided.app, Instant::now()));
         }
     })?;
-    let result =
-        network.run(runtime.handle(), &stop, on_ready, move |app, opening| firewall.clone().pass(app, opening));
+    let result = network.run(&stop, on_ready, move |app, opening| firewall.clone().pass(app, opening));
     drop(watch);
     runtime.shutdown_timeout(Duration::from_millis(500));
     result

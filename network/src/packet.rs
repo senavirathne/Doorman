@@ -15,7 +15,7 @@ pub enum Protocol {
     Udp,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Ends {
     pub source: SocketAddr,
     pub destination: SocketAddr,

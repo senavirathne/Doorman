@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use socket2::SockRef;
@@ -27,6 +27,8 @@ const QUIC: u16 = 443;
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 /// After such a silence, a call is over.
 const LONGEST_SILENCE: Duration = Duration::from_secs(120);
+/// An app can send to thousands of others from the same place. After such a silence, one of them doesn't count any more.
+const PARTNER_SILENCE: Duration = Duration::from_secs(60);
 
 pub struct Calls {
     adapter: Arc<Adapter>,
@@ -35,7 +37,36 @@ pub struct Calls {
     /// Refuses QUIC, so that apps use TCP instead, where Doorman sees the site. None to pass it on like the rest.
     refuser: Option<SocketAddr>,
     open: Arc<Mutex<HashMap<Key, Arc<Call>>>>,
+    /// Whether an app may not send or get this.
+    stops: Arc<RwLock<Option<Box<Stops>>>>,
+    /// So many packets Windows didn't take. They are lost.
     refused: AtomicU64,
+}
+
+type Stops = dyn Fn(Ends) -> bool + Send + Sync;
+
+/// What an app exchanges with one address, such as in a call.
+#[derive(Clone, Debug)]
+pub struct Exchange {
+    /// No other one ever has it.
+    pub id: u64,
+    /// None if Windows doesn't say who it is.
+    pub app: Option<Program>,
+    /// The app's comes first.
+    pub ends: Ends,
+    /// In both directions, with the headers of the packets.
+    pub bytes: u64,
+}
+
+/// What has become of a packet from an app.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    /// It is on its way, as far as Doorman can tell.
+    Passed,
+    /// The app may not send this.
+    Stopped,
+    /// Its call hasn't begun yet.
+    New,
 }
 
 /// One socket of an app has one call, whomever it sends to. So others can reach it as they would without Doorman.
@@ -56,26 +87,61 @@ struct Call {
     question: Mutex<Vec<u8>>,
     sent: AtomicU64,
     received: AtomicU64,
+    /// By their addresses, as the app sees them.
+    partners: Mutex<HashMap<SocketAddr, Partner>>,
+}
+
+/// Whom an app exchanges something with.
+struct Partner {
+    id: u64,
+    bytes: u64,
+    last: Instant,
 }
 
 impl Calls {
     pub fn new(adapter: Arc<Adapter>, ways: Arc<Ways>, runtime: Handle, refuser: Option<SocketAddr>) -> Self {
-        Self { adapter, ways, runtime, refuser, open: Arc::default(), refused: AtomicU64::new(0) }
+        let (open, stops) = Default::default();
+        Self { adapter, ways, runtime, refuser, open, stops, refused: AtomicU64::new(0) }
+    }
+
+    /// From now on, apps may not send or get what the function is true for. The app's end comes first, in both directions.
+    pub fn stop(&self, stops: Option<Box<Stops>>) {
+        *self.stops.write().unwrap() = stops;
+    }
+
+    /// What the apps exchange now. What Doorman refuses isn't there.
+    pub fn list(&self) -> Vec<Exchange> {
+        let open = self.open.lock().unwrap();
+        let exchanges = open.iter().filter(|(_, call)| !call.is_refused).flat_map(|(key, call)| {
+            let mut partners = call.partners.lock().unwrap();
+            partners.retain(|_, partner| partner.last.elapsed() < PARTNER_SILENCE);
+            let exchange = |(&destination, partner): (&SocketAddr, &Partner)| Exchange {
+                id: partner.id,
+                app: call.app.clone(),
+                ends: Ends { source: key.app, destination },
+                bytes: partner.bytes,
+            };
+            partners.iter().map(exchange).collect::<Vec<_>>()
+        });
+        exchanges.collect()
     }
 
     /// Passes on what an app sends. If this is the first of it, a call begins.
     pub fn pass_on(&self, ends: Ends, payload: &[u8], look: &Look) {
-        if !self.send(ends, payload) {
+        if self.send(ends, payload) == Sent::New {
             self.begin(ends, look);
             self.send(ends, payload);
         }
     }
 
-    /// Returns false if this call hasn't begun yet.
-    pub fn send(&self, ends: Ends, payload: &[u8]) -> bool {
+    pub fn send(&self, ends: Ends, payload: &[u8]) -> Sent {
         let stand_in = self.stand_in(ends.destination);
         let key = Key { app: ends.source, instead_of: stand_in.map(|_| ends.destination) };
-        let Some(call) = self.open.lock().unwrap().get(&key).cloned() else { return false };
+        let Some(call) = self.open.lock().unwrap().get(&key).cloned() else { return Sent::New };
+        if is_stopped(&self.stops, ends) {
+            return Sent::Stopped;
+        }
+        call.note(ends, payload);
         if ends.destination.port() == QUESTIONS {
             *call.question.lock().unwrap() = payload.to_vec();
         }
@@ -84,7 +150,7 @@ impl Calls {
             Ok(_) => call.sent.fetch_add(payload.len() as u64, Ordering::Relaxed),
             Err(_) => self.refused.fetch_add(1, Ordering::Relaxed),
         };
-        true
+        Sent::Passed
     }
 
     /// After a change of network, the calls leave through the new one. A question that nobody has answered is asked again.
@@ -119,10 +185,14 @@ impl Calls {
         }
     }
 
-    /// Whether any are open, for IPv4 and IPv6.
-    pub fn are_open(&self) -> [bool; 2] {
+    /// Whether anybody still talks, for IPv4 and IPv6.
+    pub fn go_on(&self) -> [bool; 2] {
+        const LONGEST_PAUSE: Duration = Duration::from_secs(20);
+        let is_recent = |partner: &Partner| partner.last.elapsed() < LONGEST_PAUSE;
         let open = self.open.lock().unwrap();
-        [true, false].map(|is_ipv4| open.keys().any(|key| key.app.is_ipv4() == is_ipv4))
+        let mut talking = open.iter().filter(|(_, call)| call.partners.lock().unwrap().values().any(is_recent));
+        let families: Vec<bool> = talking.by_ref().map(|(key, _)| key.app.is_ipv4()).collect();
+        [families.contains(&true), families.contains(&false)]
     }
 
     /// How many packets Windows didn't take. They are lost.
@@ -160,12 +230,13 @@ impl Calls {
             question: Mutex::default(),
             sent: AtomicU64::new(0),
             received: AtomicU64::new(0),
+            partners: Mutex::default(),
         });
         let key = Key { app: ends.source, instead_of: stand_in.map(|_| ends.destination) };
         self.open.lock().unwrap().insert(key, call.clone());
-        let (adapter, open) = (self.adapter.clone(), self.open.clone());
+        let (adapter, open, stops) = (self.adapter.clone(), self.open.clone(), self.stops.clone());
         self.runtime.spawn(async move {
-            call.receive(&adapter, key).await;
+            call.receive(&adapter, key, &stops).await;
             open.lock().unwrap().remove(&key);
             call.report(key.app.port());
         });
@@ -173,7 +244,21 @@ impl Calls {
     }
 }
 
+fn is_stopped(stops: &RwLock<Option<Box<Stops>>>, ends: Ends) -> bool {
+    stops.read().unwrap().as_ref().is_some_and(|stops| stops(ends))
+}
+
 impl Call {
+    /// Counts a packet, in either direction. The app's end comes first.
+    fn note(&self, ends: Ends, payload: &[u8]) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let new = || Partner { id: NEXT.fetch_add(1, Ordering::Relaxed), bytes: 0, last: Instant::now() };
+        let mut partners = self.partners.lock().unwrap();
+        let partner = partners.entry(ends.destination).or_insert_with(new);
+        partner.bytes += packet::udp_length(ends, payload.len()) as u64;
+        partner.last = Instant::now();
+    }
+
     fn report(&self, port: u16) {
         log!(
             "udp\t{}\t{}\t{}\t{}\t{}\tfrom port {port}",
@@ -186,7 +271,7 @@ impl Call {
     }
 
     /// Hands the answers to the app.
-    async fn receive(&self, adapter: &Adapter, key: Key) {
+    async fn receive(&self, adapter: &Adapter, key: Key, stops: &RwLock<Option<Box<Stops>>>) {
         let mut block = vec![0; 64 << 10];
         let mut sent = 0;
         loop {
@@ -194,6 +279,10 @@ impl Call {
                 Ok(Ok((length, from))) => {
                     let ends = Ends { source: key.instead_of.unwrap_or(from), destination: key.app };
                     let payload = &block[..length];
+                    if is_stopped(stops, ends.reversed()) {
+                        continue;
+                    }
+                    self.note(ends.reversed(), payload);
                     adapter.send(packet::udp_length(ends, length), |room| packet::write_udp(room, ends, payload));
                     self.received.fetch_add(length as u64, Ordering::Relaxed);
                 }

@@ -34,6 +34,8 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// again so often, with this many milliseconds in between.
 const MORE_LOOKS: u32 = 20;
 const TIME_BETWEEN: u32 = 250;
+/// While somebody has switched Doorman off, it looks so often whether the last connections have ended.
+const TIME_WHILE_OFF: u32 = 5_000;
 /// What Windows returns if the second event has been set.
 const CHANGE: u32 = WAIT_OBJECT_0 + 1;
 /// Where Windows' own VPN (IKEv2) agrees on the keys with its server.
@@ -288,7 +290,11 @@ impl Ways {
                 );
                 state = Some(now);
             }
-            let time = if looks > 0 { TIME_BETWEEN } else { INFINITE };
+            let time = match self.access() {
+                _ if looks > 0 => TIME_BETWEEN,
+                Access::Off { stay } if stay.contains(&true) => TIME_WHILE_OFF,
+                _ => INFINITE,
+            };
             let events = [stop, self.changes.event.0, self.doubt.0];
             // SAFETY: all of them are open.
             match unsafe { WaitForMultipleObjects(3, events.as_ptr(), 0, time) } {

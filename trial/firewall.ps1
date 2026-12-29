@@ -140,7 +140,9 @@ Write-Host '== Open connections during such changes'
 # A download and an upload of the same app, while others get rules and the network becomes another kind. Both only end because
 # their time is over (28).
 $upload = "$out/upload.bin"
-$null = fsutil.exe file createnew $upload 1GB
+$file = [IO.File]::Create($upload)
+$file.SetLength(1GB)
+$file.Dispose()
 function Get-Ends {
     $words = '--silent', '--max-time', 14, '--output', 'NUL', '--resolve', 'open.test:80:198.18.0.10'
     $programs = @(

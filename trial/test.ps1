@@ -80,10 +80,13 @@ $packets.WaitForExit()
 Check "nothing has cut off the download ($($download.ExitCode))" { $download.ExitCode -eq 28 } # only its time was over
 $answers = Get-Content "$out/packets.txt" | ConvertFrom-Json
 Check "a call goes on: $($answers.lost) of $($answers.sent) packets are lost" { $answers.lost -lt 5 }
-Check 'off: nothing leads to Doorman once nobody needs it' {
-    (Wait-Turn Off 3) -and (Wait-Until 5 { -not (Get-NetRoute -InterfaceAlias Doorman -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue) })
-}
 Get-Log | Select-String -NotMatch '^udp' | Write-Host
+Stop-Doorman $doorman
+$doorman = Start-Trial doorman (@('run') + $scope + '--turns', 5, '--seconds', 60)
+Check 'off, and nobody needs Doorman: nothing leads there' {
+    (Wait-Until 12 { Get-Log | Select-String -Quiet 'Off { stay: \[false, false\] }' }) -and
+    -not (Get-NetRoute -InterfaceAlias Doorman -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue)
+}
 Stop-Doorman $doorman
 
 $world.Kill()

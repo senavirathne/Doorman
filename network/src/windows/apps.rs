@@ -1,19 +1,19 @@
 //! Which app has a connection.
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::io;
 use std::mem;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::ptr;
 use std::slice;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, MIB_UDP6ROW_OWNER_PID,
-    MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP_STATE_ESTAB, MIB_TCP_STATE_TIME_WAIT, MIB_TCP6ROW_OWNER_PID,
+    MIB_TCPROW_OWNER_PID, MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows_sys::Win32::System::Threading::{
@@ -42,10 +42,12 @@ pub struct Look {
 }
 
 struct Socket {
-    port: u16,
+    local: SocketAddr,
     /// UDP has no connections: a socket can send to anyone.
     server: Option<SocketAddr>,
     process: u32,
+    /// Whether it is a TCP connection that can carry data.
+    is_open: bool,
 }
 
 impl Look {
@@ -55,11 +57,37 @@ impl Look {
         let server = (protocol == Protocol::Tcp).then_some(ends.destination);
         let find = |is_ipv6| {
             let mut sockets = self.sockets(protocol, is_ipv6).iter();
-            sockets.find(|socket| socket.port == ends.source.port() && socket.server == server)
+            sockets.find(|socket| socket.local.port() == ends.source.port() && socket.server == server)
         };
         // For UDP, one for IPv6 can also send over IPv4.
         let socket = find(is_ipv6).or_else(|| if protocol == Protocol::Udp { find(true) } else { None })?;
-        let process = socket.process;
+        self.program(socket.process)
+    }
+
+    /// The connections that apps have opened to others, past Doorman. Those that somebody else has opened to a program here
+    /// aren't there.
+    pub fn connections(&self) -> Vec<(Program, Ends)> {
+        let own = std::process::id();
+        let sockets = || [false, true].into_iter().flat_map(|is_ipv6| self.sockets(Protocol::Tcp, is_ipv6));
+        let listening: HashSet<u16> = sockets().filter(|it| it.is_listening()).map(|it| it.local.port()).collect();
+        let is_from_app = |socket: &&Socket| {
+            let stays_here =
+                socket.server.is_some_and(|server| server.ip().is_loopback() || server.ip() == socket.local.ip());
+            socket.is_open && !stays_here && !listening.contains(&socket.local.port()) && socket.process != own
+        };
+        let with_program = |socket: &Socket| {
+            Some((self.program(socket.process)?, Ends { source: socket.local, destination: socket.server? }))
+        };
+        sockets().filter(is_from_app).filter_map(with_program).collect()
+    }
+
+    /// The ports that programs have open for UDP, wherever they send to.
+    pub fn udp_ports(&self) -> Vec<(Program, u16)> {
+        let sockets = [false, true].into_iter().flat_map(|is_ipv6| self.sockets(Protocol::Udp, is_ipv6));
+        sockets.filter_map(|socket| Some((self.program(socket.process)?, socket.local.port()))).collect()
+    }
+
+    fn program(&self, process: u32) -> Option<Program> {
         let path = self.paths.borrow_mut().entry(process).or_insert_with(|| path_of(process)).clone()?;
         Some(Program { process, path })
     }
@@ -77,33 +105,48 @@ impl Look {
     }
 }
 
-fn port(port: u32) -> u16 {
-    u16::from_be(port as u16)
+impl Socket {
+    fn is_listening(&self) -> bool {
+        self.server.is_some_and(|server| server.port() == 0)
+    }
+}
+
+fn end(address: impl Into<IpAddr>, port: u32) -> SocketAddr {
+    SocketAddr::new(address.into(), u16::from_be(port as u16))
+}
+
+/// Both sides know of it, and at least one of them can still send something.
+fn is_open(state: u32) -> bool {
+    (MIB_TCP_STATE_ESTAB as u32..MIB_TCP_STATE_TIME_WAIT as u32).contains(&state)
 }
 
 impl From<&MIB_TCPROW_OWNER_PID> for Socket {
     fn from(row: &MIB_TCPROW_OWNER_PID) -> Self {
-        let server = SocketAddr::new(IpAddr::V4(u32::from_be(row.dwRemoteAddr).into()), port(row.dwRemotePort));
-        Self { port: port(row.dwLocalPort), server: Some(server), process: row.dwOwningPid }
+        let ipv4 = |address: u32| Ipv4Addr::from(u32::from_be(address));
+        let server = Some(end(ipv4(row.dwRemoteAddr), row.dwRemotePort));
+        let local = end(ipv4(row.dwLocalAddr), row.dwLocalPort);
+        Self { local, server, process: row.dwOwningPid, is_open: is_open(row.dwState) }
     }
 }
 
 impl From<&MIB_TCP6ROW_OWNER_PID> for Socket {
     fn from(row: &MIB_TCP6ROW_OWNER_PID) -> Self {
-        let server = SocketAddr::new(IpAddr::V6(row.ucRemoteAddr.into()), port(row.dwRemotePort));
-        Self { port: port(row.dwLocalPort), server: Some(server), process: row.dwOwningPid }
+        let (local, server) = (end(row.ucLocalAddr, row.dwLocalPort), end(row.ucRemoteAddr, row.dwRemotePort));
+        Self { local, server: Some(server), process: row.dwOwningPid, is_open: is_open(row.dwState) }
     }
 }
 
 impl From<&MIB_UDPROW_OWNER_PID> for Socket {
     fn from(row: &MIB_UDPROW_OWNER_PID) -> Self {
-        Self { port: port(row.dwLocalPort), server: None, process: row.dwOwningPid }
+        let local = end(Ipv4Addr::from(u32::from_be(row.dwLocalAddr)), row.dwLocalPort);
+        Self { local, server: None, process: row.dwOwningPid, is_open: false }
     }
 }
 
 impl From<&MIB_UDP6ROW_OWNER_PID> for Socket {
     fn from(row: &MIB_UDP6ROW_OWNER_PID) -> Self {
-        Self { port: port(row.dwLocalPort), server: None, process: row.dwOwningPid }
+        let local = end(row.ucLocalAddr, row.dwLocalPort);
+        Self { local, server: None, process: row.dwOwningPid, is_open: false }
     }
 }
 

@@ -3,6 +3,7 @@
 //!
 //! Only `windows` needs Windows. The rest is about packets, routes and rules, and every system can test it.
 
+pub mod icmp;
 pub mod log;
 pub mod name_servers;
 pub mod others;

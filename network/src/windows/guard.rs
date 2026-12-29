@@ -14,6 +14,7 @@ use super::user::own_user;
 use crate::log;
 use crate::name_servers::QUESTIONS;
 use crate::others::Exit;
+use crate::packet::Ends;
 use crate::routes::{Prefix, Route, on_their_own, own_networks};
 
 pub struct Guard<'a> {
@@ -45,6 +46,8 @@ struct Situation {
     is_shut_out: bool,
     /// The paths of the programs that may not use the network at all.
     blocked_apps: BTreeSet<String>,
+    /// These connections were open before Doorman's restrictions. They may go on.
+    older: BTreeSet<Ends>,
 }
 
 /// How apps get to Doorman.
@@ -83,6 +86,7 @@ impl<'a> Guard<'a> {
     pub fn update(
         &mut self,
         blocked_apps: BTreeSet<String>,
+        older: BTreeSet<Ends>,
         routes: &[Route],
         mut name_servers: Vec<IpAddr>,
         exits: [Vec<Exit>; 2],
@@ -99,11 +103,17 @@ impl<'a> Guard<'a> {
             comes_first,
             is_shut_out: self.own.as_ref().is_some_and(|(before, _)| before.is_shut_out),
             blocked_apps,
+            older,
         };
         self.adapt_to(&situation)?;
         situation.is_shut_out = interfaces::is_refused(nobody(self.address));
         self.adapt_to(&situation)?;
         Ok(self.access(&situation))
+    }
+
+    /// Whether nothing restricts apps right now, as far as Doorman knows.
+    pub fn is_open(&self) -> bool {
+        self.own.is_none()
     }
 
     /// Without restrictions, while nobody needs Doorman. What others say still counts for the connections that stay.
@@ -159,8 +169,8 @@ impl<'a> Guard<'a> {
         self.fill(&filters, situation)?;
         if self.settings.is_strict {
             // Without Doorman, nobody can use the address of a site, so nobody has to ask for it.
-            let without_names = Situation { name_servers: Vec::new(), ..situation.clone() };
-            Filters::replace_lasting(situation.group, |filters| self.fill(filters, &without_names))?;
+            let lasting = Situation { name_servers: Vec::new(), older: BTreeSet::new(), ..situation.clone() };
+            Filters::replace_lasting(situation.group, |filters| self.fill(filters, &lasting))?;
         } else if self.own.is_none() {
             Filters::remove_lasting()?; // it could have been strict before
         }
@@ -181,6 +191,7 @@ impl<'a> Guard<'a> {
             add(Verdict::Block, level::ALL_THE_REST, &[Condition::To(*prefix)])?;
         }
         if self.settings.only.is_empty() {
+            const TCP: u8 = 6;
             const UDP: u8 = 17;
             for icmp in [1, 58] {
                 except(&[Condition::Protocol(icmp)])?; // pings, which Windows sends for Doorman
@@ -201,6 +212,11 @@ impl<'a> Guard<'a> {
             }
             for server in &situation.name_servers {
                 except(&[Condition::To(Prefix::only(*server)), Condition::ToPort(QUESTIONS)])?;
+            }
+            for Ends { source, destination } in &situation.older {
+                let to = Condition::To(Prefix::only(destination.ip()));
+                let ports = [Condition::FromPort(source.port()), Condition::ToPort(destination.port())];
+                except(&[&[Condition::Protocol(TCP), to][..], &ports].concat())?;
             }
             if self.access(situation) != Access::Aside {
                 add(Verdict::Block, level::ALL_THE_REST, &[])?;

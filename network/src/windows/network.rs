@@ -15,7 +15,7 @@ use tokio::runtime::Handle;
 use tokio::task::spawn_blocking;
 
 use super::apps::{Look, Program};
-use super::calls::Calls;
+use super::calls::{Calls, Exchange, Sent};
 use super::copies::ChangeWatch;
 use super::filter::{Filters, Watch, name_of};
 use super::guard::{Access, Guard};
@@ -24,6 +24,7 @@ use super::pings::Pings;
 use super::stop::Stop;
 use super::ways::Ways;
 use super::wintun::{self, Adapter};
+use crate::icmp::refusal;
 use crate::log;
 use crate::log::problem;
 use crate::packet::{Ends, Packet, Protocol};
@@ -55,9 +56,13 @@ pub struct Settings {
 /// Doorman's own network on this PC. Apps come to it when `run` leads them here.
 pub struct Network {
     settings: Settings,
+    runtime: Handle,
     adapter: Arc<Adapter>,
     ways: Arc<Ways>,
+    calls: Calls,
     wishes: Mutex<Wishes>,
+    /// The connections that apps have opened while Doorman wasn't there, and that may go on past it.
+    older: Mutex<BTreeSet<Ends>>,
     start: Instant,
 }
 
@@ -81,13 +86,16 @@ pub struct Opening {
 
 impl Network {
     /// Makes the adapter. It leads nobody here yet.
-    pub fn new(settings: Settings) -> io::Result<Self> {
+    pub fn new(settings: Settings, runtime: Handle) -> io::Result<Self> {
         let start = Instant::now();
         Filters::take_place()?;
         let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER, ROOM)?);
         set_up(&adapter, ADDRESSES, settings.mtu)?;
         let ways = Ways::new(adapter.luid(), settings.only.clone(), settings.vpns.clone(), &settings.folder)?;
-        Ok(Self { settings, adapter, ways: Arc::new(ways), wishes: Mutex::default(), start })
+        let ways = Arc::new(ways);
+        let calls = Calls::new(adapter.clone(), ways.clone(), runtime.clone(), settings.quic_refuser);
+        let (wishes, older) = Default::default();
+        Ok(Self { settings, runtime, adapter, ways, calls, wishes, older, start })
     }
 
     /// Whether Doorman wants to decide about new connections. The open ones stay here, either way.
@@ -100,6 +108,42 @@ impl Network {
         self.wish(|wishes| wishes.blocked_apps = apps);
     }
 
+    /// What the apps exchange over UDP right now, such as in calls. What Doorman refuses isn't there.
+    pub fn exchanges(&self) -> Vec<Exchange> {
+        self.calls.list()
+    }
+
+    /// From now on, apps can exchange nothing that the function is true for. The app's end comes first, in both directions.
+    pub fn stop_exchanges(&self, stops: Option<Box<dyn Fn(Ends) -> bool + Send + Sync>>) {
+        self.calls.stop(stops);
+    }
+
+    /// The connections that go past Doorman, because they are older than it. They stay until they end by themselves.
+    pub fn older_connections(&self) -> Vec<(Program, Ends)> {
+        let mut older = self.older.lock().unwrap();
+        if older.is_empty() {
+            return Vec::new();
+        }
+        let mut open = Look::default().connections();
+        open.retain(|(_, ends)| older.contains(ends));
+        let count = older.len();
+        older.retain(|ends| open.iter().any(|(_, open)| open == ends));
+        if older.len() < count {
+            self.ways.doubt(); // nobody else should use the gap
+        }
+        open
+    }
+
+    /// Ends some of them. The app hears it with the next thing that it sends.
+    pub fn end_older(&self, ended: &[Ends]) {
+        let mut older = self.older.lock().unwrap();
+        let count = older.len();
+        older.retain(|ends| !ended.contains(ends));
+        if older.len() < count {
+            self.ways.doubt();
+        }
+    }
+
     fn wish(&self, change: impl FnOnce(&mut Wishes)) {
         change(&mut self.wishes.lock().unwrap());
         self.ways.doubt();
@@ -109,7 +153,6 @@ impl Network {
     /// not. Once that has ended, so has the connection.
     pub fn run<Passing>(
         self: &Arc<Self>,
-        runtime: &Handle,
         stop: &Stop,
         on_ready: impl FnOnce(),
         pass: impl Fn(TcpStream, Opening) -> Passing + Clone + Send + 'static,
@@ -117,18 +160,23 @@ impl Network {
     where
         Passing: Future<Output = ()> + Send + 'static,
     {
-        let ways = &self.ways;
+        let (ways, runtime) = (&self.ways, &self.runtime);
         let mut guard = Guard::new(&self.settings, self.adapter.luid(), ADDRESSES[0]);
         let (listeners, redirects) = listen(runtime, ADDRESSES)?;
         let (newcomers, welcomed) = channel();
-        let relay = Arc::new(Relay::new(self.clone(), runtime, redirects, newcomers));
+        let relay = Arc::new(Relay::new(self.clone(), redirects, newcomers));
         let adapt = |guard: &mut Guard| {
             let Wishes { is_off, blocked_apps } = self.wishes.lock().unwrap().clone();
             let access = if is_off {
                 guard.rest(ways.exits()?)?;
                 Access::Off { stay: relay.are_open() }
             } else {
-                guard.update(blocked_apps, &ways.others(), ways.name_servers(), ways.exits()?)?
+                if guard.is_open() && self.settings.only.is_empty() {
+                    let open = Look::default().connections();
+                    *self.older.lock().unwrap() = open.into_iter().map(|(_, ends)| ends).collect();
+                }
+                let older = self.older.lock().unwrap().clone();
+                guard.update(blocked_apps, older, &ways.others(), ways.name_servers(), ways.exits()?)?
             };
             ways.set_access(access)
         };
@@ -160,7 +208,7 @@ impl Network {
             on_ready();
             ways.follow(stop.handle(), || {
                 adapt(&mut guard)?;
-                relay.calls.move_over();
+                self.calls.move_over();
                 Ok(())
             })?;
             // From here on, apps connect without Doorman. All the rest can take a while.
@@ -175,11 +223,11 @@ impl Network {
             packets.join().expect("no part of this panics").and(result)
         })?;
         drop((watch, changes));
-        relay.calls.report_open();
+        self.calls.report_open();
         log!(
             "stopped\t{} packets lost for want of room, {} of calls that Windows didn't take",
             self.adapter.refused(),
-            relay.calls.refused()
+            self.calls.refused()
         );
         Ok(())
     }
@@ -204,7 +252,6 @@ impl Network {
 /// What the adapter gets goes to Doorman, and the answers back to the apps.
 struct Relay {
     network: Arc<Network>,
-    calls: Calls,
     pings: Pings,
     /// For IPv4 and IPv6.
     redirects: Vec<Redirect>,
@@ -217,16 +264,10 @@ struct Relay {
 }
 
 impl Relay {
-    fn new(
-        network: Arc<Network>,
-        runtime: &Handle,
-        redirects: Vec<Redirect>,
-        newcomers: Sender<(Instant, Vec<u8>)>,
-    ) -> Self {
-        let (adapter, ways) = (&network.adapter, &network.ways);
+    fn new(network: Arc<Network>, redirects: Vec<Redirect>, newcomers: Sender<(Instant, Vec<u8>)>) -> Self {
+        let (adapter, ways, runtime) = (network.adapter.clone(), network.ways.clone(), network.runtime.clone());
         Self {
-            calls: Calls::new(adapter.clone(), ways.clone(), runtime.clone(), network.settings.quic_refuser),
-            pings: Pings { adapter: adapter.clone(), ways: ways.clone(), runtime: runtime.clone() },
+            pings: Pings { adapter, ways, runtime },
             redirects,
             open: Default::default(),
             begun: Mutex::default(),
@@ -237,7 +278,7 @@ impl Relay {
 
     /// Whether anything goes through here, for IPv4 and IPv6.
     fn are_open(&self) -> [bool; 2] {
-        let calls = self.calls.are_open();
+        let calls = self.network.calls.go_on();
         [0, 1].map(|family| calls[family] || self.open[family].load(Ordering::Relaxed) > 0)
     }
 
@@ -259,7 +300,15 @@ impl Relay {
             }
             let is_new = match packet.protocol() {
                 Protocol::Tcp => packet.is_first(),
-                Protocol::Udp => !self.calls.send(ends, packet.payload()),
+                Protocol::Udp => match self.network.calls.send(ends, packet.payload()) {
+                    Sent::Passed => false,
+                    Sent::New => true,
+                    Sent::Stopped => {
+                        let refusal = refusal(&packet);
+                        self.network.adapter.send(refusal.len(), |room| room.copy_from_slice(&refusal));
+                        false
+                    }
+                },
             };
             if is_new {
                 let _ = self.newcomers.send((Instant::now(), packet.bytes().to_vec())); // it only fails when Doorman ends
@@ -292,7 +341,7 @@ impl Relay {
                         }
                         self.redirect_packet(&mut packet);
                     }
-                    Protocol::Udp => self.calls.pass_on(ends, packet.payload(), &look),
+                    Protocol::Udp => self.network.calls.pass_on(ends, packet.payload(), &look),
                 }
             }
         }
@@ -333,9 +382,6 @@ impl Relay {
                         }
                         relay.redirect(other_end).end(other_end);
                         relay.open[family(other_end)].fetch_sub(1, Ordering::Relaxed);
-                        if relay.network.wishes.lock().unwrap().is_off {
-                            relay.network.ways.doubt(); // maybe nobody needs the adapter any more
-                        }
                     });
                 }
                 Err(error) => problem("can’t accept a connection", error),
