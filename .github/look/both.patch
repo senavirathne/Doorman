@@ -1,0 +1,212 @@
+diff --git a/trial/both.ps1 b/trial/both.ps1
+new file mode 100644
+index 0000000..9231b07
+--- /dev/null
++++ b/trial/both.ps1
+@@ -0,0 +1,45 @@
++# Temporary: where do packets get lost with both directions at once?
++param([string]$priority, [int]$seed)
++. $PSScriptRoot/common.ps1
++$measure = "$out/Measure.exe"
++Copy-Item $trial $measure -Force
++if ($priority -eq 'high') { $env:TRY_PRIORITY = 1 }
++$world = Start-Trial world 'world', 100, 10, 2400
++$variants = [ordered]@{
++    'without'             = $null
++    'as it is'            = @{}
++    'block 64'            = @{ TRY_BLOCK = 64 }
++    'send 1024'           = @{ TRY_SEND = 1024 }
++    'block 64, send 1024' = @{ TRY_BLOCK = 64; TRY_SEND = 1024 }
++}
++function Get-Line { , @(Get-Content "$out/world.txt" | Select-String '^line ' | ForEach-Object { , [double[]]($_.Line -split ' ' | Select-Object -Skip 1) }) }
++$results = @{}
++$random = [Random]::new($seed)
++foreach ($round in 1..10) {
++    foreach ($name in $variants.Keys | Sort-Object { $random.Next() }) {
++        $doorman = $null
++        if ($null -ne $variants[$name]) {
++            foreach ($key in $variants[$name].Keys) { Set-Item "env:$key" $variants[$name][$key] }
++            $doorman = Start-Trial doorman (@('run') + $scope + '--seconds', 200)
++            foreach ($key in $variants[$name].Keys) { Remove-Item "env:$key" }
++        }
++        $seen = (Get-Line).Count
++        $result = & $measure both 198.18.0.10 8 | ConvertFrom-Json
++        Start-Sleep 1
++        $lines = Get-Line
++        if ($doorman) { Stop-Doorman $doorman }
++        $first, $last, $new = $lines[$seen - 1], $lines[-1], $lines[$seen..($lines.Count - 1)]
++        $most = { param($column) ($new | ForEach-Object { $_[$column] } | Measure-Object -Maximum).Maximum / 1000 }
++        $results[$name] += , [pscustomobject]@{
++            down = $result.download; up = $result.upload; slow = $result.packets.slow; lost = $result.packets.lost; still = $result.standstill
++            up_lost = $last[0] - $first[0]; up_small = $last[1] - $first[1]; up_late = & $most 2; up_times = $last[3] - $first[3]
++            down_lost = $last[5] - $first[5]; down_small = $last[6] - $first[6]; down_late = & $most 7; down_times = $last[8] - $first[8]
++        }
++    }
++}
++foreach ($name in $variants.Keys) {
++    $mean = { param($what) ($results[$name] | Measure-Object $what -Average).Average }
++    Write-Host ("== {0,-20} down {1:0.0} up {2:0.0} sum {3:0.0} | small: {4:0.0} ms, {5:0.0} lost | still {6:0} ms | line lost up {7:0} ({8:0.0} small), down {9:0} ({10:0.0} small) | late up {11:0.0} ms, {12:0} times, down {13:0.0} ms, {14:0} times" -f $name, (& $mean down), (& $mean up), ((& $mean down) + (& $mean up)), (& $mean slow), (& $mean lost), (& $mean still), (& $mean up_lost), (& $mean up_small), (& $mean down_lost), (& $mean down_small), (& $mean up_late), (& $mean up_times), (& $mean down_late), (& $mean down_times))
++    Write-Host "   down $(($results[$name].down | ForEach-Object { '{0:0}' -f $_ }) -join ' ') | up $(($results[$name].up | ForEach-Object { '{0:0}' -f $_ }) -join ' ') | small lost $($results[$name].lost -join ' ')"
++}
++$world.Kill()
+diff --git a/trial/src/line.rs b/trial/src/line.rs
+index b6c5acd..ebdef21 100644
+--- a/trial/src/line.rs
++++ b/trial/src/line.rs
+@@ -13,17 +13,33 @@ pub struct Line {
+     free: Option<Instant>,
+     packets: VecDeque<(Instant, Vec<u8>)>,
+     lost: u64,
++    pub small_lost: u64,
++    pub late: Duration,
++    pub late_times: u64,
++    pub longest_queue: Duration,
+ }
+ 
+ impl Line {
+     pub fn new(bits_per_second: u64, delay: Duration) -> Self {
+-        Self { bits_per_second, delay, free: None, packets: VecDeque::new(), lost: 0 }
++        Self {
++            bits_per_second,
++            delay,
++            free: None,
++            packets: VecDeque::new(),
++            lost: 0,
++            small_lost: 0,
++            late: Duration::ZERO,
++            late_times: 0,
++            longest_queue: Duration::ZERO,
++        }
+     }
+ 
+     pub fn enter(&mut self, packet: Vec<u8>, now: Instant) {
+         let start = self.free.map_or(now, |free| free.max(now));
++        self.longest_queue = self.longest_queue.max(start - now);
+         if start - now > LONGEST_WAIT {
+             self.lost += 1;
++            self.small_lost += u64::from(packet.get(9) == Some(&17));
+             return;
+         }
+         let free = start + Duration::from_nanos(packet.len() as u64 * 8 * 1_000_000_000 / self.bits_per_second);
+@@ -33,7 +49,10 @@ impl Line {
+ 
+     /// The next packet that has arrived by now.
+     pub fn leave(&mut self, now: Instant) -> Option<Vec<u8>> {
+-        self.packets.pop_front_if(|(due, _)| *due <= now).map(|(_, packet)| packet)
++        let (due, packet) = self.packets.pop_front_if(|(due, _)| *due <= now)?;
++        self.late = self.late.max(now - due);
++        self.late_times += u64::from(now - due > Duration::from_millis(3));
++        Some(packet)
+     }
+ 
+     /// When the next packet arrives.
+diff --git a/trial/src/main.rs b/trial/src/main.rs
+index b6e3b74..178291c 100644
+--- a/trial/src/main.rs
++++ b/trial/src/main.rs
+@@ -68,6 +68,10 @@ fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
+             println!("{}", serde_json::to_string(&measure::measure(address.parse()?, seconds(time)?, has_both)?)?);
+             Ok(())
+         }
++        ["both", address, time] => {
++            println!("{}", serde_json::to_string(&measure::both(address.parse()?, seconds(time)?)?)?);
++            Ok(())
++        }
+         ["answers", address, time] => {
+             println!("{}", serde_json::to_string(&measure::answers(address.parse()?, seconds(time)?)?)?);
+             Ok(())
+diff --git a/trial/src/measure.rs b/trial/src/measure.rs
+index d861754..794d0d5 100644
+--- a/trial/src/measure.rs
++++ b/trial/src/measure.rs
+@@ -94,6 +94,11 @@ fn with_busy_processor<T>(work: impl FnOnce() -> T) -> T {
+     })
+ }
+ 
++/// Only both directions at once.
++pub fn both(server: IpAddr, time: Duration) -> io::Result<Load> {
++    fill(server, CONNECTIONS, CONNECTIONS, &small_packets(time))
++}
++
+ /// An error should say what was going on.
+ fn named<T>(what: &str, result: io::Result<T>) -> io::Result<T> {
+     result.map_err(|error| io::Error::new(error.kind(), format!("{what}: {error}")))
+diff --git a/trial/src/windows/network.rs b/trial/src/windows/network.rs
+index 0c244f9..db99f8f 100644
+--- a/trial/src/windows/network.rs
++++ b/trial/src/windows/network.rs
+@@ -206,6 +206,9 @@ pub fn use_interface(socket: &impl AsSocket, is_ipv4: bool, index: u32) -> io::R
+ pub fn connect(server: SocketAddr, index: u32, first: &[u8]) -> io::Result<TcpStream> {
+     let socket = Socket::new(Domain::for_address(server), Type::STREAM, None)?;
+     use_interface(&socket, server.is_ipv4(), index)?;
++    if let Ok(size) = std::env::var("TRY_SEND") {
++        socket.set_send_buffer_size(size.parse::<usize>().unwrap() << 10)?;
++    }
+     socket.connect(&server.into())?;
+     socket.set_tcp_nodelay(true)?; // the app has its own way to collect small amounts
+     let mut connection = TcpStream::from(socket);
+diff --git a/trial/src/windows/relay.rs b/trial/src/windows/relay.rs
+index 2a8272d..9f62445 100644
+--- a/trial/src/windows/relay.rs
++++ b/trial/src/windows/relay.rs
+@@ -306,7 +306,7 @@ async fn copy(
+     direction: &Direction,
+     on_first: impl FnOnce(),
+ ) -> io::Result<()> {
+-    const MOST: usize = 256 << 10;
++    let most = std::env::var("TRY_BLOCK").map_or(256, |it| it.parse::<usize>().unwrap()) << 10;
+     let mut block = vec![0; 16 << 10];
+     let mut on_first = Some(on_first);
+     loop {
+@@ -326,7 +326,7 @@ async fn copy(
+         to.write_all(&block[..length]).await?;
+         direction.longest_wait.fetch_max(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+         direction.passed(length);
+-        if length == block.len() && length < MOST {
++        if length == block.len() && length < most {
+             block = vec![0; length * 2]; // most connections never need so much
+         }
+     }
+diff --git a/trial/src/windows/world.rs b/trial/src/windows/world.rs
+index 3f9cc14..45a9fd8 100644
+--- a/trial/src/windows/world.rs
++++ b/trial/src/windows/world.rs
+@@ -55,10 +55,38 @@ pub fn run(settings: &Settings) -> io::Result<()> {
+     }
+     println!("ready");
+ 
++    if std::env::var("TRY_PRIORITY").is_ok() {
++        use windows_sys::Win32::System::Threading::{
++            GetCurrentProcess, GetCurrentThread, HIGH_PRIORITY_CLASS, SetPriorityClass, SetThreadPriority,
++            THREAD_PRIORITY_TIME_CRITICAL,
++        };
++        // SAFETY: these handles are always valid.
++        unsafe {
++            assert!(SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS) != 0);
++            assert!(SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) != 0);
++        }
++    }
+     let line = || Line::new(settings.bits_per_second, settings.delay);
+     let mut world = World { adapter: &adapter, redirects: &redirects, up: line(), down: line() };
+     let (timer, end) = (Timer::new()?, Instant::now() + settings.time);
++    let mut second = Instant::now();
+     while Instant::now() < end {
++        if second.elapsed() >= Duration::from_secs(1) {
++            second = Instant::now();
++            let say = |line: &mut Line| {
++                let text = format!(
++                    "{} {} {} {} {}",
++                    line.lost(),
++                    line.small_lost,
++                    line.late.as_micros(),
++                    line.late_times,
++                    line.longest_queue.as_micros()
++                );
++                (line.late, line.longest_queue) = (Duration::ZERO, Duration::ZERO);
++                text
++            };
++            println!("line {} {}", say(&mut world.up), say(&mut world.down));
++        }
+         if !world.pass()? {
+             let due = [world.up.due(), world.down.due()].into_iter().flatten().min().unwrap_or(end).min(end);
+             timer.set(due.saturating_duration_since(Instant::now()))?;
