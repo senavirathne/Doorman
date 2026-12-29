@@ -51,9 +51,19 @@ struct Socket {
 }
 
 impl Look {
-    /// The program that has this end of a connection. None if Windows doesn't say, or if it is gone. If a TCP connection has no
-    /// program at all, then Windows passes it on for a virtual machine, a container or WSL.
+    /// The program that has this end of a connection. None if Windows doesn't say, or if it is gone.
     pub fn program_with(&self, protocol: Protocol, ends: Ends) -> Option<Program> {
+        self.socket(protocol, ends).and_then(|socket| self.program(socket.process))
+    }
+
+    /// The program that waits for this TCP connection. If there is none, then Windows passes the connection on for a virtual
+    /// machine, a container or WSL.
+    pub fn opener(&self, ends: Ends) -> Option<Program> {
+        let for_others = || Program { process: 0, path: Program::FOR_VIRTUAL_MACHINES.to_string() };
+        self.socket(Protocol::Tcp, ends).map_or_else(|| Some(for_others()), |socket| self.program(socket.process))
+    }
+
+    fn socket(&self, protocol: Protocol, ends: Ends) -> Option<&Socket> {
         let is_ipv6 = ends.source.is_ipv6();
         let server = (protocol == Protocol::Tcp).then_some(ends.destination);
         let find = |is_ipv6| {
@@ -61,12 +71,7 @@ impl Look {
             sockets.find(|socket| socket.local.port() == ends.source.port() && socket.server == server)
         };
         // For UDP, one for IPv6 can also send over IPv4.
-        let socket = find(is_ipv6).or_else(|| if protocol == Protocol::Udp { find(true) } else { None });
-        match (socket, protocol) {
-            (Some(socket), _) => self.program(socket.process),
-            (None, Protocol::Tcp) => Some(Program { process: 0, path: Program::FOR_VIRTUAL_MACHINES.to_string() }),
-            (None, Protocol::Udp) => None, // it can have closed it by now
-        }
+        find(is_ipv6).or_else(|| if protocol == Protocol::Udp { find(true) } else { None })
     }
 
     /// The connections that apps have opened to others, past Doorman, each with its process. Those that somebody else has

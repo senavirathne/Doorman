@@ -393,7 +393,7 @@ impl Relay {
                 match packet.protocol() {
                     Protocol::Tcp => {
                         if !self.begun.lock().unwrap().contains_key(&ends) {
-                            let app = look.program_with(Protocol::Tcp, ends);
+                            let app = look.opener(ends);
                             if self.network.ways.leaves_alone(app.as_ref(), ends.destination) {
                                 continue;
                             }

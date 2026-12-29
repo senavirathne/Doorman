@@ -51,6 +51,12 @@ jobs:
           Invoke-WebRequest $address -OutFile "$env:RUNNER_TEMP/xray.zip"
           Expand-Archive "$env:RUNNER_TEMP/xray.zip" "$env:RUNNER_TEMP/xray"
           "XRAY=$env:RUNNER_TEMP\xray\xray.exe" >> $env:GITHUB_ENV
+      # A small Linux for WSL. GitHub's machine with ARM can't run any.
+      - if: matrix.wintun == 'amd64'
+        run: |
+          $address = 'https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.0-x86_64.tar.gz'
+          Invoke-WebRequest $address -OutFile "$env:RUNNER_TEMP/alpine.tar.gz"
+          wsl.exe --import alpine "$env:RUNNER_TEMP/alpine" "$env:RUNNER_TEMP/alpine.tar.gz"
       - run: cargo test --test windows -- --ignored --test-threads 1 --nocapture --skip is_fast
         timeout-minutes: 15
 
@@ -95,6 +101,3 @@ jobs:
       - run: trial/get-wintun.ps1 ${{ matrix.wintun }}
       - run: trial/measure.ps1 ${{ matrix.line.speed }} ${{ matrix.line.delay }} 4 target/release/doorman.exe
       - run: trial/target/release/doorman-trial.exe report 'the firewall itself' (Get-Item trial/results/*.json).FullName
-      # If a target is missed, each round tells whether that is chance.
-      - if: failure()
-        run: Get-Content trial/results/*.json

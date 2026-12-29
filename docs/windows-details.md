@@ -87,7 +87,7 @@ These are the middle values of the last five runs. If Doorman gets installed or 
 - **One look at Windows' list of connections has to do for all new ones.** Windows doesn't tell about a single connection. With thousands of them, each look takes 1 to 5 ms.
 - **A call asks the rules before its first packet leaves.** Doorman gets each packet over UDP in its hands, so nothing has to get out first, as it does on a Mac.
 - **An app that sends one packet over UDP and quits at once** is gone before Doorman can look who it was. Windows' filter knows it in any case. So the rules for programs, addresses and ports are there too, for all calls and the like.
-- **No message about a refused packet reaches an app.** Windows drops all ten kinds that I tried, also without its own firewall. A call that has to stop just gets no more packets. A new one fails at once, because Windows' filter tells the app.
+- **No message about a refused packet reaches an app.** Windows drops all ten kinds that I tried, also without its own firewall. A call that has to stop just gets no more packets, and neither does a new one. Over TCP, an app hears it at once.
 - **An encrypted name (ECH) is an unknown site.** Doorman only sees a stand-in, such as `cloudflare-ech.com`. A rule can be for unknown sites.
 
 **Networks**
@@ -107,6 +107,7 @@ These are the middle values of the last five runs. If Doorman gets installed or 
 - **Windows blocks UDP without telling the program.** A VPN then waits for 5 seconds until it tries again. So Doorman lets the programs of VPNs through from the start.
 - **Others decide as if Doorman weren't there.** See [the report](windows.md#windows-own-firewall-and-other-filters). That also covers a VPN without IPv6: its kill switch blocks IPv6, so apps notice at once that they need IPv4.
 - **Doorman's rules have a group of filters of their own.** Within one group, an "allow" ends the search. In the same group as the copies, it would keep Windows from asking what others say about the connection.
+- **Windows' filter also sees what a container does.** It has a network of its own, but shares the kernel. While Doorman runs, it may use its network, and so its connections come to Doorman a step later. Those of WSL and virtual machines come by themselves.
 - **Doorman never holds the lock of the filter.** New filters come after the ones before, and only decide once those are gone, all in one step.
 - **One rule for all apps that have the same one.** A firewall that only lets chosen apps out has a rule for each of them. With a thousand, Windows needed up to 2.7 s to change Doorman's copies, and up to 18 s to remove them.
 - **When Doorman ends, it steps aside first,** and cleans up after that.

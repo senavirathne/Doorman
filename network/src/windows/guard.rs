@@ -246,7 +246,7 @@ impl<'a> Guard<'a> {
         for port in &situation.restrictions.stopped_ports {
             let port = [Condition::Protocol(UDP), Condition::Through(self.adapter), Condition::FromPort(*port)];
             for direction in [Direction::Out, Direction::In] {
-                filters.add(Verdict::Block, level::STOPPED, direction, &port)?; // the app hears it at once
+                filters.add(Verdict::Block, level::STOPPED, direction, &port)?;
             }
         }
         except(&own_service()?)?;
@@ -279,6 +279,10 @@ impl<'a> Guard<'a> {
                 let to = Condition::To(Prefix::only(destination.ip()));
                 let ports = [Condition::FromPort(source.port()), Condition::ToPort(destination.port())];
                 except(&[&[Condition::Protocol(TCP), to][..], &ports].concat())?;
+            }
+            if !filters.are_lasting() {
+                // While Doorman runs, what leaves a container comes to it a step later, as from a virtual machine.
+                except(&[Condition::InContainer])?;
             }
             if situation.access != Access::Aside {
                 add(Verdict::Block, level::ALL_THE_REST, &[])?;

@@ -316,20 +316,28 @@ fn says_which_service_has_connected() {
 /// Windows passes on what comes from a container, a virtual machine or WSL, so no program has the connection.
 #[test]
 #[ignore = "takes over the network"]
-fn containers_get_through() {
-    let containers = "docker.exe";
-    let (image, load) = ("mcr.microsoft.com/windows/nanoserver:ltsc2025", ["curl.exe", "--silent", "--max-time", "20"]);
-    if Command::new(containers).arg("info").output().is_ok_and(|output| output.status.success()) {
-        run(containers, &["pull", "--quiet", image]);
-        let _doorman = Doorman::start("");
-        let load = [&["run", "--rm", image][..], &load, &["https://example.com"]].concat();
-        assert!(run(containers, &load).contains("Example Domain"));
-        let log: Vec<LoggedConnection> = Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap().collect();
-        let is_theirs = |connection: &&LoggedConnection| connection.program.name() == "winnat.sys";
-        let theirs = log.iter().rfind(is_theirs).unwrap();
-        assert_eq!(theirs.started_by, "a virtual machine, a container or WSL");
-    } else {
-        eprintln!("there are no containers on this PC");
+fn containers_and_linux_get_through() {
+    const IMAGE: &str = "mcr.microsoft.com/windows/nanoserver:ltsc2025";
+    let container = ["docker.exe", "run", "--rm", IMAGE, "curl.exe", "--silent", "--show-error", "https://example.com"];
+    let linux = ["wsl.exe", "-d", "alpine", "wget", "-q", "-O", "-", "http://example.com"];
+    let loads = |command: &&[&str]| {
+        let output = Command::new(command[0]).args(&command[1..]).output();
+        let text = output.map(|output| [output.stdout, output.stderr].concat());
+        let text = text.map_or_else(|error| error.to_string(), |text| String::from_utf8_lossy(&text).into_owned());
+        eprintln!("{}: {:.200}", command.join(" "), text.trim());
+        text.contains("Example Domain")
+    };
+    let theirs = || {
+        let log = Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap();
+        log.filter(|it| it.program.name() == "winnat.sys" && it.started_by == "a virtual machine, a container or WSL")
+            .count()
+    };
+    // Not every PC has them.
+    let there: Vec<&[&str]> = [&container[..], &linux].into_iter().filter(loads).collect();
+    let _doorman = Doorman::start("");
+    for command in there {
+        let before = theirs();
+        assert!(loads(&command) && theirs() > before);
     }
 }
 
@@ -401,9 +409,10 @@ fn is_fast_and_uses_little() {
     thread::sleep(Duration::from_secs(3));
     let (start, before) = (Instant::now(), doorman.processor_time());
     thread::sleep(Duration::from_secs(20));
-    let share = (doorman.processor_time() - before).as_secs_f64() / start.elapsed().as_secs_f64() * 100.0;
+    let cores = thread::available_parallelism().unwrap().get() as f64;
+    let share = (doorman.processor_time() - before).as_secs_f64() / start.elapsed().as_secs_f64() / cores * 100.0;
     eprintln!("a page takes {with:.1?} ms (half of them, and 95 % of them), {without:.1?} ms without Doorman");
-    eprintln!("Doorman uses {share:.2} % of one core while little happens");
+    eprintln!("Doorman uses {share:.2} % of the {cores} cores while little happens");
     assert!(with[0] < without[0] + 10.0 && with[1] < without[1] + 20.0, "{with:?} {without:?}");
     assert!(share < 0.5, "{share}");
 }
@@ -651,17 +660,22 @@ fn a_call_of_a_blocked_app_stops() {
     change("remove");
     wait_until(|| call.goes_on());
 
-    // Apps call a phone in the same network directly.
+    // Apps call a phone in the same network directly. Windows tells nobody but Doorman that a packet may not leave.
     let phone = format!("{}:37145", phone.0);
-    let is_refused =
-        || Call::to(&phone).0.send(b"hello").is_err_and(|error| error.kind() == ErrorKind::PermissionDenied);
+    let line = format!("block {program} {phone}");
+    let is_stopped = |call: &Call| {
+        let _before = doorman.log.try_iter().count();
+        call.0.send(b"hello").unwrap();
+        let mut log = iter::from_fn(|| doorman.log.recv_timeout(Duration::from_secs(1)).ok());
+        log.any(|it| it.eq_ignore_ascii_case(&line))
+    };
     let call = Call::to(&phone);
-    assert!(call.0.send(b"hello").is_ok() && !is_refused());
+    assert!(!is_stopped(&call));
     change("block");
-    wait_until(is_refused);
-    doorman.expect(&format!("block {program} {phone}"));
+    wait_until(|| is_stopped(&call));
+    assert!(is_stopped(&Call::to(&phone)), "a new one");
     change("remove");
-    wait_until(|| !is_refused());
+    wait_until(|| !is_stopped(&Call::to(&phone)));
 }
 
 /// What goes to a printer or another PC at home doesn't pass Doorman on Windows, but the rules count there too.

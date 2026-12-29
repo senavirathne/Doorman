@@ -44,7 +44,7 @@ Two more files have the details of the trial: [what was tried, and what it means
 - **Apps that show a page of Edge** (WebView2), such as WhatsApp, share one program for it. Doorman counts that for the app that has opened the page.
 - **Virtual machines, containers and WSL** have no program in Windows. Doorman calls their connections `winnat.sys`, the part of Windows that passes them on. So a rule is for all of them together.
 - **Connections to devices in the own network** go past Doorman. Windows' own filter enforces the rules there, and Doorman logs only what it blocks.
-- **A call that has to stop** gets no more packets, but Windows doesn't tell the app. It notices that nobody answers. New calls fail at once.
+- **A call that has to stop** gets no more packets, and neither does a new one, but Windows doesn't tell the app. It notices that nobody answers.
 - **"Until restart" means "Restart".** After "Shut down", Windows usually wakes up from a saved state (fast startup), so for a rule, the PC hasn't restarted.
 - **A server for others on the internet over UDP,** such as for a game, gets its answers sent from another port. TCP isn't affected.
 

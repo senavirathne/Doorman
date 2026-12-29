@@ -18,16 +18,17 @@ use std::ptr;
 use std::slice;
 
 use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::NetworkManagement::IpHelper::GetCurrentThreadCompartmentId;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWP_ACTION_BLOCK, FWP_ACTION_PERMIT, FWP_BYTE_BLOB, FWP_BYTE_BLOB_TYPE, FWP_CONDITION_FLAG_IS_LOOPBACK,
     FWP_CONDITION_VALUE0, FWP_FILTER_ENUM_FLAG_INCLUDE_BOOTTIME, FWP_FILTER_ENUM_FLAG_INCLUDE_DISABLED,
-    FWP_FILTER_ENUM_OVERLAPPING, FWP_IP_VERSION_V4, FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_ALL_SET,
+    FWP_FILTER_ENUM_OVERLAPPING, FWP_IP_VERSION_V4, FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_ALL_SET, FWP_MATCH_NOT_EQUAL,
     FWP_SECURITY_DESCRIPTOR_TYPE, FWP_UINT8, FWP_UINT16, FWP_UINT32, FWP_UINT64, FWP_V4_ADDR_AND_MASK,
     FWP_V4_ADDR_MASK, FWP_V6_ADDR_AND_MASK, FWP_V6_ADDR_MASK, FWP_VALUE0, FWPM_CONDITION_ALE_APP_ID,
-    FWPM_CONDITION_ALE_USER_ID, FWPM_CONDITION_FLAGS, FWPM_CONDITION_IP_LOCAL_INTERFACE, FWPM_CONDITION_IP_LOCAL_PORT,
-    FWPM_CONDITION_IP_PROTOCOL, FWPM_CONDITION_IP_REMOTE_ADDRESS, FWPM_CONDITION_IP_REMOTE_PORT,
-    FWPM_ENGINE_COLLECT_NET_EVENTS, FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS, FWPM_FILTER_CONDITION0,
-    FWPM_FILTER_ENUM_TEMPLATE0, FWPM_FILTER_FLAG_BOOTTIME, FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
+    FWPM_CONDITION_ALE_USER_ID, FWPM_CONDITION_COMPARTMENT_ID, FWPM_CONDITION_FLAGS, FWPM_CONDITION_IP_LOCAL_INTERFACE,
+    FWPM_CONDITION_IP_LOCAL_PORT, FWPM_CONDITION_IP_PROTOCOL, FWPM_CONDITION_IP_REMOTE_ADDRESS,
+    FWPM_CONDITION_IP_REMOTE_PORT, FWPM_ENGINE_COLLECT_NET_EVENTS, FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS,
+    FWPM_FILTER_CONDITION0, FWPM_FILTER_ENUM_TEMPLATE0, FWPM_FILTER_FLAG_BOOTTIME, FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
     FWPM_FILTER_FLAG_PERSISTENT, FWPM_FILTER0, FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
     FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, FWPM_NET_EVENT_KEYWORD_CLASSIFY_ALLOW,
     FWPM_NET_EVENT_SUBSCRIPTION0, FWPM_NET_EVENT_TYPE_CLASSIFY_ALLOW, FWPM_NET_EVENT_TYPE_CLASSIFY_DROP,
@@ -90,6 +91,8 @@ pub enum Condition {
     /// Through this adapter.
     Through(u64),
     WithinThisPc,
+    /// In a container. Each one has a network of its own, but Windows' filter sees its connections too.
+    InContainer,
     To(Prefix),
     ToPort(u16),
     /// The app's own port.
@@ -171,6 +174,11 @@ impl Filters {
         let engine = Engine::open(0)?;
         engine.own_filters()?.iter().try_for_each(|filter| engine.remove(filter.filterId))?;
         DOORMAN.into_iter().chain([RULES]).try_for_each(|number| engine.remove_group(number))
+    }
+
+    /// Whether they stay when the program ends.
+    pub fn are_lasting(&self) -> bool {
+        self.is_lasting
     }
 
     /// The highest of the levels decides, from 15 to 0.
@@ -255,6 +263,7 @@ pub(super) enum Value {
     User { value: Box<FWP_BYTE_BLOB>, _rights: Rights },
     Through(Box<u64>),
     WithinThisPc,
+    OutsideNetwork(u32),
     ToIpv4(Box<FWP_V4_ADDR_AND_MASK>),
     ToIpv6(Box<FWP_V6_ADDR_AND_MASK>),
     ToPort(u16),
@@ -274,6 +283,8 @@ impl Value {
             }
             Condition::Through(luid) => Self::Through(Box::new(*luid)),
             Condition::WithinThisPc => Self::WithinThisPc,
+            // SAFETY: this only returns a number, the one of the PC's own network.
+            Condition::InContainer => Self::OutsideNetwork(unsafe { GetCurrentThreadCompartmentId() }),
             Condition::To(prefix) => match prefix.address() {
                 IpAddr::V4(address) => Self::ToIpv4(Box::new(FWP_V4_ADDR_AND_MASK {
                     addr: address.into(),
@@ -312,6 +323,10 @@ impl Value {
                 Self::WithinThisPc => {
                     to.uint32 = FWP_CONDITION_FLAG_IS_LOOPBACK;
                     (FWPM_CONDITION_FLAGS, FWP_MATCH_FLAGS_ALL_SET, FWP_UINT32)
+                }
+                Self::OutsideNetwork(number) => {
+                    to.uint32 = *number;
+                    (FWPM_CONDITION_COMPARTMENT_ID, FWP_MATCH_NOT_EQUAL, FWP_UINT32)
                 }
                 Self::ToIpv4(prefix) => {
                     to.v4AddrMask = (&raw const **prefix).cast_mut();
