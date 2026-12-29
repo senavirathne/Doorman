@@ -55,8 +55,8 @@ pub(crate) async fn connect(first: Route, others: impl Future<Output = Vec<Route
 }
 
 /// Waits until the other side says something, and leaves that to be read. False if it leaves without a word.
-pub(crate) async fn speaks(stream: &TcpStream) -> bool {
-    matches!(stream.peek(&mut [0]).await, Ok(1..))
+pub(crate) async fn speaks(stream: &TcpStream) -> io::Result<bool> {
+    stream.peek(&mut [0]).await.map(|length| length > 0)
 }
 
 /// Begins one attempt after the other, and returns what works first. An error is the one of the last that has failed.

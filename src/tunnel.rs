@@ -45,10 +45,10 @@ pub enum ServerStream {
 
 impl ServerStream {
     /// Waits until the server says something, and leaves that to be read. False if it leaves without a word.
-    pub(crate) async fn speaks(&mut self) -> bool {
+    pub(crate) async fn speaks(&mut self) -> io::Result<bool> {
         match self {
             Self::Tcp(stream) => speaks(stream).await,
-            Self::Pipe(stream) => stream.fill_buf().await.is_ok_and(|bytes| !bytes.is_empty()),
+            Self::Pipe(stream) => stream.fill_buf().await.map(|bytes| !bytes.is_empty()),
         }
     }
 }
