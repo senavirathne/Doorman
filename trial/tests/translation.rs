@@ -22,6 +22,19 @@ fn each_connection_gets_a_port_of_its_own() {
     }
 }
 
+/// Windows looks into connections from some of the lower ports, because their numbers have a meaning.
+#[test]
+fn no_connection_gets_a_port_with_a_meaning() {
+    let mut translation = Translation::default();
+    let now = Instant::now();
+    for number in 1..=u16::MAX {
+        let ends = ends(&format!("10.0.0.1:{number}"), "203.0.113.5:443");
+        let Some(port) = translation.begin(ends, now) else { break };
+        assert!(port >= 10_000, "{port}");
+    }
+    assert!(translation.port_of(ends("10.0.0.1:50000", "203.0.113.5:443")).is_some(), "there are enough");
+}
+
 /// If the first packet gets no answer in time, the app sends it again.
 #[test]
 fn a_repeated_first_packet_keeps_the_port() {
@@ -49,9 +62,9 @@ fn the_port_of_a_closed_connection_rests() {
     assert_eq!(translation.ends_of(port), Some(first));
 
     let mut ports = Vec::new();
-    for number in 1..u16::MAX {
+    for number in 1..=u16::MAX {
         let ends = ends(&format!("10.0.0.2:{number}"), "203.0.113.5:443");
-        ports.push(translation.begin(ends, now).unwrap());
+        ports.extend(translation.begin(ends, now));
     }
     assert!(!ports.contains(&port));
     let another = ends("10.0.0.3:1", "203.0.113.5:443");

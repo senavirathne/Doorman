@@ -15,6 +15,11 @@ Get-NetAdapter | Where-Object InterfaceDescription -match 'Doorman|Wintun' | For
 
 Check 'a server answers over IPv4' { (Get-Site open.test) -eq 'This is open.test.' }
 Check 'a server answers over IPv6' { (Get-Site open.test '[2001:db8::10]') -eq 'This is open.test.' }
+$failed = foreach ($number in 1..100) {
+    $length = & $curl --silent --show-error --max-time 5 --output NUL --write-out '%{size_download}' --resolve 'many.test:80:198.18.0.10' http://many.test/download/1000000 2>&1
+    if ("$length" -ne '1000000') { "${number}: $length" }
+}
+Check "a hundred downloads in a row are complete $($failed -join '; ')" { -not $failed }
 Check 'Doorman knows the app and the site' { Wait-Until 7 { @(Get-Log | Select-String 'curl\.exe\t.*curl\.exe\topen\.test\t.*allowed').Count -eq 2 } }
 Check 'a blocked site is out of reach over IPv4' { (Get-Site blocked.test) -match 'reset|Recv failure' }
 Check 'a blocked site is out of reach over IPv6' { (Get-Site www.blocked.test '[2001:db8::10]') -match 'reset|Recv failure' }
