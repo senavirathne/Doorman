@@ -97,6 +97,15 @@ fn one_slow_round_does_not_count() {
     );
 }
 
+/// So anyone can see whether it was one bad round.
+#[test]
+fn a_missed_target_shows_each_round() {
+    let download = missed(|it, round| it.download.download = 80.0 + round as f64);
+    assert!(download[0].ends_with(": 100, 100, 100, 100 without Doorman, 80, 81, 82, 83 with it"), "{download:?}");
+    let answers = missed(|it, round| it.idle = delays(30.0 + round as f64 / 10.0));
+    assert!(answers[0].ends_with(": 20, 20, 20, 20 without Doorman, 30, 30.1, 30.2, 30.3 with it"), "{answers:?}");
+}
+
 /// On a full line, packets get lost together. So one bad moment says nothing, but the same in most measurements does.
 #[test]
 fn lost_packets_only_count_if_it_is_no_chance() {

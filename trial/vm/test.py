@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test.py <folder> <networks|power|vpn|vpn-app|integrity>: tries the trial on a desktop Windows 11 with Secure Boot."""
+"""test.py <folder> <networks|hotspot|power|speed|vpn|vpn-app|integrity>: tries the trial on a desktop Windows 11 with Secure Boot."""
 
 import re
 import socket
@@ -230,6 +230,56 @@ def neighbor(place):
     if not is_right:
         print(f"        {output[-300:]}")
     return is_right
+
+
+def connect_phone():
+    """Puts a phone at the second cable, which has nothing but the connection of this PC."""
+    subprocess.run(["sudo", "bash", "-euc", """
+    kill "$(cat /run/router-2.pid)"
+    ip netns add phone
+    ip link set tap2 netns phone
+    ip -n phone address add 192.168.137.50/24 dev tap2
+    ip -n phone link set tap2 up
+    ip -n phone route add default via 192.168.137.1
+    """], check=True)
+
+
+def phone_gets(name):
+    load = ["curl", "--silent", "--max-time", "5", "--header", f"Host: {name}", "http://203.0.113.10/"]
+    page = subprocess.run(["sudo", "ip", "netns", "exec", "phone", *load], capture_output=True, text=True).stdout
+    return page == f"This is {name}."
+
+
+def test_hotspot():
+    title("A phone uses the connection of this PC, as with Windows' mobile hotspot")
+    run("Uninstall")
+    run(r"""
+    $sharing = New-Object -ComObject HNetCfg.HNetShare
+    foreach ($side in @{ name = 'Ethernet'; kind = 0 }, @{ name = 'Wi-Fi'; kind = 1 }) {
+        $connection = $sharing.EnumEveryConnection | Where-Object { $sharing.NetConnectionProps.Invoke($_).Name -eq $side.name }
+        $sharing.INetSharingConfigurationForINetConnection.Invoke($connection).EnableSharing($side.kind)
+    }
+    Start-Sleep 5
+    Get-NetIPAddress -AddressFamily IPv4 | Format-Table InterfaceAlias, IPAddress, PrefixLength
+    """)
+    connect_phone()
+    check("without Doorman, the phone gets a site", phone_gets("open.test"))
+    run(doorman())
+    check("with Doorman, too", phone_gets("open.test"))
+    check("but not the blocked one", not phone_gets("blocked.test"))
+    check("the PC itself does as well", works() and blocked())
+    run("Restart-Service DoormanTrial; Start-Sleep 2")
+    check("and after Doorman has started again", phone_gets("open.test"))
+    run("pktmon.exe start --capture --counters-only | Out-Null", quiet=True)
+    phone_gets("open.test")
+    run("""
+    pktmon.exe counters --type drop --drop-reason --include-hidden
+    pktmon.exe stop | Out-Null
+    Get-NetIPInterface -AddressFamily IPv4 | Format-Table InterfaceAlias, Forwarding, ConnectionState
+    Get-Content $log | Select-Object -Last 12
+    """)
+    run("Uninstall")
+    check("without Doorman, it goes on", phone_gets("open.test"))
 
 
 def seconds_until_desktop():
@@ -669,6 +719,7 @@ def answers(name, app="curl.exe"):
 set_up()
 {
     "networks": test_networks,
+    "hotspot": test_hotspot,
     "power": test_power,
     "speed": test_speed,
     "vpn": test_vpn,

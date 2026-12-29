@@ -90,28 +90,30 @@ pub fn report(version: &str, all: &[Results]) -> Report {
 
 fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -> std::fmt::Result {
     let Results { machine, line, rounds, .. } = results;
-    let mut check = |what: &str, is_met: bool| {
+    let mut check = |what: &str, is_met: bool, details: &str| {
         if !is_met {
-            missed.push(format!("{what} ({machine}, {line})"));
+            missed.push(format!("{what} ({machine}, {line}){details}"));
         }
         if is_met { "met" } else { "**MISSED**" }
     };
     writeln!(text, "\n### {line}: {machine}\n\n{} rounds.\n", rounds.len())?;
     writeln!(text, "| | Without | With Doorman | Difference | Target | |\n|---|--:|--:|--:|--:|---|")?;
     for (what, speed) in SPEEDS {
-        let Some((without, with)) = medians(rounds, speed) else { continue };
+        let Some(values) = values(rounds, speed) else { continue };
+        let [without, with] = medians(&values);
         let change = (with - without) / without * 100.0;
-        let result = check(what, change > LEAST_SPEED);
+        let result = check(what, change > LEAST_SPEED, &each_round(&values));
         writeln!(
             text,
             "| {what} | {without:.1} Mbit/s | {with:.1} Mbit/s | {change:+.1} % | above {LEAST_SPEED} % | {result} |"
         )?;
     }
     for (what, answers, most) in ANSWERS {
-        let Some((without, with)) = medians(rounds, |it| Some(answers(it)?.slow)) else { continue };
+        let Some(values) = values(rounds, |it| Some(answers(it)?.slow)) else { continue };
+        let [without, with] = medians(&values);
         let change = with - without;
         let (target, result) = match most {
-            Some(most) => (format!("below {most:+} ms"), check(what, change < most)),
+            Some(most) => (format!("below {most:+} ms"), check(what, change < most, &each_round(&values))),
             None => Default::default(),
         };
         writeln!(text, "| {what} | {without:.1} ms | {with:.1} ms | {change:+.2} ms | {target} | {result} |")?;
@@ -138,7 +140,7 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
     };
     let sent = sum(&with, |packets| packets.sent);
     let change = more.iter().sum::<i64>() as f64 / sent as f64 * 100.0;
-    let result = check("Lost packets", change < MOST_LOST || chance(&more) > CHANCE);
+    let result = check("Lost packets", change < MOST_LOST || chance(&more) > CHANCE, "");
     writeln!(
         text,
         "| Lost packets of {sent}, full line | {} | {} | {change:+.3} % | below {MOST_LOST:+} %, if it is no chance | {result} |",
@@ -146,7 +148,7 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
         sum(&with, |packets| packets.lost)
     )?;
 
-    let result = check("Processor, idle", results.idle_processor < MOST_IDLE_PROCESSOR);
+    let result = check("Processor, idle", results.idle_processor < MOST_IDLE_PROCESSOR, "");
     writeln!(
         text,
         "| Processor, idle | | {:.2} % | | below {MOST_IDLE_PROCESSOR} % | {result} |",
@@ -159,14 +161,27 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
     )
 }
 
-/// Without and with Doorman. None if this wasn't measured.
-fn medians(rounds: &[Round], value: impl Fn(&Measurement) -> Option<f64>) -> Option<(f64, f64)> {
-    let of = |way: fn(&Round) -> &Measurement| {
-        let mut values: Vec<f64> = rounds.iter().map(|round| value(way(round))).collect::<Option<_>>()?;
+/// Those of each round, without and with Doorman. None if this wasn't measured.
+fn values(rounds: &[Round], value: impl Fn(&Measurement) -> Option<f64>) -> Option<[Vec<f64>; 2]> {
+    let of = |way: fn(&Round) -> &Measurement| rounds.iter().map(|round| value(way(round))).collect::<Option<_>>();
+    Some([of(|round| &round.without)?, of(|round| &round.with)?])
+}
+
+fn medians(values: &[Vec<f64>; 2]) -> [f64; 2] {
+    values.clone().map(|mut values| {
         values.sort_by(f64::total_cmp);
-        Some((values[(values.len() - 1) / 2] + values[values.len() / 2]) / 2.0)
+        (values[(values.len() - 1) / 2] + values[values.len() / 2]) / 2.0
+    })
+}
+
+/// So anyone can see whether it was one bad round.
+fn each_round(values: &[Vec<f64>; 2]) -> String {
+    let list = |values: &Vec<f64>| {
+        let values: Vec<String> = values.iter().map(|value| ((value * 10.0).round() / 10.0).to_string()).collect();
+        values.join(", ")
     };
-    of(|round| &round.without).zip(of(|round| &round.with))
+    let [without, with] = values.each_ref().map(list);
+    format!(": {without} without Doorman, {with} with it")
 }
 
 /// How probable at least so many more losses with Doorman are, if in each pair of measurements either one could have been the one
