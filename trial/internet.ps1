@@ -5,9 +5,38 @@ $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 # Loads a page with Edge, the way that people do, but without a window.
 function Get-Page([string]$address, [string[]]$options) {
     $file = "$out/edge-$([guid]::NewGuid().ToString('n').Substring(0, 6))"
-    $words = @('--headless', '--disable-gpu', '--no-first-run', "--user-data-dir=$file") + $options + '--dump-dom', $address
+    $words = @('--headless', '--disable-gpu', '--no-first-run', "--user-data-dir=$file", "--log-net-log=$file.json") + $options + '--dump-dom', $address
     Start-Process $edge $words -RedirectStandardOutput "$file.txt" -RedirectStandardError "$file-errors.txt" -Wait
     Get-Content "$file.txt" -Raw
+}
+
+# The site of each connection that Edge has made, by its port on this PC. Edge writes down itself what it does.
+function Get-Truth {
+    $truth = @{}
+    foreach ($file in Get-ChildItem "$out/edge-*.json") {
+        $log = Get-Content $file -Raw | ConvertFrom-Json -AsHashtable
+        $type = $log.constants.logEventTypes
+        $ports, $sites = @{}, @{}
+        foreach ($event in $log.events) {
+            $what = $event.params
+            if ($event.type -eq $type.TCP_CONNECT -and $what.source_address) {
+                $ports[$event.source.id] = [int]($what.source_address -replace '.*:')
+            } elseif ($event.type -eq $type.HTTP2_SESSION -and $what.host) {
+                $sites[$event.source.id] = $what.host -replace ':443$'
+            } elseif ($event.type -eq $type.HTTP2_SESSION_INITIALIZED -and $ports[$what.source_dependency.id]) {
+                $truth[$ports[$what.source_dependency.id]] = $sites[$event.source.id]
+            }
+        }
+    }
+    $truth
+}
+
+# Right, wrong, or unknown?
+function Get-Result([string]$says, [string]$is) { if ($says -eq '?') { 'unknown' } elseif ($says -eq $is) { 'right' } else { 'wrong' } }
+
+function Show-Results([string]$what, [object[]]$results, [string]$witness) {
+    $right, $wrong, $unknown = 'right', 'wrong', 'unknown' | ForEach-Object { $one = $_; @($results | Where-Object { $_ -eq $one }).Count }
+    Check "$what of $($results.Count) connections, compared with ${witness}: $right right, $wrong wrong, $unknown unknown" { $right -gt 0 -and $wrong -eq 0 }
 }
 
 function Test-InLog([string]$app, [string]$site) {
@@ -74,6 +103,10 @@ Copy-Item "$out/first.txt" "$out/doorman.txt"
 Write-Host '== All connections'
 $lines = Get-Log | Select-String '^tcp' | ForEach-Object { , ($_.Line -split "`t") }
 $sites = $lines | Where-Object { $_[4] -match ':(443|80)$' }
+# Without the drive, which Windows' own events write in another way.
+Show-Results 'Apps' @($lines | Where-Object { $_[2] -ne '?' } | ForEach-Object { Get-Result ($_[1] -replace '^.:') ($_[2] -replace '^\\device\\[^\\]+') }) "Windows' own events"
+$truth = Get-Truth
+Show-Results 'Sites' @($lines | Where-Object { $_[1] -match 'msedge' -and $truth[[int]($_[-1] -replace 'from port ')] } | ForEach-Object { Get-Result $_[3] $truth[[int]($_[-1] -replace 'from port ')] }) "Edge's own log"
 Write-Host "$($lines.Count) connections. App known from the table: $(@($lines | Where-Object { $_[1] -ne '?' }).Count), from the filter's events: $(@($lines | Where-Object { $_[2] -ne '?' }).Count)"
 Write-Host "$($sites.Count) of them to web sites, name known: $(@($sites | Where-Object { $_[3] -ne '?' }).Count)"
 $quic = @(Get-Log | Select-String '^udp.*:443\trefused')

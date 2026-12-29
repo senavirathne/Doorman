@@ -1,6 +1,6 @@
 use std::error::Error;
-use std::io::Write;
-use std::net::{IpAddr, TcpStream};
+use std::io::{self, Write};
+use std::net::{IpAddr, TcpStream, UdpSocket};
 use std::process::Command;
 use std::time::Duration;
 use std::{fs, thread};
@@ -11,6 +11,10 @@ use doorman_trial::{log, measure, server};
 const HELP: &str = "\
 trial serve <address>              the servers of the test network, for a real line
 trial measure <address> <seconds>  how fast the network to those servers is
+trial call <address> <count>       sends a packet from so many sockets, and says their ports
+trial answers <address> <seconds>  how fast small packets come back
+trial pause <address> <count> <MB> <seconds>
+    apps that download so much, and then stop reading for so long
 trial report <version> <file>...   compares what measure.ps1 has saved, and fails if a target is missed
 trial quick <address> <count>      so many programs that send something and quit at once
 
@@ -24,8 +28,13 @@ trial run [--only <prefix>] [--block-app <path>] [--block-site <name>] [--limit 
 trial service [the same options]
     the same as a service, which only Windows can start
 trial stop
-trial filter [--block-app <path>] [--block-to <prefix>] [--watch] --seconds <number>
-    Windows' own filter alone
+trial filter [--block-app <path>] [--block-to <prefix>] [--permit-app <path>] [--permit-through <adapter>]
+             [--watch] --seconds <number>
+    Windows' own filter alone, also as the kill switch of a VPN
+trial groups
+    who has filters for new connections, in the order in which Windows asks them
+trial contained <internet or nothing> <program> [its options]
+    runs a program like an app from Microsoft's store, which may use the internet or not
 trial forget
     removes what Doorman leaves in Windows' filter, such as the restrictions after a strict one has crashed
 trial remove-driver";
@@ -51,6 +60,14 @@ fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
             println!("{}", serde_json::to_string(&measure::measure(address.parse()?, seconds(time)?)?)?);
             Ok(())
         }
+        ["answers", address, time] => {
+            println!("{}", serde_json::to_string(&measure::answers(address.parse()?, seconds(time)?)?)?);
+            Ok(())
+        }
+        ["pause", address, count, megabytes, time] => {
+            let bytes = megabytes.parse::<usize>()? << 20;
+            Ok(measure::pause(address.parse()?, count.parse()?, bytes, seconds(time)?)?)
+        }
         ["quick", address, count] => {
             let mut programs = Vec::new();
             for _ in 0..count.parse()? {
@@ -60,6 +77,19 @@ fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
             for mut program in programs {
                 program.wait()?;
             }
+            Ok(())
+        }
+        ["call", address, count] => {
+            let server = (address.parse::<IpAddr>()?, server::ECHO);
+            let sockets = (0..count.parse()?).map(|_| {
+                let socket = UdpSocket::bind(if server.0.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" })?;
+                socket.send_to(b"hello", server)?;
+                println!("{}", socket.local_addr()?.port());
+                Ok(socket)
+            });
+            let sockets = sockets.collect::<io::Result<Vec<_>>>()?;
+            thread::sleep(Duration::from_millis(500));
+            drop(sockets);
             Ok(())
         }
         ["send-and-quit", address] => {
@@ -79,12 +109,12 @@ fn seconds(text: &str) -> Result<Duration, Box<dyn Error>> {
 #[cfg(windows)]
 mod on_windows {
     use std::error::Error;
-    use std::thread;
+    use std::{process, thread};
 
     use doorman_trial::log;
     use doorman_trial::routes::Prefix;
     use doorman_trial::windows::filter::{Condition, Direction, Filters, Verdict, Watch, groups, name_of};
-    use doorman_trial::windows::{adapter_named, run, service, world};
+    use doorman_trial::windows::{adapter_named, contained, run, service, world};
 
     use super::{HELP, seconds};
 
@@ -97,6 +127,11 @@ mod on_windows {
             "stop" => Ok(run::stop()?),
             "filter" => filter(words),
             "forget" => Ok(Filters::forget()?),
+            "contained" => {
+                let [permission, program @ ..] = words else { return Err(HELP.into()) };
+                let quoted = program.iter().map(|word| format!("\"{word}\""));
+                process::exit(contained::run(permission == "internet", &quoted.collect::<Vec<_>>().join(" "))? as i32);
+            }
             "groups" => {
                 print!("{}", groups()?);
                 Ok(())

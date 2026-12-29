@@ -123,8 +123,8 @@ impl Calls {
     }
 
     pub fn report_open(&self) {
-        for call in self.open.lock().unwrap().values() {
-            call.report();
+        for (key, call) in self.open.lock().unwrap().iter() {
+            call.report(key.app.port());
         }
     }
 
@@ -170,16 +170,16 @@ impl Calls {
         self.runtime.spawn(async move {
             call.receive(&adapter, key).await;
             open.lock().unwrap().remove(&key);
-            call.report();
+            call.report(key.app.port());
         });
         Ok(())
     }
 }
 
 impl Call {
-    fn report(&self) {
+    fn report(&self, port: u16) {
         log!(
-            "udp\t{}\t{}\t{}\t{}\t{}",
+            "udp\t{}\t{}\t{}\t{}\t{}\tfrom port {port}",
             self.app.as_deref().unwrap_or("?"),
             self.first_server,
             if self.is_refused { "refused" } else { "allowed" },

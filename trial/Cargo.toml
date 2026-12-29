@@ -27,8 +27,11 @@ features = [
     "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_WindowsFilteringPlatform",
     "Win32_Security",
+    "Win32_Security_Isolation",
+    "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_Rpc",
     "Win32_System_Services",
+    "Win32_System_SystemServices",
     "Win32_System_Threading",
 ]

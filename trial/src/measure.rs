@@ -55,20 +55,46 @@ pub struct Delays {
 
 /// Takes about six times as long.
 pub fn measure(server: IpAddr, time: Duration) -> io::Result<Measurement> {
-    let idle = echo(server, &small_packets(time))?;
-    let [connecting, new_connections] = connect(server, 100)?;
-    let page = pages(server, 20)?;
     let (small, call) = (small_packets(time), video_call(time));
+    let [connecting, new_connections] = named("new connections", connect(server, 100))?;
     Ok(Measurement {
-        idle,
+        idle: named("idle", echo(server, &small))?,
         connecting,
         new_connections,
-        page,
-        download: fill(server, CONNECTIONS, 0, &small)?,
-        upload: fill(server, 0, CONNECTIONS, &small)?,
-        both: fill(server, CONNECTIONS, CONNECTIONS, &small)?,
-        call: fill(server, CONNECTIONS, CONNECTIONS, &call)?,
+        page: named("pages", pages(server, 20))?,
+        download: named("download", fill(server, CONNECTIONS, 0, &small))?,
+        upload: named("upload", fill(server, 0, CONNECTIONS, &small))?,
+        both: named("both directions", fill(server, CONNECTIONS, CONNECTIONS, &small))?,
+        call: named("a call during both directions", fill(server, CONNECTIONS, CONNECTIONS, &call))?,
     })
+}
+
+/// An error should say what was going on.
+fn named<T>(what: &str, result: io::Result<T>) -> io::Result<T> {
+    result.map_err(|error| io::Error::new(error.kind(), format!("{what}: {error}")))
+}
+
+/// Only the small packets, while something else goes on.
+pub fn answers(server: IpAddr, time: Duration) -> io::Result<Delays> {
+    echo(server, &small_packets(time))
+}
+
+/// Apps that download so many bytes as fast as they can, and then stop reading for a while. The connections stay open.
+pub fn pause(server: IpAddr, count: usize, bytes: usize, time: Duration) -> io::Result<()> {
+    let connections = (0..count).map(|_| {
+        let mut stream = TcpStream::connect((server, WEB))?;
+        stream.write_all(b"GET /download HTTP/1.1\r\nHost: paused.example\r\n\r\n")?;
+        let (mut block, mut left) = (vec![0; 256 << 10], bytes);
+        while left > 0 {
+            left = left.saturating_sub(stream.read(&mut block)?);
+        }
+        Ok(stream)
+    });
+    let connections = connections.collect::<io::Result<Vec<_>>>()?;
+    println!("paused");
+    thread::sleep(time);
+    drop(connections);
+    Ok(())
 }
 
 /// When to send a packet of which size.

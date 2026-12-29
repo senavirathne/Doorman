@@ -96,12 +96,6 @@ $back = Get-Milliseconds 10 { Test-Site }
 Check "it works again, $back ms after the network is back" { $back -lt 5000 }
 Check 'the site is still blocked' { -not (Test-Site blocked.test) }
 
-Write-Host '== Three hundred programs that send something and quit at once'
-& $trial quick 198.18.0.10 300
-Start-Sleep 8
-$quick = @(Get-Log | Select-String 'quick\.test' | ForEach-Object { , ($_.Line -split "`t") })
-Write-Host "        $($quick.Count) connections with a name, app known at once: $(@($quick | Where-Object { $_[1] -match 'doorman-trial\.exe' }).Count), app in the filter's events: $(@($quick | Where-Object { $_[2] -match 'doorman-trial\.exe' }).Count)"
-Check 'Doorman knows the app of each' { $quick.Count -ge 295 -and @($quick | Where-Object { $_[1] -match 'doorman-trial\.exe' }).Count -eq $quick.Count }
 Stop-Doorman $doorman
 
 Write-Host '== Complete removal'

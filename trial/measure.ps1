@@ -10,7 +10,10 @@ $used = @() # by Doorman, for each round
 
 function Measure-Without {
     & $measure measure 198.18.0.10 5 | ConvertFrom-Json
-    if ($LASTEXITCODE) { throw 'The measurement has failed' }
+    if ($LASTEXITCODE) {
+        if ($doorman) { Get-Log | Select-Object -Last 12 | Write-Host }
+        throw "The measurement has failed $(if ($doorman) { 'with' } else { 'without' }) Doorman"
+    }
 }
 
 function Measure-With {

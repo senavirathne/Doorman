@@ -185,7 +185,7 @@ impl Relay {
         let reported = self.report(&ends).await;
         let counts = [sent, received].map(|count| count.load(Ordering::Relaxed));
         log!(
-            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms\t{}\tapp {:.1}, accepted {:.1}, site {:.1}, connected {:.1}, answered {:.1} ms",
+            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms\t{}\tapp {:.1}, accepted {:.1}, site {:.1}, connected {:.1}, answered {:.1} ms\tfrom port {}",
             path.as_deref().unwrap_or("?"),
             reported.as_ref().map_or("?", |(app, _)| app),
             site.as_ref().map_or("?".to_string(), Hostname::to_string),
@@ -201,6 +201,7 @@ impl Relay {
             named.as_secs_f64() * 1e3,
             connected.get().copied().unwrap_or_default().as_secs_f64() * 1e3,
             answered.get().copied().unwrap_or_default().as_secs_f64() * 1e3,
+            ends.source.port(),
         );
     }
 

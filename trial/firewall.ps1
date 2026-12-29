@@ -21,10 +21,17 @@ Add-App 'blocked at port 80' @{ Action = 'Block'; Protocol = 'TCP'; RemotePort =
 Add-App 'blocked at port 443' @{ Action = 'Block'; Protocol = 'TCP'; RemotePort = 443 }
 Add-App 'blocked over Wi-Fi' @{ Action = 'Block'; InterfaceType = 'Wireless' }
 Add-App 'allowed' @{ Action = 'Allow' }
+# Windows runs the apps from its store like this.
+$apps['from the store'] = $trial, 'contained', 'internet', $curl
+$apps['from the store, may not use the internet'] = $trial, 'contained', 'nothing', $curl
 # Doorman's installer makes such a rule. It counts where everything else is blocked.
 New-NetFirewallRule -DisplayName 'Trial: Doorman' -Direction Outbound -Program (Resolve-Path $trial).Path -Action Allow | Out-Null
 
-function Test-App([string]$name, [string]$address = '198.18.0.10') { [bool]((Get-Site open.test $address $apps[$name]) -match 'This is open') }
+function Test-App([string]$name, [string]$address = '198.18.0.10') {
+    $program = @($apps[$name])[0]
+    $words = @($apps[$name] | Select-Object -Skip 1)
+    [bool]((& $program @words --silent --show-error --max-time 5 --resolve "open.test:80:$address" http://open.test/ 2>&1) -match 'This is open')
+}
 
 # Where each app gets, one digit for each address.
 function Get-Answers {
@@ -119,6 +126,24 @@ Check 'the kill switch goes off: apps get through' { Wait-Until 5 { Test-App 'fr
 Check "an app that Windows' own firewall blocks doesn't" { -not (Test-App 'blocked') }
 Stop-Doorman $doorman
 
-Remove-NetFirewallRule -DisplayName 'Trial: *'
+Write-Host "== A thousand more rules in Windows' own firewall"
+Set-Network Private
+$policy = New-Object -ComObject HNetCfg.FwPolicy2
+$outward, $block, $allow = 2, 0, 1
+foreach ($number in 1..1000) {
+    $rule = New-Object -ComObject HNetCfg.FWRule
+    $rule.Name, $rule.ApplicationName, $rule.Direction = "Trial: many $number", "C:\many\$number.exe", $outward
+    $rule.Action, $rule.Enabled = $(if ($number % 2) { $block } else { $allow }), $true
+    $policy.Rules.Add($rule)
+}
+$doorman = Start-Doorman
+Write-Host "        $((Get-Log | Select-String '^ready').Line)"
+Measure-Change 'a new rule blocks an app' { New-NetFirewallRule @new | Out-Null } { -not (Test-App 'free') }
+Measure-Change 'without the rule, it gets through again' { Remove-NetFirewallRule -DisplayName 'Trial: new' } { Test-App 'free' }
+Measure-Change 'everything gets blocked that no rule allows' { Set-Default Block } { -not (Test-App 'free') }
+Check 'an app with a rule still gets through' { Test-App 'allowed' }
+Get-Log | Select-String '^rules of others' | ForEach-Object { Write-Host "        $_" }
+Stop-Doorman $doorman
+
 $world.Kill()
 exit $failed

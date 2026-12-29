@@ -66,7 +66,7 @@ impl Question {
 }
 
 /// It holds if one of its conditions holds for each field that they are about.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Rule<T> {
     pub name: String,
     /// Else it permits.
@@ -75,7 +75,7 @@ pub struct Rule<T> {
 }
 
 /// Such as “the port is 80”.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Condition<T> {
     pub field: u128,
     pub values: Values,
@@ -83,7 +83,7 @@ pub struct Condition<T> {
     pub original: T,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Values {
     /// Numbers, from the first to the last one, such as ports and addresses.
     Range(u128, u128),

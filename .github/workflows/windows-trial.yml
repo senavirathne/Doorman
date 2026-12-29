@@ -45,16 +45,7 @@ jobs:
       fail-fast: false
       matrix:
         kind: [x64, ARM64]
-        part:
-          - test
-          - filter
-          - firewall
-          - crash
-          - policy
-          - internet
-          - measure 100 10 4
-          - measure 1000 2 6
-          - measure 100 60 4
+        part: [test, filter, firewall, identify, pause, crash, policy, internet]
         include:
           - { kind: x64, runner: windows-2025, wintun: amd64 }
           - { kind: ARM64, runner: windows-11-arm, wintun: arm64 }
@@ -67,19 +58,41 @@ jobs:
           name: trial-${{ matrix.kind }}
           path: trial/target/release
       - run: ./get-wintun.ps1 ${{ matrix.wintun }}
-      - run: |
-          $name, $words = '${{ matrix.part }}' -split ' '
-          & "./$name.ps1" @words
-      - uses: actions/upload-artifact@v7
-        if: startsWith(matrix.part, 'measure')
+      - run: ./${{ matrix.part }}.ps1
+
+  measure:
+    name: ${{ matrix.kind }}, ${{ matrix.line.speed }} Mbit/s, ${{ matrix.line.delay }} ms
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [x64, ARM64]
+        line:
+          - { speed: 100, delay: 10, rounds: 4 }
+          - { speed: 1000, delay: 2, rounds: 6 }
+          - { speed: 100, delay: 60, rounds: 4 }
+        include:
+          - { kind: x64, runner: windows-2025, wintun: amd64 }
+          - { kind: ARM64, runner: windows-11-arm, wintun: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
         with:
-          name: results-${{ matrix.kind }}-${{ matrix.part }}
+          name: trial-${{ matrix.kind }}
+          path: trial/target/release
+      - run: ./get-wintun.ps1 ${{ matrix.wintun }}
+      - run: ./measure.ps1 ${{ matrix.line.speed }} ${{ matrix.line.delay }} ${{ matrix.line.rounds }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: results-${{ matrix.kind }}-${{ matrix.line.speed }}-${{ matrix.line.delay }}
           path: trial/results
 
   # No version that misses a target gets released.
   report:
     name: Report on the speed
-    needs: test
+    needs: measure
     if: ${{ !cancelled() }}
     runs-on: windows-2025
     timeout-minutes: 5

@@ -30,3 +30,17 @@ jobs:
       # The tests are about programs that every Mac has. Without them, Doorman would say that they aren't there.
       - run: New-Item -Force /usr/bin/curl, /usr/bin/env, /bin/sh
       - run: cargo test --no-fail-fast
+
+  speed:
+    name: ${{ matrix.name }}, many rules
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Intel/AMD, machine: windows-2025 }
+          - { name: ARM, machine: windows-11-arm }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo test --release --test many_rules -- --ignored --nocapture

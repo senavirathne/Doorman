@@ -65,18 +65,24 @@ impl Others {
     }
 
     fn list(&self, family: usize, exits: &[Exit]) -> Combined<&FWPM_FILTER_CONDITION0> {
-        let mut filters: Vec<_> = self.iter(family).collect();
-        // If two have the same weight, then the strict one first. Windows makes no promise about that.
-        // SAFETY: Windows always tells the weight that a filter has got, as a number.
-        filters.sort_by_key(|it| (Reverse(unsafe { *it.effectiveWeight.Anonymous.uint64 }), !blocks(it)));
         let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for filter in filters {
+        for filter in self.iter(family) {
             let group = number(&filter.subLayerKey);
             let place = self.places.get(&group).copied().unwrap_or_default();
-            groups.entry((Reverse(place), group)).or_default().extend(rule(filter, exits));
+            // SAFETY: Windows always tells the weight that a filter has got, as a number.
+            let weight = unsafe { *filter.effectiveWeight.Anonymous.uint64 };
+            let rules = groups.entry((Reverse(place), group)).or_default();
+            rules.extend(rule(filter, exits).map(|rule| (Reverse(weight), rule)));
         }
-        combine(groups.into_values().collect())
+        combine(groups.into_values().map(in_order).collect())
     }
+}
+
+/// The highest weight first. Windows makes no promise about two with the same weight, so the strict one comes first there. The
+/// rest of the order only makes sure that the same rules always lead to the same list.
+fn in_order<T: Clone>(mut rules: Vec<(Reverse<u64>, Rule<T>)>) -> Vec<Rule<T>> {
+    rules.sort_by_cached_key(|(weight, rule)| (*weight, !rule.blocks, rule.outline()));
+    rules.into_iter().map(|(_, rule)| rule).collect()
 }
 
 /// One list for IPv4, and one for IPv6.
