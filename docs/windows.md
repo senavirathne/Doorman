@@ -9,7 +9,14 @@ This is step 1 of the Windows version, from December 2026. It compares two ways 
 - **Windows' own filter** (Windows Filtering Platform, WFP) blocks apps in the kernel. It can't tell sites apart, and can't limit downloads.
 - **Wintun**, a virtual network adapter, brings every connection to Doorman. Sites, speed limits, questions and the log need that. It costs about 0.1 ms of latency, and 1 to 2 ms for a new connection.
 
-All targets are met, on Intel/AMD and ARM. Two things are open: Doorman needs a signature, and some tests need real PCs. Both are described below.
+**In this test network, speed, latency and recovery are within the targets,** on Intel/AMD and ARM. That isn't the whole picture:
+
+- **One fault has to go before a beta.** While some VPNs have their kill switch on, Doorman overrules rules of Windows' own firewall.
+- **Five of 42 jobs missed the target for lost packets,** by one or two packets each. Over all of them, the difference can be chance.
+- **Not measured yet:** latency during uploads, calls and games, many rules, real Wi-Fi, and a battery.
+- **Doorman needs a signature,** and some tests need real PCs.
+
+The [conditions for a release](#conditions-for-a-release) say what has to be true before others get it.
 
 ## The two ways
 
@@ -58,7 +65,19 @@ A test network with a line of a fixed speed and delay, in turns with and without
 
 **A long line** (100 Mbit/s, 120 ms there and back) shows the same for speed and latency.
 
-**Lost packets:** over all measurements, also on the long line, 11 of 72,000 without Doorman and 16 with it. This difference can be chance.
+**Lost packets:** over all measurements, also on the long line, 13 of 78,400 without Doorman and 21 with it. This difference can be chance (p = 0.23), but that doesn't prove that there is none. In five of the 42 jobs, the script said that the target was missed. For that, one or two packets of a job are enough. The script went on, and the first version of this report didn't mention it. That version also said 11 and 16 of 72,000, because it had left out the long line of two rounds.
+
+**The seven rounds** come from these runs. The code that carries packets was the same in all of them.
+
+| Run | Version |
+|---|---|
+| [52411555154](https://github.com/senavirathne/Doorman/actions/runs/52411555154) | 92a9f78 |
+| [52415105683](https://github.com/senavirathne/Doorman/actions/runs/52415105683) | 029c523 |
+| [52424868727](https://github.com/senavirathne/Doorman/actions/runs/52424868727) | 27b7d9a |
+| [52426801703](https://github.com/senavirathne/Doorman/actions/runs/52426801703) | 4ee31f9 |
+| [52429764189](https://github.com/senavirathne/Doorman/actions/runs/52429764189) | 6904a3d |
+| [52431669046](https://github.com/senavirathne/Doorman/actions/runs/52431669046) | dfc9ce7 |
+| [52433463636](https://github.com/senavirathne/Doorman/actions/runs/52433463636) | 18e7886 |
 
 These are GitHub's virtual machines with four processor cores. The processor numbers are shares of all four.
 
@@ -164,6 +183,25 @@ Don't expect any of them to stop SmartScreen's warning on the first day. That ne
 - **Mullvad at another place** often takes 9 to 11 seconds. IPv6 is ready there before IPv4, so its app starts too early, and waits for 4 seconds until it tries again. This happened in 12 of 16 moves with Doorman, and in 8 of 16 without it. The difference can be chance.
 - **If a site doesn't answer over IPv6** although the network has it, the trial doesn't try IPv4 for the app. The Mac version does, and this code is shared.
 - **Doorman has to know the programs of VPNs.** The final version needs a list, and a question for others. It also has to tell the server of a VPN from other servers that the same program asks, such as for updates. The trial can't do that yet.
+
+## Conditions for a release
+
+Nobody else gets Doorman for Windows before all of this is true. A test that misses one of them has to fail.
+
+| | Condition |
+|---|---|
+| Rules of Windows' own firewall that Doorman weakens | none |
+| When Doorman can't filter sites | it says so, and still blocks apps |
+| Download and upload | less than 5 % slower |
+| Latency, slowest 5 % | below +2 ms |
+| Latency on a full line, slowest 5 %: download, upload, and both at once | below +10 ms |
+| Lost packets | no difference that chance can't explain |
+| Processor, idle | below 0.5 % |
+| Battery while browsing, on a real laptop | below 3 % more |
+| Network back after a crash | within 2 s |
+| Apps and sites that Doorman takes for others | none in the tests |
+| Installer and programs | signed, so that nobody has to switch off a protection of Windows |
+| Real laptops | Intel, AMD and Snapdragon, with Secure Boot, Memory Integrity, Wi-Fi, standby, VPNs and an update of Windows |
 
 ## Not tried
 
