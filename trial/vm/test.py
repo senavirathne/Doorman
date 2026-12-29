@@ -517,8 +517,9 @@ function Vpn([string]$words) {
 function Groups {
     Remove-Item C:\trial\wfp.xml -ErrorAction SilentlyContinue
     netsh.exe wfp show state file=C:\trial\wfp.xml | Out-Null
-    (Select-Xml -Path C:\trial\wfp.xml -XPath '//subLayers/item').Node | Sort-Object { [int]$_.weight } -Descending | Select-Object -First 7 |
-        ForEach-Object { '{0:x4} {1} {2}' -f [int]$_.weight, $_.displayData.name, (@($_.flags.item) -join ' ') }
+    $state = Get-Content C:\trial\wfp.xml -Raw
+    $groups = [regex]::Matches($state, '(?s)<subLayerKey>[^<]*</subLayerKey>\s*<displayData>\s*<name>([^<]*)</name>.*?<weight>(\d+)</weight>')
+    $groups | Sort-Object { [int]$_.Groups[2].Value } -Descending | Select-Object -First 6 | ForEach-Object { '{0:x4} {1}' -f [int]$_.Groups[2].Value, $_.Groups[1].Value }
 }
 """
 
@@ -550,11 +551,11 @@ def test_commercial():
     }}
     Get-Service *mullvad* | Format-Table Name, Status, StartType
     """, 330)
-    vpn("relay set custom wireguard --help", "lockdown-mode set off", "disconnect")
+    vpn("lockdown-mode set off", "disconnect")
     look("Without Doorman: only installed")
     vpn("lockdown-mode set on")
     look("Without Doorman: the kill switch without a VPN")
-    vpn(f"relay set custom wireguard 203.0.113.11 51820 {server} 10.9.0.2 --v4-gateway 10.9.0.1")
+    vpn(f"relay set custom --v4-gateway 10.9.0.1 203.0.113.11 51820 {server} 10.9.0.2")
     vpn("relay get", "connect", wait=10)
     look("Without Doorman: connected")
     vpn("disconnect", "lockdown-mode set off")
