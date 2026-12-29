@@ -1,9 +1,9 @@
 diff --git a/trial/both.ps1 b/trial/both.ps1
 new file mode 100644
-index 0000000..e55e77a
+index 0000000..52e6c99
 --- /dev/null
 +++ b/trial/both.ps1
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,44 @@
 +# Temporary: how fast is a single download or upload?
 +param([int]$speed, [int]$delay)
 +. $PSScriptRoot/common.ps1
@@ -30,10 +30,16 @@ index 0000000..e55e77a
 +            foreach ($key in $variants[$name].Keys) { Remove-Item "env:$key" }
 +        }
 +        if ($name -match 'default') { $env:DEFAULT_BUFFER = 1 }
++        $begin = Get-Date
 +        $result = & $measure single 198.18.0.10 9 | ConvertFrom-Json
++        if (-not $result) {
++            Write-Host "FAILED $name in round $round, begun $($begin.ToString('HH:mm:ss.fff')), over $((Get-Date).ToString('HH:mm:ss.fff'))"
++            if ($doorman) { Get-Log | Select-Object -Last 14 | ForEach-Object { Write-Host "    $_" } }
++            Get-Content "$out/world.txt", "$out/world-errors.txt" -Tail 3 | ForEach-Object { Write-Host "    world: $_" }
++        }
 +        if ($name -match 'default') { Remove-Item env:DEFAULT_BUFFER }
 +        if ($doorman) { Stop-Doorman $doorman }
-+        $results[$name] += , [pscustomobject]@{ down = $result[0]; up = $result[1] }
++        if ($result) { $results[$name] += , [pscustomobject]@{ down = $result[0]; up = $result[1] } }
 +    }
 +}
 +foreach ($name in $variants.Keys) {
@@ -113,10 +119,10 @@ index b6e3b74..e7ced17 100644
              println!("{}", serde_json::to_string(&measure::answers(address.parse()?, seconds(time)?)?)?);
              Ok(())
 diff --git a/trial/src/measure.rs b/trial/src/measure.rs
-index d861754..b7c1552 100644
+index d861754..fc24d69 100644
 --- a/trial/src/measure.rs
 +++ b/trial/src/measure.rs
-@@ -94,6 +94,17 @@ fn with_busy_processor<T>(work: impl FnOnce() -> T) -> T {
+@@ -94,6 +94,18 @@ fn with_busy_processor<T>(work: impl FnOnce() -> T) -> T {
      })
  }
  
@@ -128,13 +134,25 @@ index d861754..b7c1552 100644
 +/// Only one connection.
 +pub fn single(server: IpAddr, time: Duration) -> io::Result<[f64; 2]> {
 +    let plan = small_packets(time);
-+    Ok([fill(server, 1, 0, &plan)?.download, fill(server, 0, 1, &plan)?.upload])
++    let download = named("a download", fill(server, 1, 0, &plan))?.download;
++    Ok([download, named("an upload", fill(server, 0, 1, &plan))?.upload])
 +}
 +
  /// An error should say what was going on.
  fn named<T>(what: &str, result: io::Result<T>) -> io::Result<T> {
      result.map_err(|error| io::Error::new(error.kind(), format!("{what}: {error}")))
-@@ -217,7 +228,9 @@ fn download(server: IpAddr, is_over: &AtomicBool) -> io::Result<(f64, Duration)>
+@@ -178,8 +190,8 @@ fn fill(server: IpAddr, downloads: usize, uploads: usize, plan: &Plan) -> io::Re
+             }
+             Ok(sum)
+         };
+-        let (download, upload) = (speed(downloads)?, speed(uploads)?);
+-        Ok(Load { download, upload, standstill, packets: packets? })
++        let (download, upload) = (named("tcp down", speed(downloads))?, named("tcp up", speed(uploads))?);
++        Ok(Load { download, upload, standstill, packets: named("small packets", packets)? })
+     })
+ }
+ 
+@@ -217,7 +229,9 @@ fn download(server: IpAddr, is_over: &AtomicBool) -> io::Result<(f64, Duration)>
  /// The same. The server says how fast the data has come. Here, it would only be on its way.
  fn upload(server: IpAddr, is_over: &AtomicBool) -> io::Result<(f64, Duration)> {
      let mut stream = TcpStream::connect((server, WEB))?;
