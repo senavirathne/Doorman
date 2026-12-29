@@ -178,6 +178,13 @@ fn clearest<T: Clone>(groups: &[Vec<Rule<T>>]) -> usize {
 }
 
 impl<T: Clone> Rule<T> {
+    /// To compare it with another one.
+    pub fn outline(&self) -> Rule<()> {
+        let conditions =
+            self.conditions.iter().map(|it| Condition { field: it.field, values: it.values.clone(), original: () });
+        Rule { name: self.name.clone(), blocks: self.blocks, conditions: conditions.collect() }
+    }
+
     fn shares_connections_with(&self, other: &Self) -> bool {
         !matches!(both(&self.conditions, &other.conditions), Both::Never)
     }

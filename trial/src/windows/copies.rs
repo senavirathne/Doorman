@@ -58,11 +58,6 @@ impl Others {
         self.found[family].iter().filter(|filter| filter.flags & OFF == 0 && !is_own(filter))
     }
 
-    /// The numbers of all filters. Windows gives a new one to each, also if somebody only changes it.
-    pub fn numbers(&self) -> Vec<u64> {
-        self.iter(0).chain(self.iter(1)).map(|filter| filter.filterId).collect()
-    }
-
     /// What they say about connections that would leave over these exits.
     pub fn rules(&self, exits: &[Vec<Exit>; 2]) -> Rules<'_> {
         let code = self.iter(0).chain(self.iter(1)).find(|filter| is_foreign_code(filter));
@@ -91,10 +86,22 @@ pub struct Rules<'a> {
     code: Option<String>,
 }
 
+/// It is the same for the same rules.
+#[derive(PartialEq)]
+pub struct Outline {
+    lists: [Vec<Rule<()>>; 2],
+    are_complete: bool,
+}
+
 impl Rules<'_> {
     /// If Doorman doesn't know all that others block, they have to keep the last word themselves.
     pub fn are_complete(&self) -> bool {
         self.code.is_none() && self.lists.iter().all(|list| list.is_exact)
+    }
+
+    pub fn outline(&self) -> Outline {
+        let lists = self.lists.each_ref().map(|list| list.rules.iter().map(Rule::outline).collect());
+        Outline { lists, are_complete: self.are_complete() }
     }
 
     /// For the connections through this adapter.

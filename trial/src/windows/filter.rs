@@ -108,29 +108,30 @@ impl Filters {
 
     /// The same for Doorman, in its group. If there are some already, then the new ones come after them, and only decide once
     /// those are gone. So all filters change in one step.
-    pub fn of_doorman(group: GUID, before: Option<&Self>) -> io::Result<Self> {
+    pub fn of_doorman(group: u128, before: Option<&Self>) -> io::Result<Self> {
         let generation = before.map_or(1 << GENERATION_BITS, |before| before.generation) - 1;
-        Ok(Self { engine: Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?, group, is_lasting: false, generation })
+        let engine = Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?;
+        Ok(Self { engine, group: GUID::from_u128(group), is_lasting: false, generation })
     }
 
     /// These stay when the program ends, and when Windows starts again. The ones before only go once all the new ones are
     /// there. So nothing gets out if the program crashes right now.
-    pub fn replace_lasting(group: GUID, fill: impl FnOnce(&Self) -> io::Result<()>) -> io::Result<()> {
+    pub fn replace_lasting(group: u128, fill: impl FnOnce(&Self) -> io::Result<()>) -> io::Result<()> {
         let engine = Engine::open(0)?;
         let before = engine.own_filters()?;
-        let filters = Self { engine, group, is_lasting: true, generation: 0 };
+        let filters = Self { engine, group: GUID::from_u128(group), is_lasting: true, generation: 0 };
         fill(&filters)?;
         before.iter().filter(|filter| is_lasting(filter)).try_for_each(|filter| filters.engine.remove(filter))
     }
 
     pub fn remove_lasting() -> io::Result<()> {
-        Self::replace_lasting(GUID::from_u128(DOORMAN[0]), |_| Ok(()))
+        Self::replace_lasting(DOORMAN[0], |_| Ok(()))
     }
 
     /// Takes the first place for Doorman's group, if it is free. The service of a VPN can also want it, and keep it all the
     /// time. So Doorman does this before anything else. Once it has the first place, it keeps it, also after a restart of
     /// Windows. Returns the group, and whether it comes first.
-    pub fn take_place() -> io::Result<(GUID, bool)> {
+    pub fn take_place() -> io::Result<(u128, bool)> {
         let engine = Engine::open(0)?;
         // A group that is there already keeps its place. The other one gets the first place, if that is free by now.
         for number in DOORMAN {
@@ -142,7 +143,7 @@ impl Filters {
             mem::swap(&mut best, &mut other);
         }
         engine.remove_group(other)?; // if it is still in use, then the next time
-        Ok((GUID::from_u128(best), groups.get(&best) == Some(&u16::MAX)))
+        Ok((best, groups.get(&best) == Some(&u16::MAX)))
     }
 
     /// Nothing of Doorman is left. This is for when it doesn't run, such as when it gets uninstalled.
