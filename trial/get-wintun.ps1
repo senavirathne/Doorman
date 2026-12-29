@@ -1,5 +1,5 @@
-# get-wintun.ps1 <amd64|arm64>: puts Wintun next to the trial, if it is the file that was checked.
-param([Parameter(Mandatory)][string]$kind)
+# get-wintun.ps1 <amd64|arm64> [<folder>]: puts Wintun next to the trial or another program, if it is the file that was checked.
+param([Parameter(Mandatory)][string]$kind, [string]$to = "$PSScriptRoot/target/release/")
 $ErrorActionPreference = 'Stop'
 
 $version = '0.14.1'
@@ -15,4 +15,4 @@ $hash = (Get-FileHash $library).Hash
 if ($hash -ne $known[$kind]) { throw "This isn't the known Wintun $version`: $hash" }
 $signature = Get-AuthenticodeSignature $library
 "Wintun $version, $($signature.Status), signed by $($signature.SignerCertificate.Subject)"
-Copy-Item $library "$PSScriptRoot/target/release/"
+Copy-Item $library $to

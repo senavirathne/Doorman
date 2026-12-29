@@ -1,0 +1,422 @@
+//! Real apps, real sites and the real network of Windows, as `macos.rs` does it on a Mac. These tests need an administrator, the
+//! internet, and `wintun.dll` next to `doorman.exe`. They take over the network of the PC while they run, so they only run when
+//! asked for:
+//!
+//!   cargo test --test windows -- --ignored --test-threads 1
+
+#![cfg(windows)]
+
+use std::env;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::iter;
+use std::net::{IpAddr, SocketAddr, TcpListener, ToSocketAddrs, UdpSocket};
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use doorman::{ACTIVITY_SOCKET, Activity, Days, Log, LoggedConnection};
+use sha2::{Digest, Sha256};
+use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
+
+const CURL: &str = r"C:\Windows\System32\curl.exe";
+const POWERSHELL: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+/// Almost a megabyte.
+const LARGE_FILE: &str = "https://static.rust-lang.org/dist/channel-rust-1.90.0.toml";
+static PAGE: [u8; 1_000_000] = [b'x'; 1_000_000];
+
+/// The firewall, running until the end of a test.
+struct Doorman {
+    process: Child,
+    log: Receiver<String>,
+}
+
+impl Doorman {
+    /// `allow * *` keeps the rest of the PC online, including the agent that runs these tests.
+    fn start(rules: &str) -> Self {
+        fs::write(rules_file(), format!("allow * *\n{rules}\n")).unwrap();
+        let mut command = doorman(&["run"]);
+        let mut process = command.creation_flags(CREATE_NEW_PROCESS_GROUP).stdout(Stdio::piped()).spawn().unwrap();
+        let output = BufReader::new(process.stdout.take().unwrap());
+        let (sender, log) = channel();
+        thread::spawn(move || {
+            for line in output.lines().map_while(Result::ok) {
+                eprintln!("doorman: {line}");
+                let _ = sender.send(line);
+            }
+        });
+        let doorman = Self { process, log };
+        doorman.expect("started");
+        doorman
+    }
+
+    /// Waits for a line in the log, skipping the ones about other apps.
+    fn expect(&self, expected: &str) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let next_line = || self.log.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok();
+        let is_there = iter::from_fn(next_line).any(|line| line.eq_ignore_ascii_case(expected));
+        assert!(is_there, "no {expected:?} in the log");
+    }
+}
+
+impl Drop for Doorman {
+    /// Stops it as someone in a terminal does, so it puts the network back.
+    fn drop(&mut self) {
+        // SAFETY: this only sends a signal.
+        let is_sent = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, self.process.id()) } != 0;
+        let end = Instant::now() + Duration::from_secs(20);
+        while is_sent && Instant::now() < end && self.process.try_wait().unwrap().is_none() {
+            thread::sleep(Duration::from_millis(50));
+        }
+        let has_ended = self.process.try_wait().unwrap().is_some_and(|status| status.success());
+        let _ = self.process.kill();
+        let _ = fs::remove_file(rules_file());
+        assert!(has_ended || thread::panicking(), "it doesn't end as it should");
+    }
+}
+
+fn rules_file() -> PathBuf {
+    env::temp_dir().join("doorman-test.rules")
+}
+
+fn doorman(arguments: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_doorman"));
+    command.arg("--rules").arg(rules_file()).args(arguments);
+    command
+}
+
+/// Shows and returns what a program prints.
+fn run(program: &str, arguments: &[&str]) -> String {
+    let output = Command::new(program).args(arguments).output().unwrap();
+    let text = [output.stdout, output.stderr].map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).concat();
+    eprintln!("{program} {}: {:.200}", arguments.join(" "), text.trim());
+    text
+}
+
+fn curl(arguments: &[&str]) -> String {
+    run(CURL, &[&["--silent", "--show-error", "--max-time", "15"], arguments].concat())
+}
+
+fn loads_with_curl(url: &str) -> bool {
+    !curl(&["--output", "NUL", url]).contains("curl: (") // how its error messages start
+}
+
+fn assert_loads(url: &str) {
+    assert!(loads_with_curl(url), "{url}");
+}
+
+fn powershell(command: &str) -> String {
+    run(POWERSHELL, &["-NoProfile", "-Command", &format!("$ProgressPreference = 'SilentlyContinue'; {command}")])
+}
+
+/// PowerShell uses .NET, as many apps for Windows do.
+fn loads_with_dotnet(url: &str) -> bool {
+    powershell(&format!("(Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 {url}).StatusCode")).trim() == "200"
+}
+
+/// Whether an app that starts a QUIC connection gets an answer. It must be Doorman's, because a server ignores
+/// a packet as short as this one.
+fn refuses_quic(address: &str) -> bool {
+    let socket = UdpSocket::bind(if address.starts_with('[') { "[::]:0" } else { "0.0.0.0:0" }).unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    socket.connect(address).unwrap();
+    socket.send(b"\xc0\x00\x00\x00\x01\x00\x00").unwrap(); // version 1, without connection ids
+    socket.recv(&mut [0; 100]).is_ok()
+}
+
+fn wait_until(condition: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !condition() {
+        assert!(Instant::now() < deadline, "still waiting after 15 seconds");
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// The routes, the adapters and the DNS servers of this PC.
+fn network_settings() -> String {
+    let servers =
+        powershell("Get-DnsClientServerAddress | Format-Table InterfaceAlias, AddressFamily, ServerAddresses");
+    [run("route.exe", &["print"]), servers].concat()
+}
+
+/// Answers every request with a page, and returns its port.
+fn serve_page(address: &str) -> u16 {
+    let server = TcpListener::bind(address).unwrap();
+    let port = server.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for mut stream in server.incoming().map_while(Result::ok) {
+            let _ = stream.read(&mut [0; 1024]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+            let _ = stream.write_all(&PAGE);
+        }
+    });
+    port
+}
+
+/// This PC's address on the local network.
+fn own_address() -> IpAddr {
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    socket.connect("1.1.1.1:53").unwrap();
+    socket.local_addr().unwrap().ip()
+}
+
+/// An IPv6 network at the adapter that leads to the internet, where this PC has the address 2001:db8::5. Nothing at
+/// 2001:db8:1::/48 answers.
+struct DeadNetwork;
+
+impl DeadNetwork {
+    fn new() -> Self {
+        powershell(
+            "$to = (Find-NetRoute -RemoteIPAddress 1.1.1.1)[0].InterfaceIndex; \
+             New-NetIPAddress -InterfaceIndex $to -IPAddress 2001:db8::5 -PrefixLength 64 | Out-Null; \
+             New-NetRoute -InterfaceIndex $to -DestinationPrefix 2001:db8:1::/48 -NextHop 2001:db8::1 | Out-Null",
+        );
+        // Windows doesn't use the address until it knows that no other device has it.
+        wait_until(|| TcpListener::bind("[2001:db8::5]:0").is_ok());
+        Self
+    }
+}
+
+impl Drop for DeadNetwork {
+    fn drop(&mut self) {
+        powershell(
+            "Remove-NetRoute -DestinationPrefix 2001:db8:1::/48 -Confirm:$false; \
+             Remove-NetIPAddress -IPAddress 2001:db8::5 -Confirm:$false",
+        );
+    }
+}
+
+/// Gives a host two addresses. This has what the file `hosts` contained before.
+struct TwoAddresses(String);
+
+impl TwoAddresses {
+    const HOSTS: &str = r"C:\Windows\System32\drivers\etc\hosts";
+
+    fn new(host: &str, addresses: [&str; 2]) -> Self {
+        let before = fs::read_to_string(Self::HOSTS).unwrap_or_default();
+        let lines = format!("{before}\r\n{} {host}\r\n{} {host}\r\n", addresses[0], addresses[1]);
+        fs::write(Self::HOSTS, lines).unwrap();
+        let has_all = |found: Vec<SocketAddr>| {
+            addresses.iter().all(|wanted| found.iter().any(|address| address.ip().to_string() == *wanted))
+        };
+        wait_until(|| (host, 80).to_socket_addrs().is_ok_and(|found| has_all(found.collect())));
+        Self(before)
+    }
+}
+
+impl Drop for TwoAddresses {
+    fn drop(&mut self) {
+        fs::write(Self::HOSTS, &self.0).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn blocks_one_app_and_leaves_the_others_alone() {
+    let doorman = Doorman::start(&format!("block {CURL} example.com"));
+    assert!(!loads_with_curl("https://example.com"));
+    doorman.expect(&format!("block {CURL} example.com:443"));
+    assert_loads("https://www.iana.org");
+    doorman.expect(&format!("allow {CURL} www.iana.org:443"));
+    assert!(loads_with_dotnet("https://example.com"));
+    doorman.expect(&format!("allow {POWERSHELL} example.com:443"));
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn shows_the_latest_connections() {
+    let _doorman = Doorman::start(&format!("block {CURL} *"));
+    assert!(!loads_with_curl("http://example.com/page?secret"));
+    let activity = Activity::read(ACTIVITY_SOCKET).unwrap();
+    let recent: Vec<String> = activity.recent.iter().map(|recent| recent.rule.to_string()).collect();
+    assert!(recent.contains(&format!("block {CURL} example.com:80")), "{recent:?}");
+    let log: Vec<LoggedConnection> = Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap().collect();
+    let last = log.iter().rfind(|connection| connection.program.as_str().eq_ignore_ascii_case(CURL)).unwrap();
+    assert_eq!(last.url().as_deref(), Some("http://example.com/page"));
+    let own = env::current_exe().unwrap().display().to_string();
+    assert!(last.started_by.starts_with(&own), "{last}");
+}
+
+fn data_used_by_curl() -> u64 {
+    thread::sleep(Duration::from_millis(1500)); // until the last second is added
+    let data = Activity::read(ACTIVITY_SOCKET).unwrap().data;
+    data.iter().find(|data| data.app.as_str().eq_ignore_ascii_case(CURL)).map_or(0, |data| data.today)
+}
+
+/// The site offers HTTP/3 too. Without Doorman, the app would wait for its address for a while.
+#[test]
+#[ignore = "takes over the network"]
+fn a_blocked_app_gives_up_at_once() {
+    let _doorman = Doorman::start(&format!("block {CURL} *"));
+    let start = Instant::now();
+    assert!(!loads_with_curl("https://example.com"));
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn tells_ports_and_addresses_apart() {
+    let _doorman = Doorman::start(&format!("block {CURL} example.com:80\nblock {CURL} 1.1.1.1"));
+    assert!(!loads_with_curl("http://example.com"));
+    assert_loads("https://example.com");
+    assert!(!loads_with_curl("https://1.1.1.1"));
+    assert_loads("https://1.0.0.1");
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn a_change_applies_to_the_next_connection() {
+    let _doorman = Doorman::start("");
+    assert_loads("https://example.com");
+    assert!(doorman(&["block", CURL]).status().unwrap().success());
+    assert!(!loads_with_curl("https://example.com"));
+    assert!(doorman(&["remove", CURL]).status().unwrap().success());
+    assert_loads("https://example.com");
+}
+
+/// Apps then use TCP, where Doorman can see them.
+#[test]
+#[ignore = "takes over the network"]
+fn refuses_quic_and_no_other_udp() {
+    let _doorman = Doorman::start("");
+    assert!(refuses_quic("1.1.1.1:443"));
+    let answer = run("nslookup.exe", &["-type=A", "example.com", "1.1.1.1"]);
+    assert!(answer.matches("Address").count() >= 2, "the server's and the site's: {answer}");
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn leaves_connections_within_this_pc_alone() {
+    let _doorman = Doorman::start(&format!("block {CURL} *"));
+    let port = serve_page("0.0.0.0:0");
+    assert_loads(&format!("http://127.0.0.1:{port}"));
+    let own_address = own_address();
+    assert_loads(&format!("http://{own_address}:{port}"));
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn covers_ipv6() {
+    let _network = DeadNetwork::new();
+    let doorman = Doorman::start(&format!("block {CURL} 2001:db8:1::1"));
+    let result = curl(&["http://[2001:db8:1::1]/"]);
+    let refuses_quic = refuses_quic("[2001:db8:1::1]:443");
+    doorman.expect(&format!("block {CURL} [2001:db8:1::1]:80"));
+    assert!(result.contains("reset"), "{result}");
+    assert!(refuses_quic);
+}
+
+/// An app hears that it is connected before Doorman is. So it stays at an address that doesn't answer.
+#[test]
+#[ignore = "takes over the network"]
+fn finds_the_address_of_a_host_that_answers() {
+    let _network = DeadNetwork::new();
+    let doorman = Doorman::start("");
+    let alive = "example.com:80".to_socket_addrs().unwrap().find(SocketAddr::is_ipv4).unwrap();
+    let _host = TwoAddresses::new("two.example.com", ["2001:db8:1::1", &alive.ip().to_string()]);
+    let result = curl(&["--resolve", "two.example.com:80:2001:db8:1::1", "http://two.example.com/"]);
+    assert!(!result.contains("curl: ("), "without IPv6: {result}");
+    doorman.expect(&format!("two.example.com:80 answers at {}, not at 2001:db8:1::1", alive.ip()));
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn a_large_download_arrives_intact_and_is_counted() {
+    let _doorman = Doorman::start("");
+    let url = "https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-apple-darwin.tar.xz";
+    let file = env::temp_dir().join("doorman-test.download");
+    let used_before = data_used_by_curl();
+    curl(&["--max-time", "60", "--output", file.to_str().unwrap(), url]);
+    let (size, used) = (fs::metadata(&file).unwrap().len(), data_used_by_curl() - used_before);
+    assert!((size..size + size / 50).contains(&used), "counted {used} bytes for a file with {size}"); // encryption adds some
+    let expected = curl(&[&format!("{url}.sha256")]);
+    let actual: String = Sha256::digest(fs::read(&file).unwrap()).iter().map(|byte| format!("{byte:02x}")).collect();
+    fs::remove_file(file).unwrap();
+    assert_eq!(Some(actual.as_str()), expected.split(' ').next());
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn a_speed_limit_slows_a_download() {
+    let _doorman = Doorman::start("slow * static.rust-lang.org to 4 Mbit/s");
+    let start = Instant::now();
+    let size = curl(&["--max-time", "60", "--output", "NUL", "--write-out", "%{size_download}", LARGE_FILE]);
+    let (bits, seconds) = (size.trim().parse::<f64>().unwrap() * 8.0, start.elapsed().as_secs_f64());
+    let expected = bits / 4e6;
+    assert!((expected * 0.7..expected * 1.5 + 1.0).contains(&seconds), "{bits} bits took {seconds} s, not {expected}");
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn puts_the_network_back_when_it_stops() {
+    let before = network_settings();
+    let doorman = Doorman::start(&format!("block {CURL} *"));
+    assert_ne!(network_settings(), before);
+    assert!(!loads_with_curl("https://example.com"));
+    drop(doorman);
+    assert_eq!(network_settings(), before);
+    assert_loads("https://example.com");
+}
+
+/// Then apps connect directly, as if it weren't there. What is open stays open.
+#[test]
+#[ignore = "takes over the network"]
+fn someone_can_switch_it_off_and_on() {
+    let firewall = Doorman::start(&format!("block {CURL} example.com\nslow * static.rust-lang.org to 400 kbit/s"));
+    let mut download = Command::new(CURL);
+    let mut download = download.args(["--silent", "--max-time", "25", "--output", "NUL", LARGE_FILE]).spawn().unwrap();
+    assert!(!loads_with_curl("https://example.com"));
+    let own_address = |site: &str| {
+        let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+        socket.connect(site).unwrap();
+        socket.local_addr().unwrap().ip()
+    };
+    let with_doorman = own_address("1.1.1.1:53");
+    assert!(doorman(&["off"]).status().unwrap().success());
+    firewall.expect("off");
+    wait_until(|| own_address("1.1.1.1:53") != with_doorman);
+    assert_loads("https://example.com");
+    assert!(doorman(&["on"]).status().unwrap().success());
+    firewall.expect("on");
+    wait_until(|| !loads_with_curl("https://example.com"));
+    assert_eq!(own_address("1.1.1.1:53"), with_doorman);
+    let end = download.wait().unwrap().code();
+    assert!([Some(0), Some(28)].contains(&end), "the download is complete, or its time was over: {end:?}");
+}
+
+#[test]
+#[ignore = "takes over the network"]
+fn runs_only_once() {
+    let _doorman = Doorman::start("");
+    let second = doorman(&["run"]).output().unwrap();
+    assert!(!second.status.success());
+    assert!(String::from_utf8_lossy(&second.stderr).contains("already running"));
+}
+
+/// Windows runs it like that, before anyone logs in.
+#[test]
+#[ignore = "takes over the network"]
+fn runs_as_a_service() {
+    fs::write(rules_file(), format!("allow * *\nblock {CURL} example.com\n")).unwrap();
+    let program = env!("CARGO_BIN_EXE_doorman");
+    let command = format!("\"{program}\" --rules \"{}\" run", rules_file().display());
+    run("sc.exe", &["create", "Doorman", "binPath=", &command]);
+    let started = doorman(&["start"]).output().unwrap();
+    let is_blocked = !loads_with_curl("https://example.com");
+    let is_running = run("sc.exe", &["query", "Doorman"]).contains("RUNNING");
+    let recent = Activity::read(ACTIVITY_SOCKET).map(|activity| activity.recent.len());
+    let quit = doorman(&["quit"]).output().unwrap();
+    let has_stopped = run("sc.exe", &["query", "Doorman"]).contains("STOPPED");
+    run("sc.exe", &["delete", "Doorman"]);
+    fs::remove_file(rules_file()).unwrap();
+    let problem = |output: &std::process::Output| String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(started.status.success(), "{}", problem(&started));
+    assert!(is_running && is_blocked, "{is_running} {is_blocked}");
+    assert!(recent.is_ok_and(|recent| recent > 0));
+    assert!(quit.status.success() && has_stopped, "{}", problem(&quit));
+    assert_loads("https://example.com");
+}

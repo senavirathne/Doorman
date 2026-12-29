@@ -4,7 +4,7 @@ name: Windows
 on:
   push:
     branches: [windows]
-    paths: ["src/**", "tests/**", "Scripts/**", "Cargo.*", ".gitattributes", ".github/workflows/windows.yml"]
+    paths: ["src/**", "network/src/**", "network/Cargo.*", "tests/**", "Scripts/**", "Cargo.*", ".gitattributes", ".github/workflows/windows.yml"]
 
 permissions:
   contents: read
@@ -30,6 +30,22 @@ jobs:
       # The tests are about programs that every Mac has. Without them, Doorman would say that they aren't there.
       - run: New-Item -Force /usr/bin/curl, /usr/bin/env, /bin/sh
       - run: cargo test --no-fail-fast
+
+  network:
+    name: ${{ matrix.name }}, real network
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Intel/AMD, machine: windows-2025, wintun: amd64 }
+          - { name: ARM, machine: windows-11-arm, wintun: arm64 }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo build --bins
+      - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/debug/
+      - run: cargo test --test windows -- --ignored --test-threads 1
 
   speed:
     name: ${{ matrix.name }}, many rules
