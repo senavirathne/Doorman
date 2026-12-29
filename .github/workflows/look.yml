@@ -1,0 +1,37 @@
+# Only for now: which test takes a machine away from GitHub?
+name: Look
+
+on:
+  push:
+    branches: [windows]
+    paths: [.github/workflows/look.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: look-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.machine }}, ${{ matrix.test }}
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [windows-2025, windows-11-arm]
+        test:
+          - a_call_of_a_blocked_app_stops
+          - only_the_calls_of_an_app_stop
+          - rules_count_for_devices_nearby
+          - runs_as_a_service
+          - runs_only_once
+          - someone_can_switch_it_off_and_on
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo build --bins
+      - run: trial/get-wintun.ps1 ${{ matrix.machine == 'windows-2025' && 'amd64' || 'arm64' }} target/debug/
+      - run: cargo test --test windows -- --ignored --test-threads 1 --nocapture --exact ${{ matrix.test }}
+        timeout-minutes: 6
