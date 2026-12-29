@@ -106,11 +106,11 @@ const GENERATION_BITS: u32 = 36;
 const POSITION_BITS: u32 = 24;
 
 impl Filters {
-    /// Windows removes these filters when the program ends, whatever the reason. Each program has its own number. They come
-    /// after Doorman's.
-    pub fn while_running(number: u128) -> io::Result<Self> {
+    /// Windows removes these filters when the program ends, whatever the reason. Each program has its own number. The group with
+    /// the highest place comes first. That is Doorman's, unless somebody else has had this place before.
+    pub fn while_running(number: u128, place: u16) -> io::Result<Self> {
         let (engine, group) = (Engine::open(FWPM_SESSION_FLAG_DYNAMIC)?, GUID::from_u128(number));
-        engine.add_group(group, u16::MAX - 64, 0)?;
+        engine.add_group(group, place, 0)?;
         Ok(Self { engine, group, is_lasting: false, generation: 0 })
     }
 

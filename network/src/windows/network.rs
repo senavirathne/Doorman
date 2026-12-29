@@ -15,16 +15,15 @@ use tokio::runtime::Handle;
 use tokio::task::spawn_blocking;
 
 use super::apps::{Look, Program};
-use super::calls::{Calls, Exchange, Sent};
+use super::calls::{Calls, Exchange};
 use super::copies::ChangeWatch;
 use super::filter::{Decided, Filters, Watch, name_of};
-use super::guard::{Access, Guard, Nearby, Restrictions, UDP};
+use super::guard::{Access, Direct, Guard, Restrictions, UDP};
 use super::interfaces;
 use super::pings::Pings;
 use super::stop::Stop;
 use super::ways::Ways;
 use super::wintun::{self, Adapter};
-use crate::icmp::refusal;
 use crate::log;
 use crate::log::problem;
 use crate::packet::{Ends, Packet, Protocol};
@@ -61,19 +60,17 @@ pub struct Network {
     ways: Arc<Ways>,
     calls: Calls,
     wishes: Mutex<Wishes>,
-    /// The connections that apps have opened while Doorman wasn't there, and that may go on past it.
-    older: Mutex<BTreeSet<Ends>>,
-    /// The numbers of the filters that block something nearby, and who wants to hear of it.
-    nearby: Arc<Mutex<HashSet<u64>>>,
-    on_nearby: OnceLock<Box<OnNearby>>,
+    /// The numbers of the filters that block something that goes directly, and who wants to hear of it.
+    blocking: Arc<Mutex<HashSet<u64>>>,
+    on_blocked: OnceLock<Box<OnBlocked>>,
     start: Instant,
 }
 
-type OnNearby = dyn Fn(BlockedNearby) + Send + Sync;
+type OnBlocked = dyn Fn(Blocked) + Send + Sync;
 
-/// Something that Windows' filter has blocked, because it went to a device nearby.
+/// Something that Windows' filter has blocked, because it didn't pass Doorman.
 #[derive(Clone, Debug)]
-pub struct BlockedNearby {
+pub struct Blocked {
     /// The path of the program, in small letters.
     pub app: String,
     pub ends: Ends,
@@ -84,8 +81,7 @@ pub struct BlockedNearby {
 #[derive(Clone, Default, PartialEq)]
 struct Wishes {
     is_off: bool,
-    blocked_apps: BTreeSet<String>,
-    nearby: Vec<Nearby>,
+    restrictions: Restrictions,
 }
 
 /// A TCP connection that an app has opened.
@@ -109,8 +105,8 @@ impl Network {
         let ways = Ways::new(adapter.luid(), settings.only.clone(), settings.vpns.clone(), &settings.folder)?;
         let ways = Arc::new(ways);
         let calls = Calls::new(adapter.clone(), ways.clone(), runtime.clone(), settings.quic_refuser);
-        let (wishes, older, nearby, on_nearby) = Default::default();
-        Ok(Self { settings, runtime, adapter, ways, calls, wishes, older, nearby, on_nearby, start })
+        let (wishes, blocking, on_blocked) = Default::default();
+        Ok(Self { settings, runtime, adapter, ways, calls, wishes, blocking, on_blocked, start })
     }
 
     /// Whether Doorman wants to decide about new connections. The open ones stay here, either way.
@@ -120,22 +116,23 @@ impl Network {
 
     /// The paths of the programs that may not use the network at all, also while somebody shuts Doorman out.
     pub fn block(&self, apps: BTreeSet<String>) {
-        self.wish(|wishes| wishes.blocked_apps = apps);
+        self.wish(|wishes| wishes.restrictions.blocked_apps = apps);
     }
 
-    /// What the apps exchange over UDP right now, such as in calls. What Doorman refuses isn't there.
+    /// What the apps exchange over UDP through Doorman right now, such as in calls. QUIC isn't there if somebody refuses it.
     pub fn exchanges(&self) -> Vec<Exchange> {
         self.calls.list()
     }
 
-    /// From now on, apps can exchange nothing that the function is true for. The app's end comes first, in both directions.
-    pub fn stop_exchanges(&self, stops: Option<Box<dyn Fn(Ends) -> bool + Send + Sync>>) {
-        self.calls.stop(stops);
+    /// From now on, apps can send and get nothing through Doorman at these ports of UDP. They hear it at once.
+    pub fn stop_ports(&self, ports: BTreeSet<u16>) {
+        self.wish(|wishes| wishes.restrictions.stopped_ports = ports);
     }
 
     /// The connections that go past Doorman, because they are older than it. They stay until they end by themselves.
     pub fn older_connections(&self) -> Vec<(Program, Ends)> {
-        let mut older = self.older.lock().unwrap();
+        let mut wishes = self.wishes.lock().unwrap();
+        let older = &mut wishes.restrictions.older;
         if older.is_empty() {
             return Vec::new();
         }
@@ -151,23 +148,18 @@ impl Network {
 
     /// Ends some of them. The app hears it with the next thing that it sends.
     pub fn end_older(&self, ended: &[Ends]) {
-        let mut older = self.older.lock().unwrap();
-        let count = older.len();
-        older.retain(|ends| !ended.contains(ends));
-        if older.len() < count {
-            self.ways.doubt();
-        }
+        self.wish(|wishes| wishes.restrictions.older.retain(|ends| !ended.contains(ends)));
     }
 
-    /// What has to happen to everything that goes to devices nearby. That doesn't pass Doorman, so Windows' filter does it. The
-    /// first one that fits decides.
-    pub fn restrict_nearby(&self, rules: Vec<Nearby>) {
-        self.wish(|wishes| wishes.nearby = rules);
+    /// What has to happen to everything that goes directly, which Windows' filter does then. That is what goes to devices
+    /// nearby, and all the rest too while Doorman has to step aside. The first one that fits decides.
+    pub fn restrict_direct(&self, rules: Vec<Direct>) {
+        self.wish(|wishes| wishes.restrictions.direct = rules);
     }
 
     /// Hands over what Windows' filter blocks because of that. Something that an app tries all the time comes once a minute.
-    pub fn on_nearby(&self, tell: impl Fn(BlockedNearby) + Send + Sync + 'static) {
-        let _ = self.on_nearby.set(Box::new(tell)); // once is enough
+    pub fn on_blocked(&self, tell: impl Fn(Blocked) + Send + Sync + 'static) {
+        let _ = self.on_blocked.set(Box::new(tell)); // once is enough
     }
 
     fn wish(&self, change: impl FnOnce(&mut Wishes)) {
@@ -191,24 +183,18 @@ impl Network {
         Passing: Future<Output = ()> + Send + 'static,
     {
         let (ways, runtime) = (&self.ways, &self.runtime);
-        let mut guard = Guard::new(&self.settings, self.adapter.luid(), ADDRESSES[0], self.nearby.clone());
+        let mut guard = Guard::new(&self.settings, self.adapter.luid(), ADDRESSES[0], self.blocking.clone());
         let (listeners, redirects) = listen(runtime, ADDRESSES)?;
         let (newcomers, welcomed) = channel();
         let relay = Arc::new(Relay::new(self.clone(), redirects, newcomers));
         let adapt = |guard: &mut Guard| {
-            let Wishes { is_off, blocked_apps, nearby } = self.wishes.lock().unwrap().clone();
+            let Wishes { is_off, restrictions } = self.wishes.lock().unwrap().clone();
             let access = if is_off {
                 guard.rest(ways.exits()?)?;
                 Access::Off { stay: relay.are_open() }
             } else {
-                if guard.is_open() && self.settings.only.is_empty() {
-                    let open = Look::default().connections().into_iter().map(|(_, ends)| ends);
-                    // While Doorman was off, those that it already had have stayed here.
-                    let past = open.filter(|ends| !ADDRESSES.contains(&ends.source.ip()));
-                    *self.older.lock().unwrap() = past.collect();
-                }
-                let older = self.older.lock().unwrap().clone();
-                let restrictions = Restrictions { blocked_apps, nearby, older };
+                let restrictions =
+                    if guard.is_open() && self.settings.only.is_empty() { self.spare_open() } else { restrictions };
                 guard.update(restrictions, &ways.others(), ways.name_servers(), ways.exits()?)?
             };
             ways.set_access(access)
@@ -222,8 +208,8 @@ impl Network {
                 if let Ok(by) = name_of(filter) {
                     telling.ways.tell_who_blocks(&by);
                 }
-            } else if telling.nearby.lock().unwrap().contains(&filter) {
-                telling.tell_about_nearby(&decided, &told);
+            } else if telling.blocking.lock().unwrap().contains(&filter) {
+                telling.tell_about(&decided, &told);
             }
         })?;
         let doubting = ways.clone();
@@ -268,7 +254,17 @@ impl Network {
         Ok(())
     }
 
-    fn tell_about_nearby(&self, decided: &Decided, told: &Mutex<HashMap<(String, Ends), Instant>>) {
+    /// Notes the connections that go past Doorman now, so that they may do so until they end. While Doorman was off, those that
+    /// it already had have stayed here.
+    fn spare_open(&self) -> Restrictions {
+        let open = Look::default().connections().into_iter().map(|(_, ends)| ends);
+        let past = open.filter(|ends| !ADDRESSES.contains(&ends.source.ip())).collect();
+        let mut wishes = self.wishes.lock().unwrap();
+        wishes.restrictions.older = past;
+        wishes.restrictions.clone()
+    }
+
+    fn tell_about(&self, decided: &Decided, told: &Mutex<HashMap<(String, Ends), Instant>>) {
         const PAUSE: Duration = Duration::from_secs(60);
         {
             let mut told = told.lock().unwrap();
@@ -277,8 +273,8 @@ impl Network {
                 return;
             }
         }
-        if let (Some(tell), Some(app)) = (self.on_nearby.get(), decided.path()) {
-            tell(BlockedNearby { app, ends: decided.ends, is_udp: decided.protocol == UDP });
+        if let (Some(tell), Some(app)) = (self.on_blocked.get(), decided.path()) {
+            tell(Blocked { app, ends: decided.ends, is_udp: decided.protocol == UDP });
         }
     }
 
@@ -355,15 +351,7 @@ impl Relay {
             }
             let is_new = match packet.protocol() {
                 Protocol::Tcp => packet.is_first(),
-                Protocol::Udp => match self.network.calls.send(ends, packet.payload()) {
-                    Sent::Passed => false,
-                    Sent::New => true,
-                    Sent::Stopped => {
-                        let refusal = refusal(&packet);
-                        self.network.adapter.send(refusal.len(), |room| room.copy_from_slice(&refusal));
-                        false
-                    }
-                },
+                Protocol::Udp => !self.network.calls.send(ends, packet.payload()),
             };
             if is_new {
                 let _ = self.newcomers.send((Instant::now(), packet.bytes().to_vec())); // it only fails when Doorman ends

@@ -18,14 +18,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use doorman::{
-    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Countries, Country, Download, Firewall, Flow, Hostname,
-    ListAddress, LocalClient, LocalListener, Moment, NearbyRule, NotChanged, OlderConnection, Origin, Problems,
-    Profiles, Question, Range, Router, RulesFile, Server, Signer, Stopped, System, WayOut, countries_path,
-    note_problems, problems_path, records_path, refuse_quic, rules_path,
+    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Countries, Country, DirectRule, Download, Firewall, Flow,
+    Hostname, ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems, Profiles,
+    Question, Range, Router, RulesFile, Server, Signer, Stopped, System, WayOut, countries_path, note_problems,
+    problems_path, records_path, refuse_quic, rules_path,
 };
 use doorman_network::packet::Ends;
 use doorman_network::routes::Prefix;
-use doorman_network::windows::{BlockedNearby, Exchange, Look, Nearby, Network, Opening, Settings, Stop, interfaces};
+use doorman_network::windows::{Blocked, Direct, Exchange, Look, Network, Opening, Settings, Stop, interfaces};
 use tokio::io::DuplexStream;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::runtime::Runtime;
@@ -199,13 +199,7 @@ fn flow_between(Ends { source, destination }: Ends) -> Flow {
 
 /// Has the network let nothing more of this through.
 fn cut_off(network: &Network, Stopped { flows, connections }: &Stopped) {
-    let flows: Vec<Flow> = flows.values().flatten().cloned().collect();
-    let is_empty = flows.is_empty();
-    let stops = move |ends: Ends| {
-        let mut on_port = flows.iter().filter(|flow| flow.local.port() == ends.source.port());
-        on_port.any(|flow| flow.shares_way_with(&flow_between(ends)))
-    };
-    network.stop_exchanges(if is_empty { None } else { Some(Box::new(stops)) });
+    network.stop_ports(flows.values().flatten().map(|flow| flow.local.port()).collect());
     let ends = connections.iter().map(|older| Ends { source: older.local, destination: older.remote });
     network.end_older(&ends.collect::<Vec<_>>());
 }
@@ -260,13 +254,13 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
         }
     });
     let noting = firewall.clone();
-    network.on_nearby(move |BlockedNearby { app, ends, is_udp }| {
+    network.on_blocked(move |Blocked { app, ends, is_udp }| {
         let Ok(app) = app.parse::<AppPath>() else { return };
         // Windows' filter writes the path in small letters. The process has it as people know it.
         let known = processes::programs().into_iter().find(|program| *program == app);
-        noting.note_nearby(known.unwrap_or(app), ends.destination, is_udp);
+        noting.note_blocked(known.unwrap_or(app), ends.destination, is_udp);
     });
-    runtime.spawn(restrict_nearby(firewall.clone(), network.clone()));
+    runtime.spawn(restrict_direct(firewall.clone(), network.clone()));
     runtime.spawn(answer_requests(firewall.clone()));
     runtime.spawn(firewall.clone().watch());
     runtime.spawn(firewall.clone().watch_flows());
@@ -287,31 +281,32 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
     result
 }
 
-/// What goes to devices nearby doesn't pass Doorman. So Windows' own filter gets the rules for it: whenever they change, and
-/// also when another program starts that they could be about.
-async fn restrict_nearby(firewall: Arc<Firewall<ThisPc>>, network: Arc<Network>) {
+/// Not everything passes Doorman, such as what goes to devices nearby. So Windows' own filter gets the rules for it: whenever
+/// they change, and also when another program starts that they could be about.
+async fn restrict_direct(firewall: Arc<Firewall<ThisPc>>, network: Arc<Network>) {
     let mut changes = firewall.rule_changes();
     loop {
         changes.borrow_and_update();
-        if !firewall.restricts_nearby() {
-            network.restrict_nearby(Vec::new());
+        if !firewall.restricts_direct() {
+            network.restrict_direct(Vec::new());
             let _ = changes.changed().await;
             continue;
         }
         let programs = spawn_blocking(processes::programs).await.unwrap_or_default();
-        network.restrict_nearby(firewall.nearby(&programs).into_iter().filter_map(nearby).collect());
+        network.restrict_direct(firewall.direct_rules(&programs).into_iter().filter_map(direct).collect());
         let _ = timeout(Duration::from_secs(1), changes.changed()).await;
     }
 }
 
-fn nearby(rule: NearbyRule) -> Option<Nearby> {
+fn direct(rule: DirectRule) -> Option<Direct> {
     let prefix = |range: Range| Prefix::new(range.start(), range.length());
-    Some(Nearby {
+    Some(Direct {
         blocks: rule.action == Action::Block,
         programs: rule.programs.map(|programs| programs.iter().map(AppPath::to_string).collect()),
         to: rule.range.map_or(Some(None), |range| prefix(range).map(Some))?,
         port: rule.port,
         is_only_udp: rule.is_for_calls,
+        is_only_nearby: rule.is_only_nearby,
     })
 }
 

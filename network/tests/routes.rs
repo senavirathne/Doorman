@@ -1,8 +1,8 @@
 use std::net::IpAddr;
 
 use doorman_network::routes::{
-    Prefix, Route, Way, exits, last_resort, on_their_own, own_networks, to_cover, way_only_to, way_outside, way_to,
-    ways_out,
+    Prefix, Route, Way, exits, last_resort, on_their_own, own_networks, single_devices, to_cover, way_only_to,
+    way_outside, way_to, ways_out,
 };
 
 const DOORMAN: u32 = 9;
@@ -290,4 +290,18 @@ fn the_router_in_use_comes_first() {
     let routers: Vec<String> = ways_out(&routes).iter().map(|way| way.router.to_string()).collect();
     assert_eq!(routers, ["10.0.0.1", "192.168.1.1"]);
     assert_eq!(ways_out(&routes[2..]), []);
+}
+
+#[test]
+fn every_device_is_in_one_of_these_and_no_group() {
+    let count = |address: &str| {
+        let address = address.parse().unwrap();
+        single_devices().iter().filter(|prefix| prefix.contains(address)).count()
+    };
+    for device in ["1.1.1.1", "192.168.1.1", "223.255.255.254", "2001:db8::1", "fd00::1", "fe80::1"] {
+        assert_eq!(count(device), 1, "{device}");
+    }
+    for group in ["224.0.0.251", "255.255.255.255", "ff02::fb"] {
+        assert_eq!(count(group), 0, "{group}");
+    }
 }

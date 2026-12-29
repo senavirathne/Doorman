@@ -1,22 +1,25 @@
-//! What the rules say about devices nearby, such as a phone in the same Wi-Fi. On Windows, what goes there doesn't pass
-//! Doorman, so Windows' own filter has to decide. It knows programs, addresses and ports, but no names.
+//! What the rules say about connections that don't pass Doorman. On Windows, these are the ones to devices nearby, such as a
+//! phone in the same Wi-Fi, and all others while the kill switch of a VPN shuts Doorman out. So Windows' own filter has to
+//! decide. It knows programs, addresses and ports, but no names.
 
 use crate::{Action, App, AppPath, Host, Range, Rule, Rules};
 
 /// The first one that fits decides. If none does, the rules allow it or say nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NearbyRule {
+pub struct DirectRule {
     pub action: Action,
     /// None for every program.
     pub programs: Option<Vec<AppPath>>,
-    /// None for every device nearby.
+    /// None for every device.
     pub range: Option<Range>,
     pub port: Option<u16>,
     /// Whether it is only for calls, games and everything else over UDP.
     pub is_for_calls: bool,
+    /// Whether it is only for devices nearby.
+    pub is_only_nearby: bool,
 }
 
-impl NearbyRule {
+impl DirectRule {
     fn of(rule: &Rule, programs: &[AppPath]) -> Option<Self> {
         let programs = match &rule.app {
             App::Any => None,
@@ -36,6 +39,7 @@ impl NearbyRule {
             range,
             port: rule.destination.port,
             is_for_calls,
+            is_only_nearby: false,
         })
     }
 
@@ -45,37 +49,38 @@ impl NearbyRule {
 }
 
 impl Rules {
-    /// Whether they can block anything nearby, whatever programs run.
-    pub(crate) fn restrict_nearby(&self) -> bool {
+    /// Whether they can block anything like that, whatever programs run.
+    pub(crate) fn restrict_direct(&self) -> bool {
         let has_no_name = |host: &Host| matches!(host, Host::Any | Host::Calls | Host::Address(_) | Host::Range(_));
         self.iter().any(|rule| rule.action == Action::Block && has_no_name(&rule.destination.host))
     }
 
     /// Given the programs that run, and those of them that a blocklist is about.
-    pub fn nearby(&self, programs: &[AppPath], listed: &[AppPath]) -> Vec<NearbyRule> {
+    pub fn direct(&self, programs: &[AppPath], listed: &[AppPath]) -> Vec<DirectRule> {
         let mut rules: Vec<&Rule> = self.iter().collect();
         rules.sort_by_key(|rule| std::cmp::Reverse((rule.specificity(), rule.action)));
         let is_general = |rule: &&Rule| rule.app == App::Any && rule.destination.host == Host::Any;
         let (exact, general): (Vec<&Rule>, Vec<&Rule>) = rules.into_iter().partition(|rule| !is_general(rule));
-        let only = |action, programs: Vec<AppPath>, is_for_calls| {
-            let rule = NearbyRule { action, programs: Some(programs), range: None, port: None, is_for_calls };
+        let only = |action, programs: Vec<AppPath>, is_only_nearby| {
+            let (range, port, is_for_calls) = (None, None, is_only_nearby);
+            let rule = DirectRule { action, programs: Some(programs), range, port, is_for_calls, is_only_nearby };
             (rule.programs != Some(Vec::new())).then_some(rule)
         };
-        let of = |rules: Vec<&Rule>| -> Vec<NearbyRule> {
-            rules.into_iter().filter_map(|rule| NearbyRule::of(rule, programs)).collect()
+        let of = |rules: Vec<&Rule>| -> Vec<DirectRule> {
+            rules.into_iter().filter_map(|rule| DirectRule::of(rule, programs)).collect()
         };
-        let mut nearby = of(exact);
-        nearby.extend(only(Action::Block, listed.to_vec(), false));
+        let mut direct = of(exact);
+        direct.extend(only(Action::Block, listed.to_vec(), false));
         for rule in of(general) {
             // An allow list often lacks the parts of Windows that keep the PC in its own network.
             if rule.action == Action::Block && rule.is_for_everything() {
                 let parts = programs.iter().filter(|program| program.is_part_of_system()).cloned().collect();
-                nearby.extend(only(Action::Allow, parts, true));
+                direct.extend(only(Action::Allow, parts, true));
             }
-            nearby.push(rule);
+            direct.push(rule);
         }
-        let last = nearby.iter().rposition(|rule| rule.action == Action::Block);
-        nearby.truncate(last.map_or(0, |last| last + 1));
-        nearby
+        let last = direct.iter().rposition(|rule| rule.action == Action::Block);
+        direct.truncate(last.map_or(0, |last| last + 1));
+        direct
     }
 }

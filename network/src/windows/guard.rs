@@ -16,22 +16,24 @@ use crate::log;
 use crate::name_servers::QUESTIONS;
 use crate::others::Exit;
 use crate::packet::Ends;
-use crate::routes::{Prefix, Route, on_their_own, own_networks};
+use crate::routes::{Prefix, Route, on_their_own, own_networks, single_devices};
 
 /// The number of this protocol.
 pub const UDP: u8 = 17;
 
-/// What has to happen to something that goes to devices nearby, because that doesn't pass Doorman.
+/// What has to happen to something that goes directly, because it doesn't pass Doorman.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Nearby {
+pub struct Direct {
     pub blocks: bool,
     /// The paths of the programs. None for all of them.
     pub programs: Option<Vec<String>>,
-    /// None for all devices nearby.
+    /// None for all devices.
     pub to: Option<Prefix>,
     pub port: Option<u16>,
     /// Whether it is only for calls and the like.
     pub is_only_udp: bool,
+    /// Whether it is only for devices nearby, also while everything goes directly.
+    pub is_only_nearby: bool,
 }
 
 pub struct Guard<'a> {
@@ -44,8 +46,8 @@ pub struct Guard<'a> {
     own: Option<(Situation, Filters)>,
     /// Whether nothing restricts apps for sure. After a crash in strict mode, there can be filters from before.
     is_open: bool,
-    /// The numbers of the filters that block something nearby.
-    nearby: Arc<Mutex<HashSet<u64>>>,
+    /// The numbers of the filters that block something that goes directly.
+    blocking: Arc<Mutex<HashSet<u64>>>,
 }
 
 /// What Doorman wants to restrict right now.
@@ -54,7 +56,9 @@ pub struct Restrictions {
     /// The paths of the programs that may not use the network at all.
     pub blocked_apps: BTreeSet<String>,
     /// The first one that fits decides.
-    pub nearby: Vec<Nearby>,
+    pub direct: Vec<Direct>,
+    /// Apps can send and get nothing more through Doorman at these ports of UDP, such as in a call that has to stop.
+    pub stopped_ports: BTreeSet<u16>,
     /// These connections were open before Doorman's restrictions. They may go on.
     pub older: BTreeSet<Ends>,
 }
@@ -96,18 +100,18 @@ mod level {
     /// How Doorman finds out whether somebody else blocks the way.
     pub const QUESTION: u8 = 15;
     pub const WITHIN_THIS_PC: u8 = 14;
-    pub const BLOCKED_APPS: u8 = 13;
+    pub const STOPPED: u8 = 13;
     /// And the one above it.
     pub const RULES_OF_OTHERS: u8 = 11;
-    pub const NEARBY: u8 = 10;
+    pub const DIRECT: u8 = 10;
     pub const EXCEPTIONS: u8 = 9;
     pub const ALL_THE_REST: u8 = 1;
 }
 
 impl<'a> Guard<'a> {
-    /// The adapter has this address. The last one gets the numbers of the filters that block something nearby.
-    pub fn new(settings: &'a Settings, adapter: u64, address: IpAddr, nearby: Arc<Mutex<HashSet<u64>>>) -> Self {
-        Self { settings, adapter, address, copies: None, own: None, is_open: false, nearby }
+    /// The adapter has this address. The last one gets the numbers of the filters that block something that goes directly.
+    pub fn new(settings: &'a Settings, adapter: u64, address: IpAddr, blocking: Arc<Mutex<HashSet<u64>>>) -> Self {
+        Self { settings, adapter, address, copies: None, own: None, is_open: false, blocking }
     }
 
     /// Without Doorman, connections would leave over these exits.
@@ -186,7 +190,7 @@ impl<'a> Guard<'a> {
             return Ok(());
         }
         self.is_open = false;
-        self.nearby.lock().unwrap().clear();
+        self.blocking.lock().unwrap().clear();
         let filters = Filters::of_doorman(situation.group, self.own.as_ref().map(|(_, filters)| filters))?;
         let [program, user] = own_service()?;
         let question = [Condition::Through(self.adapter), program, user];
@@ -196,7 +200,8 @@ impl<'a> Guard<'a> {
         self.fill(&filters, situation)?;
         if self.settings.is_strict {
             // Without Doorman, nobody can use the address of a site, so nobody has to ask for it.
-            let restrictions = Restrictions { older: BTreeSet::new(), ..situation.restrictions.clone() };
+            let (older, stopped_ports) = Default::default();
+            let restrictions = Restrictions { older, stopped_ports, ..situation.restrictions.clone() };
             let lasting = Situation { name_servers: Vec::new(), restrictions, ..situation.clone() };
             Filters::replace_lasting(situation.group, |filters| self.fill(filters, &lasting))?;
         } else if self.own.is_none() {
@@ -212,7 +217,13 @@ impl<'a> Guard<'a> {
         let except = |conditions: &[Condition]| add(Verdict::Permit, level::EXCEPTIONS, conditions);
         add(Verdict::Permit, level::WITHIN_THIS_PC, &[Condition::WithinThisPc])?;
         for app in situation.restrictions.blocked_apps.iter().filter(|app| Path::new(app).exists()) {
-            add(Verdict::Block, level::BLOCKED_APPS, &[Condition::App(app.clone())])?;
+            add(Verdict::Block, level::STOPPED, &[Condition::App(app.clone())])?;
+        }
+        for port in &situation.restrictions.stopped_ports {
+            let port = [Condition::Protocol(UDP), Condition::Through(self.adapter), Condition::FromPort(*port)];
+            for direction in [Direction::Out, Direction::In] {
+                filters.add(Verdict::Block, level::STOPPED, direction, &port)?; // the app hears it at once
+            }
         }
         except(&own_service()?)?;
         for prefix in &self.settings.only {
@@ -226,7 +237,7 @@ impl<'a> Guard<'a> {
             for port in [67, 547] {
                 except(&[Condition::Protocol(UDP), Condition::ToPort(port)])?; // the own address (DHCP)
             }
-            self.fill_nearby(filters, situation)?;
+            self.fill_direct(filters, situation)?;
             for network in &situation.own_networks {
                 except(&[Condition::To(*network)])?;
             }
@@ -257,16 +268,17 @@ impl<'a> Guard<'a> {
 impl Guard<'_> {
     /// Those for many devices at once stay out of it. Apps look for others there, and every app needs that. So it is with the
     /// questions for the addresses of sites.
-    fn fill_nearby(&self, filters: &Filters, situation: &Situation) -> io::Result<()> {
+    fn fill_direct(&self, filters: &Filters, situation: &Situation) -> io::Result<()> {
         const SEARCH: u16 = 5353; // for the names of devices nearby
-        let networks: Vec<Prefix> = situation.own_networks.iter().filter(|it| !it.is_for_all()).copied().collect();
-        let rules = &situation.restrictions.nearby;
+        let nearby: Vec<Prefix> = situation.own_networks.iter().filter(|it| !it.is_for_all()).copied().collect();
+        let everywhere = if self.access(situation) == Access::Aside { single_devices() } else { nearby.clone() };
+        let rules = &situation.restrictions.direct;
         let mut blocking = HashSet::new();
         if !rules.is_empty() {
             for search in [Condition::ToPort(QUESTIONS), Condition::FromPort(SEARCH)] {
                 let conditions = [Condition::Protocol(UDP), search];
                 for direction in [Direction::Out, Direction::In] {
-                    filters.add_at(Verdict::Permit, (level::NEARBY, u32::MAX >> 8), direction, &conditions)?;
+                    filters.add_at(Verdict::Permit, (level::DIRECT, u32::MAX >> 8), direction, &conditions)?;
                 }
             }
         }
@@ -277,6 +289,7 @@ impl Guard<'_> {
                 continue;
             }
             for is_ipv4 in [true, false] {
+                let networks = if rule.is_only_nearby { &nearby } else { &everywhere };
                 let networks = networks.iter().filter(|network| network.address().is_ipv4() == is_ipv4);
                 let to = networks.filter_map(|network| rule.to.map_or(Some(*network), |to| to.and(*network)));
                 let to: Vec<Condition> = to.map(Condition::To).collect();
@@ -286,7 +299,7 @@ impl Guard<'_> {
                 let place = [&programs[..], &to, rule.port.map(Condition::ToPort).as_slice()].concat();
                 let udp = [&place[..], &[Condition::Protocol(UDP)]].concat();
                 let verdict = if rule.blocks { Verdict::Block } else { Verdict::Permit };
-                let position = (level::NEARBY, position);
+                let position = (level::DIRECT, position);
                 // Over UDP, others can also begin, such as the other phone in a call.
                 let out = if rule.is_only_udp { &udp } else { &place };
                 let mut numbers = filters.add_at(verdict, position, Direction::Out, out)?;
@@ -294,7 +307,7 @@ impl Guard<'_> {
                 blocking.extend(numbers.into_iter().filter(|_| rule.blocks));
             }
         }
-        self.nearby.lock().unwrap().extend(blocking);
+        self.blocking.lock().unwrap().extend(blocking);
         Ok(())
     }
 }

@@ -130,6 +130,8 @@ mod on_windows {
     use super::{HELP, seconds};
 
     const FILTERS: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c04;
+    /// The place of their group, as a VPN would have it.
+    const AFTER_DOORMAN: u16 = u16::MAX - 64;
 
     pub fn run(command: &str, words: &[String]) -> Result<(), Box<dyn Error>> {
         match command {
@@ -187,7 +189,7 @@ mod on_windows {
     }
 
     fn filter(words: &[String]) -> Result<(), Box<dyn Error>> {
-        let filters = Filters::while_running(FILTERS)?;
+        let filters = Filters::while_running(FILTERS, AFTER_DOORMAN)?;
         let (mut words, mut time, mut watch) = (words.iter(), None, None);
         while let Some(option) = words.next() {
             let mut value = || words.next().ok_or(HELP);

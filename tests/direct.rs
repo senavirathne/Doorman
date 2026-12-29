@@ -1,8 +1,8 @@
-//! The rules for devices nearby, for Windows' own filter. It has to give the same answers as the rules themselves.
+//! The rules for what doesn't pass Doorman, for Windows' own filter. It has to give the same answers as the rules themselves.
 
 use std::net::SocketAddr;
 
-use doorman::{Action, AppPath, Connection, NearbyRule, Range, Rules};
+use doorman::{Action, AppPath, Connection, DirectRule, Range, Rules};
 
 const WHATSAPP: &str =
     r"C:\Program Files\WindowsApps\5319275A.WhatsAppDesktop_2.2450.6.0_x64__cv1g1gvanyjgm\WhatsApp.exe";
@@ -14,17 +14,19 @@ fn programs() -> Vec<AppPath> {
     [WHATSAPP, CURL, SERVICES, FIREFOX].map(|path| path.parse().unwrap()).to_vec()
 }
 
-fn nearby(rules: &str) -> Vec<NearbyRule> {
-    rules.parse::<Rules>().unwrap().nearby(&programs(), &[])
+fn direct(rules: &str) -> Vec<DirectRule> {
+    rules.parse::<Rules>().unwrap().direct(&programs(), &[])
 }
 
 /// What the filter says, as Windows goes through it.
-fn decide(rules: &[NearbyRule], app: &AppPath, address: SocketAddr, is_udp: bool) -> Option<Action> {
-    let fits = |rule: &&NearbyRule| {
+fn decide(rules: &[DirectRule], app: &AppPath, address: SocketAddr, is_udp: bool) -> Option<Action> {
+    let is_nearby = Connection { app: app.clone(), host: None, address, is_call: is_udp }.is_local();
+    let fits = |rule: &&DirectRule| {
         rule.programs.as_ref().is_none_or(|programs| programs.contains(app))
             && rule.range.is_none_or(|range: Range| range.contains(address.ip()))
             && rule.port.is_none_or(|port| port == address.port())
             && (is_udp || !rule.is_for_calls)
+            && (is_nearby || !rule.is_only_nearby)
     };
     rules.iter().find(fits).map(|rule| rule.action)
 }
@@ -47,8 +49,16 @@ fn the_filter_gives_the_same_answers_as_the_rules() {
         "block * *.example.com".to_string(),
         format!("block {FIREFOX} 203.0.113.7"),
     ];
-    let addresses =
-        ["192.168.1.20:80", "192.168.1.20:22", "192.168.1.7:80", "10.0.0.5:22", "10.0.0.5:9100", "[fd00::7]:80"];
+    let addresses = [
+        "192.168.1.20:80",
+        "192.168.1.20:22",
+        "192.168.1.7:80",
+        "10.0.0.5:9100",
+        "[fd00::7]:80",
+        "203.0.113.7:22",
+        "203.0.113.8:3478",
+        "[2001:db8::7]:443",
+    ];
     let mut compared = 0;
     for chosen in 0..1_u32 << lines.len() {
         if chosen.count_ones() > 4 {
@@ -61,7 +71,7 @@ fn the_filter_gives_the_same_answers_as_the_rules() {
             .map(|(_, line)| format!("{line}\n"))
             .collect();
         let rules: Rules = text.parse().unwrap();
-        let filter = rules.nearby(&programs(), &[]);
+        let filter = rules.direct(&programs(), &[]);
         for app in programs() {
             for address in addresses.map(|address| address.parse().unwrap()) {
                 for is_call in [true, false] {
@@ -77,24 +87,26 @@ fn the_filter_gives_the_same_answers_as_the_rules() {
     assert!(compared > 50_000, "{compared}");
 }
 
-/// Most people block no device nearby. Then Windows has nothing to do.
+/// Most people block nothing that Windows would have to. Then it has nothing to do.
 #[test]
 fn without_a_block_there_is_no_filter() {
-    assert_eq!(nearby("allow * *\n"), []);
-    assert_eq!(nearby(&format!("allow * *\nallow {CURL} 192.168.1.20\nblock * *.example.com\n")), []);
-    assert_eq!(nearby("allow * *\nblock C:\\Other.exe *\n"), [], "that program doesn't run");
+    assert_eq!(direct("allow * *\n"), []);
+    assert_eq!(direct(&format!("allow * *\nallow {CURL} 192.168.1.20\nblock * *.example.com\n")), []);
+    assert_eq!(direct("allow * *\nblock C:\\Other.exe *\n"), [], "that program doesn't run");
 }
 
-/// As on a Mac: an allow list often lacks them.
+/// As on a Mac: an allow list often lacks them. That is only for devices nearby.
 #[test]
 fn an_allow_list_leaves_the_calls_of_windows_itself_alone() {
-    let rules = nearby(&format!("block * *\nallow {FIREFOX} *\n"));
+    let rules = direct(&format!("block * *\nallow {FIREFOX} *\n"));
     let printer: SocketAddr = "192.168.1.30:5353".parse().unwrap();
     let decide = |path: &str, is_udp| decide(&rules, &path.parse().unwrap(), printer, is_udp);
     assert_eq!((decide(SERVICES, true), decide(SERVICES, false)), (Some(Action::Allow), Some(Action::Block)));
     assert_eq!((decide(FIREFOX, true), decide(WHATSAPP, true)), (Some(Action::Allow), Some(Action::Block)));
+    let elsewhere = "203.0.113.7:5353".parse().unwrap();
+    assert_eq!(self::decide(&rules, &SERVICES.parse().unwrap(), elsewhere, true), Some(Action::Block));
 
-    let rules = nearby(&format!("block * *\nblock {SERVICES} *\n"));
+    let rules = direct(&format!("block * *\nblock {SERVICES} *\n"));
     let address = "192.168.1.30:5353".parse().unwrap();
     assert_eq!(
         self::decide(&rules, &SERVICES.parse().unwrap(), address, true),
@@ -107,7 +119,7 @@ fn an_allow_list_leaves_the_calls_of_windows_itself_alone() {
 #[test]
 fn a_blocklist_can_be_about_a_program() {
     let decide = |rules: &str| {
-        let rules = rules.parse::<Rules>().unwrap().nearby(&programs(), &[CURL.parse().unwrap()]);
+        let rules = rules.parse::<Rules>().unwrap().direct(&programs(), &[CURL.parse().unwrap()]);
         let at = |path: &str| decide(&rules, &path.parse().unwrap(), "192.168.1.30:80".parse().unwrap(), false);
         (at(CURL), at(FIREFOX))
     };

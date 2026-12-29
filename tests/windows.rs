@@ -22,6 +22,7 @@ use doorman::{
     ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, Days, Log, LoggedConnection, PlaceUse, Router, Signer, Site,
     Unverified,
 };
+use doorman_network::windows::filter::{Condition, Direction, Filters, Verdict};
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
 use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
@@ -53,7 +54,7 @@ impl Doorman {
                 let _ = sender.send(line);
             }
         });
-        let doorman = Self { log, _end: end_later(process.id()), process };
+        let doorman = Self { log, _end: end_later(format!("PID eq {}", process.id())), process };
         doorman.expect("started");
         doorman
     }
@@ -146,13 +147,13 @@ fn refuses_quic(address: &str) -> bool {
 
 /// Ends a firewall that hangs, until somebody drops the result. Otherwise nobody could reach this PC anymore, so nobody would
 /// learn why.
-fn end_later(process: u32) -> Sender<()> {
+fn end_later(process: String) -> Sender<()> {
     const LONGEST_TEST: Duration = Duration::from_secs(150);
     let (is_over, over) = channel();
     thread::spawn(move || {
         if over.recv_timeout(LONGEST_TEST) == Err(RecvTimeoutError::Timeout) {
             eprintln!("Doorman hangs, so the test ends it");
-            run("taskkill.exe", &["/F", "/PID", &process.to_string()]);
+            run("taskkill.exe", &["/F", "/FI", &process]);
         }
     });
     is_over
@@ -477,6 +478,37 @@ fn rules_count_for_devices_nearby() {
     assert!(self::doorman(&["on"]).status().unwrap().success());
 }
 
+/// The kill switch of a VPN can come first, and let nobody get to Doorman. Then Doorman can't filter sites, but the rules for
+/// apps and addresses still count.
+#[test]
+#[ignore = "takes over the network"]
+fn blocks_apps_while_others_shut_it_out() {
+    Filters::forget().unwrap(); // else Doorman keeps the first place
+    let others = Filters::while_running(0x7b1f_0c52_6c5e_4d1b_9a37_1f0e_52d6_4a18, u16::MAX).unwrap();
+    for doorman in ["10.255.77.0/30", "fd6f:1c0a:527e:77::/126"] {
+        let doorman = Condition::To(doorman.parse().unwrap());
+        others.add(Verdict::Block, 1, Direction::Out, &[doorman]).unwrap();
+    }
+    let doorman = Doorman::start(&format!("block {CURL} *\nblock * 203.0.113.0/24"));
+    let is_told = |line: &str| line.starts_with("another program shuts Doorman out.");
+    assert!(iter::from_fn(|| doorman.log.recv_timeout(Duration::from_secs(20)).ok()).any(|line| is_told(&line)));
+    wait_until(|| !loads_with_curl("https://example.com"));
+    assert!(loads_with_dotnet("https://example.com"), "the others go on, without Doorman");
+    let refused = TcpStream::connect_timeout(&"203.0.113.7:80".parse().unwrap(), Duration::from_secs(2));
+    assert_eq!(refused.unwrap_err().kind(), ErrorKind::PermissionDenied);
+    let recent = Activity::read(ACTIVITY_SOCKET).unwrap().recent;
+    assert!(recent.iter().any(|recent| recent.rule.to_string().contains("203.0.113.7:80")), "{recent:?}");
+
+    drop(others);
+    let is_with_doorman = || {
+        loads_with_dotnet("https://example.org") && {
+            let recent = Activity::read(ACTIVITY_SOCKET).unwrap().recent;
+            recent.iter().any(|recent| recent.rule.to_string().contains("example.org"))
+        }
+    };
+    wait_until(is_with_doorman);
+}
+
 /// A connection that an app keeps open, as for its messages.
 struct Messages(TcpStream);
 
@@ -746,8 +778,8 @@ fn someone_can_switch_it_off_and_on() {
     assert_loads("https://example.com");
     assert!(doorman(&["on"]).status().unwrap().success());
     firewall.expect("on");
-    wait_until(|| !loads_with_curl("https://example.com"));
-    assert_eq!(own_address("1.1.1.1:53"), with_doorman);
+    wait_until(|| own_address("1.1.1.1:53") == with_doorman);
+    assert!(!loads_with_curl("https://example.com"));
     let end = download.wait().unwrap().code();
     assert!([Some(0), Some(28)].contains(&end), "the download is complete, or its time was over: {end:?}");
 }
@@ -765,20 +797,21 @@ fn runs_only_once() {
 #[test]
 #[ignore = "takes over the network"]
 fn runs_as_a_service() {
+    const THE_SERVICE: &str = "SERVICES eq Doorman";
     fs::write(rules_file(), format!("allow * *\nblock {CURL} example.com\n")).unwrap();
     let program = env!("CARGO_BIN_EXE_doorman");
     let command = format!("\"{program}\" --rules \"{}\" run", rules_file().display());
     run("sc.exe", &["create", "Doorman", "binPath=", &command]);
+    let _end = end_later(THE_SERVICE.to_string());
     let started = doorman(&["start"]).output().unwrap();
-    let state = run("sc.exe", &["queryex", "Doorman"]);
-    let process =
-        state.lines().find_map(|line| line.trim().strip_prefix("PID")?.split(':').nth(1)?.trim().parse().ok());
-    let _end = process.map(end_later);
+    let is_running = run("sc.exe", &["query", "Doorman"]).contains("RUNNING");
     let is_blocked = !loads_with_curl("https://example.com");
-    let is_running = state.contains("RUNNING");
     let recent = Activity::read(ACTIVITY_SOCKET).map(|activity| activity.recent.len());
     let quit = doorman(&["quit"]).output().unwrap();
     let has_stopped = run("sc.exe", &["query", "Doorman"]).contains("STOPPED");
+    run("sc.exe", &["start", "Doorman"]);
+    let quit_at_once = doorman(&["quit"]).output().unwrap();
+    run("taskkill.exe", &["/F", "/FI", THE_SERVICE]); // without its rules, it would let nobody through
     run("sc.exe", &["delete", "Doorman"]);
     fs::remove_file(rules_file()).unwrap();
     let problem = |output: &std::process::Output| String::from_utf8_lossy(&output.stderr).into_owned();
@@ -786,5 +819,6 @@ fn runs_as_a_service() {
     assert!(is_running && is_blocked, "{is_running} {is_blocked}");
     assert!(recent.is_ok_and(|recent| recent > 0));
     assert!(quit.status.success() && has_stopped, "{}", problem(&quit));
+    assert!(quit_at_once.status.success(), "{}", problem(&quit_at_once));
     assert_loads("https://example.com");
 }

@@ -67,6 +67,13 @@ fn best<'a>(routes: impl Iterator<Item = &'a Route>, address: IpAddr) -> Option<
     leading.min_by_key(|route| (Reverse(route.prefix.length), route.metric))
 }
 
+/// All addresses that a single device can have. The rest is for many at once.
+pub fn single_devices() -> Vec<Prefix> {
+    const V4: [&str; 3] = ["0.0.0.0/1", "128.0.0.0/2", "192.0.0.0/3"];
+    const V6: [&str; 8] = ["::/1", "8000::/2", "c000::/3", "e000::/4", "f000::/5", "f800::/6", "fc00::/7", "fe00::/8"];
+    V4.iter().chain(&V6).map(|text| text.parse().expect("these are prefixes")).collect()
+}
+
 /// The routers that lead to the internet over IPv4. The one in use comes first.
 pub fn ways_out(routes: &[Route]) -> Vec<Way> {
     let is_way_out = |route: &&Route| route.prefix.length == 0 && route.prefix.address.is_ipv4() && !route.is_ignored;

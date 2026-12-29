@@ -26,6 +26,8 @@ const ADAPTER: u128 = 0x2c9e1b74_31d5_4c0e_8f0a_5b1f6d9a7e02;
 /// So that packets only get lost on the line. Windows Server leaves in the adapter what the servers haven't read yet.
 const ROOM: u32 = 64 << 20;
 const FILTERS: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c03;
+/// The place of their group, as a VPN would have it.
+const AFTER_DOORMAN: u16 = u16::MAX - 64;
 const ADDRESSES: [IpAddr; 2] =
     [IpAddr::V4(Ipv4Addr::new(10, 255, 78, 1)), IpAddr::V6(Ipv6Addr::new(0xfd6f, 0x1c0a, 0x527e, 0x78, 0, 0, 0, 1))];
 /// Nobody has these on the internet. All of them lead to the servers here.
@@ -43,7 +45,7 @@ pub struct Settings {
 pub fn run(settings: &Settings) -> io::Result<()> {
     let adapter = Arc::new(Adapter::create(&library()?, "Doorman test network", ADAPTER, ROOM)?);
     set_up(&adapter, ADDRESSES, MTU)?;
-    let filters = Filters::while_running(FILTERS)?;
+    let filters = Filters::while_running(FILTERS, AFTER_DOORMAN)?;
     filters.add(Verdict::PermitForGood, 15, Direction::In, &[Condition::Through(adapter.luid())])?;
 
     let runtime = Runtime::new()?;

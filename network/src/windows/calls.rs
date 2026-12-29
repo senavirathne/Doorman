@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use socket2::SockRef;
@@ -37,13 +37,9 @@ pub struct Calls {
     /// Refuses QUIC, so that apps use TCP instead, where Doorman sees the site. None to pass it on like the rest.
     refuser: Option<SocketAddr>,
     open: Arc<Mutex<HashMap<Key, Arc<Call>>>>,
-    /// Whether an app may not send or get this.
-    stops: Arc<RwLock<Option<Box<Stops>>>>,
     /// So many packets Windows didn't take. They are lost.
     refused: AtomicU64,
 }
-
-type Stops = dyn Fn(Ends) -> bool + Send + Sync;
 
 /// What an app exchanges with one address, such as in a call.
 #[derive(Clone, Debug)]
@@ -56,17 +52,6 @@ pub struct Exchange {
     pub ends: Ends,
     /// In both directions, with the headers of the packets.
     pub bytes: u64,
-}
-
-/// What has become of a packet from an app.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Sent {
-    /// It is on its way, as far as Doorman can tell.
-    Passed,
-    /// The app may not send this.
-    Stopped,
-    /// Its call hasn't begun yet.
-    New,
 }
 
 /// One socket of an app has one call, whomever it sends to. So others can reach it as they would without Doorman.
@@ -100,13 +85,7 @@ struct Partner {
 
 impl Calls {
     pub fn new(adapter: Arc<Adapter>, ways: Arc<Ways>, runtime: Handle, refuser: Option<SocketAddr>) -> Self {
-        let (open, stops) = Default::default();
-        Self { adapter, ways, runtime, refuser, open, stops, refused: AtomicU64::new(0) }
-    }
-
-    /// From now on, apps may not send or get what the function is true for. The app's end comes first, in both directions.
-    pub fn stop(&self, stops: Option<Box<Stops>>) {
-        *self.stops.write().unwrap() = stops;
+        Self { adapter, ways, runtime, refuser, open: Arc::default(), refused: AtomicU64::new(0) }
     }
 
     /// What the apps exchange now. What Doorman refuses isn't there.
@@ -128,19 +107,17 @@ impl Calls {
 
     /// Passes on what an app sends. If this is the first of it, a call begins.
     pub fn pass_on(&self, ends: Ends, payload: &[u8], look: &Look) {
-        if self.send(ends, payload) == Sent::New {
+        if !self.send(ends, payload) {
             self.begin(ends, look);
             self.send(ends, payload);
         }
     }
 
-    pub fn send(&self, ends: Ends, payload: &[u8]) -> Sent {
+    /// Returns false if the call hasn't begun yet.
+    pub fn send(&self, ends: Ends, payload: &[u8]) -> bool {
         let stand_in = self.stand_in(ends.destination);
         let key = Key { app: ends.source, instead_of: stand_in.map(|_| ends.destination) };
-        let Some(call) = self.open.lock().unwrap().get(&key).cloned() else { return Sent::New };
-        if is_stopped(&self.stops, ends) {
-            return Sent::Stopped;
-        }
+        let Some(call) = self.open.lock().unwrap().get(&key).cloned() else { return false };
         call.note(ends, payload);
         if ends.destination.port() == QUESTIONS {
             *call.question.lock().unwrap() = payload.to_vec();
@@ -150,7 +127,7 @@ impl Calls {
             Ok(_) => call.sent.fetch_add(payload.len() as u64, Ordering::Relaxed),
             Err(_) => self.refused.fetch_add(1, Ordering::Relaxed),
         };
-        Sent::Passed
+        true
     }
 
     /// After a change of network, the calls leave through the new one. A question that nobody has answered is asked again.
@@ -236,18 +213,14 @@ impl Calls {
         });
         let key = Key { app: ends.source, instead_of: stand_in.map(|_| ends.destination) };
         self.open.lock().unwrap().insert(key, call.clone());
-        let (adapter, open, stops) = (self.adapter.clone(), self.open.clone(), self.stops.clone());
+        let (adapter, open) = (self.adapter.clone(), self.open.clone());
         self.runtime.spawn(async move {
-            call.receive(&adapter, key, &stops).await;
+            call.receive(&adapter, key).await;
             open.lock().unwrap().remove(&key);
             call.report(key.app.port());
         });
         Ok(())
     }
-}
-
-fn is_stopped(stops: &RwLock<Option<Box<Stops>>>, ends: Ends) -> bool {
-    stops.read().unwrap().as_ref().is_some_and(|stops| stops(ends))
 }
 
 impl Call {
@@ -273,7 +246,7 @@ impl Call {
     }
 
     /// Hands the answers to the app.
-    async fn receive(&self, adapter: &Adapter, key: Key, stops: &RwLock<Option<Box<Stops>>>) {
+    async fn receive(&self, adapter: &Adapter, key: Key) {
         let mut block = vec![0; 64 << 10];
         let mut sent = 0;
         loop {
@@ -281,9 +254,6 @@ impl Call {
                 Ok(Ok((length, from))) => {
                     let ends = Ends { source: key.instead_of.unwrap_or(from), destination: key.app };
                     let payload = &block[..length];
-                    if is_stopped(stops, ends.reversed()) {
-                        continue;
-                    }
                     self.note(ends.reversed(), payload);
                     adapter.send(packet::udp_length(ends, length), |room| packet::write_udp(room, ends, payload));
                     self.received.fetch_add(length as u64, Ordering::Relaxed);

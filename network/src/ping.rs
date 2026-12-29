@@ -2,7 +2,11 @@
 
 use std::net::IpAddr;
 
-use crate::icmp::{HEADER, ICMP, ICMPV6, message};
+use crate::packet::Sum;
+
+const ICMP: u8 = 1;
+const ICMPV6: u8 = 58;
+const HEADER: usize = 8;
 
 /// How the kinds of messages are numbered, which differs between IPv4 and IPv6.
 struct Kinds {
@@ -60,15 +64,52 @@ impl Ping {
     }
 
     pub fn answer(&self) -> Vec<u8> {
-        message(self.destination, self.source, [self.kinds().answer, 0], self.number, &self.payload)
+        self.packet(self.destination, self.kinds().answer, self.number, &self.payload)
     }
 
     /// What the router says where the ping has used up its lives.
     pub fn expired(&self, router: IpAddr) -> Vec<u8> {
-        message(router, self.source, [self.kinds().expired, 0], [0; 4], &self.start)
+        self.packet(router, self.kinds().expired, [0; 4], &self.start)
     }
 
     fn kinds(&self) -> Kinds {
         if self.source.is_ipv4() { V4 } else { V6 }
+    }
+
+    /// A message to the app.
+    fn packet(&self, from: IpAddr, kind: u8, number: [u8; 4], payload: &[u8]) -> Vec<u8> {
+        const LIVES: u8 = 64;
+        let mut message = vec![kind, 0, 0, 0];
+        message.extend(number);
+        message.extend(payload);
+        let length = message.len() as u16;
+        let mut packet = match (from, self.source) {
+            (IpAddr::V4(from), IpAddr::V4(to)) => {
+                let mut header = vec![0x45, 0, 0, 0, 0, 0, 0, 0, LIVES, ICMP, 0, 0];
+                header[2..4].copy_from_slice(&(20 + length).to_be_bytes());
+                header.extend([from.octets(), to.octets()].concat());
+                let checksum = Sum::of(&header).checksum();
+                header[10..12].copy_from_slice(&checksum);
+                let checksum = Sum::of(&message).checksum();
+                message[2..4].copy_from_slice(&checksum);
+                header
+            }
+            (from, to) => {
+                let mut header = vec![0x60, 0, 0, 0, 0, 0, ICMPV6, LIVES];
+                header[4..6].copy_from_slice(&length.to_be_bytes());
+                for address in [from, to] {
+                    match address {
+                        IpAddr::V4(address) => header.extend(address.to_ipv6_mapped().octets()),
+                        IpAddr::V6(address) => header.extend(address.octets()),
+                    }
+                }
+                let addresses = Sum::of(&header[8..]).and(Sum(u32::from(length) + u32::from(ICMPV6)));
+                let checksum = addresses.and(Sum::of(&message)).checksum();
+                message[2..4].copy_from_slice(&checksum);
+                header
+            }
+        };
+        packet.extend(message);
+        packet
     }
 }
