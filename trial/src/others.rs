@@ -5,8 +5,10 @@
 //! Each of them has groups of rules. In a group, the first rule that holds decides, and a connection needs every group. In
 //! Doorman's own group, it is one list for all of them.
 
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
+
+/// Rules only grow to this size. Microsoft says nothing about a limit, and a blocklist can have many thousands of addresses.
+const MOST_CONDITIONS: usize = 1000;
 
 /// An adapter over which connections leave without Doorman.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,13 +128,15 @@ fn join<T: Clone>(rules: &[Rule<T>]) -> Vec<Rule<T>> {
             let (about, others): (Vec<_>, Vec<_>) =
                 rule.outline().conditions.into_iter().partition(|it| it.field == field);
             let is_clear = !about.is_empty() && !about.iter().any(|it| matches!(it.values, Values::Unclear(_)));
-            match places.entry(others) {
-                Entry::Occupied(place) if is_clear => joined[*place.get()].add(rule, field),
-                Entry::Vacant(place) if is_clear => {
-                    place.insert(joined.len());
+            let has_room = |&place: &usize| joined[place].conditions.len() + about.len() <= MOST_CONDITIONS;
+            match places.get(&others).copied().filter(has_room) {
+                Some(place) if is_clear => joined[place].add(rule, field),
+                _ => {
+                    if is_clear {
+                        places.insert(others, joined.len());
+                    }
                     joined.push(rule);
                 }
-                _ => joined.push(rule),
             }
         }
         rules = joined;

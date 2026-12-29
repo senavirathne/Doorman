@@ -136,7 +136,7 @@ Check 'the kill switch goes off: apps get through' { Wait-Until 5 { Test-App 'fr
 Check "an app that Windows' own firewall blocks doesn't" { -not (Test-App 'blocked') }
 Stop-Doorman $doorman
 
-Write-Host "== Three thousand more rules in Windows' own firewall"
+Write-Host "== Three thousand more rules in Windows' own firewall, and a list of 20,000 blocked addresses"
 Set-Network Private
 $policy = New-Object -ComObject HNetCfg.FwPolicy2
 $outward, $block, $allow = 2, 0, 1
@@ -146,8 +146,16 @@ foreach ($number in 1..3000) {
     $rule.Action, $rule.Enabled = $(if ($number % 2) { $block } else { $allow }), $true
     $policy.Rules.Add($rule)
 }
+foreach ($number in 0..19) {
+    $rule = New-Object -ComObject HNetCfg.FWRule
+    $rule.Name, $rule.Direction, $rule.Action, $rule.Enabled = "Trial: list $number", $outward, $block, $true
+    $rule.RemoteAddresses = (0..999 | ForEach-Object { "198.19.$($number * 4 + [Math]::Floor($_ / 250)).$($_ % 250 + 1)" }) -join ','
+    $policy.Rules.Add($rule)
+}
 $doorman = Start-Doorman
 Write-Host "        $((Get-Log | Select-String '^ready').Line)"
+Check 'no app gets to an address of the list' { -not (Test-App 'allowed' '198.19.79.250') -and -not (Test-App 'free' '198.19.0.1') }
+Check 'the address after it answers' { Test-App 'free' '198.19.80.1' }
 Measure-Change 'a new rule blocks an app' { New-NetFirewallRule @new | Out-Null } { -not (Test-App 'free') }
 Measure-Change 'without the rule, it gets through again' { Remove-NetFirewallRule -DisplayName 'Trial: new' } { Test-App 'free' }
 Measure-Change 'everything gets blocked that no rule allows' { Set-Default Block } { -not (Test-App 'free') }

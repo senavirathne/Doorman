@@ -78,6 +78,7 @@ const APP: u128 = 1;
 const PORT: u128 = 2;
 const USERS: u128 = 3;
 const PACKAGE: u128 = 4;
+const ADDRESS: u128 = 5;
 
 /// Its users are the numbers of all lists that name them.
 #[derive(Clone, Debug)]
@@ -215,6 +216,23 @@ fn rules_that_only_differ_in_the_app_become_one() {
     let named = |name: &str, number| Rule { name: name.into(), ..block(&[app(number)]) };
     let all = combine(vec![vec![named("a", 1), named("b", 2), named("c", 3)]]);
     assert_eq!(all.always_blocked[0].name, "a and others");
+}
+
+/// Such as lists of blocked addresses. Nobody knows how many Windows takes in one rule.
+#[test]
+fn a_rule_does_not_get_longer_than_a_thousand_conditions() {
+    let list = |list: u128| {
+        let addresses =
+            (0..1000).map(|number| condition(ADDRESS, Values::Range(list << 16 | number, list << 16 | number)));
+        block(&addresses.collect::<Vec<_>>())
+    };
+    let all = combine(vec![(0..50).map(list).collect()]);
+    assert_eq!(all.always_blocked, (0..50).map(list).collect::<Vec<_>>());
+
+    let app = |number: u16| block(&[condition(APP, Values::One(number.to_be_bytes().to_vec()))]);
+    let all = combine(vec![(0..2500).map(app).collect()]);
+    let lengths: Vec<usize> = all.always_blocked.iter().map(|rule| rule.conditions.len()).collect();
+    assert_eq!(lengths, [1000, 1000, 500]);
 }
 
 #[test]
