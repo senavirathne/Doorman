@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tokio::net::{TcpListener, TcpSocket};
+use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::{
@@ -32,9 +32,6 @@ use crate::rules::Rules;
 
 const ADAPTER: u128 = 0x2c9e1b74_31d5_4c0e_8f0a_5b1f6d9a7e01;
 const STOP: &str = "Global\\DoormanTrialStop";
-/// What apps have sent and Doorman hasn't read yet can take up room in the adapter. If it is full, nobody gets anything. So a
-/// connection to a slow server may not have more than this there.
-const MOST_UNREAD: u32 = 256 << 10;
 
 /// The adapter's own addresses. The next one after each is the guest's.
 const ADDRESSES: [IpAddr; 2] =
@@ -71,7 +68,7 @@ pub fn run_with(settings: &Settings, on_ready: impl FnOnce()) -> io::Result<()> 
     ways.set_access(guard.update(&ways.others(), ways.name_servers(), ways.exits()?)?)?;
 
     let runtime = Runtime::new()?;
-    let (listeners, redirects) = listen(&runtime, ADDRESSES, Some(MOST_UNREAD))?;
+    let (listeners, redirects) = listen(&runtime, ADDRESSES)?;
     let (newcomers, welcomed) = mpsc::channel();
     let relay = Arc::new(Relay {
         adapter: adapter.clone(),
@@ -169,19 +166,14 @@ pub(super) fn set_up(adapter: &Adapter, addresses: [IpAddr; 2], mtu: u32) -> io:
     network::set_up(adapter.luid(), &networks, &addresses, mtu)
 }
 
-/// A listener for IPv4 and one for IPv6, on the adapter's own addresses. So many bytes may wait in each of its connections until
-/// somebody reads them.
-pub(super) fn listen(
-    runtime: &Runtime,
-    addresses: [IpAddr; 2],
-    most_unread: Option<u32>,
-) -> io::Result<(Vec<TcpListener>, Vec<Redirect>)> {
+/// A listener for IPv4 and one for IPv6, on the adapter's own addresses.
+pub(super) fn listen(runtime: &Runtime, addresses: [IpAddr; 2]) -> io::Result<(Vec<TcpListener>, Vec<Redirect>)> {
     let (mut listeners, mut redirects) = (Vec::new(), Vec::new());
     for address in addresses {
         let listener = runtime.block_on(async {
             let end = Instant::now() + Duration::from_secs(5);
             loop {
-                match listener_at(address, most_unread) {
+                match TcpListener::bind(SocketAddr::new(address, 0)).await {
                     Err(_) if Instant::now() < end => tokio::time::sleep(Duration::from_millis(10)).await, // not there yet
                     result => return result,
                 }
@@ -191,15 +183,6 @@ pub(super) fn listen(
         listeners.push(listener);
     }
     Ok((listeners, redirects))
-}
-
-fn listener_at(address: IpAddr, most_unread: Option<u32>) -> io::Result<TcpListener> {
-    let socket = if address.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() }?;
-    if let Some(bytes) = most_unread {
-        socket.set_recv_buffer_size(bytes)?;
-    }
-    socket.bind(SocketAddr::new(address, 0))?;
-    socket.listen(1024)
 }
 
 /// Where nobody is, on the adapter with this address. Doorman asks there whether somebody blocks the way to it.

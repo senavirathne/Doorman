@@ -45,7 +45,7 @@ pub fn run(settings: &Settings) -> io::Result<()> {
     filters.add(Verdict::PermitForGood, 15, Direction::In, &[Condition::Through(adapter.luid())])?;
 
     let runtime = Runtime::new()?;
-    let (listeners, redirects) = run::listen(&runtime, ADDRESSES, None)?;
+    let (listeners, redirects) = run::listen(&runtime, ADDRESSES)?;
     let redirects = Arc::new(redirects);
     for (listener, number) in listeners.into_iter().zip(0..) {
         runtime.spawn(accept(listener, redirects.clone(), number));
@@ -76,12 +76,11 @@ pub fn run(settings: &Settings) -> io::Result<()> {
 }
 
 async fn accept(listener: TcpListener, redirects: Arc<Vec<Redirect>>, number: usize) {
-    while let Ok((mut stream, other_end)) = listener.accept().await {
+    while let Ok((stream, other_end)) = listener.accept().await {
         let redirects = redirects.clone();
         tokio::spawn(async move {
             if let Some(ends) = redirects[number].original(other_end) {
-                let _ = server::serve(&mut stream, ends.destination.port()).await; // apps may leave whenever they want
-                println!("connection\t{}", network::story(&stream));
+                let _ = server::serve(stream, ends.destination.port()).await; // apps may leave whenever they want
                 redirects[number].end(other_end);
             }
         });

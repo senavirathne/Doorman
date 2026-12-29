@@ -70,7 +70,6 @@ struct Record {
     answered: OnceLock<Duration>,
     to_server: Direction,
     to_app: Direction,
-    story: OnceLock<String>,
 }
 
 #[derive(Default)]
@@ -215,7 +214,7 @@ impl Relay {
         let time = start.elapsed();
         let reported = self.report(&ends).await;
         log!(
-            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms\t{}\tapp {:.1}, accepted {:.1}, site {:.1}, connected {:.1}, answered {:.1} ms\t{}\tfrom port {}",
+            "tcp\t{}\t{}\t{}\t{}\t{result}\t{}\t{}\t{} ms\t{}\tapp {:.1}, accepted {:.1}, site {:.1}, connected {:.1}, answered {:.1} ms\tto the server: {}; to the app: {}\tfrom port {}",
             path.as_deref().unwrap_or("?"),
             reported.as_ref().map_or("?", |(app, _)| app),
             site.as_ref().map_or("?".to_string(), Hostname::to_string),
@@ -231,7 +230,8 @@ impl Relay {
             named.as_secs_f64() * 1e3,
             record.connected.get().copied().unwrap_or_default().as_secs_f64() * 1e3,
             record.answered.get().copied().unwrap_or_default().as_secs_f64() * 1e3,
-            record.story.get().map_or("", String::as_str),
+            record.to_server,
+            record.to_app,
             ends.source.port(),
         );
     }
@@ -263,15 +263,11 @@ impl Relay {
         let pace = Pace::default();
         pace.set(limits.iter().map(|limit| self.throttles.lock().unwrap().get(limit)).collect());
         let ((from_app, to_app), (from_server, to_server)) = (app.split(), server.split());
-        let result = tokio::try_join!(
+        tokio::try_join!(
             copy(from_app, to_server, &pace, &record.to_server, || ()),
             copy(from_server, to_app, &pace, &record.to_app, on_answer),
-        );
-        let (to_app, to_server) = (network::story(app), network::story(&server));
-        let _ = record
-            .story
-            .set(format!("to the app: {}, {to_app}; to the server: {}, {to_server}", record.to_app, record.to_server));
-        result.map(|_| ())
+        )?;
+        Ok(())
     }
 
     /// Connects, and sends what the app has already said.
