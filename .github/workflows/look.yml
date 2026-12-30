@@ -1,0 +1,33 @@
+# Only for now: a desktop Windows 11 that stays ready for hours, for experiments with the interface (step 3).
+name: Look
+
+on:
+  push:
+    branches: [windows]
+    paths: [look/start, .github/workflows/look.yml]
+
+permissions:
+  contents: read
+  checks: write
+
+concurrency:
+  group: look
+  cancel-in-progress: true
+
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      WORK: /mnt/windows
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Prepare
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup &
+          sudo mkdir -p "$WORK" && sudo chown "$USER" "$WORK"
+          trial/vm/prepare.sh "$WORK"
+          rustup target add x86_64-pc-windows-gnu
+          wait; df -h / /mnt
+      - run: python3 -u look/lab.py "$WORK" 5.2
