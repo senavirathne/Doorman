@@ -1,4 +1,4 @@
-# Only for now: does the test for large packets fail with the size from before?
+# Only for now: what does a real download cost the processor, with small and with larger packets between apps and Doorman?
 name: Look
 
 on:
@@ -13,21 +13,26 @@ concurrency:
   group: look-${{ github.sha }}
 
 jobs:
-  large-packet:
-    runs-on: windows-2025
-    timeout-minutes: 20
+  download:
+    name: ${{ matrix.machine }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { machine: windows-2025, kind: amd64 }
+          - { machine: windows-11-arm, kind: arm64 }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - run: |
           $file = 'network/src/windows/network.rs'
-          (Get-Content $file) -replace 'const MTU: u32 = 9000', 'const MTU: u32 = 1500' | Set-Content $file
-          git diff --stat
-      - run: cargo build --bins
-      - run: trial/get-wintun.ps1 amd64 target/debug/
-      - run: |
-          cargo test --test windows -- --ignored --test-threads 1 --nocapture large_packet
-          if ($LASTEXITCODE -eq 0) { Write-Host '::error::it passes with 1,500 bytes too, so it says nothing'; exit 1 }
-          exit 0
-      - run: git checkout -- network
-      - run: cargo build --bins
-      - run: cargo test --test windows -- --ignored --test-threads 1 --nocapture large_packet
+          foreach ($size in '9000', '1500') {
+              (Get-Content $file) -replace 'const MTU: u32 = \d+', "const MTU: u32 = $size" | Set-Content $file
+              cargo build --release --bin doorman
+              if ($LASTEXITCODE) { exit 1 }
+              trial/get-wintun.ps1 ${{ matrix.kind }} target/release/
+              New-Item "C:\look\$size" -ItemType Directory -Force | Out-Null
+              Copy-Item target/release/doorman.exe, target/release/wintun.dll "C:\look\$size"
+          }
+      - run: look/download.ps1 6
