@@ -159,7 +159,7 @@ Until then, data went from Doorman to the apps in packets of 1,500 bytes, as on 
 
 **On two machines, uploads were 17 and 23 % faster with Doorman.** So they filled the line more, and a game had to wait 15 and 28 ms longer. Such answers can't be compared, and don't count.
 
-**Doorman may lose a few packets more** when the line is full. In a single measurement, that can always be chance. In all 20 together, it hardly is.
+**Doorman may lose a few packets more** when the line is full. In each of these measurements, that can be chance. In all 20 together, it hardly is. And in one measurement of the trial, it was 22 of 32,000 instead of 4, which is just above the limit.
 
 **How two directions share a full line is different each time,** also without Doorman. So a single measurement can miss a condition by chance. The test only fails if chance does the same in less than 1 % of all cases.
 
