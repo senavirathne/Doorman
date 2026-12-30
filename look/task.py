@@ -47,9 +47,7 @@ time.sleep(2)
 t.picture("dark")
 t.run("Get-Content C:\\Users\\Public\\menu.txt", 30)
 
-
-print("
-######## the walk")
+print("######## the walk")
 t.wake()
 t.build()
 t.install()
