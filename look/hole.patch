@@ -1,0 +1,70 @@
+diff --git a/network/src/windows/network.rs b/network/src/windows/network.rs
+index 4e3ccd1..721b971 100644
+--- a/network/src/windows/network.rs
++++ b/network/src/windows/network.rs
+@@ -441,6 +441,9 @@ impl Relay {
+         let ends = packet.ends();
+         if let Some(ends) = self.redirect(ends.source).new_ends(ends, packet.is_first(), Instant::now()) {
+             packet.readdress(ends);
++            if is_hole(ends, packet.bytes()) {
++                return;
++            }
+             self.network.adapter.send(packet.bytes().len(), |room| room.copy_from_slice(packet.bytes()));
+         }
+     }
+@@ -488,6 +491,31 @@ impl Relay {
+     }
+ }
+ 
++/// Only for now: once a server has sent an app 3 MB over IPv6, one packet is missing for ten seconds.
++fn is_hole(ends: Ends, bytes: &[u8]) -> bool {
++    type Holes = HashMap<SocketAddr, (usize, Option<(u32, Instant)>)>;
++    static HOLES: Mutex<Option<Holes>> = Mutex::new(None);
++    if !ends.source.is_ipv6() || ends.source.port() != 80 {
++        return false;
++    }
++    let tcp = &bytes[40..];
++    let number = u32::from_be_bytes(tcp[4..8].try_into().unwrap());
++    let length = tcp.len() - usize::from(tcp[12] >> 4) * 4;
++    if length == 0 {
++        return false;
++    }
++    let mut holes = HOLES.lock().unwrap();
++    let hole = holes.get_or_insert_default().entry(ends.destination).or_default();
++    hole.0 += length;
++    if hole.1.is_none() && hole.0 > 3 << 20 {
++        log!("LOOK a hole for {}", ends.destination);
++        hole.1 = Some((number, Instant::now()));
++    }
++    hole.1.is_some_and(|(missing, start)| {
++        start.elapsed() < Duration::from_secs(10) && missing.wrapping_sub(number) < length as u32
++    })
++}
++
+ /// The place of an address in a pair for IPv4 and IPv6.
+ fn family(end: SocketAddr) -> usize {
+     usize::from(end.is_ipv6())
+diff --git a/network/src/windows/wintun.rs b/network/src/windows/wintun.rs
+index 66a7c36..b172c8e 100644
+--- a/network/src/windows/wintun.rs
++++ b/network/src/windows/wintun.rs
+@@ -220,10 +220,19 @@ impl Adapter {
+ 
+     /// Puts a packet into the adapter, as if it had come from its network. Returns false if there is no room for it.
+     pub fn send(&self, length: usize, fill: impl FnOnce(&mut [u8])) -> bool {
++        static FULL: std::sync::Mutex<Option<(Instant, u32)>> = std::sync::Mutex::new(None);
+         let Some(packet) = self.room_for(length) else {
+             self.refused.fetch_add(1, Ordering::Relaxed);
++            let mut full = FULL.lock().unwrap();
++            if full.is_none() {
++                crate::log!("LOOK the adapter is full");
++            }
++            full.get_or_insert((Instant::now(), 0)).1 += 1;
+             return false;
+         };
++        if let Some((start, count)) = FULL.lock().unwrap().take() {
++            crate::log!("LOOK there is room again after {} ms, {count} packets were lost", start.elapsed().as_millis());
++        }
+         // SAFETY: Wintun has just handed over so much memory, which has held packets or zeros before. After `send_packet`,
+         // nothing here uses it.
+         unsafe {

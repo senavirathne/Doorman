@@ -1,4 +1,4 @@
-# Only for now: do apps that don't read what they get hold up all others?
+# Only for now: does one lost packet of a download hold up all others?
 name: Look
 
 on:
@@ -24,7 +24,8 @@ jobs:
       KIND: ${{ matrix.machine == 'windows-2025' && 'amd64' || 'arm64' }}
     steps:
       - uses: actions/checkout@v6
+      - run: git apply --ignore-whitespace look/hole.patch
       - run: cargo build --release --manifest-path trial/Cargo.toml
       - run: trial/get-wintun.ps1 $env:KIND
-      - run: look/unread.ps1
+      - run: look/hole.ps1 1500
         timeout-minutes: 10
