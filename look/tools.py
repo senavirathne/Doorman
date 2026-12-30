@@ -16,6 +16,8 @@ FAST = ["--config", "profile.release.lto=false", "--config", "profile.release.co
 
 
 class Tools(person.Person):
+    TASKBAR, HIDDEN_ICONS, WINDOW, MENU = person.TASKBAR, person.HIDDEN_ICONS, person.WINDOW, person.MENU
+
     def __init__(self, lab):
         self.__dict__ = lab.__dict__  # it is the same machine
         self.pictures = lab.pictures  # and the same report

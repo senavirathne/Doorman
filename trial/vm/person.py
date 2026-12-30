@@ -15,8 +15,12 @@ SHIFTED = {"_": "minus", ":": "semicolon", '"': "apostrophe", "?": "slash", "+":
 EYES = "C:\\Users\\Public\\eyes"
 CLICKABLE = {"Button", "Hyperlink", "CheckBox", "RadioButton", "MenuItem", "TabItem", "ListItem", "Edit", "ComboBox"}
 
-# Where it is, is its middle.
-Thing = namedtuple("Thing", "kind state name x y")
+# Windows by their class and their title.
+TASKBAR, HIDDEN_ICONS = "Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland System tray overflow window."
+WINDOW, MENU = "Doorman Doorman", "Doorman Doorman live"
+
+# The place is the middle.
+Thing = namedtuple("Thing", "window kind state name x y")
 
 
 class Person(Machine):
@@ -90,16 +94,24 @@ class Person(Machine):
         [Convert]::ToBase64String([IO.File]::ReadAllBytes('{EYES}\\answer.txt'))
         """, 40, quiet=True)
         self.seen = base64.b64decode(said.strip()).decode("utf-8-sig").splitlines()
-        things = [line.split("|", 6) for line in self.seen if line.count("|") >= 6]
-        return [Thing(kind, state, name, int(x) + int(w) // 2, int(y) + int(h) // 2) for kind, state, x, y, w, h, name in things]
+        window, things = "", []
+        for line in self.seen:
+            if line.startswith("== "):
+                window = line[3:].strip()
+            elif line.count("|") >= 6:
+                kind, state, x, y, w, h, name = line.split("|", 6)
+                things.append(Thing(window, kind, state, name, int(x) + int(w) // 2, int(y) + int(h) // 2))
+        return things
 
-    def find(self, name, kinds=CLICKABLE, seconds=15):
-        """The first thing whose name has this in it. Waits for it, and returns None if it doesn't come."""
+    def find(self, name, kinds=CLICKABLE, seconds=15, window=None):
+        """The first thing with this name, or else with a name that has this in it. Waits for it, and returns None if it doesn't
+        come."""
         end = time.time() + seconds
         while True:
-            for thing in self.look():
-                if name in thing.name and (not kinds or thing.kind in kinds):
-                    return thing
+            fits = [thing for thing in self.look()
+                    if name in thing.name and (not kinds or thing.kind in kinds) and window in (None, thing.window)]
+            if fits:
+                return next((thing for thing in fits if thing.name == name), fits[0])
             if time.time() > end:
                 return None
             time.sleep(0.3)
@@ -116,8 +128,8 @@ class Person(Machine):
             time.sleep(0.3)
         return False
 
-    def click_on(self, name, button="left", seconds=15):
-        thing = self.find(name, seconds=seconds)
+    def click_on(self, name, button="left", seconds=15, window=None):
+        thing = self.find(name, seconds=seconds, window=window)
         if thing is None:
             self.describe()
             raise AssertionError(f"there is no {name!r}")
