@@ -15,7 +15,7 @@ Two more files have the details of the trial: [what was tried, and what it means
 
 ## The firewall
 
-`doorman run` works on Windows now, in a terminal and as a service. It has the same rules engine as on a Mac: the code is shared, and its 713 tests also pass on Windows. Almost forty more use real programs, sites and services on Windows Server 2025 (Intel/AMD) and Windows 11 (ARM).
+`doorman run` works on Windows now, in a terminal and as a service. It has the same rules engine as on a Mac: the code is shared, and its 714 tests also pass on Windows. Almost forty more use real programs, sites and services on Windows Server 2025 (Intel/AMD) and Windows 11 (ARM).
 
 | Feature of the Mac version | On Windows | Tested there with real programs |
 |---|---|---|
@@ -57,11 +57,11 @@ Nobody else gets Doorman for Windows before all of this is true. A test that mis
 |---|---|---|
 | Rules of Windows' own firewall that Doorman weakens | none | met |
 | When Doorman can't filter sites | it says so, and still blocks apps | it does, also by address and port, but it only says so in its log. The interface has to show it |
-| Download and upload | less than 5 % slower | met: 3.0 % at most, see [Speed](#speed) |
+| Download and upload | less than 5 % slower | met: 4.6 % at most, and 0.3 % on average, see [Speed](#speed) |
 | Latency, slowest 5 % | below +2 ms | met |
-| Latency on a full line or with a busy processor, slowest 5 % | below +10 ms | met: +6.6 ms at most |
-| Lost packets | no difference that chance can't explain | met |
-| Processor, idle | below 0.5 % | met: 0.31 % at most |
+| Latency on a full line or with a busy processor, slowest 5 % | below +10 ms | met: +6.4 ms at most, without two machines where uploads were much faster. Until 30 December, some measurements with 1,000 Mbit/s missed it |
+| Lost packets | no difference that chance can't explain | met in each measurement, but hardly in all 20 together: 16 of 100,000 instead of 9 |
+| Processor, idle | below 0.5 % | met: 0.3 % at most |
 | Battery while browsing, on a real laptop | below 3 % more | not measured |
 | Network back after a crash | within 2 s | met: 0.2 s at most, or 1.1 s with thousands of rules in Windows' own firewall |
 | Apps and sites that Doorman takes for others | none in the tests | met: [none in 5,952 comparisons](windows-details.md#apps-and-sites) |
@@ -127,27 +127,45 @@ A new rule counts after 0.02 to 0.3 seconds. On Windows 11 (Intel/AMD), I checke
 
 ## Speed
 
-The numbers are the differences that Doorman makes. The trial was measured nine times, on Windows 11 and Windows Server, with lines from 100 to 1,000 Mbit/s: [the whole report](windows-speed.md). The firewall itself was measured sixteen times, on the same two systems, with 300 and 1,000 Mbit/s.
+**A download from the internet is as fast as without Doorman.** This is the first gigabyte of a large file on GitHub's machines, and the middle value of twelve downloads (six for the last column):
 
-| | Target | The firewall | The trial |
+| | Without Doorman | With it | Before 30 December |
+|---|--:|--:|--:|
+| Intel/AMD, Windows Server | 2.9 Gbit/s | 3.0 Gbit/s | 0.7 Gbit/s |
+| ARM, Windows 11 | 4.0 Gbit/s | 4.2 Gbit/s | 1.6 Gbit/s |
+| Work for the processor, in seconds of one core | 1.3 to 1.6 | 4.7 to 5.7 | 13 to 23 |
+
+Until then, data went from Doorman to the apps in packets of 1,500 bytes, as on the internet. Now it is up to 9,000. Even larger ones make nothing faster, and save only about a tenth more work.
+
+**All conditions are measured over a simulated line,** where everything is always the same: the internet, the servers, the apps and Doorman are on one computer. The numbers are the differences that Doorman makes, in 20 measurements of eight rounds with 300 and 1,000 Mbit/s. Latency means that 95 % of the answers come faster.
+
+| | Target | On average | In single measurements |
 |---|---|---|---|
-| Download, or upload | above −5 % | −0.8 to +1.3 % | −3.0 to +1.3 % |
-| Download and upload at once | above −5 % | −3.2 to +7.0 % | −1.9 to +3.8 % |
-| Latency of a game | below +2 ms | +0.04 to +0.26 ms | +0.05 to +0.35 ms |
-| The same while other programs use the whole processor | below +10 ms | +0.05 to +0.16 ms | +0.03 to +0.17 ms |
-| The same while a download, an upload or both fill the line | below +10 ms | +8.6 ms at most | +5.2 ms at most |
-| A video call while both fill the line | below +10 ms | −2.1 to +2.6 ms | −4.4 to +2.9 ms |
-| Lost packets on a full line | no difference that chance can't explain | 36 of 216,000 without Doorman, 52 with it | 70 of 140,000 without Doorman, 58 with it |
-| Processor, idle | below 0.5 % | 0.05 to 0.31 % | 0.00 % |
-| First answer of a new connection | | +0.7 to +2.4 ms | +1.3 to +1.7 ms, and +4 ms in the virtual machine |
-| A page with 50 connections | | +16 to +41 ms | +7 to +20 ms, and +67 ms in the virtual machine |
-| Memory | | 59 MB at most | 39 MB at most |
+| Download | above −5 % | −0.3 % | −0.5 to −0.1 % |
+| Upload | above −5 % | +2.8 % | −0.6 to +22.6 % |
+| Download while an upload fills the line | above −5 % | +1.1 % | −4.6 to +8.5 % |
+| Upload while a download fills the line | above −5 % | −0.2 % | −1.0 to +1.5 % |
+| Latency of a game | below +2 ms | +0.1 ms | +0.1 to +0.2 ms |
+| The same while other programs use the whole processor | below +10 ms | +0.1 ms | +0.1 to +0.2 ms |
+| The same while a download fills the line | below +10 ms | +1.4 ms | −0.6 to +6.4 ms |
+| The same while an upload fills the line | below +10 ms | +0.5 ms | −2.3 to +3.5 ms, without two that are explained below |
+| The same while both fill the line | below +10 ms | −1.4 ms | −3.1 to +0.9 ms |
+| Latency of a video call while both fill the line | below +10 ms | −0.5 ms | −2.1 to +0.7 ms |
+| Lost packets on a full line | no difference that chance can't explain | 16 of 100,000, and 9 without Doorman | each one can be chance |
+| Processor, idle | below 0.5 % | 0.1 % | 0.0 to 0.3 % |
+| First answer of a new connection | | +1.6 ms | +1.0 to +2.5 ms |
+| A page with 50 connections | | +31 ms | +15 to +41 ms |
+| Memory | | | 60 MB at most |
 
-In two later runs of the trial, uploads on ARM were 7 and 8 % slower while a download ran at 300 Mbit/s. In the latest one, they weren't, and the firewall itself has never shown that.
+**On two machines, uploads were 17 and 23 % faster with Doorman.** So they filled the line more, and a game had to wait 15 and 28 ms longer. Such answers can't be compared, and don't count.
 
-Latency means that 95 % of the answers come faster. The line is simulated on the same computer. So neither Wi-Fi nor a battery is in these numbers.
+**Doorman may lose a few packets more** when the line is full. In a single measurement, that can always be chance. In all 20 together, it hardly is.
 
-The firewall takes more of an idle processor than the trial: it handles what all programs of the PC send in the background, while the trial only had its test network. It also looks once a second for changes, as on a Mac.
+**How two directions share a full line is different each time,** also without Doorman. So a single measurement can miss a condition by chance. The test only fails if chance does the same in less than 1 % of all cases.
+
+**What these numbers don't tell:** what Doorman costs a battery, and how fast it is over Wi-Fi. That needs real laptops. The simulated line also hides some things. It hadn't shown how slow downloads from the internet were before, so there is a test for these now.
+
+The trial was measured as well, over lines from 100 to 1,000 Mbit/s: [its report](windows-speed.md).
 
 ## Signing and licenses
 
