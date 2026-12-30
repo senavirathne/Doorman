@@ -1,0 +1,24 @@
+# For now: which part of Windows' filter sees what the PC passes on for Linux and containers?
+name: Layers
+
+on:
+  push:
+    branches: [windows]
+    paths: ["layers/**", ".github/workflows/layers.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  layers:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo build --release
+        working-directory: layers
+      - run: |
+          $address = 'https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.0-x86_64.tar.gz'
+          Invoke-WebRequest $address -OutFile "$env:RUNNER_TEMP/alpine.tar.gz"
+          wsl.exe --import alpine "$env:RUNNER_TEMP/alpine" "$env:RUNNER_TEMP/alpine.tar.gz"
+      - run: layers/try.ps1
