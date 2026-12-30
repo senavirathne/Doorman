@@ -21,6 +21,18 @@ class Tools:
         self.lab.pictures.append((name, (self.work / "screen.webp").read_bytes()))
         print(f"[picture {name}]", flush=True)
 
+    def follow(self, name, seconds):
+        """Takes a picture whenever something on the screen has changed, for so long."""
+        start, before = time.time(), None
+        while (now := time.time() - start) < seconds:
+            ppm = self.work / "follow.ppm"
+            self.lab.qmp("screendump", filename=str(ppm))
+            time.sleep(0.3)
+            dots = ppm.read_bytes()[:-1280 * 3 * 60][15::31]  # without the bar with the clock
+            if before is None or sum(a != b for a, b in zip(before, dots)) > len(dots) // 400:
+                before = dots
+                self.picture(f"{name}-{now:04.1f}s")
+
     def wake(self):
         """Restarts Windows if nobody there takes tasks any more."""
         try:
@@ -52,6 +64,8 @@ class Tools:
     def install(self):
         """Doorman as a service, with the programs of this commit."""
         self.lab.run(f"""
+        New-Item C:\\ProgramData\\Doorman -ItemType Directory -Force | Out-Null
+        if (-not (Test-Path C:\\ProgramData\\Doorman\\doorman.rules)) {{ 'allow * *' | Set-Content -Encoding ascii C:\\ProgramData\\Doorman\\doorman.rules }}
         Stop-Process -Name doorman-menu, doorman-approval, doorman, look, SystemSettings -Force -ErrorAction SilentlyContinue
         if (Get-Service Doorman -ErrorAction SilentlyContinue) {{ Stop-Service Doorman; sc.exe delete Doorman | Out-Null; Start-Sleep 1 }}
         New-Item '{HOME}' -ItemType Directory -Force | Out-Null
