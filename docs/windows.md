@@ -15,7 +15,7 @@ Two more files have the details of the trial: [what was tried, and what it means
 
 ## The firewall
 
-`doorman run` works on Windows now, in a terminal and as a service. It has the same rules engine as on a Mac: the code is shared, and its 710 tests also pass on Windows. More than thirty tests use real programs, sites and services on Windows Server 2025 (Intel/AMD) and Windows 11 (ARM).
+`doorman run` works on Windows now, in a terminal and as a service. It has the same rules engine as on a Mac: the code is shared, and its 713 tests also pass on Windows. Almost forty more use real programs, sites and services on Windows Server 2025 (Intel/AMD) and Windows 11 (ARM).
 
 | Feature of the Mac version | On Windows | Tested there with real programs |
 |---|---|---|
@@ -184,6 +184,10 @@ In both cases, GitHub builds what gets signed, and a person approves each versio
 - **The first connection of WireGuard to a new server** takes about 3 seconds longer. After that, Doorman knows the server.
 - **Mullvad needs longer at another place,** 7 seconds instead of 5, and once 16. IPv6 is ready there before IPv4. Then its app often starts too early, and waits for 4 seconds until it tries again.
 - **Doorman has to know the programs of VPNs.** The final version needs a list, and a question for others. It also has to tell the server of a VPN from other servers that the same program asks, such as for updates. The trial can't do that yet.
+
+## Not explained
+
+**Once, a measurement never ended.** One of GitHub's machines (ARM) stopped answering while the firewall was measured, and GitHub keeps nothing of such a machine. It was 1 of more than 1,700 jobs. I tried to repeat it: Doorman started and stopped 1,058 times, and 14 machines measured it for half an hour each. Nothing got lost. On the way, I found and corrected two faults that could have held up all connections of a PC: hundreds of servers that never answer, and a part of Doorman that fails while its filters stay.
 
 ## Not tried
 
