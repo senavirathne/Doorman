@@ -37,6 +37,7 @@ pub fn ask(alert: &Alert) -> io::Result<String> {
         about.Anonymous1.hMainIcon = icon;
     }
     let (button, choice) = show(&about)?;
+    front::pass_keyboard_on(); // an answer that lasts needs an approval, in another dialog
     let choice = usize::try_from(choice).unwrap_or_default();
     Ok(match button {
         BLOCK => Alert::reply(Action::Block, choice),

@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, FindWindowW, GetSystemMetrics, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SetForegroundWindow, SetWindowPos, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    ASFW_ANY, AllowSetForegroundWindow, CreateWindowExW, FindWindowW, GetSystemMetrics, HWND_TOPMOST, SM_CXSCREEN,
+    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows_sys::w;
 
@@ -29,6 +30,12 @@ pub fn owner_with_keyboard() -> io::Result<HWND> {
 pub fn take_keyboard(owner: HWND) {
     // SAFETY: the window is there.
     unsafe { SetForegroundWindow(owner) };
+}
+
+/// Lets the next dialog have it, because someone has just used this one.
+pub fn pass_keyboard_on() {
+    // SAFETY: this only passes on a right. If the program doesn't have it, then nothing happens.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
 /// In the middle of the screen.
