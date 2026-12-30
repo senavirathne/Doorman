@@ -1,4 +1,4 @@
-# Only for now: does the firewall ever hang, and where?
+# Only for now: does a test fail without the change that it is for?
 name: Look
 
 on:
@@ -12,38 +12,14 @@ permissions:
 concurrency:
   group: look-${{ github.sha }}
 
-env:
-  CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
-
 jobs:
   look:
-    name: ${{ matrix.kind }} ${{ matrix.machine }} ${{ matrix.number }}
-    strategy:
-      fail-fast: false
-      matrix:
-        kind: [stress, measure]
-        machine: [windows-2025, windows-11-arm]
-        number: [1, 2]
-    runs-on: ${{ matrix.machine }}
-    timeout-minutes: 40
-    env:
-      KIND: ${{ matrix.machine == 'windows-2025' && 'amd64' || 'arm64' }}
-      HEARTBEAT: ${{ github.workspace }}\heartbeat.txt
+    runs-on: windows-2025
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-      - run: git apply --ignore-whitespace look/measure.patch
-      - run: cargo build --release --bins
-      - run: trial/get-wintun.ps1 $env:KIND target/release/
-      - if: matrix.kind == 'stress'
-        run: look/stress.ps1 10
-        timeout-minutes: 16
-      - if: matrix.kind == 'measure'
-        run: |
-          cargo build --release --manifest-path trial/Cargo.toml
-          trial/get-wintun.ps1 $env:KIND
-          Set-Content $env:HEARTBEAT 'begins'
-          $watchdog = Start-Process pwsh '-File look/watchdog.ps1 150' -PassThru -NoNewWindow
-          trial/measure.ps1 300 5 6 target/release/doorman.exe
-          "the watchdog has $(if ($watchdog.HasExited) { 'acted' } else { 'slept' })"
-          Stop-Process $watchdog -ErrorAction SilentlyContinue
-        timeout-minutes: 30
+      - run: Copy-Item look/windows-test-only.rs tests/windows.rs -Force
+      - run: cargo build --bins
+      - run: trial/get-wintun.ps1 amd64 target/debug/
+      - run: cargo test --test windows -- --ignored --nocapture servers_that_never_answer
+        timeout-minutes: 10
