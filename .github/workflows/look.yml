@@ -1,0 +1,42 @@
+# Only for now: does an upload ever get stuck with the firewall?
+name: Look
+
+on:
+  push:
+    branches: [windows]
+    paths: [.github/workflows/look.yml, look/**]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: look-${{ github.sha }}
+
+jobs:
+  speed:
+    name: ${{ matrix.machine }} ${{ matrix.number }}
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [windows-2025, windows-11-arm]
+        number: [1, 2, 3]
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 40
+    env:
+      KIND: ${{ matrix.machine == 'windows-2025' && 'amd64' || 'arm64' }}
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 1 }
+      - run: git apply --ignore-whitespace look/measure.patch; git diff --stat
+      - run: cargo build --release --bins
+      - run: trial/get-wintun.ps1 $env:KIND target/release/
+      - run: cargo build --release
+        working-directory: trial
+      - run: trial/get-wintun.ps1 $env:KIND
+      - run: trial/measure.ps1 300 5 6 target/release/doorman.exe
+        timeout-minutes: 25
+      - run: |
+          $results = Get-Content (Get-Item trial/results/*.json).FullName -Raw | ConvertFrom-Json
+          foreach ($load in 'both', 'call') { foreach ($way in 'without', 'with') {
+              "$load $way`: download $(($results.rounds.$way.$load.download | ForEach-Object { [int]$_ }) -join ', '); upload $(($results.rounds.$way.$load.upload | ForEach-Object { [int]$_ }) -join ', '); standstill $(($results.rounds.$way.$load.standstill | ForEach-Object { [int]$_ }) -join ', ')"
+          } }
