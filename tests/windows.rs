@@ -844,6 +844,7 @@ fn steps_aside_while_windows_ignores_the_card() {
     assert!(!loads_with_dotnet("https://example.org"));
     for option in ["Forwarding", "WeakHostSend"] {
         let card = CardWith::new(option);
+        wait_until(|| request("1.1.1.1:80").is_ok()); // Windows doesn't always tell Doorman. Then it notices with this.
         let is_told = |line: &str| line.starts_with("Windows ignores which network card Doorman uses");
         assert!(iter::from_fn(|| doorman.log.recv_timeout(Duration::from_secs(20)).ok()).any(|line| is_told(&line)));
         assert!(loads_with_dotnet("https://example.com"), "the others go on, without Doorman");

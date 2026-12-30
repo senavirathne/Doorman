@@ -34,7 +34,8 @@ const PAUSE: Duration = Duration::from_millis(20);
 /// again so often, with this many milliseconds in between.
 const MORE_LOOKS: u32 = 20;
 const TIME_BETWEEN: u32 = 250;
-/// While somebody has switched Doorman off, it looks so often whether the last connections have ended.
+/// While somebody has switched Doorman off, it looks so often whether the last connections have ended. And while it has to step
+/// aside, whether it can come back. Windows doesn't tell about each reason that ends.
 const TIME_WHILE_OFF: u32 = 5_000;
 /// What Windows returns if the second event has been set.
 const CHANGE: u32 = WAIT_OBJECT_0 + 1;
@@ -66,6 +67,8 @@ pub struct Ways {
     /// The DNS servers that Windows has for Doorman's adapter.
     announced: Mutex<Vec<IpAddr>>,
     access: Mutex<Access>,
+    /// Whether one of Doorman's own connections has come back to it since the last change of the networks.
+    has_come_back: AtomicBool,
     /// Whether it is in the log who blocks this access.
     was_told: AtomicBool,
     changes: Changes,
@@ -87,6 +90,7 @@ impl Ways {
             names: RwLock::default(),
             announced: Mutex::default(),
             access: Mutex::new(Access::Aside), // until somebody says that Doorman is ready
+            has_come_back: AtomicBool::new(false),
             was_told: AtomicBool::new(false),
             changes: Changes::new()?,
             doubt: Event::new()?,
@@ -187,7 +191,9 @@ impl Ways {
     fn update_routes(&self) -> io::Result<()> {
         let mut vpn_servers = self.vpn_servers.lock().unwrap();
         let (own, others) = self.read()?;
-        (*self.others.write().unwrap()).clone_from(&others);
+        if mem::replace(&mut *self.others.write().unwrap(), others.clone()) != others {
+            self.has_come_back.store(false, Ordering::Relaxed); // now it could be different
+        }
         for (&server, made) in vpn_servers.iter_mut() {
             let (now, wanted) = (way_only_to(&others, server), way_outside(&others, server));
             let is_from_vpn = now.is_some() && now != *made;
@@ -239,7 +245,18 @@ impl Ways {
     /// Whether Doorman's own connections would come back to it.
     pub fn lead_back(&self) -> bool {
         let others = self.others.read().unwrap();
-        lead_back(&others, &self.covered(&others))
+        self.has_come_back() || lead_back(&others, &self.covered(&others))
+    }
+
+    /// One of them has come back, although nothing said that it would. Until the networks change, Doorman steps aside.
+    pub fn note_return(&self) {
+        if !self.has_come_back.swap(true, Ordering::Relaxed) {
+            self.doubt();
+        }
+    }
+
+    pub fn has_come_back(&self) -> bool {
+        self.has_come_back.load(Ordering::Relaxed)
     }
 
     /// What goes to Doorman when it is ready.
@@ -307,6 +324,7 @@ impl Ways {
             let time = match self.access() {
                 _ if looks > 0 => TIME_BETWEEN,
                 Access::Off { stay } if stay.contains(&true) => TIME_WHILE_OFF,
+                Access::Aside | Access::Closed => TIME_WHILE_OFF,
                 _ => INFINITE,
             };
             let events = [stop, self.changes.event.0, self.doubt.0];

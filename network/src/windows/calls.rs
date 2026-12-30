@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
+use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -236,6 +237,10 @@ impl Calls {
     fn try_to_begin(&self, ends: Ends, look: &Look) -> io::Result<()> {
         let app = look.program_with(Protocol::Udp, ends);
         if self.ways.leaves_alone(app.as_ref(), ends.destination) {
+            return Ok(());
+        }
+        if app.as_ref().is_some_and(|app| app.process == process::id()) {
+            self.ways.note_return(); // Doorman only talks for others
             return Ok(());
         }
         let stand_in = self.stand_in(ends.destination);

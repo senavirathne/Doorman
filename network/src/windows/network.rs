@@ -320,8 +320,8 @@ impl Network {
             connection.set_nonblocking(true)?;
             TcpStream::from_std(connection)
         };
-        match result {
-            Connection::Ready(connection) => ready(connection),
+        let connection = match result {
+            Connection::Ready(connection) => ready(connection)?,
             Connection::Pending(connection) => {
                 let mut connection = ready(connection)?;
                 connection.writable().await?;
@@ -329,9 +329,14 @@ impl Network {
                     return Err(error);
                 }
                 connection.write_all(&first).await?;
-                Ok(connection)
+                connection
             }
+        };
+        if ADDRESSES.contains(&connection.local_addr()?.ip()) {
+            self.ways.note_return(); // Windows has led it through Doorman's own adapter
+            return Err(io::ErrorKind::NetworkUnreachable.into());
         }
+        Ok(connection)
     }
 
     /// The routers that lead to the internet over IPv4, each with the number of its adapter. The one in use comes first.
@@ -463,10 +468,14 @@ impl Relay {
                     let opening = self.redirect(other_end).original(other_end);
                     let opening = opening.and_then(|ends| self.begun.lock().unwrap().remove(&ends));
                     let Some(opening) = opening else { continue };
+                    let is_own = opening.app.as_ref().is_some_and(|app| app.process == process::id());
+                    if is_own && self.network.ways.has_come_back() {
+                        continue; // it would only come back once more
+                    }
                     let (relay, pass) = (self.clone(), pass.clone());
                     tokio::spawn(async move {
                         relay.open[family(other_end)].fetch_add(1, Ordering::Relaxed);
-                        if opening.app.as_ref().is_some_and(|app| app.process == process::id()) {
+                        if is_own {
                             let _ = relay.pass_own(app, opening.ends.destination).await; // the other part of Doorman hears of it
                         } else {
                             pass(app, opening).await;
