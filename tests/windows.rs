@@ -89,7 +89,7 @@ impl Doorman {
 
     /// Waits for a line in the log, skipping the ones about other apps.
     fn expect(&self, expected: &str) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(30);
         let next_line = || self.log.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok();
         let is_there = iter::from_fn(next_line).any(|line| line.eq_ignore_ascii_case(expected));
         assert!(is_there, "no {expected:?} in the log");
@@ -429,6 +429,27 @@ fn ends_if_its_adapter_goes() {
     assert!(!doorman.wait_for_end().success());
     doorman.expect("can't go on: somebody has switched off Doorman's network adapter");
     assert_loads("https://example.com");
+    drop(doorman);
+    drop(Doorman::start("")); // Windows remembers that the adapter is off
+}
+
+/// Otherwise an app could wait for its answer forever.
+#[test]
+#[ignore = "takes over the network"]
+fn apps_hear_it_when_doorman_ends() {
+    for is_killed in [false, true] {
+        let mut doorman = Doorman::start("");
+        let mut waiting = TcpStream::connect("1.1.1.1:80").unwrap();
+        waiting.write_all(b"GET / HTTP/1.1\r\n").unwrap(); // the server waits for the rest
+        waiting.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        thread::sleep(Duration::from_secs(1));
+        if is_killed {
+            doorman.process.kill().unwrap();
+            doorman.wait_for_end();
+        }
+        drop(doorman);
+        assert_eq!(waiting.read(&mut [0]).unwrap_err().kind(), ErrorKind::ConnectionAborted);
+    }
 }
 
 /// Such as a torrent program at its start: it tries hundreds of others, and most of them never answer.

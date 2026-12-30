@@ -14,8 +14,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_HANDLE_EOF, ERROR_INF_IN_USE_BY_DEVICES, ERROR_NO_MORE_ITEMS, FreeLibrary, HANDLE, HMODULE,
-    WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_DEVICE_NOT_AVAILABLE, ERROR_HANDLE_EOF, ERROR_INF_IN_USE_BY_DEVICES, ERROR_NO_MORE_ITEMS,
+    FreeLibrary, HANDLE, HMODULE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
@@ -127,11 +127,16 @@ impl Adapter {
     pub fn create(library: &Path, name: &str, number: u128, room: u32) -> io::Result<Self> {
         let library = Library::load(library)?;
         let (name, kind, guid) = (wide(name), wide("Doorman"), GUID::from_u128(number));
-        // SAFETY: the texts end with a 0, and all of it lives longer than the call.
-        let adapter = unsafe { (library.create_adapter)(name.as_ptr(), kind.as_ptr(), &guid) };
-        if adapter.is_null() {
-            return Err(io::Error::last_os_error());
-        }
+        let create = || {
+            // SAFETY: the texts end with a 0, and all of it lives longer than the call.
+            let adapter = unsafe { (library.create_adapter)(name.as_ptr(), kind.as_ptr(), &guid) };
+            if adapter.is_null() { Err(io::Error::last_os_error()) } else { Ok(adapter) }
+        };
+        let adapter = create().or_else(|error| match error.raw_os_error().map(i32::cast_unsigned) {
+            // Somebody has switched it off before, and Windows has remembered that until now.
+            Some(ERROR_DEVICE_NOT_AVAILABLE) => create(),
+            _ => Err(error),
+        })?;
         // SAFETY: the adapter is open.
         let session = unsafe { (library.start_session)(adapter, room) };
         // SAFETY: an event without a name.
