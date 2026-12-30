@@ -10,73 +10,15 @@ t.run_test("network", "apps")
 t.build()
 t.install()
 t.open_eyes()
-t.run("Remove-Item C:\\Users\\tester\\AppData\\Local\\Doorman -Recurse -Force -ErrorAction SilentlyContinue", 30, quiet=True)
-
-
-def start_menu(words=""):
-    t.as_user(f"{tools.HOME}\\doorman-menu.exe", words)
-
-
-def looks_dark(when):
-    """The color of a place on the page without text."""
-    ppm = t.work / "screen.ppm"
-    t.qmp("screendump", filename=str(ppm))
-    time.sleep(0.4)
-    data = ppm.read_bytes()
-    width, height = (int(number) for number in data.split(b"\n", 2)[1].split())
-    dot = lambda x, y: tuple(data[len(data) - 3 * width * height + 3 * (y * width + x):][:3])
-    print(f"{when}: the page is {dot(900, 690)}, and the bar above it {dot(700, 64)}")
-
-
-print("==== dark before the start")
-t.as_person("set theme dark")
-time.sleep(2)
-start_menu()
-print("the window is there:", t.sees("Settings", 15))
-time.sleep(1)
-looks_dark("at the start")
-t.picture("dark-from-the-start")
-print("==== light, with a click")
-t.click_on("Settings", window=t.WINDOW)
-t.click_on("Light", window=t.WINDOW)
-time.sleep(2)
-looks_dark("light")
-print("==== dark, with a click")
-t.click_on("Dark", window=t.WINDOW)
-time.sleep(1)
-looks_dark("dark, after 1 s")
-t.picture("dark")
-t.click_on("Advanced", window=t.WINDOW)
-time.sleep(1)
-looks_dark("another page")
-t.picture("dark-advanced")
-t.click_on("Simple", window=t.WINDOW)
-
-
-print("######## the walk")
-t.wake()
-t.build()
-t.install()
-t.open_eyes()
 CHAT = "C:\\Program Files\\My Chat\\chat.exe"
+OTHER = "C:\\Program Files\\Other App\\other.exe"
 t.run(f"""
-New-Item 'C:\\Program Files\\My Chat' -ItemType Directory -Force | Out-Null
-Copy-Item C:\\Windows\\System32\\curl.exe '{CHAT}' -Force
-Remove-Item C:\\Users\\tester\\AppData\\Local\\Doorman -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($app in '{CHAT}', '{OTHER}') {{ New-Item (Split-Path $app) -ItemType Directory -Force | Out-Null; Copy-Item C:\\Windows\\System32\\curl.exe $app -Force }}
 """, 30, quiet=True)
 
 
-def connect(program, *addresses):
-    for address in addresses:
-        t.as_user("conhost.exe", f'--headless "{program}" --silent --insecure --max-time 5 --output NUL {address}')
-
-
-def gets(program, address="http://open.test/"):
-    return "This is" in t.run(f"& '{program}' --silent --max-time 5 {address}", 30, quiet=True)
-
-
 def step(name, action):
-    """A failure is not the end of the walk."""
+    """A failure is not the end of the trial."""
     print(f"\n==== {name}", flush=True)
     try:
         action()
@@ -84,121 +26,104 @@ def step(name, action):
         print(f"FAILED: {error!r}", flush=True)
         t.look()
         t.describe()
-    t.picture(name.replace(" ", "-"))
+        t.picture("failed-" + name.replace(" ", "-"))
 
 
-def start_menu(words=""):
-    t.as_user(f"{tools.HOME}\\doorman-menu.exe", words)
+def start(program, address="http://open.test/", seconds=60):
+    """In a window of its own, whose answer goes to a file."""
+    t.run("Remove-Item C:\\Users\\Public\\app.txt -ErrorAction SilentlyContinue", 30, quiet=True)
+    t.as_user("conhost.exe", f'--headless cmd.exe /c ""{program}" --silent --show-error --max-time {seconds} {address} > C:\\Users\\Public\\app.txt 2>&1"')
 
 
-def icon():
-    t.run("""
-    Get-ChildItem 'Registry::HKEY_USERS\\*\\Control Panel\\NotifyIconSettings\\*' -ErrorAction SilentlyContinue |
-        Where-Object { $_.GetValue('ExecutablePath') -match 'doorman' } | ForEach-Object { Remove-ItemProperty $_.PSPath IsPromoted -ErrorAction SilentlyContinue }
-    """, 30)
-    start_menu("at-sign-in")
-    time.sleep(5)
-    t.click_on("Show Hidden Icons", window=t.TASKBAR)
-    print("the door is in the small menu:", t.sees("Doorman", 5))
-    t.describe()
+def app_says():
+    return t.run("Get-Content C:\\Users\\Public\\app.txt -Raw", 30, quiet=True)
 
 
-def window():
-    t.key("esc")
-    start_menu()
-    print("the window says that the door is hidden:", t.sees("Windows hides Doorman", 15))
-    t.look()
-    t.describe()
-
-
-def taskbar_settings():
-    t.click_on("Open the settings", window=t.WINDOW)
-    time.sleep(6)
-
-
-def menu():
-    t.run("Stop-Process -Name SystemSettings -Force -ErrorAction SilentlyContinue", 30, quiet=True)
-    t.show_icon()
-    t.key("alt", "f4")
-    time.sleep(1)
-    print("the window has closed:", t.find("Settings", None, 1, t.WINDOW) is None)
-    thing = t.find("Doorman", window=t.TASKBAR)
-    print(thing)
+def button(name):
+    """Of a dialog that belongs to Windows itself, so only its place is known."""
+    thing = t.find(name, {"Button"}, 10)
+    assert thing, f"no button {name}"
     t.click(thing.x, thing.y)
-    start = time.time()
-    t.follow("menu-opens", 4)
-    print("the menu shows the app:", bool(t.find("chat", None, 10, t.MENU)), f"{time.time() - start:.1f} s")
-    t.describe()
 
 
-def switch():
-    t.click_on("chat", window=t.MENU)
-    time.sleep(2)
-    t.picture("switch-asks")
-    t.type(tools.PASSWORD + "\n")
-    time.sleep(4)
+def rules():
     t.run(f"{tools.DOORMAN} rules", 30)
-    print("the app gets the site:", gets(CHAT), "and another one does:", gets("curl.exe"))
+
+
+def allow_always():
+    t.run(f"{tools.DOORMAN} kind Default ask; {tools.DOORMAN} allow C:\\Windows\\System32\\svchost.exe", 30)
+    start(CHAT)
+    time.sleep(3)
+    t.picture("question")
     t.look()
     t.describe()
-
-
-def back():
-    t.click_on("chat", window=t.MENU)
-    time.sleep(2)
+    button("Allow")
+    time.sleep(3)
+    t.picture("question-approval")
     t.type(tools.PASSWORD + "\n")
-    time.sleep(4)
-    print("the app gets the site again:", gets(CHAT))
+    time.sleep(3)
+    print("the app says:", app_says())
+    rules()
 
 
-def escape():
+def block_with_return():
+    start(OTHER)
+    time.sleep(3)
+    thing = t.find("Doorman", {"Dialog"}, 10)
+    t.click(thing.x, thing.y - 60)  # into the dialog, not on a button
+    t.key("ret")
+    time.sleep(3)
+    t.picture("question-return")
     t.key("esc")
-    time.sleep(1)
-    print("the menu is closed:", t.find("chat", None, 1, t.MENU) is None)
-
-
-def again():
-    t.click_on("Doorman", window=t.TASKBAR)
-    start = time.time()
-    t.follow("menu-opens-again", 3)
-    print("the menu is there:", bool(t.find("chat", None, 5, t.MENU)))
-
-
-def pinned():
-    t.click_on("Pin", window=t.MENU)
     time.sleep(2)
-    t.click(200, 400)  # elsewhere
-    time.sleep(1)
-    print("the pinned menu stays:", bool(t.find("chat", None, 3, t.MENU)))
+    print("the app says:", app_says())
+    rules()
+
+
+def nobody_answers():
+    start(OTHER, "http://office.test/", 90)
+    time.sleep(20)
+    print("the question is still there:", bool(t.find("Doorman", {"Dialog"}, 1)))
+    t.run(f"{tools.DOORMAN} status | Select-Object -First 12", 30)
+    t.run(f"{tools.DOORMAN} allow '{OTHER}'; Start-Sleep 2", 30)
+    print("after an answer in the terminal, it is gone:", t.find("Doorman", {"Dialog"}, 2) is None)
+    print("the app says:", app_says())
+
+
+def data_limit():
+    t.run(f"{tools.DOORMAN} limit Default 50 MB a day", 30)
+    start(CHAT, "http://open.test/big")
+    time.sleep(8)
+    t.picture("notice")
+    t.look()
     t.describe()
+    t.run(f"{tools.DOORMAN} limit Default none; Start-Sleep 3", 30)
+    print("the notice is gone with the limit:", t.find("Doorman", {"Dialog"}, 2) is None)
 
 
-def privacy():
-    start_menu()
-    t.click_on("Advanced", window=t.WINDOW)
-    t.click_on("Privacy", window=t.WINDOW)
+def scope_of_ais():
+    t.as_person(f'add-ai-app \\"{CHAT}\\"')
     time.sleep(3)
-
-
-def terminal():
-    t.click_on("Terminal and AI", window=t.WINDOW)
-    time.sleep(2)
-
-
-def strict():
-    t.click_on("Settings", window=t.WINDOW)
-    t.click_on("Strict mode", window=t.WINDOW)
-    time.sleep(2)
-    t.picture("strict-asks")
+    t.picture("ai-app")
     t.type(tools.PASSWORD + "\n")
     time.sleep(3)
-    print("strict mode is on:", t.run("Test-Path C:\\ProgramData\\Doorman\\doorman.strict", 30))
+    t.says()
+    t.as_person(f'block \\"{CHAT}\\" open.test')
+    time.sleep(4)
+    print("nobody is asked:", t.find("", {"Dialog"}, 1) is None)
+    t.says()
+    rules()
+    t.as_person("ai-changes")
+    time.sleep(3)
+    t.says()
+    t.as_person("undo")
+    time.sleep(3)
+    t.says()
+    rules()
 
 
-connect("C:\\Windows\\System32\\curl.exe", "http://open.test/", "https://www.blocked.test/")
-connect(CHAT, "http://open.test/big", "https://office.test/", "http://secret.office.test/")
-for name, action in [("icon", icon), ("window", window), ("settings of the taskbar", taskbar_settings), ("menu", menu), ("switch", switch), ("back", back),
-                     ("escape", escape), ("again", again), ("pinned", pinned), ("privacy", privacy), ("terminal", terminal), ("strict", strict)]:
+for name, action in [("allow always", allow_always), ("Return blocks", block_with_return), ("nobody answers", nobody_answers),
+                     ("a data limit", data_limit), ("the scope of AIs", scope_of_ais)]:
     step(name, action)
-t.run("Get-Process doorman*, msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Name, Id, @{ n = 'MB'; e = { [int]($_.WorkingSet64 / 1MB) } }, @{ n = 'private'; e = { [int]($_.PrivateMemorySize64 / 1MB) } }, CPU", 30)
+t.run(f"{tools.DOORMAN} kind Default block-list", 30)
 print("THE END")
