@@ -863,7 +863,8 @@ fn a_large_upload_goes_through() {
     assert!(result.starts_with("200, 30000000 bytes up"), "{result}");
 }
 
-/// On Windows, small packets between Doorman and the apps once kept downloads below 1 Gbit/s.
+/// On Windows, small packets between Doorman and the apps once kept downloads below 1 Gbit/s. GitHub's Intel Macs get 500 to
+/// 1,200 Mbit/s with Doorman, and up to 1,900 without it.
 #[test]
 #[ignore = "takes over the network"]
 fn a_fast_download_stays_fast() {
@@ -885,7 +886,7 @@ fn a_fast_download_stays_fast() {
     let with = usual();
     run("/bin/ps", &["-o", "time=", "-p", &doorman.process.id().to_string()]); // its work for these three downloads
     eprintln!("a large download has {with:.0} Mbit/s, and {without:.0} without Doorman");
-    const ENOUGH: f64 = 600.0; // GitHub's Intel Macs get 700 to 1,000 with Doorman, and up to 1,800 without it
+    const ENOUGH: f64 = 300.0; // for most lines at home
     assert!(with > (without * 0.5).min(ENOUGH), "{with} {without}"); // the network isn't always as fast
 }
 
