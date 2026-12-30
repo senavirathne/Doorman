@@ -338,7 +338,6 @@ doorman remove-profile "It's \"odd\""
 
 travel=/etc/doorman.profiles/Travel.rules
 large_file=https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-apple-darwin.tar.xz
-launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist  # GitHub turns it off
 check "a profile can be added" sudo doorman add-profile Travel allow-list
 allow_runner "$travel"
 sudo doorman allow /usr/bin/curl static.rust-lang.org
@@ -349,6 +348,9 @@ check "the menu shows the profile" within 10 menu "Profile: Default" click
 check "it switches to another one" within 10 menu Travel click
 check "that closes the list" within 5 refute menu Default
 check "that ends the download" within 30 refute kill -0 $download  # it pauses, and only notices when it reads on
+# GitHub turns off what shows notifications. While that starts, a click can get lost, as on one of 12 Macs.
+launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist
+sleep 5
 check "apps that aren't on its list can't connect" is_refused https://www.iana.org
 click_door
 sleep 1
@@ -359,7 +361,7 @@ click_door 0.6
 sleep 1
 check "another one closes it" refute is_shown "$popover"
 # These stay on the screen until someone closes them, and leave little room for others.
-for title in "Background Items Added" "App Background Activity"; do
+for title in Tips "Background Items Added" "App Background Activity"; do
     for _ in 1 2 3; do notification "$title" Name:Close >/dev/null && sleep 1; done
 done
 check "macOS asks whether Doorman may show notifications" within 20 notification "“Doorman” Notifications"
