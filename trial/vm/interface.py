@@ -50,9 +50,9 @@ def gets(person, app, site="open.test"):
     return f"This is {site}." in person.run(f"& '{app}' --silent --max-time 5 http://{site}/", 30, quiet=True)
 
 
-def start(person, app, site="open.test"):
+def start(person, app, address="http://open.test/"):
     """The app connects while the person looks at the screen. What it gets is in a file."""
-    line = f'"{app}" --silent --show-error --max-time 60 http://{site}/ > C:\\Users\\Public\\app.txt 2>&1'
+    line = f'"{app}" --silent --show-error --max-time 60 {address} > C:\\Users\\Public\\app.txt 2>&1'
     person.run(f"""
     Remove-Item C:\\Users\\Public\\app.txt -ErrorAction SilentlyContinue
     Set-Content C:\\Users\\Public\\app.cmd '@{line}'
@@ -62,11 +62,16 @@ def start(person, app, site="open.test"):
 
 def got(person, text, seconds=10):
     """Whether the app that has started gets this."""
-    return "True" in person.run(f"""
+    said = person.run(f"""
     foreach ($i in 1..{seconds * 5}) {{
-        if ((Get-Content C:\\Users\\Public\\app.txt -Raw -ErrorAction SilentlyContinue) -match '{text}') {{ $true; break }}
+        $said = Get-Content C:\\Users\\Public\\app.txt -Raw -ErrorAction SilentlyContinue
+        if ("$said".Contains('{text}')) {{ break }}
         Start-Sleep -Milliseconds 200
-    }}""", seconds + 20, quiet=True)
+    }}
+    $said""", seconds + 20, quiet=True)
+    if text not in said:
+        print(f"        the app has got: {said[-300:]!r}")
+    return text in said
 
 
 def start_menu(person, words=""):
@@ -149,7 +154,7 @@ def try_menu(person):
     person.picture("menu")
     person.click_on("chat", window=MENU)
     sign_in(person)
-    check("the switch lets it connect again", person.find("chat can connect again.", None, 10, MENU) and gets(person, CHAT))
+    check("the switch lets it connect again", person.find("chat is allowed now.", None, 10, MENU) and gets(person, CHAT))
     person.click_on("Pin", window=MENU)
     time.sleep(1)
     person.click(100, 400)  # elsewhere
@@ -174,9 +179,21 @@ def try_question(person):
     question = person.find("", {"Dialog"}, 10, QUESTION)
     person.click(question.x, question.y - question.height // 2 + 15)  # its title
     person.key("ret")
-    check("the Return key blocks", got(person, "Could not connect|Failed to connect|Empty reply|reset"))
-    person.key("esc")
-    person.run(f"{DOORMAN} kind Default block-list", 30, quiet=True)
+    sign_in(person)
+    check("the Return key blocks", got(person, "curl: ") and has_rule(person, f"block {GAME} open.test"))
+    person.run(f"{DOORMAN} kind Default block-list; {DOORMAN} remove '{CHAT}' open.test; {DOORMAN} remove '{GAME}' open.test", 30, quiet=True)
+
+
+def try_limit(person):
+    title("A data limit")
+    person.run(f"{DOORMAN} limit Default 50 MB a day", 30, quiet=True)
+    start(person, CHAT, "http://open.test/big")
+    check("a notice comes when it is reached", person.find("", {"Dialog"}, 20, QUESTION))
+    person.picture("limit")
+    check("then no app gets anything", not gets(person, GAME))
+    person.run(f"{DOORMAN} limit Default none; Start-Sleep 2", 30, quiet=True)
+    check("without the limit, the notice goes away and apps go on",
+          not any(thing.window == QUESTION for thing in person.look()) and gets(person, GAME))
 
 
 def try_ai(person):
@@ -188,6 +205,10 @@ def try_ai(person):
     time.sleep(3)
     check("it restricts an app that people have chosen, and nobody has to approve that",
           not is_asked(person, 1) and has_rule(person, f"block {CHAT} open.test"))
+    person.key("meta_l", "n")
+    check("a notification says so", person.sees("has restricted chat", 5))
+    person.picture("notification")
+    person.key("esc")
     command(person, f'block "{GAME}" open.test')
     check("any other app needs an approval", is_asked(person))
     person.key("esc")
@@ -200,8 +221,8 @@ def try_ai(person):
 def try_state(person):
     title("The state of the protection")
     start_menu(person)
-    person.click_on("Settings", window=WINDOW)
     person.click_on("Advanced", window=WINDOW)
+    person.click_on("Settings", window=WINDOW)
     person.click_on("Strict mode", window=WINDOW)
     sign_in(person)
     time.sleep(3)
@@ -210,7 +231,7 @@ def try_state(person):
     time.sleep(2)
     check("nothing connects after a crash", not gets(person, GAME))
     person.click_on("Default", window=WINDOW)
-    check("the window says that Doorman isn’t running", person.sees("Doorman isn’t running", 10))
+    check("the window says so", person.sees("So nothing can connect until it runs again.", 10))
     person.click_on("Start Doorman…", window=WINDOW)
     time.sleep(4)
     person.picture("start")
@@ -235,7 +256,7 @@ def try_costs(person):
     check("less than 0.5 % of one processor", len(shares) == 2 and sum(shares) < 0.5)
 
 
-TRIALS = try_icon, try_window, try_menu, try_question, try_ai, try_state, try_costs
+TRIALS = try_icon, try_window, try_menu, try_question, try_limit, try_ai, try_state, try_costs
 
 
 def try_all(person, trials=TRIALS):

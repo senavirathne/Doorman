@@ -4,7 +4,7 @@ name: Windows
 on:
   push:
     branches: [windows]
-    paths: ["src/**", "network/src/**", "network/Cargo.*", "tests/**", "Scripts/**", "Cargo.*", ".gitattributes", ".github/workflows/windows.yml"]
+    paths: ["src/**", "network/src/**", "network/Cargo.*", "tests/**", "Scripts/**", "Cargo.*", ".gitattributes", "trial/vm/interface.py", "trial/vm/person.py", "trial/vm/eyes.ps1", ".github/workflows/windows.yml"]
 
 permissions:
   contents: read
@@ -86,6 +86,30 @@ jobs:
           Set-NetFirewallProfile -All -NotifyOnListen False
       - run: cargo test --test windows_window -- --ignored --test-threads 1 --nocapture
         timeout-minutes: 10
+
+  # The whole interface on a desktop Windows 11, in a virtual machine, as a person uses it.
+  interface:
+    name: Windows 11, interface
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      WORK: /mnt/windows
+    steps:
+      - uses: actions/checkout@v6
+      - name: Prepare
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup &
+          sudo mkdir -p "$WORK" && sudo chown "$USER" "$WORK"
+          trial/vm/prepare.sh "$WORK"
+          wait; df -h / /mnt
+      - name: Build
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --release --bins --target x86_64-pc-windows-gnu
+          cd target/x86_64-pc-windows-gnu/release
+          cp doorman.exe doorman-approval.exe doorman-menu.exe "$(find build -path '*/x64/WebView2Loader.dll' | head -1)" "$WORK/files/"
+      - name: Test
+        run: python3 -u trial/vm/interface.py "$WORK"
 
   speed:
     name: ${{ matrix.name }}, speed

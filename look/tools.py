@@ -42,7 +42,13 @@ class Tools(person.Person):
                 self.picture(f"{name}-{now:04.1f}s")
 
     def wake(self):
-        """Restarts Windows if nobody there takes tasks any more."""
+        """Starts Windows again if it has switched itself off, or if nobody there takes tasks any more."""
+        if self.process.poll() is not None:
+            print("Windows has switched itself off, so it starts again")
+            self.start()
+            self.wait_until_ready(400)
+            time.sleep(30)
+            return
         try:
             self.run("'here'", 20, quiet=True)
         except TimeoutError:

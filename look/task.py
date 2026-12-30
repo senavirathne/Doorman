@@ -24,3 +24,4 @@ t.open_eyes()
 interface.try_all(t)
 print(f"\n{len(checks.failed)} failed: {checks.failed}")
 print("THE END")
+# again, with the limit
