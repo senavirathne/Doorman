@@ -1,4 +1,4 @@
-# Only for now: do apps hear of it when Doorman ends? And what do those do that don't end?
+# Only for now: do apps that don't read what they get hold up all others?
 name: Look
 
 on:
@@ -14,11 +14,9 @@ concurrency:
 
 jobs:
   look:
-    name: ${{ matrix.kind }} ${{ matrix.machine }}
     strategy:
       fail-fast: false
       matrix:
-        kind: [hear, after]
         machine: [windows-2025, windows-11-arm]
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 20
@@ -26,12 +24,7 @@ jobs:
       KIND: ${{ matrix.machine == 'windows-2025' && 'amd64' || 'arm64' }}
     steps:
       - uses: actions/checkout@v6
-      - run: Copy-Item look/windows-test-only.rs tests/windows.rs -Force
-      - run: cargo build --bins
-      - run: trial/get-wintun.ps1 $env:KIND target/debug/
-      - if: matrix.kind == 'hear'
-        run: cargo test --test windows -- --ignored --nocapture apps_hear_at_once
+      - run: cargo build --release --manifest-path trial/Cargo.toml
+      - run: trial/get-wintun.ps1 $env:KIND
+      - run: look/unread.ps1
         timeout-minutes: 10
-      - if: matrix.kind == 'after'
-        run: look/after.ps1 60
-        timeout-minutes: 12
