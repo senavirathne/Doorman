@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use std::{env, io, iter, process, thread};
 
-use tokio::io::copy_bidirectional;
+use tokio::io::{AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Handle;
 use tokio::task::spawn_blocking;
@@ -19,7 +19,7 @@ use super::calls::{Calls, Exchange};
 use super::copies::ChangeWatch;
 use super::filter::{Decided, Filters, Watch, name_of};
 use super::guard::{Access, Blocking, Direct, Guard, Restrictions, UDP};
-use super::interfaces;
+use super::interfaces::{self, Connection};
 use super::pings::Pings;
 use super::stop::Stop;
 use super::ways::Ways;
@@ -306,11 +306,26 @@ impl Network {
     pub async fn connect(&self, server: SocketAddr, first: Vec<u8>) -> io::Result<TcpStream> {
         let server = self.ways.instead_of(server).unwrap_or(server);
         let way = self.way_to(server).ok_or(io::ErrorKind::NetworkUnreachable)?;
-        // On a thread of its own, because with tokio, both of these can lose a tick of Windows' clock.
-        let connecting = spawn_blocking(move || interfaces::connect(server, way, &first));
-        let connection = connecting.await.expect("no part of this panics")?;
-        connection.set_nonblocking(true)?;
-        TcpStream::from_std(connection)
+        // A thread notices at once when a server answers. With tokio, that can take a tick of Windows' clock longer. But there
+        // are only so many threads, and an app can try hundreds of servers that never answer.
+        let connecting = spawn_blocking(move || interfaces::connect(server, way, &first).map(|result| (result, first)));
+        let (result, first) = connecting.await.expect("no part of this panics")?;
+        let ready = |connection: std::net::TcpStream| {
+            connection.set_nonblocking(true)?;
+            TcpStream::from_std(connection)
+        };
+        match result {
+            Connection::Ready(connection) => ready(connection),
+            Connection::Pending(connection) => {
+                let mut connection = ready(connection)?;
+                connection.writable().await?;
+                if let Some(error) = connection.take_error()? {
+                    return Err(error);
+                }
+                connection.write_all(&first).await?;
+                Ok(connection)
+            }
+        }
     }
 
     /// The routers that lead to the internet over IPv4, each with the number of its adapter. The one in use comes first.

@@ -384,6 +384,32 @@ fn uses_a_profile_on_its_network() {
     assert!(loads_with_dotnet("https://example.com"));
 }
 
+/// Such as a torrent program at its start: it tries hundreds of others, and most of them never answer.
+#[test]
+#[ignore = "takes over the network"]
+fn servers_that_never_answer_keep_nobody_waiting() {
+    const NOBODY: &str = "203.0.113.7"; // an address for examples
+    let _doorman = Doorman::start("");
+    let waiting: Vec<TcpStream> = (20_000..20_700)
+        .map(|port: u16| {
+            let mut connection = TcpStream::connect((NOBODY, port)).unwrap();
+            connection.write_all(b"hello").unwrap();
+            connection
+        })
+        .collect();
+    thread::sleep(Duration::from_secs(1));
+    let start = Instant::now();
+    request("1.1.1.1:80").unwrap();
+    let time = start.elapsed();
+    let still_waits = |mut connection: &TcpStream| {
+        connection.set_nonblocking(true).unwrap();
+        connection.read(&mut [0]).is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
+    };
+    let count = waiting.iter().filter(|connection| still_waits(connection)).count();
+    eprintln!("while {count} wait, a page takes {} ms", time.as_millis());
+    assert!(count > 600 && time < Duration::from_secs(1));
+}
+
 /// As someone feels it: how long a small page of a server nearby takes, and what Doorman uses while nothing happens. The rules
 /// are the ones that make the most work.
 #[test]

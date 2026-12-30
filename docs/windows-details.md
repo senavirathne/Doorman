@@ -82,7 +82,7 @@ These are the middle values of the last five runs. If Doorman gets installed or 
 - **The adapter carries packets of 1,500 bytes.** With the largest possible packets, uploads on Intel/AMD became 72 % slower.
 - **Doorman holds the first packet of a connection until it knows the app.** The app waits for the answer in the meantime, so it can't be gone. A question to the person fits into the same place.
 - **Doorman waits when the adapter is full**, up to 10 ms. On an overloaded PC, it lost a few hundred packets before.
-- **Connections to servers are opened on a thread that waits.** tokio's own way sometimes lost a tick of Windows' clock, up to 25 ms.
+- **Connections to servers are opened on a thread that waits, but only for 0.2 seconds.** tokio's own way sometimes lost a tick of Windows' clock, up to 25 ms. But there are only 512 threads, and some servers never answer. A torrent program tries hundreds of those at its start. In a test with 700 of them, all other apps had to wait for 19 seconds.
 - **Nothing that can wait may run where connections wait.** At first, Doorman wrote its log there. Windows sometimes needed up to 0.8 s for a single line, and a web page with 50 new connections took 0.1 to 0.6 s longer. Now a thread of its own writes the log.
 - **One look at Windows' list of connections has to do for all new ones.** Windows doesn't tell about a single connection. With thousands of them, each look takes 1 to 5 ms.
 - **A call asks the rules before its first packet leaves.** Doorman gets each packet over UDP in its hands, so nothing has to get out first, as it does on a Mac.

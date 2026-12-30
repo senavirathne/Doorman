@@ -1,7 +1,7 @@
 //! The addresses of the adapters, and the routes between them.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Write};
 use std::mem;
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::os::windows::io::{AsRawSocket, AsSocket};
@@ -212,15 +212,29 @@ pub fn use_interface(socket: &impl AsSocket, is_ipv4: bool, index: u32) -> io::R
     if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
-/// Connects through this adapter, sends the first bytes, and waits for that.
-pub fn connect(server: SocketAddr, index: u32, first: &[u8]) -> io::Result<TcpStream> {
+pub enum Connection {
+    /// The first bytes are on their way.
+    Ready(TcpStream),
+    /// The server hasn't answered yet, so nothing is on its way. Once something can be, it has answered, or never will.
+    Pending(TcpStream),
+}
+
+/// Connects through this adapter, and sends the first bytes. This waits for the server, but not for long.
+pub fn connect(server: SocketAddr, index: u32, first: &[u8]) -> io::Result<Connection> {
+    const PATIENCE: Duration = Duration::from_millis(200);
     let socket = Socket::new(Domain::for_address(server), Type::STREAM, None)?;
     use_interface(&socket, server.is_ipv4(), index)?;
-    socket.connect(&server.into())?;
     socket.set_tcp_nodelay(true)?; // the app has its own way to collect small amounts
+    let result = socket.connect_timeout(&server.into(), PATIENCE);
     let mut connection = TcpStream::from(socket);
-    connection.write_all(first)?;
-    Ok(connection)
+    match result {
+        Ok(()) => connection.write_all(first).map(|()| Connection::Ready(connection)),
+        // Not an error of Windows, but of the patience
+        Err(error) if error.kind() == ErrorKind::TimedOut && error.raw_os_error().is_none() => {
+            Ok(Connection::Pending(connection))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// What filters can ask about an adapter, and its own number (GUID). Which profile it has is still open.
