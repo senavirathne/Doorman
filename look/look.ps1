@@ -1,59 +1,57 @@
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
+$env:WSL_UTF8 = '1'
 
-function Page($when) {
-    $result = curl.exe --silent --show-error --ipv4 --output NUL --connect-timeout 8 --max-time 12 --write-out '%{http_code}, connected after %{time_connect} s, TLS after %{time_appconnect} s' https://example.com 2>&1 | Out-String
-    "## $when`: $($result.Trim() -replace '\s+', ' ')"
+function Page {
+    $result = curl.exe --silent --show-error --ipv4 --output NUL --connect-timeout 4 --max-time 8 --write-out '%{http_code}' https://example.com 2>&1 | Out-String
+    $result.Trim() -replace '\s+', ' '
 }
-
-function Adapters {
-    Get-NetIPInterface -AddressFamily IPv4 | Format-Table ifIndex, InterfaceAlias, Forwarding, WeakHostSend, WeakHostReceive, ConnectionState | Out-String -Width 150
+function Phone {
+    $result = wsl.exe -d alpine -u root -- sh -c 'wget -q -O /dev/null -T 5 http://1.1.1.1 && echo yes || echo no' 2>&1 | Out-String
+    $result.Trim() -replace '\s+', ' '
 }
+function Both($when) { "## $when`: PC $(Page), phone $(Phone)" }
+function Forward($adapter, $how) { Set-NetIPInterface -InterfaceAlias $adapter -Forwarding $how; Start-Sleep 1 }
 
 $main = (Get-NetRoute 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1).InterfaceAlias
-Page 'as it is'
 New-VMSwitch -Name Phone -SwitchType Internal | Out-Null
-$private = 'vEthernet (Phone)'
-if (-not (Get-NetAdapter $private -ErrorAction SilentlyContinue)) { $private = (Get-NetAdapter 'vEthernet*' | Select-Object -First 1).Name }
-"shares $main with $private"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File look\share.ps1 $main $private 2>&1
-Start-Sleep 5
-Adapters
-Get-NetIPAddress -AddressFamily IPv4 | Format-Table InterfaceAlias, IPAddress | Out-String
-Page 'shared, without Doorman'
+"shares $main with vEthernet (Phone)"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File look\share.ps1 $main 'vEthernet (Phone)' 2>&1
+Get-CimInstance Win32_SystemDriver | Where-Object Name -match 'nat' | Format-Table Name, State, PathName | Out-String -Width 150
+curl.exe --silent --show-error --fail --location --output alpine.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.0-x86_64.tar.gz
+Set-Content "$env:USERPROFILE\.wslconfig" "[wsl2]`nnetworkingMode=bridged`nvmSwitch=Phone"
+wsl.exe --import alpine C:\alpine alpine.tar.gz --version 2
+wsl.exe -d alpine -u root -- sh -c 'ip addr; ip addr add 192.168.137.50/24 dev eth0; ip link set eth0 up; ip route replace default via 192.168.137.1; ip route; ping -c 2 192.168.137.1' 2>&1
+
+Both 'without Doorman, the card forwards'
+Forward $main Disabled
+Both "without Doorman, the card doesn't forward"
+Forward $main Enabled
 $rules = "$env:RUNNER_TEMP\look.rules"
 Set-Content $rules 'allow * *'
 $log = "$env:RUNNER_TEMP\look.log"
 $doorman = Start-Process target\debug\doorman.exe "--rules $rules run" -PassThru -NoNewWindow -RedirectStandardOutput $log
 try {
     Start-Sleep 6
-    Page 'shared, with Doorman'
-    pktmon.exe filter remove | Out-Null
-    pktmon.exe filter add doorman -i 10.255.77.1 | Out-Null
-    pktmon.exe filter add web -p 443 -i 104.20.23.154 | Out-Null
-    pktmon.exe filter add web2 -p 443 -i 172.66.147.243 | Out-Null
-    pktmon.exe start --capture --pkt-size 100 --file-name C:\packets.etl | Out-Null
-    $curl = Start-Process curl.exe '--silent --ipv4 --output NUL --connect-timeout 5 https://example.com' -PassThru -NoNewWindow
-    Start-Sleep 2
-    Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -in $curl.Id, $doorman.Id } | Format-Table LocalAddress, LocalPort, RemoteAddress, RemotePort, State, OwningProcess | Out-String -Width 150
-    Start-Sleep 4
-    pktmon.exe stop | Out-Null
-    pktmon.exe etl2txt C:\packets.etl --out C:\packets.txt | Out-Null
-    '-- packets'
-    Get-Content C:\packets.txt | Where-Object { $_ -match '\S' } | Select-Object -First 70 | ForEach-Object { $_.Substring(0, [Math]::Min(230, $_.Length)) }
-    Set-NetIPInterface -InterfaceAlias $main -Forwarding Disabled
-    Page 'shared, with Doorman, without forwarding on the main adapter'
-    Set-NetIPInterface -InterfaceAlias $main -Forwarding Enabled
-    Set-NetIPInterface -InterfaceAlias Doorman -Forwarding Enabled
-    Page 'shared, with Doorman, whose adapter forwards too'
-    Adapters
-    '-- log'
-    Get-Content $log | Select-Object -Last 30
+    Both 'Doorman, the card forwards'
+    Forward $main Disabled
+    Both "Doorman, the card doesn't forward"
+    Forward $main Enabled
+    $router = (Get-NetRoute 0.0.0.0/0 -InterfaceAlias $main).NextHop
+    foreach ($half in '0.0.0.0/1', '128.0.0.0/1') { New-NetRoute $half -InterfaceAlias $main -NextHop $router -RouteMetric 5000 -PolicyStore ActiveStore | Out-Null }
+    Start-Sleep 1
+    Both 'Doorman, the card forwards and has the same routes with a high metric'
+    foreach ($half in '0.0.0.0/1', '128.0.0.0/1') { Remove-NetRoute $half -InterfaceAlias $main -Confirm:$false }
+    Forward Doorman Enabled
+    Both "Doorman, the card and Doorman's adapter forward"
+    Forward $main Disabled
+    Both "Doorman, only Doorman's adapter forwards"
+    Get-Content $log | Select-Object -Last 25
 } finally {
     Stop-Process $doorman
 }
 Start-Sleep 3
-Page 'shared, after Doorman'
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File look\share.ps1 $main $private off 2>&1
-Page 'after all'
+Forward $main Enabled
+Both 'after Doorman, the card forwards'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File look\share.ps1 $main 'vEthernet (Phone)' off 2>&1
 exit 0

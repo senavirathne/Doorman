@@ -1,5 +1,4 @@
-# Only for now: why does the PC get no pages while it shares its connection? And how often are uploads slower while a download
-# runs?
+# Only for now: how can the PC get its pages while it shares its connection with a phone, and Doorman runs?
 name: Look
 
 on:
@@ -11,45 +10,36 @@ permissions:
   contents: read
 
 concurrency:
-  group: look-${{ github.ref }}
-  cancel-in-progress: true
+  group: look-${{ github.sha }}
 
 jobs:
   share:
-    name: share, ${{ matrix.machine }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { machine: windows-2025, wintun: amd64 }
-          - { machine: windows-11-arm, wintun: arm64 }
-    runs-on: ${{ matrix.machine }}
+    runs-on: windows-2025
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
       - run: cargo build --bin doorman
-      - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/debug/
+      - run: trial/get-wintun.ps1 amd64 target/debug/
       - run: look/look.ps1
         timeout-minutes: 7
 
-  speed:
-    name: speed ${{ matrix.number }}
-    strategy:
-      fail-fast: false
-      matrix:
-        number: [1, 2, 3]
-    runs-on: windows-11-arm
-    timeout-minutes: 40
+  hotspot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      WORK: /mnt/windows
     steps:
       - uses: actions/checkout@v6
-      - run: cargo build --release --bins
-      - run: trial/get-wintun.ps1 arm64 target/release/
-      - run: cargo build --release
+      - name: Prepare
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup &
+          sudo mkdir -p "$WORK" && sudo chown "$USER" "$WORK"
+          trial/vm/prepare.sh "$WORK"
+          wait; cp look/test.py trial/vm/test.py
+      - name: Build
         working-directory: trial
-      - run: trial/get-wintun.ps1 arm64
-      - run: trial/measure.ps1 300 5 6 target/release/doorman.exe
-      - run: |
-          $results = Get-Content (Get-Item trial/results/*.json).FullName -Raw | ConvertFrom-Json
-          foreach ($load in 'both', 'call') { foreach ($way in 'without', 'with') {
-              "$load $way`: download $(($results.rounds.$way.$load.download | ForEach-Object { [int]$_ }) -join ', '); upload $(($results.rounds.$way.$load.upload | ForEach-Object { [int]$_ }) -join ', ')"
-          } }
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --release --target x86_64-pc-windows-gnu
+          cp target/x86_64-pc-windows-gnu/release/doorman-trial.exe facts.ps1 common.ps1 pause.ps1 measure.ps1 "$WORK/files/"
+      - run: python3 -u trial/vm/test.py "$WORK" hotspot
