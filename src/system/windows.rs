@@ -42,7 +42,9 @@ use windows_sys::Win32::System::Pipes::GetNamedPipeClientSessionId;
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_APPEXECLINK;
-use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_ProgramData, SHGetKnownFolderPath};
+use windows_sys::Win32::UI::Shell::{
+    FOLDERID_LocalAppData, FOLDERID_ProgramData, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath,
+};
 use windows_sys::core::{BOOL, GUID, PCWSTR};
 use windows_sys::w;
 
@@ -85,14 +87,16 @@ fn folder() -> PathBuf {
 
 /// Where Doorman keeps files for the current user, such as `C:\Users\Me\AppData\Local\Doorman`.
 pub fn user_folder() -> PathBuf {
-    known_folder(&FOLDERID_LocalAppData).unwrap_or_else(env::temp_dir).join("Doorman")
+    let usual = || env::home_dir().unwrap_or_default().join(r"AppData\Local");
+    known_folder(&FOLDERID_LocalAppData).unwrap_or_else(usual).join("Doorman")
 }
 
+/// Whether it exists or not.
 fn known_folder(which: &GUID) -> Option<PathBuf> {
     let mut path = ptr::null_mut();
     // SAFETY: Windows hands over a text that ends with a 0, and takes it back once.
     unsafe {
-        let result = SHGetKnownFolderPath(which, 0, ptr::null_mut(), &mut path);
+        let result = SHGetKnownFolderPath(which, KF_FLAG_DONT_VERIFY as u32, ptr::null_mut(), &mut path);
         let length = if result == S_OK { (0..).take_while(|&at| *path.add(at) != 0).count() } else { 0 };
         let known = (length > 0).then(|| OsString::from_wide(slice::from_raw_parts(path, length)).into());
         CoTaskMemFree(path.cast());

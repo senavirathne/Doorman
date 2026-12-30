@@ -391,7 +391,7 @@ fn without_rights() -> HANDLE {
 struct Account(&'static str);
 
 impl Account {
-    const PASSWORD: &str = "Only-For-Tests-1";
+    const PASSWORD: &str = "For-Tests-1"; // net.exe asks whether someone wants more than 14 letters
 
     fn new(name: &'static str) -> Self {
         run("net.exe", &["user", name, Self::PASSWORD, "/add"]);

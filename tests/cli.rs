@@ -474,7 +474,8 @@ fn the_settings_belong_to_whoever_runs_the_command() {
             ("", "speeds MB/s\nmenu-data today\nmode simple\npin off\ntheme system\nwarnings list\n")
         );
         let answer = doorman(&["reset", "settings"]);
-        let saved = folder.0.join("Library/Application Support/Doorman/saved");
+        let place = if cfg!(windows) { r"AppData\Local" } else { "Library/Application Support" };
+        let saved = folder.0.join(place).join("Doorman").join("saved");
         assert_eq!(copy_named_in(&answer).parent(), Some(&*saved));
         assert_eq!(doorman(&["reset", "settings"]), "", "nothing is left to reset");
         assert_eq!(fs::read_dir(saved).unwrap().count(), 1);
