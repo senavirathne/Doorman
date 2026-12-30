@@ -16,6 +16,7 @@ mod limit;
 mod limit_editor;
 mod map;
 mod menu;
+mod new_profile;
 mod overview;
 mod past;
 mod pause;
@@ -312,7 +313,7 @@ impl<D: Desktop> Pages<D> {
         let content = match page {
             Page::Profile(None) if self.profiles.is_off() => self.off_page(problem),
             Page::Profile(name) => self.profile_page(name, &query, problem),
-            Page::New => self.new_page(problem),
+            Page::New => self.new_page(&query, problem),
             Page::Off => self.off_page(problem),
             Page::Data => self.data_page(query.text("data").unwrap_or_default()),
             Page::Connections => {
@@ -454,11 +455,8 @@ impl<D: Desktop> Pages<D> {
             let note = query.get("reset").map_or(Ok(None), |what| self.reset(what))?;
             return Ok(Page::Settings(note.or(self.change_state(query)?)));
         }
-        if let Some(name) = query.text("add") {
-            let name: ProfileName = name.parse().map_err(|_| format!("“{name}” can’t be the name of a profile."))?;
-            let kind: Kind = query.get("kind").ok_or("Choose what kind of profile it is.")?;
-            self.request(&[&"add-profile", &name, &kind])?;
-            return Ok(Page::Profile(Some(name)));
+        if query.has("add") {
+            return self.add_profile(query).map(|name| Page::Profile(Some(name)));
         }
         let Some(profile) = query.get::<ProfileName>("profile") else { return Ok(Page::Profile(None)) };
         if query.has("suggest") {
@@ -588,28 +586,6 @@ impl<D: Desktop> Pages<D> {
 
     fn rules(&self, profile: &ProfileName) -> io::Result<Rules> {
         self.profiles.rules(profile)?.load()
-    }
-
-    fn new_page(&self, problem: Option<String>) -> io::Result<Html> {
-        Ok(html! {
-            (navigation(&self.profiles.list()?, &Page::New))
-            main {
-                h1 { "New profile" }
-                @if let Some(problem) = &problem { (problem_note(problem)) }
-                form {
-                    label for="name" { "Name" }
-                    input id="name" name="add" type="text" required maxlength="64" placeholder="Travel" autofocus;
-                    @for kind in KINDS {
-                        label.kind {
-                            input type="radio" name="kind" value=(kind) checked[kind == Kind::AllowList];
-                            span { strong { (title(kind)) } small { (explanation(kind)) } }
-                        }
-                    }
-                    button.button { "Add profile" }
-                }
-                (mode_switch(Mode::Advanced, false))
-            }
-        })
     }
 
     fn off_page(&self, problem: Option<String>) -> io::Result<Html> {
