@@ -66,7 +66,7 @@ pub async fn serve(mut stream: TcpStream, port: u16) -> io::Result<()> {
             tokio::time::sleep(Duration::from_secs(60)).await;
             Ok(())
         }
-        _ if request.starts_with("POST") || request.starts_with("PUT") => {
+        _ if ["POST", "PUT", "UPLOAD"].iter().any(|start| request.starts_with(start)) => {
             if field("Expect").is_some() {
                 stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await?;
             }

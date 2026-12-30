@@ -1981,17 +1981,18 @@ async fn relay_with(
     to_server.write_all(first_bytes).await?;
     add(first_bytes.len(), count.sent);
     let (from_app, to_app) = app.split();
-    let sending = pass(from_app, to_server, |bytes| add(bytes, count.sent), pace, may_send, PORTION);
+    // `may_send` looks for another request at the start of each portion. On Macs, uploads gain nothing from larger ones.
+    let largest = if cfg!(windows) && http_request(first_bytes).is_none() { LARGEST_PORTION } else { PORTION };
+    let sending = pass(from_app, to_server, |bytes| add(bytes, count.sent), pace, may_send, largest);
     let count_received = |bytes| add(bytes, count.received);
     let receiving = pass(from_server, to_app, count_received, pace, |_| true, LARGEST_PORTION);
     tokio::try_join!(sending, receiving).map(drop)
 }
 
-/// How much Doorman passes on at once. Each time costs the system about the same, so a fast download gets larger portions. What
-/// an app sends doesn't, because `may_pass` looks for another request at the start of each, and the app would wait longer until
-/// it can go on.
+/// How much Doorman passes on at once. Each time costs the system about the same, so fast transfers get larger portions. On
+/// Windows, more than 64 KB make nothing faster, and need memory of the kernel.
 const PORTION: usize = 16 * 1024;
-const LARGEST_PORTION: usize = 256 * 1024;
+const LARGEST_PORTION: usize = if cfg!(windows) { 64 * 1024 } else { 256 * 1024 };
 
 /// Passes data on until its end, no faster than it may be, and tells how many bytes it was each time. The portions grow while
 /// there is more, so that quiet connections need little memory.

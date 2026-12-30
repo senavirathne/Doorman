@@ -232,7 +232,7 @@ fn upload(server: IpAddr, is_over: &AtomicBool) -> io::Result<(f64, Duration)> {
     SockRef::from(&stream).set_send_buffer_size(4 << 20)?; // else this would be what limits the speed
     stream.set_write_timeout(Some(LONGEST))?;
     stream.set_read_timeout(Some(LONGEST))?;
-    stream.write_all(b"POST /upload HTTP/1.1\r\nHost: upload.example\r\n\r\n")?;
+    stream.write_all(b"UPLOAD\r\n\r\n")?; // a firewall can't read this, as with most uploads, which are encrypted
     let (block, mut progress) = (vec![b'x'; 64 << 10], Progress::start());
     while !is_over.load(Ordering::Relaxed) {
         stream.write_all(&block)?;
