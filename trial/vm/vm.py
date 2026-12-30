@@ -45,7 +45,17 @@ class Machine:
                 self.news.notify_all()
 
     def install(self):
-        """Takes about twenty minutes. Afterwards, the machine waits for tasks."""
+        """Takes about a quarter of an hour. Afterwards, the machine waits for tasks. Windows' setup hangs now and then, so it
+        gets a second try."""
+        try:
+            self.try_to_install()
+        except TimeoutError as error:
+            print(f"        {error}, so this begins again", flush=True)
+            self.process.kill()
+            self.process.wait()
+            self.try_to_install()
+
+    def try_to_install(self):
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", self.work / "disk.qcow2", "64G"], check=True)
         # These come with the keys of Microsoft, so that Secure Boot is on.
         shutil.copy(FIRMWARE / "OVMF_VARS_4M.ms.fd", self.work / "vars.fd")
