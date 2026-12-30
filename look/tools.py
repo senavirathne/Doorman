@@ -83,6 +83,17 @@ class Tools:
         """, 60)
         assert "Running" in said, "the service doesn't run"
 
+    def run_with_log(self):
+        """The firewall as a task of Windows instead of a service, so that its log goes to a file."""
+        self.lab.run(f"""
+        Stop-Service Doorman
+        $action = New-ScheduledTaskAction -Execute cmd.exe -Argument '/c ""{HOME}\\doorman.exe" run > C:\\trial\\doorman.txt 2>&1"'
+        $who = New-ScheduledTaskPrincipal -UserId SYSTEM -LogonType ServiceAccount -RunLevel Highest
+        Register-ScheduledTask Firewall -Action $action -Principal $who -Force | Out-Null
+        Start-ScheduledTask Firewall
+        Start-Sleep 5
+        """, 60)
+
     def as_person(self, words):
         """Runs a command in a terminal of the person, without rights."""
         out = "C:\\Users\\Public\\out.txt"
