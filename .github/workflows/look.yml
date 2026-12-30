@@ -1,4 +1,4 @@
-# Only for now: what does a real download cost the processor, with small and with larger packets between apps and Doorman?
+# Only for now: the numbers for the report, from more machines.
 name: Look
 
 on:
@@ -13,26 +13,24 @@ concurrency:
   group: look-${{ github.sha }}
 
 jobs:
-  download:
-    name: ${{ matrix.machine }}
+  measure:
+    name: ${{ matrix.machine }}, ${{ matrix.line.speed }} Mbit/s ${{ matrix.number }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { machine: windows-2025, kind: amd64 }
-          - { machine: windows-11-arm, kind: arm64 }
+        machine: [windows-11-arm, windows-2025]
+        line:
+          - { speed: 1000, delay: 2 }
+          - { speed: 300, delay: 5 }
+        number: [1, 2, 3]
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 30
+    timeout-minutes: 35
+    env:
+      KIND: ${{ matrix.machine == 'windows-2025' && 'amd64' || 'arm64' }}
     steps:
       - uses: actions/checkout@v6
-      - run: |
-          $file = 'network/src/windows/network.rs'
-          foreach ($size in '9000', '1500') {
-              (Get-Content $file) -replace 'const MTU: u32 = \d+', "const MTU: u32 = $size" | Set-Content $file
-              cargo build --release --bin doorman
-              if ($LASTEXITCODE) { exit 1 }
-              trial/get-wintun.ps1 ${{ matrix.kind }} target/release/
-              New-Item "C:\look\$size" -ItemType Directory -Force | Out-Null
-              Copy-Item target/release/doorman.exe, target/release/wintun.dll "C:\look\$size"
-          }
-      - run: look/download.ps1 6
+      - run: cargo build --release --bins
+      - run: trial/get-wintun.ps1 $env:KIND target/release/
+      - run: cargo build --release --manifest-path trial/Cargo.toml
+      - run: trial/get-wintun.ps1 $env:KIND
+      - run: trial/measure.ps1 ${{ matrix.line.speed }} ${{ matrix.line.delay }} -firewall target/release/doorman.exe
