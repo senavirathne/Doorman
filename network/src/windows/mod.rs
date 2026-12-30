@@ -3,6 +3,7 @@
 mod apps;
 mod calls;
 mod copies;
+mod essential;
 pub mod filter;
 mod guard;
 pub mod interfaces;
@@ -20,6 +21,7 @@ use std::{io, slice};
 
 pub use apps::{Look, Program};
 pub use calls::Exchange;
+pub use essential::Essential;
 pub use guard::Direct;
 pub use network::{Blocked, Network, Opening, Settings, library, listen, remove_driver, set_up};
 pub use rights::Rights;

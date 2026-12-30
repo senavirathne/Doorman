@@ -14,7 +14,7 @@ use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSoc
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -23,6 +23,7 @@ use doorman::{
     ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, Days, Log, LoggedConnection, PlaceUse, Router, Signer, Site,
     Unverified,
 };
+use doorman_network::windows::Essential;
 use doorman_network::windows::filter::{Condition, Direction, Filters, Verdict};
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::Foundation::FILETIME;
@@ -38,6 +39,7 @@ static PAGE: [u8; 1_000_000] = [b'x'; 1_000_000];
 /// The firewall, running until the end of a test.
 struct Doorman {
     process: Child,
+    has_ended: bool,
     log: Receiver<String>,
     _end: Sender<()>,
 }
@@ -56,7 +58,8 @@ impl Doorman {
                 let _ = sender.send(line);
             }
         });
-        let doorman = Self { log, _end: end_later(format!("PID eq {}", process.id())), process };
+        let end = end_later(format!("PID eq {}", process.id()));
+        let doorman = Self { process, has_ended: false, log, _end: end };
         doorman.expect("started");
         doorman
     }
@@ -71,6 +74,19 @@ impl Doorman {
         Duration::from_nanos(100 * (ticks(kernel) + ticks(user)))
     }
 
+    /// Waits until it ends by itself.
+    fn wait_for_end(&mut self) -> ExitStatus {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(status) = self.process.try_wait().unwrap() {
+                self.has_ended = true;
+                return status;
+            }
+            assert!(Instant::now() < end, "it doesn't end");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// Waits for a line in the log, skipping the ones about other apps.
     fn expect(&self, expected: &str) {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -83,6 +99,10 @@ impl Doorman {
 impl Drop for Doorman {
     /// Stops it as someone in a terminal does, so it puts the network back.
     fn drop(&mut self) {
+        if self.has_ended {
+            let _ = fs::remove_file(rules_file());
+            return;
+        }
         // SAFETY: this only sends a signal.
         let is_sent = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, self.process.id()) } != 0;
         let end = Instant::now() + Duration::from_secs(20);
@@ -382,6 +402,33 @@ fn uses_a_profile_on_its_network() {
     firewall.expect("uses the profile Office from now on");
     assert!(!loads_with_curl("https://example.com"));
     assert!(loads_with_dotnet("https://example.com"));
+}
+
+/// Otherwise the rest would go on, and nobody would get anywhere.
+#[test]
+fn ends_at_once_if_a_part_fails_that_it_needs() {
+    if env::var_os("FAILS").is_some() {
+        thread::spawn(|| {
+            let _essential = Essential;
+            panic!("for a test");
+        });
+        return thread::sleep(Duration::from_secs(20));
+    }
+    let start = Instant::now();
+    let mut this = Command::new(this_program());
+    this.args(["--exact", "ends_at_once_if_a_part_fails_that_it_needs"]).env("FAILS", "yes");
+    assert!(!this.output().unwrap().status.success() && start.elapsed() < Duration::from_secs(5));
+}
+
+/// Somebody can switch it off in Windows' settings. Without it, nobody gets to Doorman.
+#[test]
+#[ignore = "takes over the network"]
+fn ends_if_its_adapter_goes() {
+    let mut doorman = Doorman::start("");
+    powershell("Disable-NetAdapter -Name Doorman -Confirm:$false");
+    assert!(!doorman.wait_for_end().success());
+    doorman.expect("can't go on: somebody has switched off Doorman's network adapter");
+    assert_loads("https://example.com");
 }
 
 /// Such as a torrent program at its start: it tries hundreds of others, and most of them never answer.

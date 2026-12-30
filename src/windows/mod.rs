@@ -27,7 +27,7 @@ use doorman::{
 use doorman_network::packet::{Ends, Protocol};
 use doorman_network::routes::Prefix;
 use doorman_network::windows::{
-    Blocked, Direct, Exchange, Look, Network, Opening, Program, Settings, Stop, interfaces,
+    Blocked, Direct, Essential, Exchange, Look, Network, Opening, Program, Settings, Stop, interfaces,
 };
 use tokio::io::DuplexStream;
 use tokio::net::{TcpStream, UdpSocket};
@@ -283,12 +283,12 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
         let with_socket = Look::default().program_with(protocol, ends).and_then(app_of);
         noting.note_blocked(with_socket.unwrap_or(app), ends.destination, is_udp);
     });
-    runtime.spawn(restrict_direct(firewall.clone(), network.clone()));
-    runtime.spawn(answer_requests(firewall.clone()));
-    runtime.spawn(firewall.clone().watch());
-    runtime.spawn(firewall.clone().watch_flows());
-    runtime.spawn(firewall.clone().keep_blocklists());
-    runtime.spawn(refuse_quic(quic));
+    runtime.spawn(essential(restrict_direct(firewall.clone(), network.clone())));
+    runtime.spawn(essential(answer_requests(firewall.clone())));
+    runtime.spawn(essential(firewall.clone().watch()));
+    runtime.spawn(essential(firewall.clone().watch_flows()));
+    runtime.spawn(essential(firewall.clone().keep_blocklists()));
+    runtime.spawn(essential(refuse_quic(quic)));
     let ready = || {
         log("started");
         on_ready();
@@ -302,6 +302,12 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
     log("stopped");
     runtime.shutdown_background();
     result
+}
+
+/// If this part fails, the program ends with it.
+async fn essential<T>(part: impl Future<Output = T>) -> T {
+    let _essential = Essential;
+    part.await
 }
 
 /// Not everything passes Doorman, such as what goes to devices nearby. So Windows' own filter gets the rules for it: whenever

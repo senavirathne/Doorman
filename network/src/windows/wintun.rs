@@ -14,8 +14,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INF_IN_USE_BY_DEVICES, ERROR_NO_MORE_ITEMS, FreeLibrary, HANDLE, HMODULE, WAIT_OBJECT_0,
-    WAIT_TIMEOUT,
+    CloseHandle, ERROR_HANDLE_EOF, ERROR_INF_IN_USE_BY_DEVICES, ERROR_NO_MORE_ITEMS, FreeLibrary, HANDLE, HMODULE,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
@@ -178,8 +178,11 @@ impl Adapter {
         let packet = unsafe { (self.library.receive_packet)(self.session, &mut length) };
         if packet.is_null() {
             let error = io::Error::last_os_error();
-            let is_empty = error.raw_os_error() == Some(ERROR_NO_MORE_ITEMS as i32);
-            return if is_empty { Ok(None) } else { Err(error) };
+            return match error.raw_os_error().map(i32::cast_unsigned) {
+                Some(ERROR_NO_MORE_ITEMS) => Ok(None),
+                Some(ERROR_HANDLE_EOF) => Err(io::Error::other("somebody has switched off Doorman's network adapter")),
+                _ => Err(error),
+            };
         }
         // SAFETY: the memory belongs to this program until it releases the packet.
         let bytes = unsafe { slice::from_raw_parts_mut(packet, length as usize) };

@@ -17,6 +17,7 @@ use tokio::task::spawn_blocking;
 use super::apps::{Look, Program};
 use super::calls::{Calls, Exchange};
 use super::copies::ChangeWatch;
+use super::essential::Essential;
 use super::filter::{Decided, Filters, Watch, name_of};
 use super::guard::{Access, Blocking, Direct, Guard, Restrictions, UDP};
 use super::interfaces::{self, Connection};
@@ -246,6 +247,7 @@ impl Network {
 
         // Leads apps here until somebody stops it.
         let lead = || {
+            let _essential = Essential;
             adapt(&mut guard)?;
             if self.settings.only.is_empty() {
                 ways.announce_names()?;
@@ -262,7 +264,11 @@ impl Network {
             ways.set_access(Access::Aside)
         };
         thread::scope(|scope| {
-            let packets = scope.spawn(|| relay.pass_packets());
+            let packets = scope.spawn(|| {
+                let result = relay.pass_packets();
+                stop.set(); // if the adapter has gone, nobody gets here any more
+                result
+            });
             let result = lead();
             stop.set();
             self.adapter.stop();
@@ -374,6 +380,7 @@ impl Relay {
 
     /// Handles the packets of the adapter until it stops.
     fn pass_packets(&self) -> io::Result<()> {
+        let _essential = Essential;
         while let Some(mut bytes) = self.network.adapter.receive()? {
             let Some(mut packet) = Packet::read(&mut bytes) else {
                 if let Some(ping) = Ping::read(&bytes) {
@@ -404,6 +411,7 @@ impl Relay {
     /// Finds out which app opens a connection, and only then lets it begin. The app waits for the answer in the meantime,
     /// so even one that quits right after is still there.
     fn welcome(&self, newcomers: Receiver<(Instant, Vec<u8>)>) {
+        let _essential = Essential;
         while let Ok(first) = newcomers.recv() {
             // For a web page, many come at once.
             let waiting: Vec<(Instant, Vec<u8>)> = iter::once(first).chain(newcomers.try_iter()).collect();
@@ -448,6 +456,7 @@ impl Relay {
     ) where
         Passing: Future<Output = ()> + Send + 'static,
     {
+        let _essential = Essential;
         loop {
             match listener.accept().await {
                 Ok((app, other_end)) => {

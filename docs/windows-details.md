@@ -113,6 +113,7 @@ These are the middle values of the last five runs. If Doorman gets installed or 
 - **Doorman never holds the lock of the filter.** New filters come after the ones before, and only decide once those are gone, all in one step.
 - **One rule for all apps that have the same one.** A firewall that only lets chosen apps out has a rule for each of them. With a thousand, Windows needed up to 2.7 s to change Doorman's copies, and up to 18 s to remove them.
 - **When Doorman ends, it steps aside first,** and cleans up after that.
+- **If a part fails that everything depends on, Doorman ends at once.** The same goes for its adapter: somebody can switch that off in Windows' settings. Otherwise the filters would stay, and nobody would get anywhere. Without the program, Windows takes them away.
 - **On a PC that blocks everything that no rule allows, Doorman needs a rule for itself.** The installer has to make it.
 - **Normal mode:** all filters, routes and the adapter belong to the process. Windows removes them when it ends, whatever the reason.
 - **Strict mode** adds filters that stay, also after a restart. The old ones only go once the new ones are there, so a crash in the middle leaves nothing open.
