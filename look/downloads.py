@@ -6,13 +6,11 @@ RULES = "/var/run/doorman-look.rules"
 TARGET, ROUNDS = sys.argv[1], int(sys.argv[2])
 VERSIONS = {  # name: build, environment
     "without": None,
-    "debug": ("debug", {}),
-    "release": ("release", {}),
-    "64K": ("release", {"LOOK_BUFFER": "65536"}),
-    "256K": ("release", {"LOOK_BUFFER": "262144"}),
-    "1 thread": ("release", {"TOKIO_WORKER_THREADS": "1"}),
-    "64K, 1 thread": ("release", {"LOOK_BUFFER": "65536", "TOKIO_WORKER_THREADS": "1"}),
-    "256K, 1 thread": ("release", {"LOOK_BUFFER": "262144", "TOKIO_WORKER_THREADS": "1"}),
+    "now": ("release", {}),
+    "128K": ("release", {"LOOK_DOWN": "131072", "LOOK_UP": "131072"}),
+    "256K": ("release", {"LOOK_DOWN": "262144", "LOOK_UP": "262144"}),
+    "512K": ("release", {"LOOK_DOWN": "524288", "LOOK_UP": "524288"}),
+    "1M": ("release", {"LOOK_DOWN": "1048576", "LOOK_UP": "1048576"}),
 }
 
 def run(*command):
@@ -23,6 +21,11 @@ def download(end=500_000_000):
     """Its speed in Gbit/s, and its size."""
     said = run("/usr/bin/curl", "--silent", "--show-error", "--location", "--max-time", "40", "--range", f"0-{end - 1}",
                "--output", "/dev/null", "--write-out", "%{speed_download} %{size_download}", FILE).split()
+    return float(said[-2]) * 8 / 1e9, int(float(said[-1]))
+
+def upload():
+    said = run("/usr/bin/curl", "--silent", "--show-error", "--max-time", "40", "--data-binary", "@/tmp/look-data", "--output", "/dev/null",
+               "--write-out", "%{speed_upload} %{size_upload}", "https://speed.cloudflare.com/__up").split()
     return float(said[-2]) * 8 / 1e9, int(float(said[-1]))
 
 def start(version):
@@ -74,8 +77,12 @@ def measure(version):
         speed, size = download()
         after, sent_after = work(doorman) if doorman else (0, 0), packets()
         gigabytes = size / 1e9
+        memory = int(run("/bin/ps", "-o", "rss=", "-p", str(doorman.pid))) / 1024 if doorman else 0
+        up, sent_up = upload()
+        last = work(doorman) if doorman else (0, 0)
+        work_up = (sum(last) - sum(after)) / (sent_up / 1e9)
         count, bytes_ = sent_after[0] - sent[0], sent_after[1] - sent[1]
-        return speed, (after[0] - before[0]) / gigabytes, (after[1] - before[1]) / gigabytes, processor.busy(), bytes_ / max(count, 1)
+        return speed, (after[0] - before[0]) / gigabytes, (after[1] - before[1]) / gigabytes, processor.busy(), bytes_ / max(count, 1), up, work_up, memory
     finally:
         if doorman:
             stop(doorman)
@@ -106,17 +113,17 @@ for name in ("net.inet.tcp", "net.link.loopback"):
 interface = re.search(r"interface: (\S+)", run("/sbin/route", "-n", "get", "default"))[1]
 print(run("/sbin/ifconfig", "lo0"), run("/sbin/ifconfig", interface))
 
+with open("/tmp/look-data", "wb") as data:
+    data.write(os.urandom(100_000_000))
 results = {name: [] for name in VERSIONS}
 for turn in range(ROUNDS):
     for name, version in VERSIONS.items():
         try:
             results[name].append(measure(version))
-            print("%-15s %5.2f Gbit/s, %5.2f + %5.2f s for a GB, the Mac is %3.0f %% busy, %5.0f bytes in a packet" % (name, *results[name][-1]))
+            print("%-10s down %5.2f Gbit/s, %5.2f + %5.2f s for a GB, the Mac is %3.0f %% busy, %5.0f bytes in a packet; up %5.2f Gbit/s, %5.2f s for a GB; %4.0f MB of memory" % (name, *results[name][-1]))
         except Exception as error:
             print(name, "failed:", repr(error))
 print("\nthe middle of all rounds:")
 for name, found in results.items():
     if found:
-        print("%-15s %5.2f Gbit/s, %5.2f + %5.2f s for a GB, the Mac is %3.0f %% busy, %5.0f bytes in a packet" % (name, *(statistics.median(v[i] for v in found) for i in range(5))))
-profile("release")
-profile("256K, 1 thread")
+        print("%-10s down %5.2f Gbit/s, %5.2f + %5.2f s for a GB, the Mac is %3.0f %% busy, %5.0f bytes in a packet; up %5.2f Gbit/s, %5.2f s for a GB; %4.0f MB of memory" % (name, *(statistics.median(v[i] for v in found) for i in range(8))))

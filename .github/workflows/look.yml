@@ -1,4 +1,4 @@
-# Only for now: how long do answers from the internet take with and without Doorman? With the files of 0.8 beta 7.
+# Only for now: how large should the portions be that Doorman passes on, in downloads and uploads on Macs?
 name: Look
 
 on:
@@ -8,35 +8,30 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: look-${{ github.sha }}
 
 jobs:
-  ping:
-    name: ping on ${{ matrix.mac }}
+  portions:
+    name: portions on ${{ matrix.mac }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { mac: macos-15-intel, chip: Intel }
-          - { mac: macos-26-intel, chip: Intel }
-          - { mac: macos-15, chip: Apple-silicon }
-          - { mac: macos-26, chip: Apple-silicon }
+        mac: [macos-15-intel, macos-26-intel, macos-15, macos-26]
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          path: beta
       # As in mac.yml: it crashes there again and again.
       - if: ${{ matrix.mac == 'macos-26-intel' }}
         run: |
           launchctl bootout "gui/$UID/com.apple.iconservices.iconservicesagent"
           launchctl disable "gui/$UID/com.apple.iconservices.iconservicesagent"
-      - uses: actions/download-artifact@v8
-        with:
-          name: Doorman-${{ matrix.chip }}.tar.gz
-          run-id: 52733762354
-          github-token: ${{ github.token }}
-      - run: tar -xzf Doorman-*.tar.gz && ls -la Doorman
-      - run: sudo /usr/bin/python3 -u look/ping.py "$PWD/Doorman/doorman" 8
+      - run: git -C beta apply ../look/relay.patch
+      - run: cargo build --manifest-path beta/Cargo.toml --release --bin doorman
+      - run: sudo /usr/bin/python3 -u look/downloads.py beta/target 6
