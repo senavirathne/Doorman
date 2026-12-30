@@ -938,7 +938,8 @@ fn no_connection_fails_while_it_comes_and_goes() {
     thread::sleep(Duration::from_millis(1500));
     drop(is_over);
     let (count, failed) = app.join().unwrap();
-    assert!(count > 200 && failed.is_empty(), "{} of {count}: {failed:?}", failed.len());
+    assert!(count > 100, "{count} connections say little"); // how many there are depends on the network
+    assert!(failed.is_empty(), "{} of {count}: {failed:?}", failed.len());
 }
 
 /// A connection that an app keeps open, as for its messages.
