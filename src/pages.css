@@ -96,6 +96,9 @@ form > label:first-child { font-weight: 600; margin-bottom: -6px; }
 .kind { display: flex; gap: 8px; }
 .kind strong { font-weight: 500; }
 form .button { justify-self: start; margin-top: 6px; }
+form h2 { margin: 10px 0 0; }
+.its-name { display: none; margin-left: 24px; }
+label:has(:checked) + .its-name { display: block; }
 
 .amount { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .total { color: inherit; font-size: 15px; font-variant-numeric: tabular-nums; }
