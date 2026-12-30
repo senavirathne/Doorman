@@ -1,5 +1,7 @@
 //! The texts are written for a Mac. On Windows, some of their words differ.
 
+use std::borrow::Cow;
+
 /// What people call the computer.
 pub const PC: &str = if cfg!(windows) { "PC" } else { "Mac" };
 /// And its system.
@@ -14,7 +16,7 @@ pub const BE_ADMINISTRATOR: &str =
     if cfg!(windows) { "open the terminal as an administrator" } else { "put sudo in front of the command" };
 
 /// What stands in the longer texts, and what it is on Windows. The longer ones come first, because they have others in them.
-pub const WORDS_ON_WINDOWS: [(&str, &str); 23] = [
+pub const WORDS_ON_WINDOWS: [(&str, &str); 27] = [
     (
         "stop the firewall and close the door in the menu bar.\n                                            \
          Both are back when this Mac restarts.",
@@ -45,8 +47,12 @@ pub const WORDS_ON_WINDOWS: [(&str, &str); 23] = [
     ("/Applications/Mail.app", r"C:\Mail\Mail.exe"),
     ("/Applications/Example.app", r"C:\ExampleApp\Example.exe"),
     ("/usr/local/bin/updater", r"C:\Example\updater.exe"),
+    ("your fingerprint or password", "your PIN, fingerprint or password"),
+    ("removes the door from the menu bar", "removes the door beside the clock"),
     ("like the Mac", "like Windows"),
+    ("Like the Mac", "Like Windows"),
     ("this Mac", "this PC"),
+    ("This Mac", "This PC"),
     ("the Mac", "the PC"),
     ("my Mac", "my PC"),
     ("another Mac", "another PC"),
@@ -60,6 +66,6 @@ pub fn for_windows(text: &str) -> String {
     WORDS_ON_WINDOWS.iter().fold(text.to_string(), |text, (mac, windows)| text.replace(mac, windows))
 }
 
-pub(crate) fn for_this_system(text: &str) -> String {
-    if cfg!(windows) { for_windows(text) } else { text.to_string() }
+pub fn for_this_system(text: &str) -> Cow<'_, str> {
+    if cfg!(windows) { for_windows(text).into() } else { text.into() }
 }

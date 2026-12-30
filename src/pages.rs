@@ -62,8 +62,9 @@ use crate::options::wrong_address;
 use crate::report::Lines;
 use crate::{
     ACTIVITY_SOCKET, Action, Activity, App, AppPath, BlocklistStatus, Choice, Connection, Countries, DayUse, Days,
-    Destination, Dismissed, End, Host, Kind, LogSize, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles,
-    Protection, Router, Rule, RuleUses, Rules, Subject, Tallies, Timetable, command_line, typed_site, user_folder,
+    Destination, Dismissed, End, Host, Kind, LogSize, LoggedConnection, Mode, Moment, OS, PC, Profile, ProfileName,
+    Profiles, Protection, Router, Rule, RuleUses, Rules, Subject, Tallies, Timetable, command_line, for_this_system,
+    typed_site, user_folder,
 };
 
 /// What the window needs from the system. What the firewall says comes the same way everywhere, and tests have their own.
@@ -239,7 +240,7 @@ impl<D: Desktop> Pages<D> {
     /// addresses that are no pages.
     pub fn open(&self, address: &str) -> PageAnswer {
         if address.ends_with(SCRIPT_NAME) {
-            return PageAnswer { content_type: "text/javascript", body: SCRIPT.to_string() };
+            return PageAnswer { content_type: "text/javascript", body: for_this_system(SCRIPT).into_owned() };
         }
         if address.ends_with(MODE) {
             return PageAnswer { content_type: "text/plain", body: self.settings().mode.to_string() };
@@ -269,7 +270,7 @@ impl<D: Desktop> Pages<D> {
     /// There are never two questions at once.
     fn wait_for(&self, question: impl FnOnce() -> Result<bool, String>) -> Result<bool, String> {
         if self.is_asking() {
-            return Err("Answer the question that macOS shows first.".to_string());
+            return Err(format!("Answer the question that {OS} shows first."));
         }
         let about = self.control.borrow().clone();
         let remember = |answer: Option<Answer>| {
@@ -642,9 +643,9 @@ impl<D: Desktop> Pages<D> {
                 }
                 p { "You can also have it off at set times, such as every evening. Choose them in the " a.quiet href="?schedule" { "schedule" } "." }
                 h2.section { "Quit" }
-                p { "This also removes the door from the menu bar. Open Doorman or restart this Mac to get it back." }
+                p { (for_this_system("This also removes the door from the menu bar. Open Doorman or restart this Mac to get it back.")) }
                 div.buttons { (quit_link(false, "Quit Doorman…")) }
-                p { "To remove Doorman from your Mac, go to " a.quiet href="?settings" { "Settings" } "." }
+                p { "To remove Doorman from your " (PC) ", go to " a.quiet href="?settings" { "Settings" } "." }
                 (mode_switch(Mode::Advanced, false))
             }
         })
@@ -783,7 +784,7 @@ fn brief(end: End, now: Moment) -> String {
     let moment = match end {
         End::At(moment) => moment,
         End::Quit => return "it quits".to_string(),
-        End::Restart => return "the Mac restarts".to_string(),
+        End::Restart => return format!("the {PC} restarts"),
     };
     moment.brief(now)
 }

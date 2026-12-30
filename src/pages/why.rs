@@ -9,8 +9,8 @@ use super::back::Back;
 use super::overview::icon;
 use super::{Desktop, Pages, Query, brief, mode_switch, navigation, problem_note, state};
 use crate::{
-    Action, Advice, App, AppPath, Connection, Contact, Days, Destination, End, Explanation, Mode, Moment, ProfileName,
-    Rule, Rules, Source, Tallies, Warning, command_line,
+    Action, Advice, App, AppPath, Connection, Contact, Days, Destination, End, Explanation, Mode, Moment, OS, PC,
+    ProfileName, Rule, Rules, Source, Tallies, Warning, command_line,
 };
 
 pub(super) const DAYS: u32 = 30;
@@ -203,7 +203,7 @@ fn facts(contact: &Contact, explanation: &Explanation, now: Moment) -> Html {
             dt { "App by" }
             dd {
                 (explanation.maker())
-                @if let Some(moment) = contact.signatures.answered() { small { "macOS confirmed that " (moment.with_date(now)) "." } }
+                @if let Some(moment) = contact.signatures.answered() { small { (OS) " confirmed that " (moment.with_date(now)) "." } }
                 @if let Some((moment, failure)) = contact.signatures.newer_failure() {
                     small { (failure.label()) ", " (moment.with_date(now)) "." }
                 }
@@ -249,7 +249,7 @@ fn question(Contact { app: path, to, blocked: number, .. }: &Contact, explanatio
         None => "with an unknown signature".to_string(),
     };
     format!(
-        "Doorman, the firewall on my Mac, has blocked {app} ({program}, {signature}) from connecting to {to} \
+        "Doorman, the firewall on my {PC}, has blocked {app} ({program}, {signature}) from connecting to {to} \
          ({address}). What has blocked it: {cause}. The app has tried it {times} in the last {DAYS} days.\n\n\
          Who owns this host, what is it for, and does the app need it? Say clearly what is proven, with a link to a \
          page of that company, and what is a guess. A blocked attempt has delivered no data. If you search the web, \

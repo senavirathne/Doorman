@@ -8,7 +8,7 @@ use maud::{Html, html};
 
 use super::overview::icon;
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note};
-use crate::{AiApps, AiChange, AiChanges, AppPath, HELP, Mode, Moment, Prompt};
+use crate::{AiApps, AiChange, AiChanges, AppPath, HELP, Mode, Moment, OS, PC, Prompt, for_this_system};
 
 /// What people may want to try first.
 const EXAMPLES: [(&str, &str); 5] = [
@@ -54,7 +54,7 @@ impl<D: Desktop> Pages<D> {
                 h1 { "Terminal and AI" }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 @if query.has("copy") { p.note role="status" { "Copied. Paste it into a chat with an AI, and say what you want." } }
-                p { "An AI can set up Doorman for you. macOS shows you each change, and you approve it with your fingerprint or password." }
+                p { (for_this_system("An AI can set up Doorman for you. macOS shows you each change, and you approve it with your fingerprint or password.")) }
                 ol.steps {
                     li { "Copy the instructions for the AI. " a.button href="?terminal&copy" { "Copy the instructions" } }
                     li { "Paste them into a chat with the AI." }
@@ -149,9 +149,9 @@ fn entry(app: &AppPath, is_chosen: bool) -> Html {
 /// For an AI in a chat, which can't run commands itself.
 fn guide_for_ai() -> String {
     format!(
-        "On my Mac, the firewall Doorman decides which apps may connect to the internet. This is the help of its \
+        "On my {PC}, the firewall Doorman decides which apps may connect to the internet. This is the help of its \
         command for Terminal. When I say what I want, answer with the commands for it, so that I can paste them into \
-        Terminal. Put several into one “doorman do”, because macOS asks me before each command. Explain in one short \
+        Terminal. Put several into one “doorman do”, because {OS} asks me before each command. Explain in one short \
         sentence what they do, in words that I understand without knowing about networks.\n\n{}",
         *HELP
     )

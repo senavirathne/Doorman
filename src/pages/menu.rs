@@ -10,7 +10,7 @@ use super::overview::{
 use super::speed::QUALITIES;
 use super::{EVERYTHING, brief, decision, example, mode_switch, problem_note, protection_note, quit_link, state, why};
 use crate::data_use::CALLS;
-use crate::{Action, App, Connection, Destination, End, Host, Mode, Rule, Speed, command_line, size};
+use crate::{Action, App, Connection, Destination, End, Host, Mode, OS, Rule, Speed, command_line, size};
 
 impl Overview<'_> {
     pub(super) fn menu(&self, problem: Option<&str>) -> Html {
@@ -48,7 +48,7 @@ impl Overview<'_> {
                 div.apps data-list { @for entry in apps { (self.app(entry)) } }
                 @if !macos.is_empty() {
                     details.system data-key="macos" {
-                        summary { "Parts of macOS" span.amount { (size(macos.iter().map(|entry| entry.bytes).sum())) } }
+                        summary { "Parts of " (OS) span.amount { (size(macos.iter().map(|entry| entry.bytes).sum())) } }
                         div.apps data-list { @for entry in macos { (self.app(entry)) } }
                     }
                 }

@@ -97,7 +97,8 @@ impl Asked {
     }
 }
 
-pub(super) const WAITING: &str = "Waiting for macOS approval…";
+pub(super) const WAITING: &str =
+    if cfg!(windows) { "Waiting for Windows approval…" } else { "Waiting for macOS approval…" };
 
 /// For a page without a row for it.
 pub(super) fn said(is_approved: Option<bool>) -> Html {

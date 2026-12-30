@@ -22,7 +22,9 @@ fn nothing_on_windows_speaks_of_a_mac() {
 #[test]
 #[cfg(unix)]
 fn every_word_in_the_table_is_in_a_text() {
-    let texts = texts().concat();
+    let pages = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/pages")).unwrap().flatten();
+    let pages = pages.filter_map(|page| std::fs::read_to_string(page.path()).ok()).collect::<String>();
+    let texts = texts().concat() + &pages + include_str!("../src/pages.rs");
     for (mac, _) in doorman::WORDS_ON_WINDOWS {
         assert!(texts.contains(mac), "{mac}");
     }

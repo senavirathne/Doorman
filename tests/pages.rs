@@ -7,7 +7,7 @@ use std::fs;
 use doorman::{
     AiChanges, Blocklist, BlocklistStatus, Countries, Filter, GUIDE, HELP, LIST_FORMAT, LogLimit, LoggedConnection,
     Moment, OS, OWN_PAGES, Options, OwnList, PC, Period, Prompt, Purpose, RELEASES, Rules, Settings, Snapshot, VERSION,
-    Warning, WarningKind, command_line, csv, error_of_system, question_for_ai, summarize,
+    Warning, WarningKind, command_line, csv, error_of_system, for_this_system, question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -220,6 +220,40 @@ fn says_when_doorman_can_do_less() {
     assert!(!complete.open("doorman://window/").contains("only block"));
 }
 
+/// The texts are written for a Mac, and each of them has to change there.
+#[test]
+#[cfg(windows)]
+fn nothing_on_windows_speaks_of_a_mac() {
+    let of_mac = regex_lite::Regex::new(r"\bMacs?\b|macOS|menu bar|Finder|sudo|\bfingerprint or password").unwrap();
+    let advanced = with_blocked("words");
+    let simple = FakeDesktop::simple("words-simple", "allow * *", &DATA);
+    let pages = [
+        "",
+        "?menu",
+        "?new",
+        "?off",
+        "?data=session",
+        "?data=today",
+        "?connections",
+        "?privacy",
+        "?blocklists",
+        "?streaming",
+        "?schedule",
+        "?terminal",
+        "?settings",
+        "?about",
+        "?report",
+        "?profile=Default&rules",
+        "?profile=Default&limit",
+        "?why&app=/Applications/Claude.app&to=s-cdn.anthropic.com",
+    ];
+    for (mac, page) in pages.iter().flat_map(|page| [(&advanced, page), (&simple, page)]) {
+        let texts = texts(&mac.open(&format!("doorman://window/{page}")));
+        assert_eq!(texts.iter().find(|text| of_mac.is_match(text)), None, "{page}");
+    }
+    assert!(!of_mac.is_match(&advanced.open("doorman://window/pages.js").replace("on a Mac", "")));
+}
+
 /// That is one of the choices, wherever there are profiles.
 #[test]
 fn no_profile_means_that_doorman_is_off() {
@@ -356,7 +390,7 @@ fn the_data_page_has_the_current_session() {
     assert!(texts(&session).contains(&"0 B since yesterday 23:05, 0 Mbit/s now".to_string()), "{session}");
     let offline = FakeDesktop::new("no-session", "allow * *\n", &DATA[..3]);
     let session = offline.open("doorman://window/?data=session");
-    assert!(session.contains("This Mac hasn’t been on a network yet."), "{session}");
+    assert!(session.contains(&*for_this_system("This Mac hasn’t been on a network yet.")), "{session}");
     assert!(link(&session, "Reset the current session").is_none(), "{session}");
 }
 
@@ -576,7 +610,7 @@ fn an_explanation_says_when_macos_has_confirmed_the_maker() {
     let page = mac.open("doorman://window/?why&app=/Applications/Claude.app&to=s-cdn.anthropic.com");
     let words = texts(&page).join("|");
     for text in [
-        "|App by|Anthropic PBC (Q6L2SF6YDW)|macOS confirmed that today 09:06.|",
+        &format!("|App by|Anthropic PBC (Q6L2SF6YDW)|{OS} confirmed that today 09:06.|"),
         &format!("|Signature not checked · {}, today 09:07.|", error_of_system(-67068)),
         "Anthropic, who made the app too",
     ] {
@@ -778,7 +812,7 @@ fn what_is_worth_a_look_comes_first() {
     mac.log.push((1, cloudd.replace('|', "\t").parse().unwrap()));
     let page = mac.open("doorman://window/?privacy");
     let (first, apps) = page.split_once("<h2 class=\"section\">Apps</h2>").unwrap();
-    let (apps, macos) = apps.split_once("<h2 class=\"section\">Parts of macOS</h2>").unwrap();
+    let (apps, macos) = apps.split_once(&format!("<h2 class=\"section\">Parts of {OS}</h2>")).unwrap();
     assert!(first.contains("Worth a look") && first.contains("s-cdn.anthropic.com") && first.contains("evil.example"));
     assert!(!first.contains("browser-intake-datadoghq.com") && !first.contains("api.mixpanel.com"), "{first}");
     assert!(apps.find("Weather").unwrap() < apps.find("Claude").unwrap(), "it has contacted more of those: {apps}");
@@ -1889,11 +1923,12 @@ fn any_other_site_can_have_a_speed() {
 fn people_can_choose_the_theme() {
     let mac = FakeDesktop::new("theme", "allow * *\n", &DATA);
     let page = mac.open("doorman://window/?settings");
-    assert_eq!((state(&page, "Like the Mac"), state(&page, "Dark")), ("true", "false"));
+    let like = for_this_system("Like the Mac");
+    assert_eq!((state(&page, &like), state(&page, "Dark")), ("true", "false"));
     let page = mac.click(&page, "Dark");
-    assert_eq!((state(&page, "Like the Mac"), state(&page, "Dark")), ("false", "true"));
+    assert_eq!((state(&page, &like), state(&page, "Dark")), ("false", "true"));
     assert!(fs::read_to_string(mac.folder.join("settings")).unwrap().contains("\ntheme dark\n"));
-    assert_eq!(state(&mac.click(&page, "Reset these settings"), "Like the Mac"), "true");
+    assert_eq!(state(&mac.click(&page, "Reset these settings"), &like), "true");
     assert!(mac.questions.borrow().is_empty(), "it needs no password");
 }
 
@@ -2140,7 +2175,8 @@ fn people_can_go_back_after_a_reset() {
     let page = mac.open("doorman://window/?settings&theme=dark");
     assert_eq!(link(&page, go_back), None);
     let page = click(&page, "Reset these settings");
-    assert_eq!(state(&page, "Like the Mac"), "true");
+    let like = for_this_system("Like the Mac");
+    assert_eq!(state(&page, &like), "true");
     let page = click(&click(&page, go_back), "Load…");
     assert_eq!(state(&page, "Dark"), "true", "{page}");
     assert_eq!(mac.questions.take(), ["load the state from today 16:00, with this change:\n1. use the dark theme"]);
@@ -2511,7 +2547,7 @@ fn a_new_profile_can_get_a_connection_from_another_one() {
     let form = mac.open("doorman://window/?new");
     let words = texts(&form).join("|");
     let here = "|Office|This Mac is on this network now. Doorman switches to the profile at once, instead of Work.|";
-    assert!(words.contains(here) && !form.contains("name=\"network\""), "it has a name: {words}");
+    assert!(words.contains(&*for_this_system(here)) && !form.contains("name=\"network\""), "it has a name: {words}");
     assert!(words.contains("|Home|Doorman switches to the profile there, instead of Work.|"), "{words}");
     mac.open("doorman://window/?add=Travel&kind=allow-list&router=a4:91:b1:00:11:33");
     assert!(mac.rules("Travel").ends_with("\nuse network a4:91:b1:00:11:33 Home\n"));
@@ -2537,7 +2573,7 @@ fn a_profile_can_have_its_networks() {
     let mut mac = FakeDesktop::new("networks", "allow * *\n", &[]);
     mac.open("doorman://window/?add=Work&kind=block-list");
     let page = mac.open("doorman://window/?add=Travel&kind=allow-list");
-    assert!(page.contains("This Mac isn’t on a network now."), "{page}");
+    assert!(page.contains(&*for_this_system("This Mac isn’t on a network now.")), "{page}");
     mac.routers = vec!["a4:91:b1:00:11:22".parse().unwrap()];
     let form = "name=\"network\"";
     assert!(mac.open("doorman://window/?profile=Travel").contains(form));

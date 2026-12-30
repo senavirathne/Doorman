@@ -22,7 +22,7 @@ use crate::data_use::CALLS;
 use crate::limit::Stage;
 use crate::question::list_of;
 use crate::{
-    Action, App, BlocklistStatus, Destination, Host, Kind, Limit, ListSource, ListsInUse, MenuData, Mode, Profile,
+    Action, App, BlocklistStatus, Destination, Host, Kind, Limit, ListSource, ListsInUse, MenuData, Mode, OS, Profile,
     Purpose, Speed, Warning, size,
 };
 
@@ -211,7 +211,7 @@ impl Simple<'_> {
         html! {
             @if off.is_none() && apps.is_empty() { p { "No app has connected yet." } }
             @if !apps.is_empty() { div.apps.card data-list { @for entry in apps { (self.app(entry, most)) } } }
-            @if macos > 0 { p.macos { "Parts of macOS" span.amount { (size(macos)) } } }
+            @if macos > 0 { p.macos { "Parts of " (OS) span.amount { (size(macos)) } } }
         }
     }
 

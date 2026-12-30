@@ -9,7 +9,10 @@ use maud::{Html, html};
 use super::overview::{HOSTS_SHOWN, PlaceEntry, SiteEntry, by_site, calls, calls_icon, icon, is_high, places};
 use super::{Desktop, Page, Pages, limit, mode_switch, navigation, pause, percent, problem_note};
 use crate::data_use::CALLS;
-use crate::{Activity, AppPath, DataUse, Day, DayUse, HeavyAddress, MenuData, Mode, Profile, Rules, SpeedUnit, size};
+use crate::{
+    Activity, AppPath, DataUse, Day, DayUse, HeavyAddress, MenuData, Mode, Profile, Rules, SpeedUnit, for_this_system,
+    size,
+};
 
 const DAYS_OF_HISTORY: u16 = 366;
 
@@ -73,7 +76,7 @@ impl<D: Desktop> Pages<D> {
                             " " a.quiet aria-label="Reset the current session" href="?data=session&reset" { "Reset" }
                         }
                     }
-                } @else if !is_off { p.total { "This Mac hasn’t been on a network yet." } }
+                } @else if !is_off { p.total { (for_this_system("This Mac hasn’t been on a network yet.")) } }
                 @if let Some(chart) = &chart { (chart) }
                 ul.data data-list="sorted" {
                     @for row in &apps {
@@ -100,7 +103,7 @@ impl<D: Desktop> Pages<D> {
                 }
                 @if let (Some(profile), false) = (in_use, heavy.is_empty()) { (suggestions(profile, &heavy)) }
                 @if span == Span::Session {
-                    p { "A session lasts for as long as this Mac stays on the same network, such as that of a dongle." }
+                    p { (for_this_system("A session lasts for as long as this Mac stays on the same network, such as that of a dongle.")) }
                 }
                 p { "This counts downloads, uploads, calls and games. Your own network isn’t part of it." }
                 (mode_switch(Mode::Advanced, false))

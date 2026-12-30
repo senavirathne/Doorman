@@ -9,7 +9,7 @@ use crate::ListName;
 use crate::words::{OS, for_this_system};
 
 /// Explains the format by an example.
-pub static LIST_FORMAT: LazyLock<String> = LazyLock::new(|| for_this_system(include_str!("format.txt")));
+pub static LIST_FORMAT: LazyLock<String> = LazyLock::new(|| for_this_system(include_str!("format.txt")).into_owned());
 
 /// Has an AI answer with a list in this format.
 pub fn format_for_ai() -> String {

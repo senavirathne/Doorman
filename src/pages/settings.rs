@@ -6,7 +6,8 @@ use maud::{Html, html};
 
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note, words};
 use crate::{
-    Day, KeepLog, LogLimit, LogSize, MenuData, Mode, Moment, Reset, Setting, Settings, SpeedUnit, Theme, Warnings, size,
+    Day, KeepLog, LogLimit, LogSize, MenuData, Mode, Moment, OS, PC, Reset, Setting, Settings, SpeedUnit, Theme,
+    Warnings, for_this_system, size,
 };
 
 /// Each with its title, what it is about, what a click does, and the text to click.
@@ -115,8 +116,9 @@ impl<D: Desktop> Pages<D> {
                 h1 { "Settings" }
                 @if !is_far_down { (answer) }
                 h2.section { "Theme" }
+                @let like = for_this_system("Like the Mac");
                 div.kinds role="radiogroup" aria-label="Theme" {
-                    @for (choice, title) in [(Theme::System, "Like the Mac"), (Theme::Light, "Light"), (Theme::Dark, "Dark")] {
+                    @for (choice, title) in [(Theme::System, &*like), (Theme::Light, "Light"), (Theme::Dark, "Dark")] {
                         a role="radio" aria-checked=(choice == theme) href={ "?settings&theme=" (choice) } { (title) }
                     }
                 }
@@ -151,7 +153,7 @@ impl<D: Desktop> Pages<D> {
                 (self.loading_dialog())
                 h2.section { "Reset" }
                 @if query.has("reset") { (answer) }
-                p { "Go back to how Doorman was on the first day. macOS asks you before anything is deleted. Doorman saves what was there before, except for the history." }
+                p { "Go back to how Doorman was on the first day. " (OS) " asks you before anything is deleted. Doorman saves what was there before, except for the history." }
                 ul {
                     @for (what, title, text, label, button) in RESETS {
                         li {
@@ -161,7 +163,7 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 h2.section { "Uninstall" }
-                p { "This removes Doorman from your Mac, with its log and the data use. Every app can connect then." }
+                p { "This removes Doorman from your " (PC) ", with its log and the data use. Every app can connect then." }
                 form.settings {
                     input type="hidden" name="settings" value="";
                     input type="hidden" name="uninstall" value="";

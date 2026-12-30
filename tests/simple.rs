@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use doorman::{
     AiApps, AiChanges, Blocklist, Kind, ListsInUse, Options, Pages, Period, Profiles, Purpose, VERSION, command_line,
+    for_this_system,
 };
 
 use fake_desktop::{FakeDesktop, choice, link, open, state, tag, texts};
@@ -247,9 +248,13 @@ fn a_page_says_that_macos_asks() {
     let page = open(pages, block);
     assert_eq!((mac.questions.borrow().len(), seen.borrow().len()), (1, 2));
     for page in &*seen.borrow() {
-        assert_eq!((state(page, "Dropbox"), answer(page).0.as_str()), ("true", "Waiting for macOS approval…"));
+        assert_eq!(
+            (state(page, "Dropbox"), answer(page).0.as_str()),
+            ("true", &*for_this_system("Waiting for macOS approval…"))
+        );
     }
-    assert!(seen.borrow()[1].contains("Answer the question that macOS shows first."), "the other click has no effect");
+    let first = for_this_system("Answer the question that macOS shows first.");
+    assert!(seen.borrow()[1].contains(&*first), "the other click has no effect");
     assert_eq!(
         (state(&page, "Dropbox"), answer(&page).0.as_str(), is_asking().as_str()),
         ("false", "Blocked now", "no")

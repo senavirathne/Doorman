@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use maud::{Html, html};
 
 use super::{Desktop, Pages, Query, words};
-use crate::{Moment, Preview, Snapshot, Snapshots, read_text};
+use crate::{Moment, Preview, Snapshot, Snapshots, for_this_system, read_text};
 
 /// So many that Doorman has saved by itself.
 const SHOWN: usize = 5;
@@ -90,7 +90,7 @@ impl<D: Desktop> Pages<D> {
         html! {
             h2.section { "Save and load" }
             (answer)
-            p { "Save your rules, profiles, lists and settings to a file, such as for another Mac. " (PRIVATE) }
+            p { (for_this_system("Save your rules, profiles, lists and settings to a file, such as for another Mac.")) " " (PRIVATE) }
             div.buttons {
                 a.button href="?settings&state=save" { "Save to a file…" }
                 a.button href="?settings&state=file" { "Load from a file…" }

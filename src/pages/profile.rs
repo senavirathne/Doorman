@@ -11,8 +11,8 @@ use super::{
 };
 use crate::data_use::CALLS;
 use crate::{
-    Action, Activity, App, DataUse, Destination, Kind, Mode, Moment, Network, Profile, ProfileName, RecentConnection,
-    Rules, size,
+    Action, Activity, App, DataUse, Destination, Kind, Mode, Moment, Network, OS, Profile, ProfileName,
+    RecentConnection, Rules, for_this_system, size,
 };
 
 impl<D: Desktop> Pages<D> {
@@ -78,7 +78,7 @@ impl<D: Desktop> Pages<D> {
                 ul data-list="sorted" { @for entry in apps { (list.entry(entry)) } }
                 @if !macos.is_empty() {
                     details open[macos.iter().any(|entry| list.was_clicked(entry))] {
-                        summary { "Parts of macOS (" (macos.len()) ")" }
+                        summary { "Parts of " (OS) " (" (macos.len()) ")" }
                         ul data-list="sorted" { @for entry in macos { (list.entry(entry)) } }
                     }
                 }
@@ -118,7 +118,7 @@ impl<D: Desktop> Pages<D> {
                 }
             }
             @match (routers.first(), here) {
-                (None, _) => { p { "This Mac isn’t on a network now." } }
+                (None, _) => { p { (for_this_system("This Mac isn’t on a network now.")) } }
                 (_, Some((other, _))) if other.name == profile.name => {}
                 (Some(router), here) => {
                     @if let Some((other, _)) = here { p { "This network uses " (other.name) "." } }

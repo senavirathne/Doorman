@@ -18,9 +18,10 @@ use crate::{
 };
 
 /// Explains every command, to people and to AIs.
-pub static HELP: LazyLock<String> = LazyLock::new(|| for_this_system(include_str!("help.txt")));
+pub static HELP: LazyLock<String> = LazyLock::new(|| for_this_system(include_str!("help.txt")).into_owned());
 /// For people, with an example for what they need most.
-pub static SHORT_HELP: LazyLock<String> = LazyLock::new(|| for_this_system(include_str!("help-short.txt")));
+pub static SHORT_HELP: LazyLock<String> =
+    LazyLock::new(|| for_this_system(include_str!("help-short.txt")).into_owned());
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {

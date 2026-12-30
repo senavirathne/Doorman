@@ -5,7 +5,7 @@ use std::io;
 use maud::{Html, html};
 
 use super::{Desktop, KINDS, Page, Pages, Query, explanation, mode_switch, navigation, problem_note, title, words};
-use crate::{Kind, Mode, Network, Profile, ProfileName, Router};
+use crate::{Kind, Mode, Network, PC, Profile, ProfileName, Router, for_this_system};
 
 impl<D: Desktop> Pages<D> {
     /// After a mistake, it still has what someone has chosen.
@@ -52,13 +52,13 @@ impl<D: Desktop> Pages<D> {
             h2 { "Internet connection" }
             (choice(None, "Any internet connection", "You choose when to use the profile, or you give it times in the schedule."))
             @if let Some(here) = here.filter(|_| !is_known) {
-                (choice(Some(here), "This internet connection", "Doorman switches to the profile at once, and whenever this Mac is on this network."))
+                (choice(Some(here), "This internet connection", &for_this_system("Doorman switches to the profile at once, and whenever this Mac is on this network.")))
                 input.its-name type="text" name="network" maxlength="64" placeholder="Its name, such as Home"
                     aria-label="Name of this internet connection" value=[query.text("network")];
             }
             @for (profile, Network { router, name }) in known(profiles) {
                 @let explanation = if here == Some(*router) {
-                    format!("This Mac is on this network now. Doorman switches to the profile at once, instead of {profile}.")
+                    format!("This {PC} is on this network now. Doorman switches to the profile at once, instead of {profile}.")
                 } else {
                     format!("Doorman switches to the profile there, instead of {profile}.")
                 };

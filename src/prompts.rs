@@ -75,7 +75,7 @@ impl Prompt {
         let first = format!("Start with \"doorman help all\", then read {}.", list_of(&commands));
         let rules = EVERY_RULE.replace("{COMMANDS}", &first);
         let text = self.text.replace("{RULES}", rules.trim_end()).replace("{KEEP IN MIND}", EVERY_HINT.trim_end());
-        for_this_system(&text)
+        for_this_system(&text).into_owned()
     }
 }
 

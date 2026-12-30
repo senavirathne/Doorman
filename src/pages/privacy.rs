@@ -13,7 +13,7 @@ use super::warnings::worth_a_look;
 use super::why::{self, DAYS};
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note};
 use crate::{
-    Action, App, AppPath, Contact, Day, Destination, Mode, Ownership, Relation, Signatures, Source, Warning,
+    Action, App, AppPath, Contact, Day, Destination, Mode, OS, Ownership, PC, Relation, Signatures, Source, Warning,
     is_browser, size,
 };
 
@@ -72,7 +72,7 @@ impl<D: Desktop> Pages<D> {
                     (worth_a_look(&warnings, "privacy"))
                     (report(&contacts, today))
                 } @else {
-                    p { "Whom your apps have contacted in the last " (DAYS) " days. Doorman finds this out on your Mac, and asks nobody." }
+                    p { "Whom your apps have contacted in the last " (DAYS) " days. Doorman finds this out on your " (PC) ", and asks nobody." }
                     (worth_a_look(&warnings, "privacy"))
                     (overview(&contacts))
                 }
@@ -92,7 +92,7 @@ fn overview(contacts: &[Contact]) -> Html {
     apps.sort_by_key(|(app, collectors, _)| (Reverse(*collectors), app.name().to_lowercase()));
     let (macos, others): (Vec<_>, Vec<_>) = apps.into_iter().partition(|(app, ..)| app.is_part_of_system());
     html! {
-        @for (title, apps) in [("Apps", others), ("Parts of macOS", macos)] {
+        @for (title, apps) in [("Apps".to_string(), others), (format!("Parts of {OS}"), macos)] {
             @if !apps.is_empty() {
                 h2.section { (title) }
                 ul.contacts { @for (app, collectors, contacts) in &apps { (app_line(app, *collectors, contacts)) } }
