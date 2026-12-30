@@ -1,0 +1,257 @@
+diff --git a/trial/src/lib.rs b/trial/src/lib.rs
+index 57e6eb6..6fff3d6 100644
+--- a/trial/src/lib.rs
++++ b/trial/src/lib.rs
+@@ -7,6 +7,7 @@ pub mod measure;
+ pub mod report;
+ pub mod rules;
+ pub mod server;
++pub mod watch;
+ #[cfg(windows)]
+ pub mod windows;
+ 
+diff --git a/trial/src/line.rs b/trial/src/line.rs
+index b6c5acd..986d264 100644
+--- a/trial/src/line.rs
++++ b/trial/src/line.rs
+@@ -41,6 +41,11 @@ impl Line {
+         self.packets.front().map(|(due, _)| *due)
+     }
+ 
++    /// So long the next packet has to wait.
++    pub fn queue(&self, now: Instant) -> Duration {
++        self.free.map_or(Duration::ZERO, |free| free.saturating_duration_since(now))
++    }
++
+     pub fn waiting(&self) -> usize {
+         self.packets.len()
+     }
+diff --git a/trial/src/main.rs b/trial/src/main.rs
+index b230c57..a0fa279 100644
+--- a/trial/src/main.rs
++++ b/trial/src/main.rs
+@@ -73,6 +73,7 @@ fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
+             println!("{}", serde_json::to_string(&measure::answers(address.parse()?, seconds(time)?)?)?);
+             Ok(())
+         }
++        ["queue", address, time] => Ok(measure::queue(address.parse()?, seconds(time)?)?),
+         ["pause", address, count, megabytes, time] => {
+             let bytes = megabytes.parse::<usize>()? << 20;
+             Ok(measure::pause(address.parse()?, count.parse()?, bytes, seconds(time)?)?)
+diff --git a/trial/src/measure.rs b/trial/src/measure.rs
+index b0279c7..6d696ec 100644
+--- a/trial/src/measure.rs
++++ b/trial/src/measure.rs
+@@ -195,6 +195,49 @@ fn fill(server: IpAddr, downloads: usize, uploads: usize, plan: &Plan) -> io::Re
+     })
+ }
+ 
++/// Only for now: how long small packets take in each second of a download.
++pub fn queue(server: IpAddr, time: Duration) -> io::Result<()> {
++    let is_over = AtomicBool::new(false);
++    let socket = UdpSocket::bind(("0.0.0.0", 0))?;
++    socket.connect((server, ECHO))?;
++    socket.set_read_timeout(Some(Duration::from_millis(500)))?;
++    let plan = small_packets(time);
++    let (socket, plan) = (&socket, &plan);
++    thread::scope(|scope| {
++        let begin = crate::watch::now();
++        let downloads: Vec<_> = (0..CONNECTIONS).map(|_| scope.spawn(|| download(server, &is_over))).collect();
++        let start = Instant::now();
++        let sending = scope.spawn(move || {
++            for (at, size) in plan {
++                wait_until(start + *at);
++                let mut packet = [0; 1500];
++                packet[..8].copy_from_slice(&(start.elapsed().as_nanos() as u64).to_be_bytes());
++                let _ = socket.send(&packet[..*size]);
++            }
++        });
++        let mut seconds = vec![Vec::new(); time.as_secs() as usize];
++        let mut packet = [0; 2048];
++        loop {
++            match socket.recv(&mut packet) {
++                Ok(_) => {
++                    let sent = Duration::from_nanos(u64::from_be_bytes(*packet.first_chunk().unwrap()));
++                    let second = (sent.as_secs() as usize).min(seconds.len() - 1);
++                    seconds[second].push(start.elapsed() - sent);
++                }
++                Err(_) if start.elapsed() < time => (),
++                Err(_) => break,
++            }
++        }
++        sending.join().unwrap();
++        is_over.store(true, Ordering::Relaxed);
++        let speed: f64 = downloads.into_iter().map(|it| it.join().unwrap().map_or(0.0, |(speed, _)| speed)).sum();
++        let all = seconds.into_iter().map(|delays| Delays::new(delays, 1000));
++        let all: Vec<_> = all.map(|delays| format!("{:.0}/{:.0}", delays.median, delays.slow)).collect();
++        println!("{begin} {speed:.0} Mbit/s, median/slow in ms for each second: {}", all.join(" "));
++        Ok(())
++    })
++}
++
+ /// Tells about the longest time without any progress.
+ struct Progress {
+     last: Instant,
+diff --git a/trial/src/watch.rs b/trial/src/watch.rs
+new file mode 100644
+index 0000000..2fca34c
+--- /dev/null
++++ b/trial/src/watch.rs
+@@ -0,0 +1,117 @@
++//! Only for now: what goes on in the line's queue while downloads fill it.
++
++use std::collections::BTreeMap;
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++
++#[derive(Default)]
++struct Connection {
++    /// Of the window in the packets of the one who downloads.
++    scale: u8,
++    window: u64,
++    asked: u32,
++    highest: u32,
++    /// So much was sent again.
++    again: u64,
++}
++
++pub struct Watch {
++    connections: BTreeMap<u16, Connection>,
++    next: Instant,
++    longest: Duration,
++    lost: u64,
++}
++
++/// The part of the packet with TCP, for IPv4.
++fn tcp(packet: &[u8]) -> Option<&[u8]> {
++    (packet[0] >> 4 == 4 && packet[9] == 6).then(|| &packet[usize::from(packet[0] & 15) * 4..])
++}
++
++fn number(bytes: &[u8]) -> u32 {
++    u32::from_be_bytes(*bytes.first_chunk().unwrap())
++}
++
++fn port(bytes: &[u8]) -> u16 {
++    u16::from_be_bytes([bytes[0], bytes[1]])
++}
++
++pub fn now() -> u128 {
++    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() % 10_000_000
++}
++
++impl Watch {
++    pub fn new() -> Self {
++        Self { connections: BTreeMap::new(), next: Instant::now(), longest: Duration::ZERO, lost: 0 }
++    }
++
++    /// From the one who downloads.
++    pub fn up(&mut self, packet: &[u8]) {
++        let Some(tcp) = tcp(packet) else { return };
++        let header = usize::from(tcp[12] >> 4) * 4;
++        let (flags, window) = (tcp[13], u64::from(port(&tcp[14..])));
++        if flags & 2 != 0 {
++            let mut options = &tcp[20..header];
++            let mut scale = 0;
++            while let [kind, rest @ ..] = options {
++                match kind {
++                    0 => break,
++                    1 => options = rest,
++                    _ => {
++                        if *kind == 3 {
++                            scale = options[2];
++                        }
++                        options = &options[usize::from(options[1])..];
++                    }
++                }
++            }
++            self.connections.insert(port(tcp), Connection { scale, ..Connection::default() });
++            return;
++        }
++        if flags & 5 != 0 {
++            self.connections.remove(&port(tcp)); // it ends
++        } else if let Some(connection) = self.connections.get_mut(&port(tcp)) {
++            connection.window = window << connection.scale;
++            connection.asked = number(&tcp[8..]);
++            if connection.highest == 0 {
++                connection.highest = connection.asked;
++            }
++        }
++    }
++
++    /// To the one who downloads, with the time that the packet waits.
++    pub fn down(&mut self, packet: &[u8], wait: Duration, lost: u64) {
++        self.longest = self.longest.max(wait);
++        if let Some(tcp) = tcp(packet)
++            && let Some(connection) = self.connections.get_mut(&port(&tcp[2..]))
++        {
++            let end = number(&tcp[4..]).wrapping_add((tcp.len() - usize::from(tcp[12] >> 4) * 4) as u32);
++            if end.wrapping_sub(connection.highest) < 1 << 31 {
++                connection.highest = end;
++            } else {
++                connection.again += 1;
++            }
++        }
++        if Instant::now() < self.next || self.connections.len() < 4 {
++            return;
++        }
++        self.next = Instant::now() + Duration::from_millis(500);
++        let all = self.connections.iter().filter(|(_, it)| it.window > 0).map(|(_, it)| {
++            let on_its_way = it.highest.wrapping_sub(it.asked);
++            format!(
++                "{}/{}{}",
++                on_its_way >> 10,
++                it.window >> 10,
++                if it.again > 0 { format!(" ({} again)", it.again) } else { String::new() }
++            )
++        });
++        let all: Vec<_> = all.collect();
++        println!(
++            "{} queue {:.1} ms, lost {}, KB on their way/window: {}",
++            now(),
++            self.longest.as_secs_f64() * 1e3,
++            lost - self.lost,
++            all.join(", ")
++        );
++        (self.longest, self.lost) = (Duration::ZERO, lost);
++        self.connections.values_mut().for_each(|it| it.again = 0);
++    }
++}
+diff --git a/trial/src/windows/world.rs b/trial/src/windows/world.rs
+index a696302..349c7fd 100644
+--- a/trial/src/windows/world.rs
++++ b/trial/src/windows/world.rs
+@@ -21,6 +21,7 @@ use windows_sys::Win32::System::Threading::{
+ 
+ use crate::line::Line;
+ use crate::server;
++use crate::watch::Watch;
+ 
+ const ADAPTER: u128 = 0x2c9e1b74_31d5_4c0e_8f0a_5b1f6d9a7e02;
+ /// So that packets only get lost on the line. Windows Server leaves in the adapter what the servers haven't read yet.
+@@ -60,7 +61,7 @@ pub fn run(settings: &Settings) -> io::Result<()> {
+     println!("ready");
+ 
+     let line = || Line::new(settings.bits_per_second, settings.delay);
+-    let mut world = World { adapter: &adapter, redirects: &redirects, up: line(), down: line() };
++    let mut world = World { adapter: &adapter, redirects: &redirects, up: line(), down: line(), watch: Watch::new() };
+     let (timer, end) = (Timer::new()?, Instant::now() + settings.time);
+     while Instant::now() < end {
+         if !world.pass()? {
+@@ -96,6 +97,7 @@ struct World<'a> {
+     redirects: &'a [Redirect],
+     up: Line,
+     down: Line,
++    watch: Watch,
+ }
+ 
+ impl World<'_> {
+@@ -132,8 +134,10 @@ impl World<'_> {
+         if is_answer {
+             let Some(ends) = redirect.new_ends(ends, false, now) else { return };
+             packet.readdress(ends);
++            self.watch.down(packet.bytes(), self.down.queue(now), self.down.lost());
+             self.down.enter(packet.bytes().to_vec(), now);
+         } else {
++            self.watch.up(packet.bytes());
+             self.up.enter(packet.bytes().to_vec(), now);
+         }
+     }
