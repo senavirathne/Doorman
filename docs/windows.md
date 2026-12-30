@@ -127,21 +127,23 @@ A new rule counts after 0.02 to 0.3 seconds. On Windows 11 (Intel/AMD), I checke
 
 ## Speed
 
-The numbers are the differences that Doorman makes. The trial was measured nine times, on Windows 11 and Windows Server, with lines from 100 to 1,000 Mbit/s: [the whole report](windows-speed.md). The firewall itself was measured eight times, on the same two systems, with 300 and 1,000 Mbit/s.
+The numbers are the differences that Doorman makes. The trial was measured nine times, on Windows 11 and Windows Server, with lines from 100 to 1,000 Mbit/s: [the whole report](windows-speed.md). The firewall itself was measured sixteen times, on the same two systems, with 300 and 1,000 Mbit/s.
 
 | | Target | The firewall | The trial |
 |---|---|---|---|
-| Download, or upload | above −5 % | −0.7 to +1.3 % | −3.0 to +1.3 % |
-| Download and upload at once | above −5 % | −1.1 to +7.0 % | −1.9 to +3.8 % |
+| Download, or upload | above −5 % | −0.8 to +1.3 % | −3.0 to +1.3 % |
+| Download and upload at once | above −5 % | −3.2 to +7.0 % | −1.9 to +3.8 % |
 | Latency of a game | below +2 ms | +0.04 to +0.26 ms | +0.05 to +0.35 ms |
 | The same while other programs use the whole processor | below +10 ms | +0.05 to +0.16 ms | +0.03 to +0.17 ms |
-| The same while a download, an upload or both fill the line | below +10 ms | +6.6 ms at most | +5.2 ms at most |
-| A video call while both fill the line | below +10 ms | −2.1 to +1.8 ms | −4.4 to +2.9 ms |
-| Lost packets on a full line | no difference that chance can't explain | 18 of 80,000 without Doorman, 13 with it | 70 of 140,000 without Doorman, 58 with it |
-| Processor, idle | below 0.5 % | 0.10 to 0.31 % | 0.00 % |
-| First answer of a new connection | | +0.7 to +2.3 ms | +1.3 to +1.7 ms, and +4 ms in the virtual machine |
-| A page with 50 connections | | +19 to +41 ms | +7 to +20 ms, and +67 ms in the virtual machine |
-| Memory | | 58 MB at most | 39 MB at most |
+| The same while a download, an upload or both fill the line | below +10 ms | +8.6 ms at most | +5.2 ms at most |
+| A video call while both fill the line | below +10 ms | −2.1 to +2.6 ms | −4.4 to +2.9 ms |
+| Lost packets on a full line | no difference that chance can't explain | 36 of 216,000 without Doorman, 52 with it | 70 of 140,000 without Doorman, 58 with it |
+| Processor, idle | below 0.5 % | 0.05 to 0.31 % | 0.00 % |
+| First answer of a new connection | | +0.7 to +2.4 ms | +1.3 to +1.7 ms, and +4 ms in the virtual machine |
+| A page with 50 connections | | +16 to +41 ms | +7 to +20 ms, and +67 ms in the virtual machine |
+| Memory | | 59 MB at most | 39 MB at most |
+
+In two later runs of the trial, uploads on ARM were 7 and 8 % slower while a download ran at 300 Mbit/s. In the latest one, they weren't, and the firewall itself has never shown that.
 
 Latency means that 95 % of the answers come faster. The line is simulated on the same computer. So neither Wi-Fi nor a battery is in these numbers.
 
@@ -178,7 +180,7 @@ In both cases, GitHub builds what gets signed, and a person approves each versio
 - **After installing Doorman next to a VPN whose service keeps the first place,** sites can't be blocked while that VPN is on, until Windows starts again.
 - **With several ways out at once,** such as a company's VPN next to the usual network, the stricter answer counts. An app that is only blocked in public networks is then blocked everywhere, if one of the two is public.
 - **Code of another firewall in the filter** can't be copied. Doorman then steps aside if it blocks the way.
-- **Windows Server** isn't what Doorman is for. It leaves data that an app doesn't read in the adapter. With 300 such apps, the adapter is full, and packets get lost. Windows 11 doesn't do that, also not with 300 apps.
+- **Windows Server** isn't what Doorman is for. It leaves data that an app doesn't read in the adapter for a while. If 50 connections get such data at once, the adapter is full, and all others wait for up to two seconds. Windows 11 doesn't do that, also not with 300 of them.
 - **The first connection of WireGuard to a new server** takes about 3 seconds longer. After that, Doorman knows the server.
 - **Mullvad needs longer at another place,** 7 seconds instead of 5, and once 16. IPv6 is ready there before IPv4. Then its app often starts too early, and waits for 4 seconds until it tries again.
 - **Doorman has to know the programs of VPNs.** The final version needs a list, and a question for others. It also has to tell the server of a VPN from other servers that the same program asks, such as for updates. The trial can't do that yet.

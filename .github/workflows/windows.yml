@@ -99,5 +99,5 @@ jobs:
       - run: cargo build --release
         working-directory: trial
       - run: trial/get-wintun.ps1 ${{ matrix.wintun }}
-      - run: trial/measure.ps1 ${{ matrix.line.speed }} ${{ matrix.line.delay }} 4 target/release/doorman.exe
+      - run: trial/measure.ps1 ${{ matrix.line.speed }} ${{ matrix.line.delay }} 6 target/release/doorman.exe
       - run: trial/target/release/doorman-trial.exe report 'the firewall itself' (Get-Item trial/results/*.json).FullName

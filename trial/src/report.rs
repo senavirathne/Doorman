@@ -50,18 +50,26 @@ const SPEEDS: [(&str, Speed); 4] = [
 /// In percent.
 const LEAST_SPEED: f64 = -5.0;
 
-/// With the most milliseconds that Doorman may add, if there is a target.
-const ANSWERS: [(&str, Answers, Option<f64>); 9] = [
-    ("A game, idle line", |it| Some(&it.idle), Some(2.0)),
-    ("A game, busy processor", |it| Some(&it.busy), Some(10.0)),
-    ("A game during a download", |it| Some(&it.download.packets), Some(10.0)),
-    ("A game during an upload", |it| Some(&it.upload.packets), Some(10.0)),
-    ("A game during both", |it| Some(&it.both.as_ref()?.packets), Some(10.0)),
-    ("A video call during both", |it| Some(&it.call.as_ref()?.packets), Some(10.0)),
-    ("Opening a connection", |it| Some(&it.connecting), None),
-    ("First answer of a new connection", |it| Some(&it.new_connections), None),
-    ("A page with 50 connections", |it| Some(&it.page), None),
+/// With the most milliseconds that Doorman may add, if there is a target, and the transfer that fills the line in the meantime.
+const ANSWERS: [(&str, Answers, Option<f64>, Speed); 9] = [
+    ("A game, idle line", |it| Some(&it.idle), Some(2.0), |_| None),
+    ("A game, busy processor", |it| Some(&it.busy), Some(10.0), |_| None),
+    ("A game during a download", |it| Some(&it.download.packets), Some(10.0), |it| Some(it.download.download)),
+    ("A game during an upload", |it| Some(&it.upload.packets), Some(10.0), |it| Some(it.upload.upload)),
+    ("A game during both", |it| Some(&it.both.as_ref()?.packets), Some(10.0), |it| Some(in_both(it.both.as_ref()?))),
+    (
+        "A video call during both",
+        |it| Some(&it.call.as_ref()?.packets),
+        Some(10.0),
+        |it| Some(in_both(it.call.as_ref()?)),
+    ),
+    ("Opening a connection", |it| Some(&it.connecting), None, |_| None),
+    ("First answer of a new connection", |it| Some(&it.new_connections), None, |_| None),
+    ("A page with 50 connections", |it| Some(&it.page), None, |_| None),
 ];
+/// If the transfer is so many percent faster with Doorman, the line is fuller, and everybody waits longer because of that. Such
+/// answers can't be compared.
+const MUCH_FASTER: f64 = 10.0;
 /// So many percent of the packets more may get lost.
 const MOST_LOST: f64 = 0.05;
 /// If chance alone does the same more often than this, it doesn't count.
@@ -101,21 +109,26 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
     for (what, speed) in SPEEDS {
         let Some(values) = values(rounds, speed) else { continue };
         let [without, with] = medians(&values);
-        let change = (with - without) / without * 100.0;
+        let change = faster(&values);
         let result = check(what, change > LEAST_SPEED, &each_round(&values));
         writeln!(
             text,
             "| {what} | {without:.1} Mbit/s | {with:.1} Mbit/s | {change:+.1} % | above {LEAST_SPEED} % | {result} |"
         )?;
     }
-    for (what, answers, most) in ANSWERS {
+    for (what, answers, most, transfer) in ANSWERS {
+        let transfer = values(rounds, transfer).map_or(0.0, |speeds| faster(&speeds));
         let Some(values) = values(rounds, |it| Some(answers(it)?.slow)) else { continue };
         let [without, with] = medians(&values);
         let change = with - without;
-        let (target, result) = match most {
-            Some(most) => (format!("below {most:+} ms"), check(what, change < most, &each_round(&values))),
-            None => Default::default(),
+        let result = match most {
+            Some(most) if change >= most && transfer > MUCH_FASTER => {
+                format!("the transfer was {transfer:.0} % faster")
+            }
+            Some(most) => check(what, change < most, &each_round(&values)).into(),
+            None => String::new(),
         };
+        let target = most.map(|most| format!("below {most:+} ms")).unwrap_or_default();
         writeln!(text, "| {what} | {without:.1} ms | {with:.1} ms | {change:+.2} ms | {target} | {result} |")?;
     }
 
@@ -159,6 +172,16 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
         "\nIdle, Doorman wakes up the processor {:.0} times each second. During the measurements, it takes {:.1} % of the whole processor, which is {:.1} s of one core for a gigabyte. It needs at most {:.0} MB of memory.",
         results.wakes, results.processor, results.for_a_gigabyte, results.memory
     )
+}
+
+fn in_both(load: &Load) -> f64 {
+    load.download + load.upload
+}
+
+/// So many percent faster it is with Doorman.
+fn faster(speeds: &[Vec<f64>; 2]) -> f64 {
+    let [without, with] = medians(speeds);
+    (with - without) / without * 100.0
 }
 
 /// Those of each round, without and with Doorman. None if this wasn't measured.

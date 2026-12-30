@@ -78,6 +78,19 @@ fn each_target_counts() {
     assert!(report.text.contains("1 target is missed") && report.text.contains("MISSED"), "{}", report.text);
 }
 
+/// A fuller line makes everybody wait longer.
+#[test]
+fn answers_do_not_count_if_doorman_makes_the_transfer_much_faster() {
+    let slower_answers = |it: &mut Measurement, faster: f64| {
+        it.upload.upload *= faster;
+        it.upload.packets = delays(45.0);
+    };
+    assert_eq!(missed(|it, _| slower_answers(it, 1.05)).len(), 1);
+    assert_eq!(missed(|it, _| slower_answers(it, 1.5)).len(), 0);
+    let text = report("", &[results(|it, _| slower_answers(it, 1.5))]).text;
+    assert!(text.contains("+15.00 ms | below +10 ms | the transfer was 50 % faster |"), "{text}");
+}
+
 /// The median of the rounds counts.
 #[test]
 fn one_slow_round_does_not_count() {
