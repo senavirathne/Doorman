@@ -153,6 +153,8 @@ fn what_started_a_program_has_a_short_form() {
     let started_by =
         "/Users/me/My Scripts/run it.sh (/bin/bash) < /bin/zsh < /Applications/iTerm.app/Contents/MacOS/iTerm2";
     assert_eq!(short_names(started_by), "run it.sh, zsh, iTerm2");
+    let as_someone_typed_it = "Scripts/test.sh (/bin/bash) < run.sh (/bin/zsh)";
+    assert_eq!(short_names(as_someone_typed_it), "test.sh, run.sh");
     assert_eq!(short_names(""), "");
 }
 

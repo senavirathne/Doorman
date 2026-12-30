@@ -215,6 +215,8 @@ fn the_log_names_the_programs_that_led_to_an_app() {
     let started_by =
         r"C:\Tools\backup.py (C:\Python\python.exe) < C:\Windows\System32\cmd.exe < C:\Windows\explorer.exe";
     assert_eq!(short_names(started_by), "backup.py, cmd.exe, explorer.exe");
+    let as_someone_typed_it = r"Tools\backup.py (C:\Python\python.exe) < Tools/sync.py (C:\Python\python.exe) < C:/Tools/run.ps1 (C:\pwsh.exe)";
+    assert_eq!(short_names(as_someone_typed_it), "backup.py, sync.py, run.ps1");
 }
 
 /// `do` takes several commands, each as a text. On a Mac, a backslash there stands for the letter behind it.
