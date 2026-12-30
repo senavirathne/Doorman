@@ -177,18 +177,24 @@ main.addEventListener("click", async event => {
     if (columns) columns.scrollLeft = columns.scrollWidth
 })
 
-// So do the keys: arrows in the columns, and with the command key 1 to 4 for the views and F for the search.
+// So do the keys: arrows in the columns, and with the command key 1 to 4 for the views and F for the search. Windows has the
+// control key for that.
+const isCommand = navigator.platform.startsWith("Mac") ? event => event.metaKey : event => event.ctrlKey && !event.altKey
 addEventListener("keydown", event => {
     const entry = document.activeElement.closest(".column li")
     const column = entry?.parentElement
-    const next = event.metaKey ? main.querySelectorAll(".views a")[event.key - 1] : {
+    const next = isCommand(event) ? main.querySelectorAll(".views a")[event.key - 1] : {
         ArrowDown: entry?.nextElementSibling?.firstElementChild,
         ArrowUp: entry?.previousElementSibling?.firstElementChild,
         ArrowRight: column?.nextElementSibling?.querySelector("li a"),
         ArrowLeft: column?.previousElementSibling?.querySelector("[aria-current]"),
     }[event.key]
-    const search = event.metaKey && event.key === "f" && main.querySelector(".search input[type=search]")
-    if (event.key === "Escape") main.querySelector(".cancel")?.click()
+    const search = isCommand(event) && event.key === "f" && main.querySelector(".search input[type=search]")
+    if (event.key === "Escape") {
+        const cancel = main.querySelector(".cancel")
+        if (cancel) cancel.click()
+        else if (main.matches(".menu")) fetch("close")
+    }
     if (!next && !search) return
     event.preventDefault()
     if (search) return search.select()

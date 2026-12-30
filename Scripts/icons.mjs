@@ -43,7 +43,11 @@ async function save(name, svg, sizes) {
 }
 
 // On a Mac, the icon has a margin. On Windows, icons fill their place.
-await save("Doorman", text("icon.svg").replace("0 0 1024 1024", "76 76 872 872"), [16, 20, 24, 32, 40, 48, 64, 128, 256])
+const icon = text("icon.svg").replace("0 0 1024 1024", "76 76 872 872")
+await save("Doorman", icon, [16, 20, 24, 32, 40, 48, 64, 128, 256])
+
+// For notifications
+writeFileSync(`${app}Windows/Doorman.png`, await draw(icon, 128))
 
 const door = text("Windows/taskbar.svg")
 const warning = `<g stroke="none"><circle cx="12" cy="12" r="4" fill="#f5b400"/><path d="M11.45 9.6h1.1v3h-1.1zM11.45 13.3h1.1v1.1h-1.1z" fill="#1d1d1f"/></g></svg>`

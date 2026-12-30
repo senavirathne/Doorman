@@ -205,6 +205,12 @@ define_class!(
             self.pin(!self.is_pinned());
         }
 
+        /// Someone has pressed Escape in it. A pinned menu stays.
+        #[unsafe(method(closeMenu:))]
+        fn close_menu(&self, _: Option<&AnyObject>) {
+            self.ivars().popover.close();
+        }
+
         /// Someone has changed something, such as with `doorman set pin on`.
         #[unsafe(method(followSettings:))]
         fn follow_settings(&self, _: Option<&AnyObject>) {

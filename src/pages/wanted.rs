@@ -7,6 +7,8 @@ pub enum Wanted {
     Window(String),
     /// The menu in a window of its own, or back below its icon.
     Pin,
+    /// The menu closes, because someone has pressed Escape.
+    Close,
     /// A page on the web, in the browser. It is one of Doorman's own, or one of a company that says what a host is for.
     Web(&'static str),
     /// The folder with the licenses of all that is in the app.
@@ -30,6 +32,7 @@ impl Wanted {
             "open" if query.is_empty() => Some(Self::Window(String::new())),
             "open" => Some(Self::Window(format!("?{query}"))),
             "pin" => Some(Self::Pin),
+            "close" => Some(Self::Close),
             "web" if query == "licenses" => Some(Self::Licenses),
             "web" => value("page").and_then(|page| known_page(&page)).map(Self::Web),
             "icon" => {
@@ -41,6 +44,16 @@ impl Wanted {
         };
         wanted.unwrap_or(Self::Page)
     }
+}
+
+/// The type of the letter that stands for a missing icon. No icon has it, because a drawing can be more than a picture.
+pub const LETTER: &str = "image/svg+xml";
+
+/// How long a web view may keep what it gets. Only an icon may stay: a page changes, and a site that has a letter can have its
+/// icon later.
+pub fn cache_control(content_type: &str) -> &'static str {
+    let is_icon = content_type.starts_with("image/") && content_type != LETTER;
+    if is_icon { "max-age=31536000" } else { "no-store" }
 }
 
 /// Doorman opens no other address, whatever a page says.

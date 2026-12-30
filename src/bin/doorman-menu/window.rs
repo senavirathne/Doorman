@@ -7,8 +7,9 @@ use std::{fs, io, ptr, thread};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
 use doorman::{
-    ACTIVITY_SOCKET, AppPath, Changes, Days, Desktop, InBackground, Log, LoggedConnection, Moment, NotChanged, Options,
-    PageAnswer, Pages, Profiles, Question, Settings, Site, Wanted, image_type, read_text, rules_path, wait_for,
+    ACTIVITY_SOCKET, AppPath, Changes, Days, Desktop, InBackground, LETTER, Log, LoggedConnection, Moment, NotChanged,
+    Options, PageAnswer, Pages, Profiles, Question, Settings, Site, Wanted, cache_control, image_type, read_text,
+    rules_path, wait_for,
 };
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
@@ -155,9 +156,6 @@ fn draw(requests: Receiver<(String, IconRequest)>) {
     }
 }
 
-/// The type of the letter that stands for a missing icon. No icon has it, because a drawing can be more than a picture.
-const LETTER: &str = "image/svg+xml";
-
 /// The site may take a while, so every icon has a thread of its own.
 fn find(site: Site, request: IconRequest) {
     thread::spawn(move || match site.icon(ACTIVITY_SOCKET) {
@@ -192,6 +190,7 @@ define_class!(
             match Wanted::by(&address) {
                 Wanted::Window(page) => self.act(task, sel!(showPage:), page),
                 Wanted::Pin => self.act(task, sel!(pinMenu:), String::new()),
+                Wanted::Close => self.act(task, sel!(closeMenu:), String::new()),
                 Wanted::Web(page) => self.open(task, NSURL::URLWithString(&NSString::from_str(page))),
                 Wanted::Licenses => self.open(task, licenses()),
                 Wanted::IconOfSite(site) => find(site, self.icon_request(task)),
@@ -266,11 +265,9 @@ impl PageServer {
     }
 }
 
-/// WebKit keeps what it may for as long as the app runs. Only an icon may stay: a page changes, and a site that has a
-/// letter can have its icon later.
+/// WebKit keeps what it may for as long as the app runs.
 fn response(url: &NSURL, content_type: &str) -> Option<Retained<NSHTTPURLResponse>> {
-    let is_icon = content_type.starts_with("image/") && content_type != LETTER;
-    let cache = if is_icon { "max-age=31536000" } else { "no-store" };
+    let cache = cache_control(content_type);
     let header = NSDictionary::from_slices(
         &[ns_string!("Content-Type"), ns_string!("Cache-Control")],
         &[&*NSString::from_str(&format!("{content_type}; charset=utf-8")), &*NSString::from_str(cache)],

@@ -4,6 +4,14 @@
 1 ICON "Doorman.ico"
 1 24 "doorman.manifest"
 
+// The door beside the clock: on, only for apps, and off, each for a dark and a light taskbar.
+10 ICON "on-dark.ico"
+11 ICON "on-light.ico"
+12 ICON "only-apps-dark.ico"
+13 ICON "only-apps-light.ico"
+14 ICON "off-dark.ico"
+15 ICON "off-light.ico"
+
 1 VERSIONINFO
 FILEVERSION VERSION_NUMBERS
 PRODUCTVERSION VERSION_NUMBERS

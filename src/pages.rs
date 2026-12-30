@@ -56,7 +56,7 @@ use self::past::Past;
 use self::settings::asks_to_keep_all;
 use self::simple::Simple;
 use self::state::Loading;
-pub use self::wanted::Wanted;
+pub use self::wanted::{LETTER, Wanted, cache_control};
 use self::warnings::Known;
 use crate::options::wrong_address;
 use crate::report::Lines;
