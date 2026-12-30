@@ -1,4 +1,4 @@
-# Only for now: does an upload ever get stuck with the firewall?
+# Only for now: does the firewall ever hang, and where?
 name: Look
 
 on:
@@ -12,31 +12,38 @@ permissions:
 concurrency:
   group: look-${{ github.sha }}
 
+env:
+  CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+
 jobs:
-  speed:
-    name: ${{ matrix.machine }} ${{ matrix.number }}
+  look:
+    name: ${{ matrix.kind }} ${{ matrix.machine }} ${{ matrix.number }}
     strategy:
       fail-fast: false
       matrix:
+        kind: [stress, measure]
         machine: [windows-2025, windows-11-arm]
-        number: [1, 2, 3]
+        number: [1, 2]
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 40
     env:
       KIND: ${{ matrix.machine == 'windows-2025' && 'amd64' || 'arm64' }}
+      HEARTBEAT: ${{ github.workspace }}\heartbeat.txt
     steps:
       - uses: actions/checkout@v6
-        with: { fetch-depth: 1 }
-      - run: git apply --ignore-whitespace look/measure.patch; git diff --stat
+      - run: git apply --ignore-whitespace look/measure.patch
       - run: cargo build --release --bins
       - run: trial/get-wintun.ps1 $env:KIND target/release/
-      - run: cargo build --release
-        working-directory: trial
-      - run: trial/get-wintun.ps1 $env:KIND
-      - run: trial/measure.ps1 300 5 6 target/release/doorman.exe
-        timeout-minutes: 25
-      - run: |
-          $results = Get-Content (Get-Item trial/results/*.json).FullName -Raw | ConvertFrom-Json
-          foreach ($load in 'both', 'call') { foreach ($way in 'without', 'with') {
-              "$load $way`: download $(($results.rounds.$way.$load.download | ForEach-Object { [int]$_ }) -join ', '); upload $(($results.rounds.$way.$load.upload | ForEach-Object { [int]$_ }) -join ', '); standstill $(($results.rounds.$way.$load.standstill | ForEach-Object { [int]$_ }) -join ', ')"
-          } }
+      - if: matrix.kind == 'stress'
+        run: look/stress.ps1 10
+        timeout-minutes: 16
+      - if: matrix.kind == 'measure'
+        run: |
+          cargo build --release --manifest-path trial/Cargo.toml
+          trial/get-wintun.ps1 $env:KIND
+          Set-Content $env:HEARTBEAT 'begins'
+          $watchdog = Start-Process pwsh '-File look/watchdog.ps1 150' -PassThru -NoNewWindow
+          trial/measure.ps1 300 5 6 target/release/doorman.exe
+          "the watchdog has $(if ($watchdog.HasExited) { 'acted' } else { 'slept' })"
+          Stop-Process $watchdog -ErrorAction SilentlyContinue
+        timeout-minutes: 30
