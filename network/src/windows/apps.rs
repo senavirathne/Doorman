@@ -3,6 +3,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
+use std::fs;
 use std::io;
 use std::mem;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -202,8 +203,18 @@ fn path_of(process: u32) -> Option<String> {
         let mut length = name.len() as u32;
         let is_known = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, name.as_mut_ptr(), &mut length) != 0;
         CloseHandle(handle);
-        is_known.then(|| String::from_utf16_lossy(&name[..length as usize]))
+        is_known.then(|| with_long_names(String::from_utf16_lossy(&name[..length as usize])))
     }
+}
+
+/// Windows gives each long name a short one too, such as `C:\PROGRA~1`. A program that starts under that is still the same one.
+fn with_long_names(path: String) -> String {
+    if !path.contains('~') {
+        return path;
+    }
+    let long = fs::canonicalize(&path).ok().and_then(|long| long.into_os_string().into_string().ok());
+    let long = long.as_deref().and_then(|long| long.strip_prefix(r"\\?\")); // how Rust begins it
+    long.filter(|long| !long.starts_with(r"UNC\")).map_or(path, str::to_string) // on this PC
 }
 
 fn tcp_table<Row>(family: u16) -> io::Result<Vec<Socket>>
