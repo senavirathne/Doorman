@@ -23,8 +23,8 @@ use doorman::{
     ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, Days, Log, LoggedConnection, PlaceUse, Router, Signer, Site,
     Unverified,
 };
-use doorman_network::windows::Essential;
 use doorman_network::windows::filter::{Condition, Direction, Filters, Verdict};
+use doorman_network::windows::{Essential, interfaces};
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
@@ -842,7 +842,7 @@ fn blocks_apps_while_others_shut_it_out() {
 fn steps_aside_while_windows_ignores_the_card() {
     let doorman = Doorman::start(&format!("block {CURL} *\nblock * example.org"));
     assert!(!loads_with_dotnet("https://example.org"));
-    for option in ["Forwarding", "WeakHostSend"] {
+    for option in ["forwarding", "weakhostsend"] {
         let mut before = Kept::open();
         assert!(before.answers(), "with Doorman");
         let card = CardWith::new(option);
@@ -881,26 +881,30 @@ impl Kept {
 /// The network card that leads to the internet has this option until the value is dropped.
 struct CardWith {
     option: &'static str,
+    /// Its number.
     card: String,
 }
 
 impl CardWith {
     fn new(option: &'static str) -> Self {
-        let best = "(Get-NetRoute 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1).InterfaceAlias";
-        let it = Self { option, card: powershell(best).trim().to_string() };
-        it.set("Enabled");
+        let everywhere = "0.0.0.0/0".parse().unwrap();
+        let ways = interfaces::routes().unwrap().into_iter().filter(|route| route.prefix == everywhere);
+        let best = ways.filter(|route| route.router.is_some()).min_by_key(|route| route.metric).unwrap();
+        let it = Self { option, card: best.interface.to_string() };
+        it.set("enabled");
         it
     }
 
+    /// PowerShell can do this too, but it needs 24 seconds for it on GitHub's machines with ARM.
     fn set(&self, state: &str) {
-        let Self { option, card } = self;
-        powershell(&format!("Set-NetIPInterface -InterfaceAlias '{card}' -AddressFamily IPv4 -{option} {state}"));
+        let option = format!("{}={state}", self.option);
+        run("netsh.exe", &["interface", "ipv4", "set", "interface", &self.card, &option, "store=active"]);
     }
 }
 
 impl Drop for CardWith {
     fn drop(&mut self) {
-        self.set("Disabled");
+        self.set("disabled");
     }
 }
 
