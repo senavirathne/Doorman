@@ -748,7 +748,7 @@ An alert closes by itself when a command answers it. Two questions need someone 
 ## Limits
 
 - **Calls and games.** Most of them use UDP, which doesn't pass through Doorman. It counts their data, and stops them when it blocks their app, [its calls](#calls) or the address, also between two devices in your own network. That takes up to two seconds. It can't slow them down, and doesn't ask about them. DNS look-ups always pass, because every app needs them, and so do messages to all devices in your network, such as a search for printers. QUIC (UDP on port 443) is refused, so that apps use TCP instead.
-- **Very fast downloads.** On the Intel Macs that test Doorman, they get about 0.9 Gbit/s with it, and 1.6 without it. On Macs with Apple silicon, it's 1.1 with it, and 1.3 without. The slowest one got 0.5 with Doorman, so a line with less than that shouldn't notice it.
+- **Very fast downloads.** On a line with more than a gigabit, the Intel Macs that test Doorman get about 85 % of the speed that they have without it, such as 1.4 instead of 1.6 Gbit/s. Macs with Apple silicon get all of it.
 - **Every address seems to answer.** macOS tells an app that it is connected as soon as its connection has come to Doorman, before Doorman has reached the server. So a tool that only tests whether a port is open finds every port open, and `curl -4` can succeed over IPv6. The [log](#connections) has the address that answered. An app that doesn't name its host, such as SSH, stays at its address.
 - **An app can lie about the host.** If you don't trust an app, block it for every address.
 - **Programs without a verified publisher can be replaced.** Doorman knows an app by its path, and only notices another program there if Apple has confirmed who made the app.
