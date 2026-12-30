@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 use std::{env, io, iter, process, thread};
 
 use tokio::io::{AsyncWriteExt, copy_bidirectional};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::runtime::Handle;
+use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 
 use super::apps::{Look, Program};
@@ -20,7 +21,7 @@ use super::copies::ChangeWatch;
 use super::essential::Essential;
 use super::filter::{Decided, Filters, Watch, name_of};
 use super::guard::{Access, Blocking, Direct, Guard, Restrictions, UDP};
-use super::interfaces::{self, Connection};
+use super::interfaces;
 use super::pings::Pings;
 use super::stop::Stop;
 use super::ways::Ways;
@@ -35,6 +36,8 @@ use crate::routes::{Prefix, Way, ways_out};
 const ADAPTER: u128 = 0x2c9e1b74_31d5_4c0e_8f0a_5b1f6d9a7e01;
 /// In bytes, for packets that wait in the adapter.
 const ROOM: u32 = 8 << 20;
+/// So many threads at most wait for a server to answer. There are 512 for all that has to wait, and the rest goes on.
+const MOST_WAITING_THREADS: usize = 256;
 /// The adapter's own addresses. The next one after each is the guest's.
 const ADDRESSES: [IpAddr; 2] =
     [IpAddr::V4(Ipv4Addr::new(10, 255, 77, 1)), IpAddr::V6(Ipv6Addr::new(0xfd6f, 0x1c0a, 0x527e, 0x77, 0, 0, 0, 1))];
@@ -63,6 +66,9 @@ pub struct Network {
     wishes: Mutex<Wishes>,
     blocking: Arc<Blocking>,
     on_blocked: OnceLock<Box<OnBlocked>>,
+    /// A thread notices at once when a server answers. With tokio, that can take a tick of Windows' clock longer. But an app can
+    /// try hundreds of servers that never answer, so only some of them get a thread.
+    waiting: Arc<Semaphore>,
     start: Instant,
 }
 
@@ -106,7 +112,8 @@ impl Network {
         let ways = Arc::new(ways);
         let calls = Calls::new(adapter.clone(), ways.clone(), runtime.clone(), settings.quic_refuser);
         let (wishes, blocking, on_blocked) = Default::default();
-        Ok(Self { settings, runtime, adapter, ways, calls, wishes, blocking, on_blocked, start })
+        let waiting = Arc::new(Semaphore::new(MOST_WAITING_THREADS));
+        Ok(Self { settings, runtime, adapter, ways, calls, wishes, blocking, on_blocked, waiting, start })
     }
 
     /// Whether Doorman wants to decide about new connections. The open ones stay here, either way.
@@ -312,25 +319,21 @@ impl Network {
     pub async fn connect(&self, server: SocketAddr, first: Vec<u8>) -> io::Result<TcpStream> {
         let server = self.ways.instead_of(server).unwrap_or(server);
         let way = self.way_to(server).ok_or(io::ErrorKind::NetworkUnreachable)?;
-        // A thread notices at once when a server answers. With tokio, that can take a tick of Windows' clock longer. But there
-        // are only so many threads, and an app can try hundreds of servers that never answer.
-        let connecting = spawn_blocking(move || interfaces::connect(server, way, &first).map(|result| (result, first)));
-        let (result, first) = connecting.await.expect("no part of this panics")?;
-        let ready = |connection: std::net::TcpStream| {
+        let connection = if let Ok(turn) = self.waiting.clone().try_acquire_owned() {
+            let connecting = spawn_blocking(move || {
+                let _turn = turn; // until the thread is free again, also if the app has given up before
+                interfaces::connect(server, way, &first)
+            });
+            let connection = connecting.await.expect("no part of this panics")?;
             connection.set_nonblocking(true)?;
-            TcpStream::from_std(connection)
-        };
-        let connection = match result {
-            Connection::Ready(connection) => ready(connection)?,
-            Connection::Pending(connection) => {
-                let mut connection = ready(connection)?;
-                connection.writable().await?;
-                if let Some(error) = connection.take_error()? {
-                    return Err(error);
-                }
-                connection.write_all(&first).await?;
-                connection
-            }
+            TcpStream::from_std(connection)?
+        } else {
+            let socket = if server.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() }?;
+            interfaces::use_interface(&socket, server.is_ipv4(), way)?;
+            let mut connection = socket.connect(server).await?;
+            connection.set_nodelay(true)?;
+            connection.write_all(&first).await?;
+            connection
         };
         if ADDRESSES.contains(&connection.local_addr()?.ip()) {
             self.ways.note_return(); // Windows has led it through Doorman's own adapter
