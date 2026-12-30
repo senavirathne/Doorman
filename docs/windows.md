@@ -59,7 +59,7 @@ Nobody else gets Doorman for Windows before all of this is true. A test that mis
 | When Doorman can't filter sites | it says so, and still blocks apps | it does, also by address and port, but it only says so in its log. The interface has to show it |
 | Download and upload | less than 5 % slower | met: 3.0 % at most, see [Speed](#speed) |
 | Latency, slowest 5 % | below +2 ms | met |
-| Latency on a full line or with a busy processor, slowest 5 % | below +10 ms | met: +5.2 ms at most |
+| Latency on a full line or with a busy processor, slowest 5 % | below +10 ms | met: +6.6 ms at most |
 | Lost packets | no difference that chance can't explain | met |
 | Processor, idle | below 0.5 % | met: 0.31 % at most |
 | Battery while browsing, on a real laptop | below 3 % more | not measured |
@@ -127,21 +127,21 @@ A new rule counts after 0.02 to 0.3 seconds. On Windows 11 (Intel/AMD), I checke
 
 ## Speed
 
-The numbers are the differences that Doorman makes. The trial was measured nine times, on Windows 11 and Windows Server, with lines from 100 to 1,000 Mbit/s: [the whole report](windows-speed.md). The firewall itself was measured four times, on the same two systems, with 300 and 1,000 Mbit/s.
+The numbers are the differences that Doorman makes. The trial was measured nine times, on Windows 11 and Windows Server, with lines from 100 to 1,000 Mbit/s: [the whole report](windows-speed.md). The firewall itself was measured eight times, on the same two systems, with 300 and 1,000 Mbit/s.
 
 | | Target | The firewall | The trial |
 |---|---|---|---|
-| Download, or upload | above −5 % | −0.7 to +0.5 % | −3.0 to +1.3 % |
-| Download and upload at once | above −5 % | −1.1 to +1.1 % | −1.9 to +3.8 % |
-| Latency of a game | below +2 ms | +0.04 to +0.13 ms | +0.05 to +0.35 ms |
-| The same while other programs use the whole processor | below +10 ms | +0.05 to +0.12 ms | +0.03 to +0.17 ms |
-| The same while a download, an upload or both fill the line | below +10 ms | +4.2 ms at most | +5.2 ms at most |
-| A video call while both fill the line | below +10 ms | −2.1 to −1.0 ms | −4.4 to +2.9 ms |
-| Lost packets on a full line | no difference that chance can't explain | 13 of 40,000 without Doorman, 9 with it | 70 of 140,000 without Doorman, 58 with it |
+| Download, or upload | above −5 % | −0.7 to +1.3 % | −3.0 to +1.3 % |
+| Download and upload at once | above −5 % | −1.1 to +7.0 % | −1.9 to +3.8 % |
+| Latency of a game | below +2 ms | +0.04 to +0.26 ms | +0.05 to +0.35 ms |
+| The same while other programs use the whole processor | below +10 ms | +0.05 to +0.16 ms | +0.03 to +0.17 ms |
+| The same while a download, an upload or both fill the line | below +10 ms | +6.6 ms at most | +5.2 ms at most |
+| A video call while both fill the line | below +10 ms | −2.1 to +1.8 ms | −4.4 to +2.9 ms |
+| Lost packets on a full line | no difference that chance can't explain | 18 of 80,000 without Doorman, 13 with it | 70 of 140,000 without Doorman, 58 with it |
 | Processor, idle | below 0.5 % | 0.10 to 0.31 % | 0.00 % |
-| First answer of a new connection | | +0.7 to +1.7 ms | +1.3 to +1.7 ms, and +4 ms in the virtual machine |
-| A page with 50 connections | | +19 to +36 ms | +7 to +20 ms, and +67 ms in the virtual machine |
-| Memory | | 57 MB at most | 39 MB at most |
+| First answer of a new connection | | +0.7 to +2.3 ms | +1.3 to +1.7 ms, and +4 ms in the virtual machine |
+| A page with 50 connections | | +19 to +41 ms | +7 to +20 ms, and +67 ms in the virtual machine |
+| Memory | | 58 MB at most | 39 MB at most |
 
 Latency means that 95 % of the answers come faster. The line is simulated on the same computer. So neither Wi-Fi nor a battery is in these numbers.
 
@@ -173,6 +173,7 @@ In both cases, GitHub builds what gets signed, and a person approves each versio
 ## What stays as a limit
 
 - **An encrypted name (ECH)** hides the site. Doorman then shows an unknown site.
+- **While the PC shares its connection,** such as with Windows' mobile hotspot, Doorman can't filter sites. It steps aside: the internet goes on, blocked apps stay blocked, and it says why. The devices at the hotspot go past Doorman in any case. [There is a way to solve this later.](windows-details.md#what-this-means-for-the-design)
 - **After installing Doorman next to a VPN whose service keeps the first place,** sites can't be blocked while that VPN is on, until Windows starts again.
 - **With several ways out at once,** such as a company's VPN next to the usual network, the stricter answer counts. An app that is only blocked in public networks is then blocked everywhere, if one of the two is public.
 - **Code of another firewall in the filter** can't be copied. Doorman then steps aside if it blocks the way.
