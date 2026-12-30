@@ -45,6 +45,7 @@ use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_APPEXECLINK;
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_LocalAppData, FOLDERID_ProgramData, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows_sys::core::{BOOL, GUID, PCWSTR};
 use windows_sys::w;
 
@@ -249,6 +250,12 @@ pub(crate) fn user_of(client: &LocalClient) -> io::Result<u32> {
     // SAFETY: the pipe is open, and Windows fills the number.
     check(unsafe { GetNamedPipeClientSessionId(client.as_raw_handle(), &mut session) })?;
     Ok(session)
+}
+
+/// Lets the question for an approval come to the front, if this program is there now, or belongs to the terminal that is.
+pub(crate) fn make_way_for_dialog() {
+    // SAFETY: this only passes on a right. If the program doesn't have it, then nothing happens.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
 pub(crate) fn local_time() -> Moment {

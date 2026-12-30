@@ -6,6 +6,7 @@ use std::{error, fmt};
 
 use form_urlencoded::Serializer;
 
+use crate::system::make_way_for_dialog;
 use crate::{Command, LocalStream, Options, Settings, Step, read_text, rules_path, user_folder};
 
 /// Why nothing has changed.
@@ -23,6 +24,7 @@ pub enum NotChanged {
 pub fn change(socket: impl AsRef<Path>, words: &[String]) -> Result<String, NotChanged> {
     let request = Request::new(words).map_err(NotChanged::Problem)?;
     let mut firewall = BufReader::new(LocalStream::connect(socket).map_err(NotChanged::Unheard)?);
+    make_way_for_dialog();
     let mut send = || -> io::Result<String> {
         firewall.get_mut().write_all(format!("change {}\n", request.encode()).as_bytes())?;
         // Doorman's own app proves with this that it is still the program that has sent the request.

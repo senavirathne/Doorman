@@ -5,17 +5,15 @@ use std::ptr;
 
 use doorman::{Action, Alert};
 use doorman_network::windows::wide;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows_sys::Win32::UI::Controls::{
     TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TD_WARNING_ICON, TDCBF_OK_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION,
-    TDF_USE_HICON_MAIN, TDN_CREATED, TaskDialogIndirect,
+    TDF_USE_HICON_MAIN, TaskDialogIndirect,
 };
 use windows_sys::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    HICON, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
-};
-use windows_sys::core::HRESULT;
+use windows_sys::Win32::UI::WindowsAndMessaging::HICON;
 use windows_sys::w;
+
+use super::front;
 
 const BLOCK: i32 = 100;
 const ALLOW: i32 = 101;
@@ -28,7 +26,7 @@ pub fn ask(alert: &Alert) -> io::Result<String> {
     let labels: Vec<Vec<u16>> = alert.choices.iter().map(|(label, _)| wide(label)).collect();
     let choices: Vec<_> = (0..).zip(&labels).map(|(number, label)| button(number, label.as_ptr())).collect();
     let (title, text, icon) = (wide(&alert.title), wide(&alert.text), icon_of(alert.program.as_str()));
-    let mut about = config(&title, &text);
+    let mut about = config(&title, &text)?;
     about.cButtons = buttons.len() as u32;
     about.pButtons = buttons.as_ptr();
     about.nDefaultButton = BLOCK;
@@ -50,22 +48,23 @@ pub fn ask(alert: &Alert) -> io::Result<String> {
 /// Returns once someone has closed it.
 pub fn tell(notice: &Alert) -> io::Result<()> {
     let (title, text) = (wide(&notice.title), wide(&notice.text));
-    let mut about = config(&title, &text);
+    let mut about = config(&title, &text)?;
     about.dwCommonButtons = TDCBF_OK_BUTTON;
     about.Anonymous1.pszMainIcon = TD_WARNING_ICON;
     show(&about).map(drop)
 }
 
-fn config(title: &[u16], text: &[u16]) -> TASKDIALOGCONFIG {
-    TASKDIALOGCONFIG {
+/// Nobody has asked for it, so whoever types keeps the keyboard.
+fn config(title: &[u16], text: &[u16]) -> io::Result<TASKDIALOGCONFIG> {
+    Ok(TASKDIALOGCONFIG {
         cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
+        hwndParent: front::owner()?,
         dwFlags: TDF_ALLOW_DIALOG_CANCELLATION,
         pszWindowTitle: w!("Doorman"),
         pszMainInstruction: title.as_ptr(),
         pszContent: text.as_ptr(),
-        pfCallback: Some(on_event),
         ..Default::default()
-    }
+    })
 }
 
 /// Returns the numbers of the button and of the choice.
@@ -74,15 +73,6 @@ fn show(about: &TASKDIALOGCONFIG) -> io::Result<(i32, i32)> {
     // SAFETY: everything that the structure points to outlives the call.
     let result = unsafe { TaskDialogIndirect(about, &mut button, &mut choice, ptr::null_mut()) };
     if result == 0 { Ok((button, choice)) } else { Err(io::Error::from_raw_os_error(result)) }
-}
-
-/// It is above other windows, and doesn't take the keyboard away from someone who types.
-unsafe extern "system" fn on_event(dialog: HWND, event: u32, _: WPARAM, _: LPARAM, _: isize) -> HRESULT {
-    if event == TDN_CREATED as u32 {
-        // SAFETY: Windows calls this with the window of the dialog.
-        unsafe { SetWindowPos(dialog, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
-    }
-    0
 }
 
 /// The one that Explorer shows. Null if there is none.

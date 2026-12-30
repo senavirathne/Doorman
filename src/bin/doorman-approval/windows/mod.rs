@@ -2,6 +2,7 @@
 //! firewall the answer. The firewall ends it as soon as it knows enough.
 
 mod alert;
+mod front;
 
 use std::env;
 use std::error::Error;
@@ -20,8 +21,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::EM_SETSEL;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DialogBoxParamW, EndDialog, GetDlgItem, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW, SetForegroundWindow,
-    WM_COMMAND, WM_INITDIALOG,
+    DialogBoxParamW, EndDialog, GetDlgItem, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW, WM_COMMAND, WM_INITDIALOG,
 };
 use windows_sys::w;
 
@@ -44,12 +44,12 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 /// Shows Windows' own sign-in dialog, and writes what someone has entered. If that was wrong, the firewall answers with a number
 /// of an error, and the dialog shows it and asks again.
 fn approve(question: &str, mut answers: impl Iterator<Item = io::Result<String>>) -> Result<(), Box<dyn Error>> {
-    let ask = Ask::decode(question);
-    let wants_to = ask.question.list.as_ref().is_none_or(|list| has_read(list));
+    let (ask, owner) = (Ask::decode(question), front::owner_with_keyboard()?);
+    let wants_to = ask.question.list.as_ref().is_none_or(|list| has_read(owner, list));
     let text = ask.question.for_password(true)?;
     let mut last_error = ERROR_SUCCESS;
     loop {
-        let sign_in = if wants_to { sign_in(&text, last_error) } else { Ok(None) };
+        let sign_in = if wants_to { sign_in(owner, &text, last_error) } else { Ok(None) };
         println!(
             "{}",
             match sign_in {
@@ -65,11 +65,11 @@ fn approve(question: &str, mut answers: impl Iterator<Item = io::Result<String>>
 
 /// Windows decides what it offers: a PIN, a fingerprint, a face or the password. It lists the administrators of this PC, and
 /// starts with whoever uses it. None if someone cancels it.
-fn sign_in(text: &str, last_error: u32) -> io::Result<Option<SignIn>> {
+fn sign_in(owner: HWND, text: &str, last_error: u32) -> io::Result<Option<SignIn>> {
     let text = wide(text);
     let about = CREDUI_INFOW {
         cbSize: size_of::<CREDUI_INFOW>() as u32,
-        hwndParent: ptr::null_mut(),
+        hwndParent: owner,
         pszMessageText: text.as_ptr(),
         pszCaptionText: w!("Doorman"),
         hbmBanner: ptr::null_mut(),
@@ -107,12 +107,12 @@ const LIST: u16 = 100;
 const TEXT: i32 = 101;
 
 /// Windows' own dialog has little room, so people read many changes here before. Says whether they want to go on.
-fn has_read(list: &str) -> bool {
+fn has_read(owner: HWND, list: &str) -> bool {
     let list = wide(&list.replace('\n', "\r\n"));
     // SAFETY: the dialog is a part of this program. The text ends with a 0, and outlives the call.
     let answer = unsafe {
         let program = GetModuleHandleW(ptr::null());
-        DialogBoxParamW(program, LIST as *const u16, ptr::null_mut(), Some(on_message), list.as_ptr() as LPARAM)
+        DialogBoxParamW(program, LIST as *const u16, owner, Some(on_message), list.as_ptr() as LPARAM)
     };
     answer == IDOK as isize
 }
@@ -123,7 +123,6 @@ unsafe extern "system" fn on_message(dialog: HWND, message: u32, what: WPARAM, v
         match (message, (what & 0xffff) as i32) {
             (WM_INITDIALOG, _) => {
                 SetDlgItemTextW(dialog, TEXT, value as *const u16);
-                SetForegroundWindow(dialog);
                 let text = GetDlgItem(dialog, TEXT);
                 SetFocus(text); // so that the arrows scroll
                 SendMessageW(text, EM_SETSEL, 0, 0);

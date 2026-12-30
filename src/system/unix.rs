@@ -71,6 +71,9 @@ pub(crate) fn user_of(client: &LocalClient) -> io::Result<u32> {
     Ok(client.peer_cred()?.uid())
 }
 
+/// A Mac shows the question for an approval in front by itself.
+pub(crate) fn make_way_for_dialog() {}
+
 pub(crate) fn local_time() -> Moment {
     // SAFETY: the time and the result outlive both calls, and all zeros are a valid `tm`.
     let now = unsafe {
