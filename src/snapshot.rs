@@ -20,7 +20,7 @@ use crate::{
 
 /// The files next to the rules that it has as they are, by how their names end. What an AI has changed isn't among them,
 /// because that is about the rules that are there now, and neither are the proxies, because they can have passwords.
-const FILES: [&str; 5] = ["ai-apps", "blocklists", "keep-log", "off-times", "streaming-sites"];
+const FILES: [&str; 6] = ["ai-apps", "blocklists", "keep-log", "off-times", "streaming-sites", "strict"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
@@ -121,6 +121,10 @@ impl Snapshot {
         let limit = |state: &Self| LogLimit::load_from(state.file("keep-log")).unwrap_or_default();
         if limit(self) != limit(present) {
             steps.push(for_all(Command::KeepLog(limit(self).choice)));
+        }
+        let is_strict = |state: &Self| cfg!(windows) && state.files.contains_key("strict"); // a Mac only keeps it
+        if is_strict(self) != is_strict(present) {
+            steps.push(for_all(Command::Strict(is_strict(self))));
         }
         if let (Some(new), Some(old)) = (self.settings, present.settings) {
             let new = new.all().into_iter().filter(|setting| !old.all().contains(setting));

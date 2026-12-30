@@ -157,6 +157,8 @@ fn check_file(name: &str, text: &str, heading: usize) -> Result<(), String> {
         "blocklists" => ListsInUse::known_in(text).map(drop),
         "keep-log" => LogLimit::load_from(text).map(drop),
         "streaming-sites" => StreamingSites::list_in(text).map(drop),
+        "strict" if text.trim() == "on" => Ok(()),
+        "strict" => Err(format!("“{}” isn’t the word on", text.trim())),
         _ => check_rules(text, heading),
     }
 }

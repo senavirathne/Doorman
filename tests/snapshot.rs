@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use doorman::{
     AiChanges, Automatic, Changes, Choice, Moment, Options, PC, Preview, Profiles, Question, Router, Settings,
-    Snapshot, Snapshots, command_line, read_text,
+    Snapshot, Snapshots, StrictMode, command_line, read_text,
 };
 
 /// What someone has set up, in the words of the commands. The programs are there on every machine.
@@ -224,6 +224,32 @@ fn loading_replaces_what_is_there() {
     assert_eq!(names, ["doorman.profiles/Default.rules", "doorman.rules", "doorman.rules.backup"]);
     assert_eq!(files["doorman.rules"], "# Mine\nallow * *\n");
     assert!(!Profiles::new(mac.rules()).is_off());
+}
+
+/// Only a PC needs it. On a Mac it changes nothing, so nobody has to read about it there, but the file keeps it for a PC.
+#[test]
+fn a_file_has_strict_mode() {
+    let pc = Mac::new("strict");
+    StrictMode::turn(&pc.rules(), true).unwrap();
+    let text = pc.state().to_string();
+    assert!(text.contains("\n\nstrict\n    on\n\n"), "{text}");
+
+    let other = Mac::new("strict-other");
+    fs::write(other.0.join("state.txt"), &text).unwrap();
+    let question = other.question("import state.txt").map(|question| question.text);
+    if cfg!(windows) {
+        let change = "turn strict mode on, so that nothing connects while it can’t check it";
+        assert_eq!(question, Ok(format!("load the state from today 14:00, with this change: {change}")));
+        for (state, is_on) in [(&text, true), (&Mac::new("strict-off").state().to_string(), false)] {
+            other.load(state).unwrap();
+            assert_eq!(StrictMode::is_on(&other.rules()), is_on);
+        }
+    } else {
+        let nothing = "Doorman is already set up like this, so there is nothing to load.";
+        assert_eq!(question, Err(nothing.to_string()));
+    }
+    let wrong = text.replace("\nstrict\n    on\n", "\nstrict\n    off\n");
+    assert_eq!(other.load(&wrong), Err("This file is damaged. “off” isn’t the word on".to_string()));
 }
 
 /// Each sentence is one that Doorman uses for that change alone.
