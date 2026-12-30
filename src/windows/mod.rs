@@ -72,8 +72,11 @@ impl System for ThisPc {
         signature::signer(origin.app.as_str())
     }
 
-    fn own_app(&self, _: &LocalClient) -> Option<[u32; 8]> {
-        None
+    /// Other programs of the same user can have the menu do what they want. So this only decides whether the question for an
+    /// approval names the program that asks. The question always comes.
+    fn own_app(&self, client: &LocalClient) -> Option<[u32; 8]> {
+        let process = process_of(client)?;
+        processes::is_menu(process).then_some([process; 8])
     }
 
     fn ask(
@@ -146,10 +149,7 @@ impl System for ThisPc {
     }
 
     fn started_by(&self, client: &LocalClient) -> String {
-        let mut process = 0;
-        // SAFETY: the pipe is open, and Windows fills the number.
-        let result = unsafe { GetNamedPipeClientProcessId(client.as_raw_handle(), &mut process) };
-        if result == 0 { String::new() } else { processes::with_origin(process) }
+        process_of(client).map(processes::with_origin).unwrap_or_default()
     }
 
     fn addresses(&self, host: &Hostname) -> io::Result<Vec<IpAddr>> {
@@ -204,6 +204,14 @@ impl System for ThisPc {
     fn download(&self, address: &ListAddress, known: Option<&str>) -> io::Result<Download> {
         web::download(address, known)
     }
+}
+
+/// The process that asks.
+fn process_of(client: &LocalClient) -> Option<u32> {
+    let mut process = 0;
+    // SAFETY: the pipe is open, and Windows fills the number.
+    let result = unsafe { GetNamedPipeClientProcessId(client.as_raw_handle(), &mut process) };
+    (result != 0).then_some(process)
 }
 
 fn app_of(program: Program) -> Option<AppPath> {

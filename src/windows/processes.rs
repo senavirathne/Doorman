@@ -1,6 +1,7 @@
 //! What Windows knows about the running programs.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::env;
 use std::io;
 use std::iter;
 use std::mem;
@@ -66,6 +67,12 @@ fn ports_of_web_views() -> BTreeSet<(AppPath, u16)> {
 
 fn is_web_view(path: &str) -> bool {
     path.to_lowercase().ends_with(r"\msedgewebview2.exe")
+}
+
+/// Whether this is Doorman's own menu, which only administrators can replace.
+pub fn is_menu(process: u32) -> bool {
+    let menu = env::current_exe().map(|own| own.with_file_name("doorman-menu.exe").display().to_string());
+    menu.is_ok_and(|menu| Program::of(process).is_some_and(|program| program.path.eq_ignore_ascii_case(&menu)))
 }
 
 /// The program itself, unless it is the `doorman` command, and those that led to it.
