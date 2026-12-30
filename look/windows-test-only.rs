@@ -14,7 +14,7 @@ use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSoc
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -23,6 +23,7 @@ use doorman::{
     ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, Days, Log, LoggedConnection, PlaceUse, Router, Signer, Site,
     Unverified,
 };
+use doorman_network::windows::Essential;
 use doorman_network::windows::filter::{Condition, Direction, Filters, Verdict};
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::Foundation::FILETIME;
@@ -38,6 +39,7 @@ static PAGE: [u8; 1_000_000] = [b'x'; 1_000_000];
 /// The firewall, running until the end of a test.
 struct Doorman {
     process: Child,
+    has_ended: bool,
     log: Receiver<String>,
     _end: Sender<()>,
 }
@@ -56,7 +58,8 @@ impl Doorman {
                 let _ = sender.send(line);
             }
         });
-        let doorman = Self { log, _end: end_later(format!("PID eq {}", process.id())), process };
+        let end = end_later(format!("PID eq {}", process.id()));
+        let doorman = Self { process, has_ended: false, log, _end: end };
         doorman.expect("started");
         doorman
     }
@@ -71,6 +74,19 @@ impl Doorman {
         Duration::from_nanos(100 * (ticks(kernel) + ticks(user)))
     }
 
+    /// Waits until it ends by itself.
+    fn wait_for_end(&mut self) -> ExitStatus {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(status) = self.process.try_wait().unwrap() {
+                self.has_ended = true;
+                return status;
+            }
+            assert!(Instant::now() < end, "it doesn't end");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// Waits for a line in the log, skipping the ones about other apps.
     fn expect(&self, expected: &str) {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -83,6 +99,10 @@ impl Doorman {
 impl Drop for Doorman {
     /// Stops it as someone in a terminal does, so it puts the network back.
     fn drop(&mut self) {
+        if self.has_ended {
+            let _ = fs::remove_file(rules_file());
+            return;
+        }
         // SAFETY: this only sends a signal.
         let is_sent = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, self.process.id()) } != 0;
         let end = Instant::now() + Duration::from_secs(20);
@@ -382,6 +402,72 @@ fn uses_a_profile_on_its_network() {
     firewall.expect("uses the profile Office from now on");
     assert!(!loads_with_curl("https://example.com"));
     assert!(loads_with_dotnet("https://example.com"));
+}
+
+/// Otherwise the rest would go on, and nobody would get anywhere.
+#[test]
+fn ends_at_once_if_a_part_fails_that_it_needs() {
+    if env::var_os("FAILS").is_some() {
+        thread::spawn(|| {
+            let _essential = Essential;
+            panic!("for a test");
+        });
+        return thread::sleep(Duration::from_secs(20));
+    }
+    let start = Instant::now();
+    let mut this = Command::new(this_program());
+    this.args(["--exact", "ends_at_once_if_a_part_fails_that_it_needs"]).env("FAILS", "yes");
+    assert!(!this.output().unwrap().status.success() && start.elapsed() < Duration::from_secs(5));
+}
+
+/// Somebody can switch it off in Windows' settings. Without it, nobody gets to Doorman.
+#[test]
+#[ignore = "takes over the network"]
+fn ends_if_its_adapter_goes() {
+    let mut doorman = Doorman::start("");
+    powershell("Disable-NetAdapter -Name Doorman -Confirm:$false");
+    assert!(!doorman.wait_for_end().success());
+    doorman.expect("can't go on: somebody has switched off Doorman's network adapter");
+    assert_loads("https://example.com");
+}
+
+/// Otherwise an app could wait for its answer forever.
+#[test]
+#[ignore = "takes over the network"]
+fn apps_hear_at_once_that_doorman_has_ended() {
+    for is_killed in [false, true, false, true, false, true] {
+        let mut doorman = Doorman::start("");
+        let waiting = (0..50).map(|_| {
+            let mut connection = TcpStream::connect("1.1.1.1:80").unwrap();
+            connection.write_all(b"GET / HTTP/1.1\r\n").unwrap(); // the server waits for the rest
+            connection.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+            connection
+        });
+        let waiting: Vec<TcpStream> = waiting.collect();
+        thread::sleep(Duration::from_secs(2));
+        let start = Instant::now();
+        let apps: Vec<_> = waiting
+            .into_iter()
+            .map(|mut connection| {
+                thread::spawn(move || {
+                    let result = connection.read(&mut [0]);
+                    (start.elapsed(), result.map_err(|error| (error.kind(), error.raw_os_error())))
+                })
+            })
+            .collect();
+        if is_killed {
+            doorman.process.kill().unwrap();
+            doorman.wait_for_end();
+        }
+        drop(doorman);
+        let end = start.elapsed();
+        let mut results: Vec<_> = apps.into_iter().map(|app| app.join().unwrap()).collect();
+        results.sort_by_key(|(time, _)| *time);
+        eprintln!("LOOK killed: {is_killed}, ended after {} ms", end.as_millis());
+        for (time, result) in results.iter().step_by(7).chain(results.last()) {
+            eprintln!("LOOK    {} ms: {result:?}", time.as_millis());
+        }
+    }
 }
 
 /// Such as a torrent program at its start: it tries hundreds of others, and most of them never answer.
@@ -724,6 +810,8 @@ fn rules_count_for_devices_nearby() {
     };
     wait_until(|| refuses(&web));
     doorman.expect(&format!("block {program} {web}"));
+    let mut log = Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap();
+    assert!(log.any(|it| it.address.to_string() == web && it.program.as_str() == program), "with the usual name");
     assert!(!refuses(&other), "that one just doesn't answer");
     assert!(self::doorman(&["block", "*", &phone.0]).status().unwrap().success());
     wait_until(|| refuses(&other));
@@ -765,43 +853,46 @@ fn blocks_apps_while_others_shut_it_out() {
     wait_until(is_with_doorman);
 }
 
-/// While the PC shares its connection, as at a mobile hotspot, Windows ignores through which card a program wants to connect.
-/// Doorman's own connections would come back to it then, so it steps aside.
+/// While the PC is a mobile hotspot, its network card forwards what other devices send. Then Windows ignores through which card
+/// a program wants to connect. Doorman's own connections would come back to it, so it steps aside.
 #[test]
 #[ignore = "takes over the network"]
-fn steps_aside_while_the_pc_passes_on_what_others_send() {
+fn steps_aside_while_windows_ignores_the_card() {
     let doorman = Doorman::start(&format!("block {CURL} *\nblock * example.org"));
     assert!(!loads_with_dotnet("https://example.org"));
-    let router = Forwarding::start();
-    let is_told = |line: &str| line.starts_with("this PC passes on what other devices send");
-    assert!(iter::from_fn(|| doorman.log.recv_timeout(Duration::from_secs(20)).ok()).any(|line| is_told(&line)));
-    assert!(loads_with_dotnet("https://example.com"), "the others go on, without Doorman");
-    assert!(!loads_with_curl("https://example.com"), "the rules for apps still count");
-    drop(router);
-    wait_until(|| !loads_with_dotnet("https://example.org"));
-    assert!(loads_with_dotnet("https://example.com"));
+    for option in ["Forwarding", "WeakHostSend"] {
+        let card = CardWith::new(option);
+        let is_told = |line: &str| line.starts_with("Windows ignores which network card Doorman uses");
+        assert!(iter::from_fn(|| doorman.log.recv_timeout(Duration::from_secs(20)).ok()).any(|line| is_told(&line)));
+        assert!(loads_with_dotnet("https://example.com"), "the others go on, without Doorman");
+        assert!(!loads_with_curl("https://example.com"), "the rules for apps still count");
+        drop(card);
+        wait_until(|| !loads_with_dotnet("https://example.org"));
+        assert!(loads_with_dotnet("https://example.com"));
+    }
 }
 
-/// The network card that leads to the internet passes on what other devices send, until this is dropped.
-struct Forwarding(String);
+/// The network card that leads to the internet has this option until the value is dropped.
+struct CardWith {
+    option: &'static str,
+    card: String,
+}
 
-impl Forwarding {
-    fn start() -> Self {
+impl CardWith {
+    fn new(option: &'static str) -> Self {
         let best = "(Get-NetRoute 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1).InterfaceAlias";
-        let card = Self(powershell(best).trim().to_string());
-        card.set("Enabled");
-        card
+        let it = Self { option, card: powershell(best).trim().to_string() };
+        it.set("Enabled");
+        it
     }
 
-    fn set(&self, forwarding: &str) {
-        let card = &self.0;
-        powershell(&format!(
-            "Set-NetIPInterface -InterfaceAlias '{card}' -AddressFamily IPv4 -Forwarding {forwarding}"
-        ));
+    fn set(&self, state: &str) {
+        let Self { option, card } = self;
+        powershell(&format!("Set-NetIPInterface -InterfaceAlias '{card}' -AddressFamily IPv4 -{option} {state}"));
     }
 }
 
-impl Drop for Forwarding {
+impl Drop for CardWith {
     fn drop(&mut self) {
         self.set("Disabled");
     }
