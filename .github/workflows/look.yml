@@ -1,4 +1,4 @@
-# Only for now: why is the line's queue longer during a download with Doorman, at 1000 Mbit/s?
+# Only for now: where are small packets held up during a download at 1000 Mbit/s with Doorman?
 name: Look
 
 on:
@@ -18,8 +18,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [windows-11-arm, windows-2025]
-        number: [1, 2]
+        machine: [windows-11-arm]
+        number: [1, 2, 3]
+        include:
+          - { machine: windows-2025, number: 1 }
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 30
     env:
@@ -31,4 +33,4 @@ jobs:
       - run: trial/get-wintun.ps1 $env:KIND target/release/
       - run: cargo build --release --manifest-path trial/Cargo.toml
       - run: trial/get-wintun.ps1 $env:KIND
-      - run: look/queue.ps1 5 20
+      - run: look/queue.ps1 6

@@ -1,3 +1,69 @@
+diff --git a/network/src/windows/mod.rs b/network/src/windows/mod.rs
+index be7a99b..6cabdd9 100644
+--- a/network/src/windows/mod.rs
++++ b/network/src/windows/mod.rs
+@@ -51,3 +51,15 @@ unsafe fn text(text: *const u16) -> String {
+ fn check(number: u32) -> io::Result<()> {
+     if number == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(number as i32)) }
+ }
++
++/// Only for now: which variant of Doorman runs.
++pub fn variant() -> String {
++    std::fs::read_to_string(r"C:\look\variant.txt").unwrap_or_default()
++}
++
++pub fn go_first() {
++    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
++    if variant().contains("first") {
++        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
++    }
++}
+diff --git a/network/src/windows/network.rs b/network/src/windows/network.rs
+index 2abfcc1..20fe519 100644
+--- a/network/src/windows/network.rs
++++ b/network/src/windows/network.rs
+@@ -110,7 +110,14 @@ impl Network {
+         set_up(&adapter, ADDRESSES, settings.mtu)?;
+         let ways = Ways::new(adapter.luid(), settings.only.clone(), settings.vpns.clone(), &settings.folder)?;
+         let ways = Arc::new(ways);
+-        let calls = Calls::new(adapter.clone(), ways.clone(), runtime.clone(), settings.quic_refuser);
++        let handle = if super::variant().contains("own") {
++            let mut builder = tokio::runtime::Builder::new_multi_thread();
++            let own = builder.worker_threads(1).enable_all().on_thread_start(super::go_first).build()?;
++            Box::leak(Box::new(own)).handle().clone()
++        } else {
++            runtime.clone()
++        };
++        let calls = Calls::new(adapter.clone(), ways.clone(), handle, settings.quic_refuser);
+         let (wishes, blocking, on_blocked) = Default::default();
+         let waiting = Arc::new(Semaphore::new(MOST_WAITING_THREADS));
+         Ok(Self { settings, runtime, adapter, ways, calls, wishes, blocking, on_blocked, waiting, start })
+@@ -389,6 +396,7 @@ impl Relay {
+     /// Handles the packets of the adapter until it stops.
+     fn pass_packets(&self) -> io::Result<()> {
+         let _essential = Essential;
++        super::go_first();
+         while let Some(mut bytes) = self.network.adapter.receive()? {
+             let Some(mut packet) = Packet::read(&mut bytes) else {
+                 if let Some(ping) = Ping::read(&bytes) {
+diff --git a/src/windows/mod.rs b/src/windows/mod.rs
+index be28a14..7b96a62 100644
+--- a/src/windows/mod.rs
++++ b/src/windows/mod.rs
+@@ -236,7 +236,12 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
+         Profiles::new(rules.path()).end_rules_until_restart()?;
+     }
+ 
+-    let runtime = Runtime::new()?;
++    let variant = doorman_network::windows::variant();
++    let mut builder = tokio::runtime::Builder::new_multi_thread();
++    if variant.contains("events") {
++        builder.event_interval(4);
++    }
++    let runtime = builder.enable_all().build()?;
+     let quic = runtime.block_on(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)))?;
+     let settings = Settings {
+         vpns: VPNS.map(String::from).to_vec(),
 diff --git a/trial/src/lib.rs b/trial/src/lib.rs
 index 57e6eb6..6fff3d6 100644
 --- a/trial/src/lib.rs
@@ -39,15 +105,16 @@ index b230c57..a0fa279 100644
              let bytes = megabytes.parse::<usize>()? << 20;
              Ok(measure::pause(address.parse()?, count.parse()?, bytes, seconds(time)?)?)
 diff --git a/trial/src/measure.rs b/trial/src/measure.rs
-index b0279c7..6d696ec 100644
+index b0279c7..58a9bc9 100644
 --- a/trial/src/measure.rs
 +++ b/trial/src/measure.rs
-@@ -195,6 +195,49 @@ fn fill(server: IpAddr, downloads: usize, uploads: usize, plan: &Plan) -> io::Re
+@@ -195,6 +195,78 @@ fn fill(server: IpAddr, downloads: usize, uploads: usize, plan: &Plan) -> io::Re
      })
  }
  
-+/// Only for now: how long small packets take in each second of a download.
++/// Only for now: where small packets are held up during a download.
 +pub fn queue(server: IpAddr, time: Duration) -> io::Result<()> {
++    use crate::watch::{moment, now, processor};
 +    let is_over = AtomicBool::new(false);
 +    let socket = UdpSocket::bind(("0.0.0.0", 0))?;
 +    socket.connect((server, ECHO))?;
@@ -55,25 +122,28 @@ index b0279c7..6d696ec 100644
 +    let plan = small_packets(time);
 +    let (socket, plan) = (&socket, &plan);
 +    thread::scope(|scope| {
-+        let begin = crate::watch::now();
++        let (begin, before) = (now(), processor());
 +        let downloads: Vec<_> = (0..CONNECTIONS).map(|_| scope.spawn(|| download(server, &is_over))).collect();
 +        let start = Instant::now();
++        let first = moment();
 +        let sending = scope.spawn(move || {
-+            for (at, size) in plan {
++            for (at, _) in plan {
 +                wait_until(start + *at);
-+                let mut packet = [0; 1500];
-+                packet[..8].copy_from_slice(&(start.elapsed().as_nanos() as u64).to_be_bytes());
-+                let _ = socket.send(&packet[..*size]);
++                let mut packet = [0; 160];
++                packet[8..16].copy_from_slice(&moment().to_be_bytes());
++                let _ = socket.send(&packet);
 +            }
 +        });
-+        let mut seconds = vec![Vec::new(); time.as_secs() as usize];
++        // When it was sent, and how long it was on the way there, on the line and on the way back, in milliseconds.
++        let mut all: Vec<(u64, [f64; 3])> = Vec::new();
 +        let mut packet = [0; 2048];
 +        loop {
 +            match socket.recv(&mut packet) {
 +                Ok(_) => {
-+                    let sent = Duration::from_nanos(u64::from_be_bytes(*packet.first_chunk().unwrap()));
-+                    let second = (sent.as_secs() as usize).min(seconds.len() - 1);
-+                    seconds[second].push(start.elapsed() - sent);
++                    let number = |at: usize| u64::from_be_bytes(*packet[at..].first_chunk().unwrap());
++                    let times = [number(8), number(16), number(24), moment()];
++                    let part = |at: usize| times[at + 1].saturating_sub(times[at]) as f64 / 1e6;
++                    all.push((times[0], [part(0), part(1), part(2)]));
 +                }
 +                Err(_) if start.elapsed() < time => (),
 +                Err(_) => break,
@@ -82,9 +152,34 @@ index b0279c7..6d696ec 100644
 +        sending.join().unwrap();
 +        is_over.store(true, Ordering::Relaxed);
 +        let speed: f64 = downloads.into_iter().map(|it| it.join().unwrap().map_or(0.0, |(speed, _)| speed)).sum();
-+        let all = seconds.into_iter().map(|delays| Delays::new(delays, 1000));
-+        let all: Vec<_> = all.map(|delays| format!("{:.0}/{:.0}", delays.median, delays.slow)).collect();
-+        println!("{begin} {speed:.0} Mbit/s, median/slow in ms for each second: {}", all.join(" "));
++        let after = processor();
++        let busy = 100.0 - (after[0] - before[0]) as f64 / (after[1] - before[1]) as f64 * 100.0;
++        let show = |mut values: Vec<f64>| {
++            values.sort_by(f64::total_cmp);
++            let at = |share: f64| values[((values.len() - 1) as f64 * share) as usize];
++            format!("{:.1}/{:.0}/{:.0}/{:.0}", at(0.5), at(0.95), at(0.99), at(1.0))
++        };
++        let sum = |times: &[f64; 3]| times.iter().sum::<f64>();
++        let late: Vec<_> = all.iter().filter(|(_, times)| sum(times) > 80.0).collect();
++        let part = |at: usize| show(all.iter().map(|(_, times)| times[at]).collect());
++        println!(
++            "{begin} {speed:.0} Mbit/s, processor {busy:.0} %, of {}: all {}, there {}, line {}, back {}, late {}",
++            plan.len(),
++            show(all.iter().map(|(_, times)| sum(times)).collect()),
++            part(0),
++            part(1),
++            part(2),
++            late.len()
++        );
++        for (sent, times) in late.iter().step_by(5) {
++            println!(
++                "  late: after {:.2} s: {:.0} there, {:.0} line, {:.0} back",
++                (sent - first) as f64 / 1e9,
++                times[0],
++                times[1],
++                times[2]
++            );
++        }
 +        Ok(())
 +    })
 +}
@@ -94,10 +189,10 @@ index b0279c7..6d696ec 100644
      last: Instant,
 diff --git a/trial/src/watch.rs b/trial/src/watch.rs
 new file mode 100644
-index 0000000..2fca34c
+index 0000000..c9f84f9
 --- /dev/null
 +++ b/trial/src/watch.rs
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,146 @@
 +//! Only for now: what goes on in the line's queue while downloads fill it.
 +
 +use std::collections::BTreeMap;
@@ -215,15 +310,44 @@ index 0000000..2fca34c
 +        self.connections.values_mut().for_each(|it| it.again = 0);
 +    }
 +}
++
++/// In nanoseconds, the same for all programs.
++pub fn moment() -> u64 {
++    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64
++}
++
++/// Writes the time into a small packet, at this place of its payload.
++pub fn stamp(packet: &mut [u8], at: usize) {
++    const SMALL: std::ops::Range<usize> = 180..200;
++    if packet[0] >> 4 == 4 && packet[9] == 17 && SMALL.contains(&packet.len()) {
++        let udp = &mut packet[20..];
++        udp[6..8].fill(0); // no checksum
++        udp[8 + at..16 + at].copy_from_slice(&moment().to_be_bytes());
++    }
++}
++
++/// How long the processor was idle and at work since the start of Windows.
++#[cfg(windows)]
++pub fn processor() -> [u64; 2] {
++    use windows_sys::Win32::Foundation::FILETIME;
++    let [mut idle, mut kernel, mut user] = [FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }; 3];
++    unsafe { windows_sys::Win32::System::Threading::GetSystemTimes(&mut idle, &mut kernel, &mut user) };
++    let ticks = |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
++    [ticks(idle), ticks(kernel) + ticks(user)]
++}
++#[cfg(not(windows))]
++pub fn processor() -> [u64; 2] {
++    [0, 1]
++}
 diff --git a/trial/src/windows/world.rs b/trial/src/windows/world.rs
-index a696302..349c7fd 100644
+index a696302..ba86347 100644
 --- a/trial/src/windows/world.rs
 +++ b/trial/src/windows/world.rs
 @@ -21,6 +21,7 @@ use windows_sys::Win32::System::Threading::{
  
  use crate::line::Line;
  use crate::server;
-+use crate::watch::Watch;
++use crate::watch::{Watch, stamp};
  
  const ADAPTER: u128 = 0x2c9e1b74_31d5_4c0e_8f0a_5b1f6d9a7e02;
  /// So that packets only get lost on the line. Windows Server leaves in the adapter what the servers haven't read yet.
@@ -244,7 +368,26 @@ index a696302..349c7fd 100644
  }
  
  impl World<'_> {
-@@ -132,8 +134,10 @@ impl World<'_> {
+@@ -113,8 +115,9 @@ impl World<'_> {
+             has_moved = true;
+             self.arrive(&mut bytes);
+         }
+-        while let Some(bytes) = self.down.leave(now) {
++        while let Some(mut bytes) = self.down.leave(now) {
+             has_moved = true;
++            stamp(&mut bytes, 24);
+             self.hand_over(&bytes);
+         }
+         Ok(has_moved)
+@@ -122,6 +125,7 @@ impl World<'_> {
+ 
+     /// Puts a packet on the line: from an app, or an answer of the servers.
+     fn take(&mut self, bytes: &mut [u8]) {
++        stamp(bytes, 16);
+         let Some(mut packet) = Packet::read(bytes) else { return };
+         let (ends, now) = (packet.ends(), Instant::now());
+         if ends.destination.ip().is_multicast() {
+@@ -132,8 +136,10 @@ impl World<'_> {
          if is_answer {
              let Some(ends) = redirect.new_ends(ends, false, now) else { return };
              packet.readdress(ends);
