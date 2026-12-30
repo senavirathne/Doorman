@@ -1,0 +1,55 @@
+# Only for now: why does the PC get no pages while it shares its connection? And how often are uploads slower while a download
+# runs?
+name: Look
+
+on:
+  push:
+    branches: [windows]
+    paths: [.github/workflows/look.yml, look/**]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: look-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  share:
+    name: share, ${{ matrix.machine }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { machine: windows-2025, wintun: amd64 }
+          - { machine: windows-11-arm, wintun: arm64 }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo build --bin doorman
+      - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/debug/
+      - run: look/look.ps1
+        timeout-minutes: 7
+
+  speed:
+    name: speed ${{ matrix.number }}
+    strategy:
+      fail-fast: false
+      matrix:
+        number: [1, 2, 3]
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo build --release --bins
+      - run: trial/get-wintun.ps1 arm64 target/release/
+      - run: cargo build --release
+        working-directory: trial
+      - run: trial/get-wintun.ps1 arm64
+      - run: trial/measure.ps1 300 5 6 target/release/doorman.exe
+      - run: |
+          $results = Get-Content (Get-Item trial/results/*.json).FullName -Raw | ConvertFrom-Json
+          foreach ($load in 'both', 'call') { foreach ($way in 'without', 'with') {
+              "$load $way`: download $(($results.rounds.$way.$load.download | ForEach-Object { [int]$_ }) -join ', '); upload $(($results.rounds.$way.$load.upload | ForEach-Object { [int]$_ }) -join ', ')"
+          } }
