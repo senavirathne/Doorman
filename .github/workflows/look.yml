@@ -1,4 +1,4 @@
-# Only for now: how fast are downloads with Doorman on Macs, and where does its work go?
+# Only for now: how long do answers from the internet take with and without Doorman? With the files of 0.8 beta 7.
 name: Look
 
 on:
@@ -8,31 +8,35 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: look-${{ github.sha }}
 
 jobs:
-  downloads:
-    name: ${{ matrix.mac }}
+  ping:
+    name: ping on ${{ matrix.mac }}
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15-intel, macos-26-intel, macos-15, macos-26]
+        include:
+          - { mac: macos-15-intel, chip: Intel }
+          - { mac: macos-26-intel, chip: Intel }
+          - { mac: macos-15, chip: Apple-silicon }
+          - { mac: macos-26, chip: Apple-silicon }
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/checkout@v6
-        with:
-          ref: main
-          path: beta
       # As in mac.yml: it crashes there again and again.
       - if: ${{ matrix.mac == 'macos-26-intel' }}
         run: |
           launchctl bootout "gui/$UID/com.apple.iconservices.iconservicesagent"
           launchctl disable "gui/$UID/com.apple.iconservices.iconservicesagent"
-      - run: git -C beta apply ../look/relay.patch
-      - run: cargo build --manifest-path beta/Cargo.toml --release --bin doorman
-      - run: cargo build --manifest-path beta/Cargo.toml --bin doorman
-      - run: sudo /usr/bin/python3 -u look/downloads.py beta/target 5
+      - uses: actions/download-artifact@v8
+        with:
+          name: Doorman-${{ matrix.chip }}.tar.gz
+          run-id: 52733762354
+          github-token: ${{ github.token }}
+      - run: tar -xzf Doorman-*.tar.gz && ls -la Doorman
+      - run: sudo /usr/bin/python3 -u look/ping.py "$PWD/Doorman/doorman" 8
