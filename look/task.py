@@ -5,193 +5,65 @@ import tools
 importlib.reload(tools)
 t = tools.Tools(lab)
 t.wake()
-
-
-def tell_errors():
-    """The copy that gets built here says what goes wrong."""
-    path = Path("src/bin/doorman-menu/pc/frame.rs")
-    text = path.read_text()
-    old = "let _ = self.view().map(|view| view.set_theme(theme, is_dark));"
-    assert text.count(old) == 1
-    text = text.replace(old, 'eprintln!("theme {theme:?} dark {is_dark}: {:?}", self.view().map(|view| view.set_theme(theme, is_dark)));')
-    path.write_text(text)
-
-
-tell_errors()
 t.build()
-shell("git", "checkout", "-q", "src")
 t.install()
 t.open_eyes()
-t.run("Remove-Item C:\\Users\\tester\\AppData\\Local\\Doorman -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item C:\\Users\\Public\\menu.txt -ErrorAction SilentlyContinue", 30, quiet=True)
-
-
-def start_menu(words=""):
-    t.as_user("conhost.exe", f'--headless cmd.exe /c ""{tools.HOME}\\doorman-menu.exe" {words} 2>> C:\\Users\\Public\\menu.txt"')
-
-
-print("==== dark before the start")
-t.as_user("conhost.exe", f'--headless "{tools.HOME}\\doorman.exe" set theme dark')
+SIGN_IN = "Credential Dialog Xaml Host"
+PROCESSES = r"""
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Level {
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint rights, bool inherits, int id);
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint rights, out IntPtr token);
+    [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int what, IntPtr buffer, int size, out int length);
+    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, int index);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    public static string Of(int id) {
+        var process = OpenProcess(0x1000, false, id); IntPtr token; int length; if (process == IntPtr.Zero || !OpenProcessToken(process, 8, out token)) return "?";
+        var buffer = Marshal.AllocHGlobal(256); var ok = GetTokenInformation(token, 25, buffer, 256, out length);
+        var level = ok ? Marshal.ReadInt32(GetSidSubAuthority(Marshal.ReadIntPtr(buffer), 0)).ToString("x") : "?"; CloseHandle(token); CloseHandle(process); return level;
+    }
+}
+'@ -ErrorAction SilentlyContinue
+$file = 'C:\trial\before.txt'
+$before = if (Test-Path $file) { Get-Content $file } else { @() }
+Get-CimInstance Win32_Process | Where-Object { "$($_.ProcessId)" -notin $before -and $_.SessionId -gt 0 } | ForEach-Object {
+    $owner = Invoke-CimMethod $_ GetOwner
+    "$($_.Name) ($($_.ProcessId), started by $($_.ParentProcessId)), user $($owner.User), level $([Level]::Of($_.ProcessId)): $($_.CommandLine)"
+}
+(Get-CimInstance Win32_Process).ProcessId | Set-Content $file
+"""
+t.run("Remove-Item C:\\trial\\before.txt -ErrorAction SilentlyContinue", 30, quiet=True)
+t.run(PROCESSES, 60, quiet=True)
+t.as_person("on")
+time.sleep(3)
+t.run(PROCESSES, 60)
+dialog = t.find("", {"Dialog"}, 10, SIGN_IN)
+print(dialog)
+left, bottom = dialog.x - dialog.width // 2, dialog.y + dialog.height // 2
+t.click(left + 66, bottom - 106)
 time.sleep(2)
-start_menu()
-t.sees("Settings", 15)
+t.picture("a-choices")
+dialog = t.find("", {"Dialog"}, 10, SIGN_IN)
+bottom = dialog.y + dialog.height // 2
+t.point(dialog.x, dialog.y)
+t.scroll(10)
 time.sleep(1)
-t.picture("dark-from-the-start")
-print("==== light, with a click")
-t.click_on("Settings", window=t.WINDOW)
-t.click_on("Light", window=t.WINDOW)
+t.picture("b-scrolled")
+t.click(dialog.x - 100, bottom - 81 - 42)
 time.sleep(2)
-t.picture("light")
-print("==== dark, with a click")
-t.click_on("Dark", window=t.WINDOW)
-time.sleep(2)
-t.picture("dark")
-t.run("Get-Content C:\\Users\\Public\\menu.txt", 30)
-
-print("######## the walk")
-t.wake()
-t.build()
-t.install()
-t.open_eyes()
-CHAT = "C:\\Program Files\\My Chat\\chat.exe"
-t.run(f"""
-New-Item 'C:\\Program Files\\My Chat' -ItemType Directory -Force | Out-Null
-Copy-Item C:\\Windows\\System32\\curl.exe '{CHAT}' -Force
-Remove-Item C:\\Users\\tester\\AppData\\Local\\Doorman -Recurse -Force -ErrorAction SilentlyContinue
-""", 30, quiet=True)
-
-
-def connect(program, *addresses):
-    for address in addresses:
-        t.as_user("conhost.exe", f'--headless "{program}" --silent --insecure --max-time 5 --output NUL {address}')
-
-
-def gets(program, address="http://open.test/"):
-    return "This is" in t.run(f"& '{program}' --silent --max-time 5 {address}", 30, quiet=True)
-
-
-def step(name, action):
-    """A failure is not the end of the walk."""
-    print(f"\n==== {name}", flush=True)
-    try:
-        action()
-    except Exception as error:
-        print(f"FAILED: {error!r}", flush=True)
-        t.look()
-        t.describe()
-    t.picture(name.replace(" ", "-"))
-
-
-def start_menu(words=""):
-    t.as_user(f"{tools.HOME}\\doorman-menu.exe", words)
-
-
-def icon():
-    t.run("""
-    Get-ChildItem 'Registry::HKEY_USERS\\*\\Control Panel\\NotifyIconSettings\\*' -ErrorAction SilentlyContinue |
-        Where-Object { $_.GetValue('ExecutablePath') -match 'doorman' } | ForEach-Object { Remove-ItemProperty $_.PSPath IsPromoted -ErrorAction SilentlyContinue }
-    """, 30)
-    start_menu("at-sign-in")
-    time.sleep(5)
-    t.click_on("Show Hidden Icons", window=t.TASKBAR)
-    print("the door is in the small menu:", t.sees("Doorman", 5))
-    t.describe()
-
-
-def window():
-    t.key("esc")
-    start_menu()
-    print("the window says that the door is hidden:", t.sees("Windows hides Doorman", 15))
-    t.look()
-    t.describe()
-
-
-def taskbar_settings():
-    t.click_on("Open the settings", window=t.WINDOW)
-    time.sleep(6)
-
-
-def menu():
-    t.run("Stop-Process -Name SystemSettings -Force -ErrorAction SilentlyContinue", 30, quiet=True)
-    t.show_icon()
-    t.click_on("Close", window=t.WINDOW)
-    time.sleep(1)
-    thing = t.find("Doorman", window=t.TASKBAR)
-    print(thing)
-    t.click(thing.x, thing.y)
-    start = time.time()
-    t.follow("menu-opens", 4)
-    print("the menu shows the app:", bool(t.find("chat", None, 10, t.MENU)), f"{time.time() - start:.1f} s")
-    t.describe()
-
-
-def switch():
-    t.click_on("chat", window=t.MENU)
-    time.sleep(2)
-    t.picture("switch-asks")
-    t.type(tools.PASSWORD + "\n")
-    time.sleep(4)
-    t.run(f"{tools.DOORMAN} rules", 30)
-    print("the app gets the site:", gets(CHAT), "and another one does:", gets("curl.exe"))
-    t.look()
-    t.describe()
-
-
-def back():
-    t.click_on("chat", window=t.MENU)
-    time.sleep(2)
-    t.type(tools.PASSWORD + "\n")
-    time.sleep(4)
-    print("the app gets the site again:", gets(CHAT))
-
-
-def escape():
-    t.key("esc")
-    time.sleep(1)
-    print("the menu is closed:", t.find("chat", None, 1, t.MENU) is None)
-
-
-def again():
-    t.click_on("Doorman", window=t.TASKBAR)
-    start = time.time()
-    t.follow("menu-opens-again", 3)
-    print("the menu is there:", bool(t.find("chat", None, 5, t.MENU)))
-
-
-def pinned():
-    t.click_on("Pin", window=t.MENU)
-    time.sleep(2)
-    t.click(200, 400)  # elsewhere
-    time.sleep(1)
-    print("the pinned menu stays:", bool(t.find("chat", None, 3, t.MENU)))
-    t.describe()
-
-
-def privacy():
-    start_menu()
-    t.click_on("Advanced", window=t.WINDOW)
-    t.click_on("Privacy", window=t.WINDOW)
-    time.sleep(3)
-
-
-def terminal():
-    t.click_on("Terminal and AI", window=t.WINDOW)
-    time.sleep(2)
-
-
-def strict():
-    t.click_on("Settings", window=t.WINDOW)
-    t.click_on("Strict mode", window=t.WINDOW)
-    time.sleep(2)
-    t.picture("strict-asks")
-    t.type(tools.PASSWORD + "\n")
-    time.sleep(3)
-    print("strict mode is on:", t.run("Test-Path C:\\ProgramData\\Doorman\\doorman.strict", 30))
-
-
-connect("C:\\Windows\\System32\\curl.exe", "http://open.test/", "https://www.blocked.test/")
-connect(CHAT, "http://open.test/big", "https://office.test/", "http://secret.office.test/")
-for name, action in [("icon", icon), ("window", window), ("settings of the taskbar", taskbar_settings), ("menu", menu), ("switch", switch), ("back", back),
-                     ("escape", escape), ("again", again), ("pinned", pinned), ("privacy", privacy), ("terminal", terminal), ("strict", strict)]:
-    step(name, action)
-t.run("Get-Process doorman*, msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Name, Id, @{ n = 'MB'; e = { [int]($_.WorkingSet64 / 1MB) } }, @{ n = 'private'; e = { [int]($_.PrivateMemorySize64 / 1MB) } }, CPU", 30)
+t.picture("c-pin")
+dialog = t.find("", {"Dialog"}, 10, SIGN_IN)
+print(dialog)
+t.click(dialog.x - dialog.width // 2 + 72, 612)
+time.sleep(5)
+t.picture("d-forgot")
+print("\n==== started by the click")
+t.run(PROCESSES, 60)
+time.sleep(5)
+t.picture("e-later")
+t.run(PROCESSES, 60)
+t.key("esc")
+time.sleep(1)
+t.key("esc")
 print("THE END")

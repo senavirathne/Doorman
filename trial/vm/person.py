@@ -20,7 +20,7 @@ TASKBAR, HIDDEN_ICONS = "Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland Sy
 WINDOW, MENU = "Doorman Doorman", "Doorman Doorman live"
 
 # The place is the middle.
-Thing = namedtuple("Thing", "window kind state name x y")
+Thing = namedtuple("Thing", "window kind state name x y width height")
 
 
 class Person(Machine):
@@ -51,6 +51,14 @@ class Person(Machine):
         self.point(x, y)
         for is_down in (True, False):
             self.qmp("input-send-event", events=[{"type": "btn", "data": {"down": is_down, "button": button}}])
+            time.sleep(0.1)
+
+    def scroll(self, steps):
+        """Turns the wheel, down if there are more than 0 steps."""
+        for _ in range(abs(steps)):
+            for is_down in (True, False):
+                button = "wheel-down" if steps > 0 else "wheel-up"
+                self.qmp("input-send-event", events=[{"type": "btn", "data": {"down": is_down, "button": button}}])
             time.sleep(0.1)
 
     def size(self):
@@ -99,8 +107,9 @@ class Person(Machine):
             if line.startswith("== "):
                 window = line[3:].strip()
             elif line.count("|") >= 6:
-                kind, state, x, y, w, h, name = line.split("|", 6)
-                things.append(Thing(window, kind, state, name, int(x) + int(w) // 2, int(y) + int(h) // 2))
+                kind, state, *box, name = line.split("|", 6)
+                x, y, width, height = map(int, box)
+                things.append(Thing(window, kind, state, name, x + width // 2, y + height // 2, width, height))
         return things
 
     def find(self, name, kinds=CLICKABLE, seconds=15, window=None):
