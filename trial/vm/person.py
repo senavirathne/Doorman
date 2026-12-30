@@ -18,6 +18,7 @@ CLICKABLE = {"Button", "Hyperlink", "CheckBox", "RadioButton", "MenuItem", "TabI
 # Windows by their class and their title.
 TASKBAR, HIDDEN_ICONS = "Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland System tray overflow window."
 WINDOW, MENU = "Doorman Doorman", "Doorman Doorman live"
+QUESTION, SIGN_IN = "#32770", "Credential Dialog Xaml Host"
 
 # The place is the middle.
 Thing = namedtuple("Thing", "window kind state name x y width height")
