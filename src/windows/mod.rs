@@ -1,5 +1,8 @@
 //! The firewall on Windows. Its network leads new connections here, and says which app has made them.
 
+mod administrator;
+mod approval;
+mod dialog;
 mod files;
 mod processes;
 mod service;
@@ -78,8 +81,8 @@ impl System for ThisPc {
         None
     }
 
-    fn approve(&self, _: Option<u32>, _: &Question, _: &dyn Fn() -> bool) -> Result<(), NotChanged> {
-        Err(NotChanged::Problem("Open the terminal as an administrator, and try again.".to_string()))
+    fn approve(&self, session: Option<u32>, question: &Question, is_over: &dyn Fn() -> bool) -> Result<(), NotChanged> {
+        approval::approve(session, question, is_over)
     }
 
     fn quit(&self) -> io::Result<()> {
@@ -382,7 +385,7 @@ pub fn uninstall(_: bool) -> io::Result<()> {
     Err(io::Error::other("Doorman has no installer for Windows yet"))
 }
 
-/// Windows shows no question of a command. So someone has to open the terminal as an administrator.
-pub fn ask_administrator(_: &str, _: &[&str]) -> io::Result<String> {
-    Err(io::Error::other("Open the terminal as an administrator, and try again."))
+/// Windows shows the name of the program, and not what it is for.
+pub fn ask_administrator(_: &str, words: &[&str]) -> io::Result<String> {
+    administrator::run(words).map(|()| String::new())
 }

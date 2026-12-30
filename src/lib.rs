@@ -56,6 +56,7 @@ mod rules;
 mod rules_file;
 mod session;
 mod settings;
+mod sign_in;
 mod signatures;
 mod signer;
 mod site;
@@ -127,6 +128,7 @@ pub use rule::{Action, App, Connection, Destination, End, Host, LOCAL_NETWORKS, 
 pub use rules::{InvalidLine, Rules};
 pub use rules_file::RulesFile;
 pub use settings::{MenuData, Mode, Setting, Settings, SpeedUnit, Theme, Warnings};
+pub use sign_in::SignIn;
 pub use signatures::Signatures;
 pub use signer::{Check, Signer, SignerQuestion, Unverified};
 pub use site::Site;

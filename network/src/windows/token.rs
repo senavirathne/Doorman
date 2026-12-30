@@ -23,6 +23,12 @@ use super::text;
 /// What Windows gives each program when it starts: the user, their groups and their rights.
 pub struct Token(OwnedHandle);
 
+impl From<OwnedHandle> for Token {
+    fn from(token: OwnedHandle) -> Self {
+        Self(token)
+    }
+}
+
 impl Token {
     /// The one of this program.
     pub fn own() -> io::Result<Self> {

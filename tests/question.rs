@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use doorman::{Ask, Changes, LogSize, Moment, NotChanged, OS, Options, Question, command_line};
+use doorman::{Ask, Changes, LogSize, Moment, NotChanged, OS, Options, Question, SignIn, command_line};
 
 fn now() -> Moment {
     "2026-12-24 14:00:00".parse().unwrap()
@@ -338,6 +338,31 @@ fn only_the_program_that_got_the_question_can_say_yes() {
     }
     let problem = ask.outcome(&shown.reply(Err("Nobody is logged in.".to_string()))).unwrap_err();
     assert_eq!(problem.to_string(), format!("{OS} can’t ask for the approval: Nobody is logged in."));
+}
+
+/// Windows only gives what someone has typed, and the firewall checks that itself. So the program doesn't get the code, and
+/// can't say yes.
+#[test]
+fn on_windows_only_a_sign_in_counts() {
+    let ask = Ask::new(asked_by(&["off"], "").unwrap());
+    let shown = Ask::decode(&ask.question.encode());
+    assert_eq!(shown.question, ask.question);
+    assert!(matches!(ask.outcome(&shown.reply(Ok(true))), Err(NotChanged::Problem(_))));
+    assert!(matches!(ask.outcome(&shown.reply(Ok(false))), Err(NotChanged::Cancelled)));
+    let sign_in = SignIn { package: 7, credentials: vec![0, 10, 255] };
+    assert_eq!(sign_in.encode(), "sign-in 7 000aff");
+    assert_eq!(SignIn::decode("sign-in 7 000aff"), Some(sign_in));
+    for line in ["", "no", "yes", "sign-in", "sign-in 7", "sign-in 7 0", "sign-in 7 zz", "sign-in 7 é", "sign-in x 00"]
+    {
+        assert_eq!(SignIn::decode(line), None, "{line}");
+    }
+}
+
+/// Such as when somebody looks into the log.
+#[test]
+fn nobody_sees_what_someone_has_typed() {
+    let shown = format!("{:?}", SignIn { package: 7, credentials: b"secret".to_vec() });
+    assert_eq!(shown, "SignIn { package: 7, .. }");
 }
 
 #[test]

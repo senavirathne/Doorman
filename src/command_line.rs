@@ -27,6 +27,26 @@ pub fn quote(word: &str) -> Cow<'_, str> {
     if word.chars().all(is_plain) { word.into() } else { format!("\"{word}\"").into() }
 }
 
+/// What a program on Windows gets when it starts. It takes that apart itself, and nearly all do so in the same way: a backslash
+/// is only a backslash, except in front of a quotation mark.
+pub fn join_for_windows(words: &[&str]) -> String {
+    let quote = |word: &&str| {
+        if !word.is_empty() && !word.contains([' ', '\t', '"']) {
+            return word.to_string();
+        }
+        let (mut quoted, mut backslashes) = ("\"".to_string(), 0);
+        for letter in word.chars() {
+            if letter == '"' {
+                quoted += &"\\".repeat(backslashes + 1);
+            }
+            backslashes = if letter == '\\' { backslashes + 1 } else { 0 };
+            quoted.push(letter);
+        }
+        quoted + &"\\".repeat(backslashes) + "\""
+    };
+    words.iter().map(quote).collect::<Vec<_>>().join(" ")
+}
+
 pub fn join(words: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     words.into_iter().map(|word| quote(word.as_ref()).into_owned()).collect::<Vec<_>>().join(" ")
 }

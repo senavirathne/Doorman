@@ -759,3 +759,21 @@ fn the_short_help_is_short_and_its_examples_work() {
         (Command::Help, Command::Help, Command::AllHelp)
     );
 }
+
+/// Windows hands over one text, and the program takes it apart itself. These are the rules of Microsoft's own programs.
+#[test]
+fn words_reach_a_program_on_windows_as_they_are() {
+    for (word, passed) in [
+        ("block", "block"),
+        ("", r#""""#),
+        ("*", "*"),
+        (r"C:\Windows\System32\curl.exe", r"C:\Windows\System32\curl.exe"),
+        (r"C:\Program Files\Slack\slack.exe", r#""C:\Program Files\Slack\slack.exe""#),
+        (r"C:\Program Files\", r#""C:\Program Files\\""#),
+        (r#"say "hi""#, r#""say \"hi\"""#),
+        (r#"a\"b"#, r#""a\\\"b""#),
+    ] {
+        assert_eq!(command_line::join_for_windows(&[word]), passed, "{word}");
+    }
+    assert_eq!(command_line::join_for_windows(&["profile", "At work", "ask"]), r#"profile "At work" ask"#);
+}

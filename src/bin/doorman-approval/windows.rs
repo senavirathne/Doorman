@@ -1,0 +1,121 @@
+//! On Windows, the firewall starts this program on the desktop of a person. It shows Windows' own sign-in dialog, and gives the
+//! firewall what someone has entered there. The firewall ends it as soon as it knows enough.
+
+use std::error::Error;
+use std::io::{self, stdin};
+use std::ptr;
+use std::slice;
+
+use doorman::{Ask, SignIn};
+use doorman_network::windows::wide;
+use windows_sys::Win32::Foundation::{ERROR_CANCELLED, ERROR_SUCCESS, HWND, LPARAM, WPARAM};
+use windows_sys::Win32::Security::Credentials::{
+    CREDUI_INFOW, CREDUIWIN_ENUMERATE_ADMINS, CredUIPromptForWindowsCredentialsW,
+};
+use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Controls::EM_SETSEL;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DialogBoxParamW, EndDialog, GetDlgItem, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW, SetForegroundWindow,
+    WM_COMMAND, WM_INITDIALOG,
+};
+use windows_sys::w;
+
+/// Reads the question, and writes what someone has entered. If that was wrong, the firewall answers with a number of an error,
+/// and the dialog shows it and asks again.
+pub fn ask() -> Result<(), Box<dyn Error>> {
+    let mut lines = stdin().lines();
+    let ask = Ask::decode(&lines.next().ok_or("Which question?")??);
+    let wants_to = ask.question.list.as_ref().is_none_or(|list| has_read(list));
+    let text = ask.question.for_password(true)?;
+    let mut last_error = ERROR_SUCCESS;
+    loop {
+        let sign_in = if wants_to { sign_in(&text, last_error) } else { Ok(None) };
+        println!(
+            "{}",
+            match sign_in {
+                Ok(Some(sign_in)) => sign_in.encode(),
+                Ok(None) => ask.reply(Ok(false)),
+                Err(error) => ask.reply(Err(error.to_string())),
+            }
+        );
+        let Some(line) = lines.next() else { return Ok(()) };
+        last_error = line?.parse()?;
+    }
+}
+
+/// Windows decides what it offers: a PIN, a fingerprint, a face or the password. It lists the administrators of this PC, and
+/// starts with whoever uses it. None if someone cancels it.
+fn sign_in(text: &str, last_error: u32) -> io::Result<Option<SignIn>> {
+    let text = wide(text);
+    let about = CREDUI_INFOW {
+        cbSize: size_of::<CREDUI_INFOW>() as u32,
+        hwndParent: ptr::null_mut(),
+        pszMessageText: text.as_ptr(),
+        pszCaptionText: w!("Doorman"),
+        hbmBanner: ptr::null_mut(),
+    };
+    let (mut package, mut entered, mut length) = (0, ptr::null_mut(), 0);
+    // SAFETY: the texts end with a 0 and outlive the call. Windows hands over so many bytes, and takes them back once.
+    unsafe {
+        let (nothing, no_box) = (ptr::null(), ptr::null_mut());
+        let result = CredUIPromptForWindowsCredentialsW(
+            &about,
+            last_error,
+            &mut package,
+            nothing,
+            0,
+            &mut entered,
+            &mut length,
+            no_box,
+            CREDUIWIN_ENUMERATE_ADMINS,
+        );
+        match result {
+            ERROR_SUCCESS => {}
+            ERROR_CANCELLED => return Ok(None),
+            error => return Err(io::Error::from_raw_os_error(error as i32)),
+        }
+        let bytes = slice::from_raw_parts_mut(entered.cast::<u8>(), length as usize);
+        let sign_in = SignIn { package, credentials: bytes.to_vec() };
+        bytes.fill(0);
+        CoTaskMemFree(entered);
+        Ok(Some(sign_in))
+    }
+}
+
+/// These numbers are in `doorman.rc`.
+const LIST: u16 = 100;
+const TEXT: i32 = 101;
+
+/// Windows' own dialog has little room, so people read many changes here before. Says whether they want to go on.
+fn has_read(list: &str) -> bool {
+    let list = wide(&list.replace('\n', "\r\n"));
+    // SAFETY: the dialog is a part of this program. The text ends with a 0, and outlives the call.
+    let answer = unsafe {
+        let program = GetModuleHandleW(ptr::null());
+        DialogBoxParamW(program, LIST as *const u16, ptr::null_mut(), Some(on_message), list.as_ptr() as LPARAM)
+    };
+    answer == IDOK as isize
+}
+
+unsafe extern "system" fn on_message(dialog: HWND, message: u32, what: WPARAM, value: LPARAM) -> isize {
+    // SAFETY: Windows calls this with the dialog, and with the text of `has_read` at first.
+    unsafe {
+        match (message, (what & 0xffff) as i32) {
+            (WM_INITDIALOG, _) => {
+                SetDlgItemTextW(dialog, TEXT, value as *const u16);
+                SetForegroundWindow(dialog);
+                let text = GetDlgItem(dialog, TEXT);
+                SetFocus(text); // so that the arrows scroll
+                SendMessageW(text, EM_SETSEL, 0, 0);
+                0
+            }
+            (WM_COMMAND, answer @ (IDOK | IDCANCEL)) => {
+                EndDialog(dialog, answer as isize);
+                1
+            }
+            _ => 0,
+        }
+    }
+}

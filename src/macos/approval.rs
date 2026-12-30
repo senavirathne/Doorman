@@ -24,10 +24,6 @@ const PROGRAM: &str = "/Library/PrivilegedHelperTools/Doorman Approval.app/Conte
 /// Whoever is root can switch the question off, as the tests do because nobody is there to answer:
 /// `sudo security authorizationdb write com.local.doorman.change allow`
 pub const RIGHT: &CStr = c"com.local.doorman.change";
-/// A bit less than the two minutes that AIs often wait for a command, so that they hear what has happened.
-const TIME_TO_ANSWER: Duration = Duration::from_secs(110);
-/// For many changes, on top of that.
-const TIME_TO_READ: Duration = Duration::from_secs(300);
 const TIME_BETWEEN_LOOKS: Duration = Duration::from_millis(100);
 
 pub fn approve(user: Option<u32>, question: &Question, is_over: &dyn Fn() -> bool) -> Result<(), NotChanged> {
@@ -38,9 +34,8 @@ pub fn approve(user: Option<u32>, question: &Question, is_over: &dyn Fn() -> boo
     let Some(user) = user.map_or_else(at_the_screen, with_session) else {
         return problem("Nobody can approve this at the screen now. In Terminal, put sudo in front of the command.");
     };
-    let time = TIME_TO_ANSWER + question.list.as_ref().map_or(Duration::ZERO, |_| TIME_TO_READ);
     let ask = Ask::new(question.clone());
-    match reply(user, &ask, time, is_over) {
+    match reply(user, &ask, question.time_to_answer(), is_over) {
         Ok(Some(reply)) => ask.outcome(reply.trim_end()),
         Ok(None) => problem("Nobody has approved it in time, so nothing has changed."),
         Err(error) => problem(&format!("Doorman can’t ask for the approval: {error}")),

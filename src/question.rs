@@ -2,6 +2,7 @@
 //! say something else than what happens then.
 
 use std::io;
+use std::time::Duration;
 
 use form_urlencoded::Serializer;
 
@@ -125,6 +126,24 @@ impl Question {
     }
 }
 
+impl Question {
+    /// A bit less than the two minutes that AIs often wait for a command, so that they hear what has happened. For many changes,
+    /// people get time to read on top of that.
+    pub fn time_to_answer(&self) -> Duration {
+        Duration::from_secs(if self.list.is_some() { 410 } else { 110 })
+    }
+
+    /// On one line, for a program that shows it.
+    pub fn encode(&self) -> String {
+        let mut pairs = Serializer::new(String::new());
+        pairs.append_pair("text", &self.text);
+        if let Some(list) = &self.list {
+            pairs.append_pair("list", list);
+        }
+        pairs.finish()
+    }
+}
+
 /// A question on its way to the program that shows it, and the answer on its way back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
@@ -140,13 +159,7 @@ impl Ask {
 
     /// On one line.
     pub fn encode(&self) -> String {
-        let Self { question: Question { text, list }, code } = self;
-        let mut pairs = Serializer::new(String::new());
-        pairs.append_pair("code", code).append_pair("text", text);
-        if let Some(list) = list {
-            pairs.append_pair("list", list);
-        }
-        pairs.finish()
+        format!("code={}&{}", self.code, self.question.encode())
     }
 
     pub fn decode(line: &str) -> Self {

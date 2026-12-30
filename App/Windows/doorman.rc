@@ -1,0 +1,41 @@
+// What the programs for Windows have besides their code. build.rs puts the version in, and hands this to Windows' resource
+// compiler. The numbers of the styles are those of winuser.h, which other systems don't have.
+
+1 ICON "Doorman.ico"
+1 24 "doorman.manifest"
+
+1 VERSIONINFO
+FILEVERSION VERSION_NUMBERS
+PRODUCTVERSION VERSION_NUMBERS
+FILEOS 0x40004
+FILETYPE 1
+{
+    BLOCK "StringFileInfo"
+    {
+        BLOCK "040904B0"
+        {
+            VALUE "FileDescription", "Doorman"
+            VALUE "FileVersion", "VERSION_TEXT"
+            VALUE "LegalCopyright", "MIT License"
+            VALUE "ProductName", "Doorman"
+            VALUE "ProductVersion", "VERSION_TEXT"
+        }
+    }
+    BLOCK "VarFileInfo"
+    {
+        VALUE "Translation", 0x409, 1200
+    }
+}
+
+// Many changes, which people read before they sign in. It is in the middle, above other windows, and the text scrolls.
+100 DIALOGEX 0, 0, 340, 214
+STYLE 0x80C80848
+EXSTYLE 0x8
+CAPTION "Doorman"
+FONT 9, "Segoe UI", 400, 0, 1
+{
+    LTEXT "Doorman is trying to make these changes. Read them first. Then Windows asks you to sign in.", 102, 10, 10, 320, 20
+    EDITTEXT 101, 10, 34, 320, 148, 0x210844
+    DEFPUSHBUTTON L"Continue\x2026", 1, 220, 192, 52, 14
+    PUSHBUTTON "Cancel", 2, 278, 192, 52, 14
+}
