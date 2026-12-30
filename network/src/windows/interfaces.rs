@@ -30,6 +30,11 @@ use super::{check, wide};
 use crate::others::Exit;
 use crate::routes::{Prefix, Route};
 
+/// Windows' own adapter for what stays on this PC. It has this number everywhere.
+const WITHIN_THIS_PC: u32 = 1;
+/// Doorman knows its dead ends by this. Nobody else has a reason for just this number.
+const METRIC_OF_DEAD_END: u32 = 9_998;
+
 /// Gives an adapter its addresses. Those it had before are gone, because it is new.
 pub fn set_up(luid: u64, addresses: &[Prefix], own: &[IpAddr], mtu: u32) -> io::Result<()> {
     for (prefix, &address) in addresses.iter().zip(own) {
@@ -91,6 +96,28 @@ pub fn remove_route(prefix: Prefix, interface: u32, router: Option<IpAddr>) -> i
     // SAFETY: Windows only reads the row.
     let result = unsafe { DeleteIpForwardEntry2(&row(prefix, interface, router)) };
     if result == ERROR_NOT_FOUND { Ok(()) } else { check(result) }
+}
+
+/// From now on, what goes there gets nowhere, unless there is a better route. This stays when the program ends, whatever the
+/// reason, until Windows starts again.
+pub fn add_dead_end(prefix: Prefix) -> io::Result<()> {
+    add_route(prefix, WITHIN_THIS_PC, None, METRIC_OF_DEAD_END)
+}
+
+pub fn remove_dead_end(prefix: Prefix) -> io::Result<()> {
+    remove_route(prefix, WITHIN_THIS_PC, None)
+}
+
+pub fn dead_ends() -> io::Result<Vec<Prefix>> {
+    let prefix = |row: &MIB_IPFORWARD_ROW2| {
+        let of_windows = row.DestinationPrefix;
+        Prefix::new(from_windows(&of_windows.Prefix)?, of_windows.PrefixLength).filter(|_| is_dead_end(row))
+    };
+    rows(|rows| rows.iter().filter_map(prefix).collect())
+}
+
+fn is_dead_end(row: &MIB_IPFORWARD_ROW2) -> bool {
+    row.InterfaceIndex == WITHIN_THIS_PC && row.Metric == METRIC_OF_DEAD_END
 }
 
 fn row(prefix: Prefix, interface: u32, router: Option<IpAddr>) -> MIB_IPFORWARD_ROW2 {
@@ -170,34 +197,38 @@ pub fn index(luid: u64) -> io::Result<u32> {
     Ok(index)
 }
 
-/// The routes of all adapters that are connected.
+/// The routes of all adapters that are connected, without the dead ends.
 pub fn routes() -> io::Result<Vec<Route>> {
     let (usable, adapters) = (usable()?, adapters()?);
-    let mut routes: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
-    // SAFETY: Windows hands over a table with so many rows, and they are copied before it takes them back.
+    let route = |row: &MIB_IPFORWARD_ROW2| {
+        let address = from_windows(&row.DestinationPrefix.Prefix)?;
+        if !usable.contains(&(row.InterfaceIndex, address.is_ipv4())) || is_dead_end(row) {
+            return None;
+        }
+        let adapter = adapters.get(&(row.InterfaceIndex, address.is_ipv4()))?;
+        let prefix = Prefix::new(address, row.DestinationPrefix.PrefixLength)?;
+        Some(Route {
+            prefix,
+            interface: row.InterfaceIndex,
+            metric: row.Metric + adapter.metric,
+            is_own_network: row.Protocol == RouteProtocolLocal,
+            is_ignored: prefix.length() == 0 && adapter.ignores_default_routes,
+            is_weak: adapter.is_weak,
+            router: from_windows(&row.NextHop).filter(|router| !router.is_unspecified()),
+        })
+    };
+    rows(|rows| rows.iter().filter_map(route).collect())
+}
+
+/// All routes, the way that Windows has them.
+fn rows<T>(read: impl FnOnce(&[MIB_IPFORWARD_ROW2]) -> T) -> io::Result<T> {
+    let mut table: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
+    // SAFETY: Windows hands over a table with so many rows, and takes it back after somebody has read them.
     unsafe {
-        check(GetIpForwardTable2(AF_UNSPEC, &mut routes))?;
-        let rows = slice::from_raw_parts((*routes).Table.as_ptr(), (*routes).NumEntries as usize);
-        let all = rows.iter().filter_map(|row| {
-            let address = from_windows(&row.DestinationPrefix.Prefix)?;
-            if !usable.contains(&(row.InterfaceIndex, address.is_ipv4())) {
-                return None;
-            }
-            let adapter = adapters.get(&(row.InterfaceIndex, address.is_ipv4()))?;
-            let prefix = Prefix::new(address, row.DestinationPrefix.PrefixLength)?;
-            Some(Route {
-                prefix,
-                interface: row.InterfaceIndex,
-                metric: row.Metric + adapter.metric,
-                is_own_network: row.Protocol == RouteProtocolLocal,
-                is_ignored: prefix.length() == 0 && adapter.ignores_default_routes,
-                is_weak: adapter.is_weak,
-                router: from_windows(&row.NextHop).filter(|router| !router.is_unspecified()),
-            })
-        });
-        let all = all.collect();
-        FreeMibTable(routes.cast());
-        Ok(all)
+        check(GetIpForwardTable2(AF_UNSPEC, &mut table))?;
+        let result = read(slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize));
+        FreeMibTable(table.cast());
+        Ok(result)
     }
 }
 

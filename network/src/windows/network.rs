@@ -25,7 +25,7 @@ use super::interfaces;
 use super::pings::Pings;
 use super::state::{Access, Obstacle, State};
 use super::stop::Stop;
-use super::ways::Ways;
+use super::ways::{Ways, set_dead_ends};
 use super::wintun::{self, Adapter};
 use crate::log;
 use crate::log::problem;
@@ -101,6 +101,11 @@ pub struct Opening {
     pub start: Instant,
     /// How long it took to find the program.
     pub search: Duration,
+}
+
+/// Lets everything connect again that a crash in strict mode has shut out. This is for when Doorman doesn't run.
+pub fn open_again() -> io::Result<()> {
+    Filters::remove_lasting().and_then(|()| set_dead_ends(&[]))
 }
 
 impl Network {
@@ -222,6 +227,7 @@ impl Network {
         let relay = Arc::new(Relay::new(self.clone(), redirects, newcomers));
         let adapt = |guard: &mut Guard| {
             let Wishes { is_off, mut restrictions } = self.wishes.lock().unwrap().clone();
+            ways.end_dead(restrictions.is_strict)?;
             if is_off {
                 guard.rest(ways.exits()?)?;
                 return ways.set_access(Access::Off, relay.are_open());

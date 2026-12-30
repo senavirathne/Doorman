@@ -26,7 +26,7 @@ use doorman::{
     StrictMode, Unverified,
 };
 use doorman_network::windows::filter::{Condition, Direction, Filters, Verdict};
-use doorman_network::windows::{Essential, Rights, Token, interfaces, wide};
+use doorman_network::windows::{Essential, Rights, Token, interfaces, open_again, wide};
 use sha2::{Digest, Sha256};
 use tokio::net::windows::named_pipe::ServerOptions;
 use tokio::task::spawn_blocking;
@@ -531,7 +531,7 @@ struct OpenAgain;
 impl Drop for OpenAgain {
     fn drop(&mut self) {
         let _ = StrictMode::turn(&rules_file(), false);
-        Filters::remove_lasting().unwrap();
+        open_again().unwrap();
     }
 }
 

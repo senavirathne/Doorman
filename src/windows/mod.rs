@@ -19,7 +19,7 @@ use std::fs::{self, File};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::os::windows::io::AsRawHandle;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -33,7 +33,7 @@ use doorman_network::packet::{Ends, Protocol};
 use doorman_network::routes::Prefix;
 use doorman_network::windows::{
     Access, Blocked, Direct, Essential, Exchange, Look, Network, Obstacle, Opening, Program, Settings, State, Stop,
-    interfaces,
+    interfaces, open_again,
 };
 use tokio::io::DuplexStream;
 use tokio::net::{TcpStream, UdpSocket};
@@ -246,9 +246,7 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
     let records = records_path();
     files::make_folder(rules_path().parent().expect("it is in a folder"))?;
     files::make_private_folder(&records)?;
-    // A second copy would lead all connections to itself, and nowhere when it stops.
-    let lock = File::create(records.join("lock"))?;
-    lock.try_lock().map_err(|_| io::Error::other("Doorman is already running"))?;
+    let _lock = lock(&records)?;
     if files::has_restarted()? {
         Profiles::new(rules.path()).end_rules_until_restart()?;
     }
@@ -327,6 +325,19 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
 async fn essential<T>(part: impl Future<Output = T>) -> T {
     let _essential = Essential;
     part.await
+}
+
+/// A running firewall notices it by itself. After a crash, nobody else could open the network again.
+pub fn end_strict_mode() -> io::Result<()> {
+    let Ok(_lock) = lock(&records_path()) else { return Ok(()) };
+    open_again()
+}
+
+/// Only one firewall can run. A second one would lead all connections to itself, and nowhere when it stops.
+fn lock(records: &Path) -> io::Result<File> {
+    let lock = File::create(records.join("lock"))?;
+    lock.try_lock().map_err(|_| io::Error::other("Doorman is already running"))?;
+    Ok(lock)
 }
 
 async fn follow_strict_mode(rules: PathBuf, network: Arc<Network>) {

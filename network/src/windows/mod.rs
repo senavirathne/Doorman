@@ -24,7 +24,7 @@ pub use apps::{Look, Program};
 pub use calls::Exchange;
 pub use essential::Essential;
 pub use guard::Direct;
-pub use network::{Blocked, Network, Opening, Settings, library, listen, remove_driver, set_up};
+pub use network::{Blocked, Network, Opening, Settings, library, listen, open_again, remove_driver, set_up};
 pub use rights::Rights;
 pub use state::{Access, Obstacle, State};
 pub use stop::Stop;

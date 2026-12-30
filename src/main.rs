@@ -284,9 +284,16 @@ fn perform(Step { profile, command }: Step, rules: &Path) -> io::Result<()> {
             show(&format!("Saved in {}. {advice}\n", file.display()))
         }
         command => {
+            #[cfg(windows)]
+            let is_strict_mode_over = command == Command::Strict(false);
             let now = Moment::now();
             let changes = Changes { rules, now, router: &current_router, file: &read_text, settings: None };
-            show(&changes.make(Step { profile, command }.real())?)
+            show(&changes.make(Step { profile, command }.real())?)?;
+            #[cfg(windows)]
+            if is_strict_mode_over && rules == rules_path() {
+                windows::end_strict_mode()?;
+            }
+            Ok(())
         }
     }
 }

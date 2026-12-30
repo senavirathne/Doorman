@@ -124,7 +124,7 @@ mod on_windows {
     use doorman_network::log;
     use doorman_network::routes::Prefix;
     use doorman_network::windows::filter::{Condition, Direction, Filters, Verdict, Watch, groups, name_of};
-    use doorman_network::windows::{interfaces, remove_driver};
+    use doorman_network::windows::{interfaces, open_again, remove_driver};
     use doorman_trial::windows::{contained, firewall, service, world};
 
     use super::{HELP, seconds};
@@ -139,7 +139,7 @@ mod on_windows {
             "service" => Ok(service::run(settings(words)?)?),
             "stop" => Ok(firewall::stop()?),
             "filter" => filter(words),
-            "forget" => Ok(Filters::forget()?),
+            "forget" => Ok(open_again().and_then(|()| Filters::forget())?),
             "contained" => {
                 let [permission, program @ ..] = words else { return Err(HELP.into()) };
                 let quoted = program.iter().map(|word| format!("\"{word}\""));

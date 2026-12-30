@@ -69,6 +69,9 @@ pub struct Ways {
     announced: Mutex<Vec<IpAddr>>,
     /// And whether open connections stay with Doorman although new ones go around it, for IPv4 and IPv6.
     access: Mutex<(Access, [bool; 2])>,
+    /// Whether nothing may take another way when Doorman is suddenly gone. Windows' filter takes care of the programs, but it
+    /// doesn't see what Linux and virtual machines send. So all ways to Doorman are dead ends then.
+    has_dead_ends: AtomicBool,
     state: watch::Sender<State>,
     /// Whether one of Doorman's own connections has come back to it since the last change of the networks.
     has_come_back: AtomicBool,
@@ -91,6 +94,7 @@ impl Ways {
             names: RwLock::default(),
             announced: Mutex::default(),
             access: Mutex::new((Access::Aside, [false; 2])), // until somebody says that Doorman is ready
+            has_dead_ends: AtomicBool::new(false),
             state: watch::Sender::new(State { access: Access::Aside, obstacle: None }),
             has_come_back: AtomicBool::new(false),
             changes: Changes::new()?,
@@ -155,6 +159,11 @@ impl Ways {
             self.update_routes()?;
         }
         Ok(())
+    }
+
+    /// Whether the ways to Doorman are dead ends when it is suddenly gone.
+    pub fn end_dead(&self, are_dead: bool) -> io::Result<()> {
+        if self.has_dead_ends.swap(are_dead, Ordering::Relaxed) == are_dead { Ok(()) } else { self.update_routes() }
     }
 
     /// What Doorman can do now, and what keeps it from more. It changes at once.
@@ -239,7 +248,8 @@ impl Ways {
         for route in own.iter().filter(|route| !route.is_own_network && !wanted.contains(&route.prefix)) {
             interfaces::remove_route(route.prefix, self.index, None)?;
         }
-        Ok(())
+        let is_wanted = self.has_dead_ends.load(Ordering::Relaxed) && matches!(access, Access::Open | Access::Closed);
+        set_dead_ends(if is_wanted { &wanted } else { &[] })
     }
 
     /// The adapters over which connections would leave without Doorman, for IPv4 and IPv6. The filters of others are about
@@ -372,8 +382,16 @@ impl Ways {
         for (server, way) in vpn_servers.drain().filter_map(|(server, made)| Some((server, made?))) {
             remove_way(server, way)?;
         }
+        set_dead_ends(&[])?;
         result
     }
+}
+
+/// These, and no others, also of those from before a crash.
+pub fn set_dead_ends(wanted: &[Prefix]) -> io::Result<()> {
+    let there = interfaces::dead_ends()?;
+    wanted.iter().filter(|prefix| !there.contains(prefix)).try_for_each(|prefix| interfaces::add_dead_end(*prefix))?;
+    there.iter().filter(|prefix| !wanted.contains(prefix)).try_for_each(|prefix| interfaces::remove_dead_end(*prefix))
 }
 
 fn remove_way(server: IpAddr, way: Way) -> io::Result<()> {
