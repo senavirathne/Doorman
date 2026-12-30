@@ -35,8 +35,10 @@ fn main() {
     let words: Vec<String> = env::args().skip(1).collect();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     match words[..] {
-        ["ask", token, flags, text] => ask(token, flags, text),
-        ["prompt", flags, text] => prompt(u32::from_str_radix(flags, 16).unwrap(), text),
+        ["ask", token, flags, error, text] => ask(token, flags, error, text),
+        ["prompt", flags, error, text] => {
+            prompt(u32::from_str_radix(flags, 16).unwrap(), error.parse().unwrap(), &text.replace("|", "\n"))
+        }
         ["who"] => unsafe {
             let mut token = null_mut();
             OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut token);
@@ -50,7 +52,7 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-fn prompt(flags: u32, text: &str) {
+fn prompt(flags: u32, error: u32, text: &str) {
     let (caption, text) = (wide("Doorman"), wide(text));
     let info = CREDUI_INFOW {
         cbSize: size_of::<CREDUI_INFOW>() as u32,
@@ -62,7 +64,7 @@ fn prompt(flags: u32, text: &str) {
     let (mut package, mut blob, mut length) = (0, null_mut(), 0);
     unsafe {
         let result = CredUIPromptForWindowsCredentialsW(
-            &info, 0, &mut package, null(), 0, &mut blob, &mut length, null_mut(), flags,
+            &info, error, &mut package, null(), 0, &mut blob, &mut length, null_mut(), flags,
         );
         if result != 0 {
             println!("error {result}");
@@ -114,7 +116,7 @@ fn token_for(kind: &str, session: u32) -> HANDLE {
     }
 }
 
-fn ask(kind: &str, flags: &str, text: &str) {
+fn ask(kind: &str, flags: &str, error: &str, text: &str) {
     unsafe {
         let session = WTSGetActiveConsoleSessionId();
         say!("session {session}");
@@ -132,7 +134,7 @@ fn ask(kind: &str, flags: &str, text: &str) {
         start.dwFlags = STARTF_USESTDHANDLES;
         (start.hStdOutput, start.hStdError) = (write, write);
         let program = env::current_exe().unwrap();
-        let mut line = wide(&format!("\"{}\" prompt {flags} \"{text}\"", program.display()));
+        let mut line = wide(&format!("\"{}\" prompt {flags} {error} \"{text}\"", program.display()));
         let mut process: PROCESS_INFORMATION = zeroed();
         let result = CreateProcessAsUserW(
             token, null(), line.as_mut_ptr(), null(), null(), 1, CREATE_NO_WINDOW, null(), null(), &start, &mut process,

@@ -1,29 +1,47 @@
 import subprocess
 
+
+def picture(name, quality=45):
+    ppm = lab.work / "screen.ppm"
+    lab.qmp("screendump", filename=str(ppm))
+    time.sleep(0.4)
+    subprocess.run(["convert", ppm, "-quality", str(quality), lab.work / "screen.webp"], check=True)
+    lab.pictures.append((name, (lab.work / "screen.webp").read_bytes()))
+    print(f"[picture {name}]", flush=True)
+
+
+lab.picture = picture  # smaller ones
 shell("cargo", "build", "--release", "--target", "x86_64-pc-windows-gnu", cwd="look/approval")
-lab.run("Stop-Process -Name look -ErrorAction SilentlyContinue", quiet=True)
+lab.run("Stop-Process -Name look, cmd, conhost -ErrorAction SilentlyContinue", quiet=True)
 lab.give("look/approval/target/x86_64-pc-windows-gnu/release/look.exe")
-lab.run("& C:\\trial\\look.exe who; whoami; Get-Process explorer | Format-Table Id, SessionId")
+Path(work / "files" / "desk.ps1").write_text("""
+Set-ItemProperty 'HKCU:\\Control Panel\\Desktop' WallPaper ''
+Set-ItemProperty 'HKCU:\\Control Panel\\Colors' Background '40 80 120'
+Add-Type 'using System.Runtime.InteropServices; public class Desk { [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d); }'
+[Desk]::SystemParametersInfo(20, 0, '', 3)
+""")
+lab.run("curl.exe --silent --output C:\\trial\\desk.ps1 http://192.168.100.1:8000/desk.ps1", quiet=True)
+lab.as_user("powershell.exe", "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\\trial\\desk.ps1")
+time.sleep(5)
 
 
-def ask(name, token, flags, answer):
-    """Starts the question, takes a picture, and answers it with the keyboard."""
+def ask(name, flags, error, text, answer):
     print(f"\n==== {name}")
-    lab.run(f"Remove-Item C:\\trial\\ask.txt -ErrorAction SilentlyContinue; Start-Process C:\\trial\\look.exe 'ask {token} {flags} \"Let Mail connect to every address, for an hour\"' -WindowStyle Hidden", 60, quiet=True)
-    time.sleep(6)
+    lab.run(f"Remove-Item C:\\trial\\ask.txt -ErrorAction SilentlyContinue; Start-Process C:\\trial\\look.exe 'ask system {flags} {error} \"{text}\"' -WindowStyle Hidden", 60, quiet=True)
+    time.sleep(4)
     lab.picture(name)
-    lab.run("Get-Process | Where-Object SessionId -gt 0 | Where-Object Name -match 'look|Cred|consent' | Format-Table Name, Id, SessionId, @{ n = 'User'; e = { (Get-CimInstance Win32_Process -Filter \"ProcessId = $($_.Id)\" | Invoke-CimMethod -MethodName GetOwner).User } }")
-    lab.type(answer)
-    time.sleep(1)
-    lab.picture(name + "-typed")
-    lab.type("\n")
-    time.sleep(5)
+    lab.type(answer + "\n")
+    time.sleep(3)
     lab.run("Get-Content C:\\trial\\ask.txt; Stop-Process -Name look -ErrorAction SilentlyContinue")
-    lab.key("esc")
-    time.sleep(1)
 
 
-for token in "system", "linked", "high", "user":
-    for flags in ("100", "200", "0") if token == "system" else ("200",):
-        ask(f"{token}-{flags}", token, flags, "Only-For-Tests-1")
-ask("system-1100", "system", "1100", "Only-For-Tests-1")
+ask("wrong", "100", "0", "Doorman is trying to block curl everywhere.", "not-this-one")
+ask("again", "100", "1326", "Doorman is trying to block curl everywhere.", "Only-For-Tests-1")
+lines = "|".join(f"{number}. block Google Chrome at example{number}.com and www.example{number}.com until 18:00" for number in range(1, 13))
+ask("long", "100", "0", f"Doorman is trying to make these 12 changes:|{lines}||Asked by claude, Terminal", "Only-For-Tests-1")
+
+lab.key("meta_l", "r")
+time.sleep(2)
+lab.type("ms-settings:signinoptions\n")
+time.sleep(8)
+lab.picture("sign-in options")
