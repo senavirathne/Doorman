@@ -40,8 +40,6 @@ use self::processes::Running;
 
 /// The programs of VPNs that need help to reach their server. All others make a route to it themselves.
 const VPNS: [&str; 1] = [r"C:\Program Files\WireGuard\wireguard.exe"];
-/// As in most networks.
-const MTU: u32 = 1500;
 
 struct ThisPc {
     network: Arc<Network>,
@@ -241,7 +239,6 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
     let settings = Settings {
         vpns: VPNS.map(String::from).to_vec(),
         quic_refuser: Some(quic.local_addr()?),
-        mtu: MTU,
         folder: records.clone(),
         ..Settings::default()
     };

@@ -36,6 +36,10 @@ use crate::routes::{Prefix, Way, ways_out};
 const ADAPTER: u128 = 0x2c9e1b74_31d5_4c0e_8f0a_5b1f6d9a7e01;
 /// In bytes, for packets that wait in the adapter.
 const ROOM: u32 = 8 << 20;
+/// So large a packet between an app and Doorman can be. On the internet, that is 1,500 bytes, but these never leave the PC. Fewer
+/// and larger ones are less work, and Windows doesn't split what an app sends over UDP. With the largest ones that are possible,
+/// uploads were slow at times.
+const MTU: u32 = 9000;
 /// So many threads at most wait for a server to answer. There are 512 for all that has to wait, and the rest goes on.
 const MOST_WAITING_THREADS: usize = 256;
 /// The adapter's own addresses. The next one after each is the guest's.
@@ -51,7 +55,6 @@ pub struct Settings {
     pub is_strict: bool,
     /// Gets what apps send over QUIC, and refuses it. So they use TCP instead, where Doorman sees the site.
     pub quic_refuser: Option<SocketAddr>,
-    pub mtu: u32,
     /// Where Doorman keeps what it has to remember. Only administrators may change anything there.
     pub folder: PathBuf,
 }
@@ -107,7 +110,7 @@ impl Network {
         let start = Instant::now();
         Filters::take_place()?;
         let adapter = Arc::new(Adapter::create(&library()?, "Doorman", ADAPTER, ROOM)?);
-        set_up(&adapter, ADDRESSES, settings.mtu)?;
+        set_up(&adapter, ADDRESSES, MTU)?;
         let ways = Ways::new(adapter.luid(), settings.only.clone(), settings.vpns.clone(), &settings.folder)?;
         let ways = Arc::new(ways);
         let calls = Calls::new(adapter.clone(), ways.clone(), runtime.clone(), settings.quic_refuser);

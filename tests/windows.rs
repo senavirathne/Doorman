@@ -638,6 +638,21 @@ fn counts_calls_and_games() {
     wait_until(|| counted() == before + 102_800);
 }
 
+/// Some phones begin a call with one that is too large for a packet of the internet. On its way there, it gets split, but
+/// Doorman has to see it whole.
+#[test]
+#[ignore = "takes over the network"]
+fn a_large_packet_of_an_app_gets_through() {
+    let _doorman = Doorman::start("");
+    let app: AppPath = this_program().parse().unwrap();
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    socket.send_to(&[7; 4000], "203.0.113.8:5060").unwrap(); // nobody has this address
+    wait_until(|| {
+        let activity = Activity::read(ACTIVITY_SOCKET).unwrap();
+        activity.places.iter().any(|place| place.data.app == app && place.data.today >= 4028)
+    });
+}
+
 /// It answers everybody.
 const TIME_SERVER: &str = "162.159.200.123:123";
 

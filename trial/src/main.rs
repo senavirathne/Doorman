@@ -26,7 +26,7 @@ Only on Windows, and only for administrators:
 trial world <Mbit/s> <delay in ms> <seconds>
     a network with these servers, for 198.18.0.0/15 and 2001:db8::/32
 trial run [--only <prefix>] [--block-app <path>] [--block-site <name>] [--limit <name or path>=<Mbit/s>]
-          [--vpn <path>] [--block-unknown] [--strict] [--refuse-quic] [--mtu <bytes>] [--log <file>]
+          [--vpn <path>] [--block-unknown] [--strict] [--refuse-quic] [--log <file>]
           [--turns <seconds>] [--seconds <number>]
     Doorman with Wintun, which is on and off in turns if somebody wants that
 trial service [the same options]
@@ -164,7 +164,6 @@ mod on_windows {
 
     fn settings(words: &[String]) -> Result<firewall::Settings, Box<dyn Error>> {
         let mut settings = firewall::Settings::default();
-        settings.network.mtu = 1500;
         settings.network.folder = env::current_exe()?.with_file_name("");
         let mut words = words.iter();
         while let Some(option) = words.next() {
@@ -175,7 +174,6 @@ mod on_windows {
                 "--block-site" => settings.rules.blocked_sites.push(value()?.clone()),
                 "--limit" => settings.rules.limits.push(value()?.parse()?),
                 "--vpn" => settings.network.vpns.push(value()?.clone()),
-                "--mtu" => settings.network.mtu = value()?.parse()?,
                 "--seconds" => settings.time = Some(seconds(value()?)?),
                 "--turns" => settings.turns = Some(seconds(value()?)?),
                 "--log" => log::to_file(value()?.as_ref())?,
