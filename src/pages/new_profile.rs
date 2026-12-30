@@ -34,7 +34,7 @@ impl<D: Desktop> Pages<D> {
         })
     }
 
-    /// Any, the one that this Mac uses now, and those that other profiles have.
+    /// Any, the network that this Mac is on now, and those that other profiles have.
     fn connections_to_choose(&self, profiles: &[Profile], query: &Query) -> Html {
         let here = self.desktop.routers().first().copied();
         let chosen = query.get::<Router>("router");
@@ -52,13 +52,13 @@ impl<D: Desktop> Pages<D> {
             h2 { "Internet connection" }
             (choice(None, "Any internet connection", "You choose when to use the profile, or you give it times in the schedule."))
             @if let Some(here) = here.filter(|_| !is_known) {
-                (choice(Some(here), "This internet connection", "Doorman switches to the profile at once, and whenever this Mac has this connection."))
+                (choice(Some(here), "This internet connection", "Doorman switches to the profile at once, and whenever this Mac is on this network."))
                 input.its-name type="text" name="network" maxlength="64" placeholder="Its name, such as Home"
                     aria-label="Name of this internet connection" value=[query.text("network")];
             }
             @for (profile, Network { router, name }) in known(profiles) {
                 @let explanation = if here == Some(*router) {
-                    format!("This Mac has it now. Doorman switches to the profile at once, instead of {profile}.")
+                    format!("This Mac is on this network now. Doorman switches to the profile at once, instead of {profile}.")
                 } else {
                     format!("Doorman switches to the profile there, instead of {profile}.")
                 };
