@@ -3142,10 +3142,17 @@ async fn the_last_second_of_a_day_belongs_to_that_day() {
     app.write_all(b"hello").await.unwrap();
     app.read_exact(&mut [0; 50_000]).await.unwrap();
     *setup.mac.now.lock().unwrap() = on(LAST_OF_JANUARY.next());
-    tokio::time::sleep(Duration::from_millis(1_300)).await;
-    let log = setup.log(2).await;
-    let days: Vec<_> = log.iter().map(|line| (line.start.day.day, line.received, line.max_speed > 0)).collect();
-    assert_eq!(days, [(31, 50_000, true), (1, 0, false)]);
+    let expected = [(31, 50_000, true), (1, 0, false)];
+    let mut days = Vec::new();
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let log = setup.log(2).await;
+        days = log.iter().map(|line| (line.start.day.day, line.received, line.max_speed > 0)).collect();
+        if days == expected {
+            return;
+        }
+    }
+    panic!("expected {expected:?}, got {days:?}");
 }
 
 /// A program that keeps one connection open for weeks is worth knowing about.
