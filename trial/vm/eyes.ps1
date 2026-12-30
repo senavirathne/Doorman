@@ -46,8 +46,8 @@ while ($true) {
     if (-not (Test-Path "$folder\ask")) { continue }
     $lines = [Collections.Generic.List[string]]::new()
     foreach ($window in $element::RootElement.FindAll('Children', $all)) {
-        if ($window.Current.ClassName -notin $interesting) { continue }
         $lines.Add("== $($window.Current.ClassName) $($window.Current.Name)")
+        if ($window.Current.ClassName -notin $interesting) { continue }
         $using = $wanted.Activate()
         try { $things = $window.FindAll('Descendants', $all) } catch { $lines.Add("failed: $_"); continue } finally { $using.Dispose() }
         foreach ($thing in $things) {

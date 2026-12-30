@@ -5,8 +5,10 @@ folder also has the files for Windows: Doorman's programs, `WebView2Loader.dll` 
 import sys
 import time
 
-from checks import check, finish, title
+from checks import check, failed, finish, title
 from person import HIDDEN_ICONS, MENU, QUESTION, SIGN_IN, TASKBAR, WINDOW, Person
+
+FILES_DIALOG = QUESTION  # Windows gives all dialogs the same class
 
 HOME = r"C:\Program Files\Doorman"
 DOORMAN = rf"& '{HOME}\doorman.exe'"
@@ -90,6 +92,18 @@ def show_icon(person):
 def command(person, words):
     """In a terminal of the person, without the rights of an administrator."""
     person.as_user("cmd.exe", f'/c ""{HOME}\\doorman.exe" {words}"')
+
+
+def scroll_to(person, name):
+    """Turns the wheel over the page in the window until the person sees this."""
+    page = next(thing for thing in person.look() if thing.window == WINDOW)
+    person.point(page.x + page.width // 4, page.y)
+    for _ in range(30):
+        if person.find(name, seconds=0, window=WINDOW):
+            person.scroll(1)  # it can have been at the edge
+            return
+        person.scroll(3)
+        time.sleep(0.3)
 
 
 def is_asked(person, seconds=10):
@@ -208,6 +222,7 @@ def try_ai(person):
     person.key("meta_l", "n")
     check("a notification says so", person.sees("has restricted chat", 5))
     person.picture("notification")
+    person.describe()
     person.key("esc")
     command(person, f'block "{GAME}" open.test')
     check("any other app needs an approval", is_asked(person))
@@ -216,6 +231,31 @@ def try_ai(person):
     command(person, "undo")
     time.sleep(3)
     check("undo takes it back, without an approval", not has_rule(person, f"block {CHAT} open.test"))
+
+
+def try_files(person):
+    title("Files and the clipboard")
+    start_menu(person)
+    person.click_on("Advanced", window=WINDOW)
+    person.click_on("Add an app…", window=WINDOW)
+    check("the dialog to choose an app comes", person.find("", {"Dialog"}, 10, FILES_DIALOG))
+    person.type(f"{GAME}\n")
+    sign_in(person)
+    check("the app that someone has chosen is on the list", person.find("game", {"CheckBox"}, 10, WINDOW))
+    person.click_on("Settings", window=WINDOW)
+    scroll_to(person, "Save to a file…")
+    person.click_on("Save to a file…", window=WINDOW)
+    check("the dialog to save the state comes", person.find("", {"Dialog"}, 10, FILES_DIALOG))
+    person.type("C:\\Users\\Public\\state.txt\n")
+    time.sleep(2)
+    check("the file is there", "Saved by Doorman" in person.run("Get-Content C:\\Users\\Public\\state.txt -TotalCount 1", 30, quiet=True))
+    person.click_on("Terminal and AI", window=WINDOW)
+    person.click_on("Copy the instructions", window=WINDOW)
+    time.sleep(1)
+    person.as_user("conhost.exe", "--headless powershell.exe -NoProfile -Command Get-Clipboard -Raw > C:\\Users\\Public\\copied.txt")
+    time.sleep(3)
+    check("the instructions for an AI are in the clipboard",
+          "doorman" in person.run("Get-Content C:\\Users\\Public\\copied.txt -Raw", 30, quiet=True))
 
 
 def try_state(person):
@@ -256,15 +296,17 @@ def try_costs(person):
     check("less than 0.5 % of one processor", len(shares) == 2 and sum(shares) < 0.5)
 
 
-TRIALS = try_icon, try_window, try_menu, try_question, try_limit, try_ai, try_state, try_costs
+TRIALS = try_icon, try_window, try_menu, try_question, try_limit, try_ai, try_files, try_state, try_costs
 
 
 def try_all(person, trials=TRIALS):
     for trial in trials:
+        before = len(failed)
         try:
             trial(person)
         except Exception as error:  # the next one can still work
             check(f"{trial.__name__}: {error!r}", False)
+        if len(failed) > before:
             person.look()
             person.describe()
             person.picture(trial.__name__)
