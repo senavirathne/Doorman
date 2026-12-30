@@ -1,4 +1,4 @@
-# Only for now: how can the PC get its pages while it shares its connection with a phone, and Doorman runs?
+# Only for now: can a policy for Doorman's program lead its connections out of a card that forwards?
 name: Look
 
 on:
@@ -13,33 +13,21 @@ concurrency:
   group: look-${{ github.sha }}
 
 jobs:
-  share:
-    runs-on: windows-2025
+  look:
+    name: ${{ matrix.machine }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { machine: windows-2025, wintun: amd64 }
+          - { machine: windows-11-arm, wintun: arm64 }
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+      - run: cargo build --release
+        working-directory: look
       - run: cargo build --bin doorman
-      - run: trial/get-wintun.ps1 amd64 target/debug/
+      - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/debug/
       - run: look/look.ps1
         timeout-minutes: 7
-
-  hotspot:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      WORK: /mnt/windows
-    steps:
-      - uses: actions/checkout@v6
-      - name: Prepare
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup &
-          sudo mkdir -p "$WORK" && sudo chown "$USER" "$WORK"
-          trial/vm/prepare.sh "$WORK"
-          wait; cp look/test.py trial/vm/test.py
-      - name: Build
-        working-directory: trial
-        run: |
-          rustup target add x86_64-pc-windows-gnu
-          cargo build --release --target x86_64-pc-windows-gnu
-          cp target/x86_64-pc-windows-gnu/release/doorman-trial.exe facts.ps1 common.ps1 pause.ps1 measure.ps1 "$WORK/files/"
-      - run: python3 -u trial/vm/test.py "$WORK" hotspot
