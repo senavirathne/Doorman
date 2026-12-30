@@ -174,6 +174,7 @@ In both cases, GitHub builds what gets signed, and a person approves each versio
 
 - **An encrypted name (ECH)** hides the site. Doorman then shows an unknown site.
 - **While the PC shares its connection,** such as with Windows' mobile hotspot, Doorman can't filter sites. It steps aside: the internet goes on, blocked apps stay blocked, and it says why. The devices at the hotspot go past Doorman in any case. [There is a way to solve this later.](windows-details.md#what-this-means-for-the-design)
+- **An app that insists on one network card,** such as a torrent program with that setting, gets nowhere on the internet. It would go around Doorman.
 - **After installing Doorman next to a VPN whose service keeps the first place,** sites can't be blocked while that VPN is on, until Windows starts again.
 - **With several ways out at once,** such as a company's VPN next to the usual network, the stricter answer counts. An app that is only blocked in public networks is then blocked everywhere, if one of the two is public.
 - **Code of another firewall in the filter** can't be copied. Doorman then steps aside if it blocks the way.

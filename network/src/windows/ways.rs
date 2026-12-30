@@ -152,7 +152,7 @@ impl Ways {
     }
 
     pub fn tell_that_they_lead_back(&self) {
-        self.tell_once("this PC passes on what other devices send, as at a mobile hotspot. Until that ends", "");
+        self.tell_once("Windows ignores which network card Doorman uses, as in a mobile hotspot. Until that ends", "");
     }
 
     fn tell_once(&self, reason: &str, details: &str) {

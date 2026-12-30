@@ -739,43 +739,46 @@ fn blocks_apps_while_others_shut_it_out() {
     wait_until(is_with_doorman);
 }
 
-/// While the PC shares its connection, as at a mobile hotspot, Windows ignores through which card a program wants to connect.
-/// Doorman's own connections would come back to it then, so it steps aside.
+/// While the PC is a mobile hotspot, its network card forwards what other devices send. Then Windows ignores through which card
+/// a program wants to connect. Doorman's own connections would come back to it, so it steps aside.
 #[test]
 #[ignore = "takes over the network"]
-fn steps_aside_while_the_pc_passes_on_what_others_send() {
+fn steps_aside_while_windows_ignores_the_card() {
     let doorman = Doorman::start(&format!("block {CURL} *\nblock * example.org"));
     assert!(!loads_with_dotnet("https://example.org"));
-    let router = Forwarding::start();
-    let is_told = |line: &str| line.starts_with("this PC passes on what other devices send");
-    assert!(iter::from_fn(|| doorman.log.recv_timeout(Duration::from_secs(20)).ok()).any(|line| is_told(&line)));
-    assert!(loads_with_dotnet("https://example.com"), "the others go on, without Doorman");
-    assert!(!loads_with_curl("https://example.com"), "the rules for apps still count");
-    drop(router);
-    wait_until(|| !loads_with_dotnet("https://example.org"));
-    assert!(loads_with_dotnet("https://example.com"));
+    for option in ["Forwarding", "WeakHostSend"] {
+        let card = CardWith::new(option);
+        let is_told = |line: &str| line.starts_with("Windows ignores which network card Doorman uses");
+        assert!(iter::from_fn(|| doorman.log.recv_timeout(Duration::from_secs(20)).ok()).any(|line| is_told(&line)));
+        assert!(loads_with_dotnet("https://example.com"), "the others go on, without Doorman");
+        assert!(!loads_with_curl("https://example.com"), "the rules for apps still count");
+        drop(card);
+        wait_until(|| !loads_with_dotnet("https://example.org"));
+        assert!(loads_with_dotnet("https://example.com"));
+    }
 }
 
-/// The network card that leads to the internet passes on what other devices send, until this is dropped.
-struct Forwarding(String);
+/// The network card that leads to the internet has this option until the value is dropped.
+struct CardWith {
+    option: &'static str,
+    card: String,
+}
 
-impl Forwarding {
-    fn start() -> Self {
+impl CardWith {
+    fn new(option: &'static str) -> Self {
         let best = "(Get-NetRoute 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1).InterfaceAlias";
-        let card = Self(powershell(best).trim().to_string());
-        card.set("Enabled");
-        card
+        let it = Self { option, card: powershell(best).trim().to_string() };
+        it.set("Enabled");
+        it
     }
 
-    fn set(&self, forwarding: &str) {
-        let card = &self.0;
-        powershell(&format!(
-            "Set-NetIPInterface -InterfaceAlias '{card}' -AddressFamily IPv4 -Forwarding {forwarding}"
-        ));
+    fn set(&self, state: &str) {
+        let Self { option, card } = self;
+        powershell(&format!("Set-NetIPInterface -InterfaceAlias '{card}' -AddressFamily IPv4 -{option} {state}"));
     }
 }
 
-impl Drop for Forwarding {
+impl Drop for CardWith {
     fn drop(&mut self) {
         self.set("Disabled");
     }

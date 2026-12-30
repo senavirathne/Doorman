@@ -12,7 +12,7 @@ const VPN: u32 = 7;
 
 fn route(prefix: &str, interface: u32, metric: u32) -> Route {
     let prefix = prefix.parse().unwrap();
-    Route { prefix, interface, metric, is_own_network: false, is_ignored: false, forwards: false, router: None }
+    Route { prefix, interface, metric, is_own_network: false, is_ignored: false, is_weak: false, router: None }
 }
 
 fn prefixes(texts: &[&str]) -> Vec<Prefix> {
@@ -237,16 +237,16 @@ fn some_adapters_lead_out() {
 
 /// Such as while the PC shares its connection with a phone.
 #[test]
-fn doorman_comes_back_to_itself_over_an_adapter_that_forwards() {
-    let forwarding = |route: Route| Route { forwards: true, ..route };
+fn doorman_comes_back_to_itself_if_nobody_can_choose_an_adapter() {
+    let weak = |route: Route| Route { is_weak: true, ..route };
     let leads_back = |routes: &[Route]| lead_back(routes, &to_cover(routes));
     let (ethernet, wifi) = (route("0.0.0.0/0", ETHERNET, 25), route("0.0.0.0/0", WIFI, 50));
     assert!(!leads_back(&[ethernet, wifi]));
-    assert!(leads_back(&[forwarding(ethernet), wifi]));
-    assert!(!leads_back(&[ethernet, forwarding(wifi)]), "nothing leaves there now");
-    assert!(!leads_back(&[ethernet, forwarding(own_network("192.168.137.0/24", WIFI))]), "the phone is there");
+    assert!(leads_back(&[weak(ethernet), wifi]));
+    assert!(!leads_back(&[ethernet, weak(wifi)]), "nothing leaves there now");
+    assert!(!leads_back(&[ethernet, weak(own_network("192.168.137.0/24", WIFI))]), "the phone is there");
     let vpn = [route("0.0.0.0/1", VPN, 5), route("128.0.0.0/1", VPN, 5)];
-    assert!(!leads_back(&[&[forwarding(ethernet)][..], &vpn].concat()), "everything leaves through the VPN");
+    assert!(!leads_back(&[&[weak(ethernet)][..], &vpn].concat()), "everything leaves through the VPN");
 }
 
 /// The connections that are open when somebody switches Doorman off still go through its adapter, because they have its
