@@ -1,5 +1,6 @@
 """What the tasks for the laboratory share."""
 
+import base64
 import subprocess
 import time
 from pathlib import Path
@@ -103,6 +104,46 @@ class Tools:
 
     def says(self):
         return self.lab.run("Get-Content C:\\Users\\Public\\out.txt", 30)
+
+    def open_eyes(self):
+        """From now on, `look` works."""
+        self.give(Path("look/eyes.ps1"), "C:\\trial")
+        self.lab.run("Remove-Item C:\\Users\\Public\\eyes -Recurse -Force -ErrorAction SilentlyContinue", 30, quiet=True)
+        self.lab.as_user("conhost.exe", "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\trial\\eyes.ps1")
+        self.lab.run("""
+        foreach ($i in 1..100) { if (Test-Path C:\\Users\\Public\\eyes\\ready) { 'the eyes are open'; break }; Start-Sleep -Milliseconds 200 }
+        """, 40)
+
+    def look(self):
+        """What is on the screen: the kind, the state, the name and the middle of each thing."""
+        said = self.lab.run("""
+        $folder = 'C:\\Users\\Public\\eyes'
+        New-Item "$folder\\ask" | Out-Null
+        foreach ($i in 1..200) { if (-not (Test-Path "$folder\\ask")) { break }; Start-Sleep -Milliseconds 50 }
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes("$folder\\answer.txt"))
+        """, 40, quiet=True)
+        lines = base64.b64decode(said.strip()).decode("utf-8-sig").splitlines()
+        self.windows = [line for line in lines if line.startswith(("==", "failed"))]
+        things = [line.split("|", 6) for line in lines if line.count("|") >= 6]
+        return [(kind, state, name, int(x) + int(w) // 2, int(y) + int(h) // 2) for kind, state, x, y, w, h, name in things]
+
+    def tell(self, *kinds):
+        """Prints what is on the screen."""
+        things = self.look()
+        print("\n".join(self.windows))
+        print(" · ".join(f"{name}{'' if state in ('', 'NotSupported') else ' [' + state + ']'}" for kind, state, name, *_ in things if not kinds or kind in kinds))
+
+    def click_on(self, name, kinds=("Button", "Hyperlink", "CheckBox", "RadioButton", "MenuItem", "TabItem", "ListItem", "Edit"), button="left"):
+        """Clicks on the first thing with this name."""
+        start = time.time()
+        while time.time() < start + 15:
+            for kind, _, its_name, x, y in self.look():
+                if kind in kinds and name in its_name:
+                    self.lab.click(x, y, button)
+                    print(f"[click on {its_name!r} at {x}, {y}]")
+                    return
+            time.sleep(0.5)
+        raise AssertionError(f"there is no {name!r}")
 
     def show_icon(self):
         """Windows hides new icons beside the clock until someone drags them out."""
