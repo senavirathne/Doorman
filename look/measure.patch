@@ -1,0 +1,31 @@
+diff --git a/trial/measure.ps1 b/trial/measure.ps1
+index 863d7d8..65a5472 100644
+--- a/trial/measure.ps1
++++ b/trial/measure.ps1
+@@ -19,7 +19,10 @@ if ($firewall) {
+     New-Service Doorman -BinaryPathName "`"$firewall`" --rules `"$rules`" run" -StartupType Manual | Out-Null
+ }
+ 
++function Say([string]$what) { if ($env:HEARTBEAT) { Set-Content $env:HEARTBEAT $what } }
++
+ function Start-Doorman {
++    Say 'starts Doorman'
+     if (-not $firewall) { return Start-Trial doorman (@('run') + $scope + '--seconds', 200) }
+     & $firewall start
+     if ($LASTEXITCODE) { throw "Doorman doesn't start" }
+@@ -28,6 +31,7 @@ function Start-Doorman {
+ 
+ # Says what Doorman itself has lost, as far as it says that.
+ function Stop-Measured($doorman) {
++    Say 'stops Doorman'
+     if (-not $firewall) {
+         Stop-Doorman $doorman
+         Write-Host "Doorman's own losses: $((Get-Log | Select-String '^stopped').Line -replace "stopped`t")"
+@@ -38,6 +42,7 @@ function Stop-Measured($doorman) {
+ }
+ 
+ function Measure-Without {
++    Say "measures $(if ($doorman) { 'with' } else { 'without' }) Doorman"
+     & $measure measure 198.18.0.10 5 @options | ConvertFrom-Json
+     if ($LASTEXITCODE) {
+         if ($doorman -and -not $firewall) { Get-Log | Select-Object -Last 12 | Write-Host }
