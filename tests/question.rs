@@ -366,6 +366,13 @@ fn on_windows_only_a_sign_in_counts() {
     }
 }
 
+#[test]
+fn the_dialog_for_a_password_has_whole_sentences() {
+    let text = |by: &str| asked_by(&["profile", "Travel"], by).unwrap().for_password(false).unwrap();
+    assert_eq!(text(""), "Doorman is trying to use the profile “Travel”.");
+    assert_eq!(text("/opt/claude"), "Doorman is trying to use the profile “Travel”.\n\nAsked by claude.");
+}
+
 /// Such as when somebody looks into the log.
 #[test]
 fn nobody_sees_what_someone_has_typed() {

@@ -91,12 +91,13 @@ pub fn numbered(sentences: &[String]) -> String {
 }
 
 impl Question {
-    /// Where macOS asks for the password of an administrator instead. It shows no list, so people need to have read that.
+    /// Where macOS asks for the password of an administrator instead, and for the sign-in dialog of Windows. They show no list, so
+    /// people need to have read that.
     pub fn for_password(&self, has_shown_list: bool) -> Result<String, String> {
         if self.list.is_some() && !has_shown_list {
             return Err("That is too much for one question. Make fewer changes at once.".to_string());
         }
-        Ok(format!("Doorman is trying to {}.", self.text))
+        Ok(format!("Doorman is trying to {}.", self.text.replace("\n\n", ".\n\n")))
     }
 
     /// For the answer to an alert that lasts.
