@@ -11,6 +11,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::iter;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -21,8 +22,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, Days, LocalStream, Log, LoggedConnection, PlaceUse, Router,
-    Signer, Site, Unverified,
+    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, Days, Log, LoggedConnection, PlaceUse, Router, Signer, Site,
+    Unverified,
 };
 use doorman_network::windows::filter::{Condition, Direction, Filters, Verdict};
 use doorman_network::windows::{Essential, Rights, Token, interfaces, wide};
@@ -323,15 +324,18 @@ fn an_administrator_sees_the_connections_without_rights() {
     assert!(!activity.recent.is_empty());
 }
 
-/// Such as the child of an administrator, with an account of their own.
+/// Such as the child of an administrator, with an account of their own. A program can leave out what Doorman's own programs check
+/// before they ask.
 #[test]
 #[ignore = "takes over the network"]
 fn nobody_else_sees_them() {
+    const READ_AND_WRITE: u32 = 0x12_019b; // as Doorman's programs do
     let _doorman = Doorman::start("");
     assert_loads("https://example.com");
     let child = Account::new("doorman-child");
     let answer = as_user(child.token(), || {
-        let mut firewall = LocalStream::connect(ACTIVITY_SOCKET).unwrap();
+        let pipe = format!(r"\\.\pipe\{ACTIVITY_SOCKET}");
+        let mut firewall = fs::File::options().access_mode(READ_AND_WRITE).open(pipe).unwrap();
         writeln!(firewall, "activity").unwrap();
         let mut answer = String::new();
         let _ = firewall.read_to_string(&mut answer); // Windows calls this end a broken pipe, or no error

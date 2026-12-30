@@ -8,13 +8,13 @@ use super::overview::{
     Entry, HOSTS_SHOWN, Overview, PlaceEntry, SiteEntry, blinking_dot, calls_icon, icon, is_high, marked, named, usage,
 };
 use super::speed::QUALITIES;
-use super::{EVERYTHING, brief, decision, example, mode_switch, problem_note, quit_link, state, why};
+use super::{EVERYTHING, brief, decision, example, mode_switch, problem_note, protection_note, quit_link, state, why};
 use crate::data_use::CALLS;
 use crate::{Action, App, Connection, Destination, End, Host, Mode, Rule, Speed, command_line, size};
 
 impl Overview<'_> {
     pub(super) fn menu(&self, problem: Option<&str>) -> Html {
-        let Overview { profiles, settings, now, off, limits, bytes, speed, apps, macos, .. } = self;
+        let Overview { profiles, settings, now, off, protection, limits, bytes, speed, apps, macos, .. } = self;
         let (data, unit) = (settings.menu_data, settings.speed_unit);
         let in_use = profiles.iter().find(|profile| profile.is_in_use).map(|profile| profile.name.to_string());
         let in_use = in_use.as_deref().unwrap_or("Off");
@@ -39,7 +39,7 @@ impl Overview<'_> {
                         }
                     }
                 }
-                @if let Some(off) = off { (off.note(self.timetable, *now, true)) }
+                @if let Some(off) = off { (off.note(self.timetable, *now, true)) } @else { (protection_note(protection)) }
                 @if let Some(problem) = problem { (problem_note(problem)) }
                 @if let Some(answer) = self.answer_about_profile() { p.state { (answer) } }
                 (self.other_answer())

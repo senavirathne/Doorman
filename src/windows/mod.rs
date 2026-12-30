@@ -24,17 +24,19 @@ use std::time::Duration;
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Countries, Country, DirectRule, Download, Firewall, Flow,
     Hostname, ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems, Profiles,
-    Question, Range, Router, RulesFile, Server, Signer, Stopped, System, WayOut, note_problems, problems_path,
-    records_path, refuse_quic, rules_path,
+    Protection, Question, Range, Router, RulesFile, Server, Signer, Stopped, System, WayOut, note_problems,
+    problems_path, records_path, refuse_quic, rules_path,
 };
 use doorman_network::packet::{Ends, Protocol};
 use doorman_network::routes::Prefix;
 use doorman_network::windows::{
-    Blocked, Direct, Essential, Exchange, Look, Network, Opening, Program, Settings, Stop, interfaces,
+    Access, Blocked, Direct, Essential, Exchange, Look, Network, Obstacle, Opening, Program, Settings, State, Stop,
+    interfaces,
 };
 use tokio::io::DuplexStream;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::runtime::Runtime;
+use tokio::sync::watch;
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
 use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
@@ -282,6 +284,7 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
         noting.note_blocked(with_socket.unwrap_or(app), ends.destination, is_udp);
     });
     runtime.spawn(essential(restrict_direct(firewall.clone(), network.clone())));
+    runtime.spawn(essential(watch_protection(firewall.clone(), network.state())));
     runtime.spawn(essential(answer_requests(firewall.clone())));
     runtime.spawn(essential(firewall.clone().watch()));
     runtime.spawn(essential(firewall.clone().watch_flows()));
@@ -306,6 +309,38 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
 async fn essential<T>(part: impl Future<Output = T>) -> T {
     let _essential = Essential;
     part.await
+}
+
+/// Tells people when something keeps the connections of apps from Doorman, and when that is over. Some of it only lasts a moment,
+/// such as when a VPN connects.
+async fn watch_protection(firewall: Arc<Firewall<ThisPc>>, mut state: watch::Receiver<State>) {
+    const LONGEST_MOMENT: Duration = Duration::from_secs(5);
+    loop {
+        let protection = protection(&state.borrow_and_update());
+        let has_changed = match protection {
+            Protection::Everything => false,
+            _ => timeout(LONGEST_MOMENT, state.changed()).await.is_ok(),
+        };
+        if !has_changed {
+            firewall.note_protection(protection);
+            if state.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+fn protection(State { access, obstacle }: &State) -> Protection {
+    let obstacle = match obstacle {
+        Some(Obstacle::Filter(name)) => doorman::Obstacle::Program(name.clone()),
+        Some(Obstacle::Forwarding) => doorman::Obstacle::Sharing,
+        None => doorman::Obstacle::Unknown,
+    };
+    match access {
+        Access::Open | Access::Off => Protection::Everything,
+        Access::Aside => Protection::OnlyApps(obstacle),
+        Access::Closed => Protection::Nothing(obstacle),
+    }
 }
 
 /// Not everything passes Doorman, such as what goes to devices nearby. So Windows' own filter gets the rules for it: whenever

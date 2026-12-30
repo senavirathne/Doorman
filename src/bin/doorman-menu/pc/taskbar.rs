@@ -18,6 +18,8 @@ use super::theme::is_taskbar_dark;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum State {
     On,
+    /// Something keeps Doorman from some of its work.
+    Limited,
     Off,
 }
 
@@ -58,6 +60,7 @@ impl Icon {
     fn tell(&self, message: NOTIFY_ICON_MESSAGE) {
         let (name, picture) = match self.state.get() {
             State::On => ("Doorman", 10),
+            State::Limited => ("Doorman can do less right now", 12),
             State::Off => ("Doorman is off", 14),
         };
         let mut about = NOTIFYICONDATAW {

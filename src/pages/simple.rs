@@ -15,8 +15,8 @@ use super::speed::QUALITIES;
 use super::terminal::undo;
 use super::warnings::count;
 use super::{
-    Desktop, EVERYTHING, Pages, Query, brief, decision, example, in_use, mode_switch, percent, problem_note, quit_link,
-    schedule, state, why,
+    Desktop, EVERYTHING, Pages, Query, brief, decision, example, in_use, mode_switch, percent, problem_note,
+    protection_note, quit_link, schedule, state, why,
 };
 use crate::data_use::CALLS;
 use crate::limit::Stage;
@@ -187,6 +187,7 @@ impl Simple<'_> {
     fn notes(&self) -> Html {
         html! {
             @if let Some(off) = self.overview.off { (off.note(self.overview.timetable, self.overview.now, self.is_menu)) }
+            @else { (protection_note(&self.overview.protection)) }
             @if let Some(problem) = &self.problem { (problem_note(problem)) }
             (self.overview.other_answer())
             @for use_of_limit in &self.overview.limits {

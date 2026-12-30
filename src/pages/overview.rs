@@ -12,7 +12,8 @@ use super::{Desktop, EVERYTHING, Listed, Off, Pages, in_use, percent, state};
 use crate::data_use::CALLS;
 use crate::{
     Action, Activity, App, AppPath, Choice, DataUse, Destination, Host, LimitUse, MenuData, Moment, PlaceUse, Profile,
-    RecentConnection, Rules, Settings, Site, Speed, SpeedLimit, SpeedUnit, StreamingAddress, Timetable, size,
+    Protection, RecentConnection, Rules, Settings, Site, Speed, SpeedLimit, SpeedUnit, StreamingAddress, Timetable,
+    size,
 };
 
 /// Of an app, those that use data.
@@ -36,6 +37,7 @@ pub(super) struct Overview<'a> {
     pub(super) now: Moment,
     /// Why nothing applies now.
     pub(super) off: Option<Off>,
+    pub(super) protection: Protection,
     pub(super) limits: Vec<LimitUse>,
     /// All apps together, in the time that the user has chosen.
     pub(super) bytes: u64,
@@ -215,6 +217,7 @@ impl<D: Desktop> Pages<D> {
             settings,
             now: self.desktop.now(),
             off,
+            protection: activity.protection.clone(),
             limits: if has_profile { activity.limits.clone() } else { Vec::new() },
             bytes: activity.data.iter().map(|app| data.of(app)).sum(),
             speed: activity.data.iter().map(|app| app.speed).sum(),

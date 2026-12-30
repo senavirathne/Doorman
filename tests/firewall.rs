@@ -14,10 +14,11 @@ use doorman::{
     Action, Activity, AiApps, Answer, AppPath, BlockedApps, BlocklistStatus, Connection, Country, DataUse, Day, DayUse,
     Days, Difference, Download, Downloaded, Firewall, Flow, Hostname, KeepLog, Kind, LimitEnded, LimitUse, ListAddress,
     ListName, ListSource, ListsInUse, LocalClient, LocalListener, LocalStream, Log, LogLimit, LogNotice, LogSize,
-    LoggedConnection, MailAddress, Moment, Network, NewLimit, News, NotChanged, OS, OlderConnection, Origin, OwnLists,
-    PC, Part, PlaceUse, Profiles, Proxies, ProxyName, ProxyTest, Purpose, Question, REPORT_ADDRESS, Router, RulesFile,
-    Scope, Server, Settings, Signer, Site, Snapshot, Snapshots, Stopped, StreamingSites, Subject, System, Unverified,
-    WarningKind, WayOut, command_line, connect_from, read_text, summarize, uninstalled_text, user_folder, usual_source,
+    LoggedConnection, MailAddress, Moment, Network, NewLimit, News, NotChanged, OS, Obstacle, OlderConnection, Origin,
+    OwnLists, PC, Part, PlaceUse, Profiles, Protection, Proxies, ProxyName, ProxyTest, Purpose, Question,
+    REPORT_ADDRESS, Router, RulesFile, Scope, Server, Settings, Signer, Site, Snapshot, Snapshots, Stopped,
+    StreamingSites, Subject, System, Unverified, WarningKind, WayOut, command_line, connect_from, read_text, summarize,
+    uninstalled_text, user_folder, usual_source,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, copy_bidirectional, duplex};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
@@ -1455,6 +1456,21 @@ impl Setup {
         if is_on { profiles.switch_on() } else { profiles.switch_off() }.unwrap();
         timeout(Duration::from_secs(3), state.wait_for(|state| *state == is_on)).await.unwrap().unwrap();
     }
+}
+
+/// On Windows, such as while a VPN shuts Doorman out. The menu gets to know it at once, or when it starts later.
+#[tokio::test]
+async fn tells_when_it_can_do_less() {
+    let setup = Setup::new("allow * *", None, &[]).await;
+    let mut news = setup.news().await;
+    let less = Protection::OnlyApps(Obstacle::Program("Mullvad VPN".to_string()));
+    setup.firewall.note_protection(less.clone());
+    setup.firewall.note_protection(less.clone());
+    assert_eq!(news.recv().await, Some(News::Protection(less.clone())));
+    assert_eq!(setup.activity().await.protection, less);
+    setup.firewall.note_protection(Protection::Everything);
+    assert_eq!(news.recv().await, Some(News::Protection(Protection::Everything)), "it has said the first only once");
+    assert_eq!(setup.activity().await.protection, Protection::Everything);
 }
 
 #[tokio::test]

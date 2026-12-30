@@ -40,10 +40,10 @@ use crate::{
     Action, Activity, AiChanges, App, AppPath, Automatic, BlockedApps, ByAi, Changes, Choice, Command, Connection,
     Contact, Country, Day, Days, Destination, DirectRule, Download, End, Flow, Host, Hostname, Limit, LimitEnded,
     LimitUse, ListAddress, ListsInUse, LocalClient, LocalListener, LogLimit, LoggedConnection, MailAddress, Moment,
-    News, NotChanged, OlderConnection, OwnLists, Part, Paused, Profiles, Proxies, Proxy, ProxyName, ProxyPlace,
-    ProxyTest, Question, REPORT_ADDRESS, Reason, RecentConnection, Router, Rule, Rules, RulesFile, Signer, Site, Step,
-    Stopped, StreamingSites, Undo, Warning, WayOut, http_path, http_request, icon_in_header, image_type, proxies_text,
-    requested_host, uninstalled_text, without_details,
+    News, NotChanged, OlderConnection, OwnLists, Part, Paused, Profiles, Protection, Proxies, Proxy, ProxyName,
+    ProxyPlace, ProxyTest, Question, REPORT_ADDRESS, Reason, RecentConnection, Router, Rule, Rules, RulesFile, Signer,
+    Site, Step, Stopped, StreamingSites, Undo, Warning, WayOut, http_path, http_request, icon_in_header, image_type,
+    proxies_text, requested_host, uninstalled_text, without_details,
 };
 
 /// How long Doorman waits for an app to speak, until it connects to the server. In some protocols, such as SMTP, the server
@@ -257,6 +257,7 @@ pub struct Firewall<S> {
     proxy_addresses: Mutex<HashMap<ProxyName, Vec<SocketAddr>>>,
     /// Of those that didn't work the last time.
     proxy_problems: Mutex<BTreeMap<ProxyName, String>>,
+    protection: Mutex<Protection>,
     session: Mutex<Session>,
     log: Mutex<ConnectionLog>,
     profiles: Profiles,
@@ -423,6 +424,7 @@ impl<S: System> Firewall<S> {
             proxies,
             proxy_addresses: Mutex::default(),
             proxy_problems: Mutex::default(),
+            protection: Mutex::default(),
             session: Mutex::default(),
             log,
             profiles,
@@ -784,10 +786,25 @@ impl<S: System> Firewall<S> {
     }
 
     /// Goes on until the client leaves.
+    /// Something keeps the connections of apps from Doorman, or no longer does. People get to know it at once.
+    pub fn note_protection(&self, protection: Protection) {
+        let before = mem::replace(&mut *self.protection.lock().unwrap(), protection.clone());
+        if before != protection {
+            let _ = self.news.send(News::Protection(protection)); // it's fine if nobody listens
+        }
+    }
+
+    fn protection(&self) -> Protection {
+        self.protection.lock().unwrap().clone()
+    }
+
     async fn tell_news(&self, mut client: BufReader<LocalClient>) -> io::Result<()> {
         let mut news = self.news.subscribe();
-        let state = News::Switched(self.is_on());
+        let (state, protection) = (News::Switched(self.is_on()), self.protection());
         client.write_all(format!("{state}\n").as_bytes()).await?;
+        if protection != Protection::Everything {
+            client.write_all(format!("{}\n", News::Protection(protection)).as_bytes()).await?;
+        }
         loop {
             let first = tokio::select! {
                 first = news.recv() => first.map_err(io::Error::other)?,
@@ -863,7 +880,9 @@ impl<S: System> Firewall<S> {
                 let questions = self.open_questions();
                 let problems = self.proxy_problems.lock().unwrap();
                 let problems = problems.iter().map(|(name, problem)| format!("the proxy {name}: {problem}")).collect();
-                (Vec::new(), Activity { questions, recent, data, places, session, limits, problems }.to_string())
+                let protection = self.protection();
+                let activity = Activity { questions, recent, data, places, session, limits, problems, protection };
+                (Vec::new(), activity.to_string())
             }
         };
         for (day, file) in files {

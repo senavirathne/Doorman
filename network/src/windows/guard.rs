@@ -11,6 +11,7 @@ use super::copies::{Copies, Others};
 use super::filter::{Condition, Direction, Filters, RULES, Verdict};
 use super::interfaces;
 use super::network::{Settings, nobody};
+use super::state::Access;
 use super::token::Token;
 use crate::log;
 use crate::name_servers::QUESTIONS;
@@ -100,20 +101,6 @@ struct Situation {
     /// Windows asks each of them through the adapter that it belongs to, such as one of a company's VPN.
     name_servers: Vec<IpAddr>,
     restrictions: Restrictions,
-}
-
-/// How apps get to Doorman.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Access {
-    /// Each app that others let through.
-    Open,
-    /// Somebody blocks the way, such as a kill switch that came first, or Doorman itself has none. So it steps aside, and
-    /// only blocks apps. The internet goes on as without it.
-    Aside,
-    /// The same in strict mode. Nothing gets out.
-    Closed,
-    /// Nobody needs Doorman now.
-    Off,
 }
 
 /// The highest level decides.

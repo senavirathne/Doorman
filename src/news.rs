@@ -9,13 +9,15 @@ use form_urlencoded::Serializer;
 
 use crate::{
     AiChange, App, AppPath, Choice, End, Invalid, LimitUse, LocalStream, LogNotice, Moment, ProfileName, Profiles,
-    Reason, Rule, Switch, Warning, size,
+    Protection, Reason, Rule, Switch, Warning, size,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
     /// Whether a profile is in use. This comes first, and then each time that it changes.
     Switched(bool),
+    /// Doorman can do less than before, or everything again.
+    Protection(Protection),
     /// Once a day about each app.
     Blocked(BlockedApps),
     Paused(Paused),
@@ -79,6 +81,7 @@ impl News {
         };
         let (address, title, text) = match self {
             Self::Switched(_) => return None,
+            Self::Protection(protection) => ("?".to_string(), protection.title().to_string(), protection.text()),
             Self::Blocked(apps) => (of_app(apps.0.first()?), apps.title(), apps.text(&profiles.current().ok()?)),
             Self::Paused(paused) => {
                 let address = if let App::At(app) = &paused.0.app { of_app(app) } else { "?".to_string() };
@@ -189,6 +192,8 @@ impl FromStr for News {
     fn from_str(text: &str) -> Result<Self, Invalid> {
         if let "on" | "off" = text {
             Ok(Self::Switched(text == "on"))
+        } else if let Some(protection) = text.strip_prefix("protection ") {
+            protection.parse().map(Self::Protection)
         } else if let Some(paused) = text.strip_prefix("paused ") {
             paused.parse().map(Self::Paused)
         } else if let Some(usage) = text.strip_prefix("limit-ended ") {
@@ -212,6 +217,7 @@ impl fmt::Display for News {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::Switched(is_on) => formatter.write_str(if *is_on { "on" } else { "off" }),
+            Self::Protection(protection) => write!(formatter, "protection {protection}"),
             Self::Blocked(apps) => apps.fmt(formatter),
             Self::Paused(paused) => write!(formatter, "paused {paused}"),
             Self::LimitEnded(LimitEnded(usage)) => write!(formatter, "limit-ended {usage}"),

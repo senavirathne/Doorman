@@ -63,7 +63,7 @@ use crate::report::Lines;
 use crate::{
     ACTIVITY_SOCKET, Action, Activity, App, AppPath, BlocklistStatus, Choice, Connection, Countries, DayUse, Days,
     Destination, Dismissed, End, Host, Kind, LogSize, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles,
-    Router, Rule, RuleUses, Rules, Subject, Tallies, Timetable, command_line, typed_site, user_folder,
+    Protection, Router, Rule, RuleUses, Rules, Subject, Tallies, Timetable, command_line, typed_site, user_folder,
 };
 
 /// What the window needs from the system. What the firewall says comes the same way everywhere, and tests have their own.
@@ -739,6 +739,15 @@ impl Off {
                     )))
                 }
             }
+        }
+    }
+}
+
+/// While something keeps Doorman from some of its work.
+fn protection_note(protection: &Protection) -> Html {
+    html! {
+        @if *protection != Protection::Everything {
+            p.problem role="alert" { strong { (protection.title()) } " " (protection.text()) }
         }
     }
 }

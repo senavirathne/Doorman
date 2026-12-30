@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::{env, process};
@@ -56,6 +56,9 @@ pub struct App {
     window: Frame,
     browser: OnceCell<Browser>,
     tidings: Receiver<Tidings>,
+    /// What the firewall has said last.
+    is_on: Cell<bool>,
+    is_complete: Cell<bool>,
     /// Windows sends this message when the taskbar is new.
     new_taskbar: u32,
 }
@@ -122,7 +125,8 @@ impl App {
         listen(sender, menu.frame.handle);
         // SAFETY: the text ends with a 0.
         let new_taskbar = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-        Ok(Rc::new(Self { menu, window, browser: OnceCell::new(), tidings, new_taskbar }))
+        let (browser, yes) = (OnceCell::new(), || Cell::new(true));
+        Ok(Rc::new(Self { menu, window, browser, tidings, is_on: yes(), is_complete: yes(), new_taskbar }))
     }
 
     /// It starts when someone wants to see the first page.
@@ -182,10 +186,25 @@ impl App {
     /// Something has happened in another thread.
     fn hear(self: &Rc<Self>, tidings: Tidings) {
         match tidings {
-            Tidings::Switched(is_on) => self.menu.icon.show(if is_on { State::On } else { State::Off }),
+            Tidings::Switched(is_on) => {
+                self.is_on.set(is_on);
+                self.show_state();
+            }
+            Tidings::IsComplete(is_complete) => {
+                self.is_complete.set(is_complete);
+                self.show_state();
+            }
             Tidings::Clicked(page) => self.show_window(&page),
             Tidings::Settings => self.follow_settings(),
         }
+    }
+
+    fn show_state(&self) {
+        self.menu.icon.show(match (self.is_on.get(), self.is_complete.get()) {
+            (false, _) => State::Off,
+            (true, false) => State::Limited,
+            (true, true) => State::On,
+        });
     }
 
     /// Someone has changed something, such as with `doorman set pin on`.

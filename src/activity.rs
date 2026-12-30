@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use crate::words::PC;
-use crate::{Action, DataUse, Invalid, LimitUse, LocalStream, Moment, PlaceUse, Rule};
+use crate::{Action, DataUse, Invalid, LimitUse, LocalStream, Moment, PlaceUse, Protection, Rule};
 
 const LIMIT: usize = 200;
 /// So long a connection is new, in seconds. Many apps try again after a few of them, and count as trying all the time.
@@ -31,6 +31,7 @@ pub struct Activity {
     pub limits: Vec<LimitUse>,
     /// Why some connections fail, such as `the proxy work: nothing answers at 127.0.0.1:1080`.
     pub problems: Vec<String>,
+    pub protection: Protection,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +111,7 @@ impl FromStr for Activity {
                 Some(("session", start)) => activity.session = Some(start.parse()?),
                 Some(("limit", limit)) => activity.limits.push(limit.parse()?),
                 Some(("problem", problem)) => activity.problems.push(problem.to_string()),
+                Some(("protection", protection)) => activity.protection = protection.parse()?,
                 _ => activity.recent.push(line.parse()?),
             }
         }
@@ -125,7 +127,11 @@ impl fmt::Display for Activity {
         self.places.iter().try_for_each(|place| writeln!(formatter, "at {place}"))?;
         self.session.iter().try_for_each(|start| writeln!(formatter, "session {start}"))?;
         self.limits.iter().try_for_each(|limit| writeln!(formatter, "limit {limit}"))?;
-        self.problems.iter().try_for_each(|problem| writeln!(formatter, "problem {problem}"))
+        self.problems.iter().try_for_each(|problem| writeln!(formatter, "problem {problem}"))?;
+        if self.protection == Protection::Everything {
+            return Ok(());
+        }
+        writeln!(formatter, "protection {}", self.protection)
     }
 }
 

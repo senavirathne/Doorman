@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use std::{fs, io, mem};
 
+use tokio::sync::watch;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     CancelMibChangeNotify2, MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
@@ -20,7 +21,7 @@ use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 
 use super::apps::Program;
-use super::guard::Access;
+use super::state::{Access, Obstacle, State};
 use super::{check, interfaces, names, profiles};
 use crate::log;
 use crate::log::problem;
@@ -68,10 +69,9 @@ pub struct Ways {
     announced: Mutex<Vec<IpAddr>>,
     /// And whether open connections stay with Doorman although new ones go around it, for IPv4 and IPv6.
     access: Mutex<(Access, [bool; 2])>,
+    state: watch::Sender<State>,
     /// Whether one of Doorman's own connections has come back to it since the last change of the networks.
     has_come_back: AtomicBool,
-    /// Whether it is in the log who blocks this access.
-    was_told: AtomicBool,
     changes: Changes,
     /// Somebody has changed a filter.
     doubt: Event,
@@ -91,8 +91,8 @@ impl Ways {
             names: RwLock::default(),
             announced: Mutex::default(),
             access: Mutex::new((Access::Aside, [false; 2])), // until somebody says that Doorman is ready
+            state: watch::Sender::new(State { access: Access::Aside, obstacle: None }),
             has_come_back: AtomicBool::new(false),
-            was_told: AtomicBool::new(false),
             changes: Changes::new()?,
             doubt: Event::new()?,
         };
@@ -147,7 +147,7 @@ impl Ways {
         let stay = if matches!(access, Access::Aside | Access::Off) { open } else { [false; 2] };
         let before = mem::replace(&mut *self.access.lock().unwrap(), (access, stay));
         if before.0 != access {
-            self.was_told.store(false, Ordering::Relaxed);
+            self.state.send_replace(State { access, obstacle: None });
         }
         if before != (access, stay) {
             let rest = if stay == [false; 2] { "" } else { ", but not for open connections" };
@@ -157,23 +157,34 @@ impl Ways {
         Ok(())
     }
 
-    /// If Doorman can't do anything about it.
-    pub fn tell_who_blocks(&self, filter: &str) {
-        self.tell_once("another program shuts Doorman out. Until that ends or Windows starts again", filter);
+    /// What Doorman can do now, and what keeps it from more. It changes at once.
+    pub fn state(&self) -> watch::Receiver<State> {
+        self.state.subscribe()
     }
 
-    pub fn tell_that_they_lead_back(&self) {
-        self.tell_once("Windows ignores which network card Doorman uses, as in a mobile hotspot. Until that ends", "");
-    }
-
-    fn tell_once(&self, reason: &str, details: &str) {
+    /// Only the first one that it finds counts, until the access changes.
+    pub fn note_obstacle(&self, obstacle: Obstacle) {
         let rest = match self.access() {
             Access::Aside => "Doorman only blocks apps, and can't filter sites",
             Access::Closed => "nothing gets out",
             Access::Open | Access::Off => return,
         };
-        if !self.was_told.swap(true, Ordering::Relaxed) {
-            problem(&format!("{reason}, {rest}"), details);
+        let (reason, details) = match &obstacle {
+            Obstacle::Filter(name) => {
+                ("another program shuts Doorman out. Until that ends or Windows starts again", name.clone())
+            }
+            Obstacle::Forwarding => (
+                "Windows ignores which network card Doorman uses, as in a mobile hotspot. Until that ends",
+                String::new(),
+            ),
+        };
+        let is_new = self.state.send_if_modified(|state| {
+            let is_new = state.obstacle.is_none();
+            state.obstacle.get_or_insert(obstacle);
+            is_new
+        });
+        if is_new {
+            problem(&format!("{reason}, {rest}"), &details);
         }
     }
 

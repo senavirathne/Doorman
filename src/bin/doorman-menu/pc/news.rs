@@ -7,7 +7,8 @@ use std::time::Duration;
 use std::{fs, io, mem, thread};
 
 use doorman::{
-    ACTIVITY_SOCKET, Dismissed, Moment, News, Notice, Profiles, Settings, Warning, Warnings, rules_path, user_folder,
+    ACTIVITY_SOCKET, Dismissed, Moment, News, Notice, Profiles, Protection, Settings, Warning, Warnings, rules_path,
+    user_folder,
 };
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
@@ -34,6 +35,8 @@ const PICTURE: &[u8] = include_bytes!("../../../../App/Windows/Doorman.png");
 pub enum Tidings {
     /// Whether a profile is in use.
     Switched(bool),
+    /// Whether Doorman can do all of its work.
+    IsComplete(bool),
     /// Someone has clicked a notification, which leads to this page.
     Clicked(String),
     /// Someone has changed them, maybe with the command.
@@ -61,13 +64,16 @@ fn listen_to_firewall(tell: &Tell) {
     let _ = introduce();
     let mut shown = HashMap::new();
     loop {
-        let _ = News::watch(ACTIVITY_SOCKET, |news| match news {
-            News::Switched(is_on) => tell(Tidings::Switched(is_on)),
-            News::Warning(warning) if !is_wanted(&warning) => {}
-            news => {
-                let notice = news.notice(&Profiles::new(rules_path()), Moment::now());
-                let _ = notice.map(|notice| show(notice, tell, &mut shown));
+        tell(Tidings::IsComplete(true)); // the firewall says at first if it isn't
+        let _ = News::watch(ACTIVITY_SOCKET, |news| {
+            match &news {
+                News::Switched(is_on) => tell(Tidings::Switched(*is_on)),
+                News::Protection(protection) => tell(Tidings::IsComplete(*protection == Protection::Everything)),
+                News::Warning(warning) if !is_wanted(warning) => return,
+                _ => {}
             }
+            let notice = news.notice(&Profiles::new(rules_path()), Moment::now());
+            let _ = notice.map(|notice| show(notice, tell, &mut shown));
         });
         tell(Tidings::Switched(false)); // because the firewall has stopped
         thread::sleep(RETRY_INTERVAL);

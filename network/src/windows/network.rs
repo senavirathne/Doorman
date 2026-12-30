@@ -12,7 +12,7 @@ use std::{env, io, iter, thread};
 use tokio::io::{AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::runtime::Handle;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 use tokio::task::spawn_blocking;
 
 use super::apps::{Look, Program};
@@ -20,9 +20,10 @@ use super::calls::{Calls, Exchange};
 use super::copies::ChangeWatch;
 use super::essential::Essential;
 use super::filter::{Decided, Filters, Watch, name_of};
-use super::guard::{Access, Blocking, Direct, Guard, Restrictions, UDP};
+use super::guard::{Blocking, Direct, Guard, Restrictions, UDP};
 use super::interfaces;
 use super::pings::Pings;
+use super::state::{Access, Obstacle, State};
 use super::stop::Stop;
 use super::ways::Ways;
 use super::wintun::{self, Adapter};
@@ -129,6 +130,11 @@ impl Network {
         self.wish(|wishes| wishes.restrictions.blocked_apps = apps);
     }
 
+    /// What Doorman can do now. The first value only counts once `run` is ready.
+    pub fn state(&self) -> watch::Receiver<State> {
+        self.ways.state()
+    }
+
     /// What the apps exchange over UDP through Doorman right now, such as in calls. QUIC isn't there if somebody refuses it.
     pub fn exchanges(&self) -> Vec<Exchange> {
         self.calls.list()
@@ -231,7 +237,7 @@ impl Network {
                 guard.restrict(access, restrictions, &ways.others(), ways.name_servers())?;
             }
             if lead_back {
-                ways.tell_that_they_lead_back();
+                ways.note_obstacle(Obstacle::Forwarding);
             }
             Ok(())
         };
@@ -241,7 +247,7 @@ impl Network {
             let Some(filter) = decided.filter else { return };
             if decided.ends.destination == nobody(ADDRESSES[0]) {
                 if let Ok(by) = name_of(filter) {
-                    telling.ways.tell_who_blocks(&by);
+                    telling.ways.note_obstacle(Obstacle::Filter(by));
                 }
             } else if telling.blocking.has(filter) && !telling.calls.have(decided.ends) {
                 telling.tell_about(&decided, &told); // but not about calls that `exchanges` has

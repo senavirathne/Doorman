@@ -203,6 +203,23 @@ fn adds_a_profile_uses_it_and_removes_it() {
     assert!(page.contains("<h1>Default</h1>") && link(&page, "Zug nach Zürich").is_none());
 }
 
+/// On Windows, a VPN or a hotspot can keep the connections of apps from Doorman.
+#[test]
+fn says_when_doorman_can_do_less() {
+    let line = "protection only-apps program Mullvad VPN";
+    let note = "Doorman can only block apps now Mullvad VPN keeps apps from Doorman.";
+    let advanced = FakeDesktop::new("less", "allow * *", &[line]);
+    let simple = FakeDesktop::simple("less-simple", "allow * *", &[line]);
+    for (mac, address) in [&advanced, &simple].iter().flat_map(|mac| ["", "?menu"].map(|address| (mac, address))) {
+        let page = texts(&mac.open(&format!("doorman://window/{address}"))).join(" ");
+        assert!(page.contains(note), "{address}: {page}");
+    }
+    let off = texts(&advanced.click(&advanced.open("doorman://window/?menu"), "Off")).join(" ");
+    assert!(off.contains("Doorman is off") && !off.contains("only block"), "nobody expects more then: {off}");
+    let complete = FakeDesktop::new("all", "allow * *", &[]);
+    assert!(!complete.open("doorman://window/").contains("only block"));
+}
+
 /// That is one of the choices, wherever there are profiles.
 #[test]
 fn no_profile_means_that_doorman_is_off() {

@@ -7,7 +7,7 @@ use maud::{Html, html};
 
 use super::{
     Desktop, EVERYTHING, KINDS, Listed, Off, Page, Pages, Query, brief, decision, explanation, limit, mode_switch,
-    navigation, opposite, pause, problem_note, speed, state, title,
+    navigation, opposite, pause, problem_note, protection_note, speed, state, title,
 };
 use crate::data_use::CALLS;
 use crate::{
@@ -61,6 +61,7 @@ impl<D: Desktop> Pages<D> {
                 }
                 @if let Some(problem) = &problem { (problem_note(problem)) }
                 @if let Some(off) = off { (off.note(&self.timetable(&profiles)?, now, false)) }
+                @else { (protection_note(&activity.protection)) }
                 div.kinds role="radiogroup" {
                     @for kind in KINDS {
                         a role="radio" aria-checked=(kind == shown.kind) href=(shown.link(&[("kind", &kind.to_string())])) {

@@ -44,6 +44,7 @@ mod problem_report;
 mod problems;
 mod profiles;
 mod prompts;
+mod protection;
 mod proxy;
 mod question;
 mod quic;
@@ -116,6 +117,7 @@ pub use problem_report::{Facts, Link, MailAddress, ProblemReport, REPORT_ADDRESS
 pub use problems::{Problems, note_problems, without_details};
 pub use profiles::{Choice, Kind, Profile, Profiles, UnknownKind};
 pub use prompts::{Prompt, prompts_text};
+pub use protection::{Obstacle, Protection};
 pub use proxy::{Proxies, Proxy, ProxyPlace, ProxyRule, ProxyTest};
 pub use question::{Ask, Question, numbered};
 pub use quic::refuse_quic;
