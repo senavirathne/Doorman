@@ -74,8 +74,8 @@ jobs:
       - uses: actions/checkout@v6
       - run: cargo test --release --test many_rules -- --ignored --nocapture
       - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/release/
-      - run: cargo test --release --test windows -- --ignored --nocapture is_fast
-        timeout-minutes: 5
+      - run: cargo test --release --test windows -- --ignored --test-threads 1 --nocapture is_fast
+        timeout-minutes: 8
 
   # The measurements of the trial, with the firewall itself.
   measure:

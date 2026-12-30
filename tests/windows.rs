@@ -516,6 +516,29 @@ fn is_fast_and_uses_little() {
     assert!(idle < 0.5, "{shares:?}");
 }
 
+/// A real network card hands over much at once, which the simulated line of the other measurements doesn't. With small packets
+/// between apps and Doorman, GitHub's ARM machine got 1.6 Gbit/s at most, and 4 without Doorman.
+#[test]
+#[ignore = "takes over the network"]
+fn is_fast_with_a_real_download() {
+    const IMAGE_OF_WINDOWS: &str = "https://go.microsoft.com/fwlink/?linkid=2289031";
+    let gigabits = || {
+        let first_gigabyte = ["--location", "--max-time", "60", "--range", "0-999999999", "--output", "NUL"];
+        let speed = curl(&[&first_gigabyte[..], &["--write-out", "%{speed_download}", IMAGE_OF_WINDOWS]].concat());
+        speed.trim().parse::<f64>().unwrap() * 8.0 / 1e9
+    };
+    let best = || iter::repeat_with(gigabits).take(3).fold(0.0, f64::max);
+    let without = best();
+    let doorman = Doorman::start("");
+    let before = doorman.processor_time();
+    let with = best();
+    let seconds = (doorman.processor_time() - before).as_secs_f64() / 3.0;
+    eprintln!(
+        "a gigabyte comes with {with:.1} Gbit/s, and {without:.1} without Doorman, which takes {seconds:.1} s of a core"
+    );
+    assert!(with > without * 0.6, "{with} {without}"); // the server isn't always as fast
+}
+
 /// The profiles of a test, which go with it.
 struct Profile;
 
