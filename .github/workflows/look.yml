@@ -1,4 +1,4 @@
-# Only for now: where are small packets held up during a download at 1000 Mbit/s with Doorman?
+# Only for now: how large should the packets between apps and Doorman be?
 name: Look
 
 on:
@@ -19,9 +19,10 @@ jobs:
       fail-fast: false
       matrix:
         machine: [windows-11-arm]
-        number: [1, 2, 3]
+        number: [1, 2]
         include:
           - { machine: windows-2025, number: 1 }
+          - { machine: windows-2025, number: 2 }
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 30
     env:
@@ -33,4 +34,5 @@ jobs:
       - run: trial/get-wintun.ps1 $env:KIND target/release/
       - run: cargo build --release --manifest-path trial/Cargo.toml
       - run: trial/get-wintun.ps1 $env:KIND
-      - run: look/queue.ps1 6
+      - run: look/queue.ps1 5
+      - run: cargo test --test windows -- --ignored --test-threads 1 --nocapture large_packet
