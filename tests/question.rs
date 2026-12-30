@@ -385,4 +385,7 @@ fn it_names_only_the_programs_next_to_the_command() {
     let by = "/bin/zsh < /opt/claude < /bin/bash < /opt/agent < /Applications/Terminal.app/Contents/MacOS/Terminal < /opt/more";
     let text = asked_by(&["off"], by).unwrap().text;
     assert!(text.ends_with("\n\nAsked by claude, agent, Terminal"), "{text}");
+    let on_windows = r"C:\Program Files\Git\bin\bash.exe < C:\Tools\claude.exe < C:\Windows\System32\cmd.exe < C:\Tools\WindowsTerminal.exe";
+    let text = asked_by(&["off"], on_windows).unwrap().text;
+    assert!(text.ends_with("\n\nAsked by claude.exe, WindowsTerminal.exe"), "{text}");
 }

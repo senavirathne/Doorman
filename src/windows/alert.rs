@@ -19,7 +19,8 @@ pub fn ask(alert: &Alert, is_settled: &dyn Fn() -> bool) -> Option<Answer> {
 /// Shows a notice that stays until someone closes it, or until it is over. Doesn't wait for that.
 pub fn tell(title: &str, text: &str, is_over: Box<dyn Fn() -> bool + Send>) {
     let Ok(program) = env::current_exe().unwrap_or_default().display().to_string().parse() else { return };
-    let notice = Alert { title: title.to_string(), text: text.to_string(), program, choices: Vec::new() };
+    let title = title.trim_start_matches("Doorman: ").to_string(); // the dialog has that name already
+    let notice = Alert { title, text: text.to_string(), program, choices: Vec::new() };
     thread::spawn(move || show("notice", &notice).map(|dialog| dialog.answer(None, &*is_over)));
 }
 

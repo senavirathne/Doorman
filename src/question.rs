@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use form_urlencoded::Serializer;
 
-use crate::ai::SHELLS;
+use crate::ai::is_shell;
 use crate::firewall::random_code;
 use crate::words::{BE_ADMINISTRATOR, OS, PC};
 use crate::{
@@ -200,7 +200,7 @@ impl Ask {
 fn programs(by: &str) -> String {
     const SHOWN: usize = 3;
     let names = short_names(by);
-    let others: Vec<&str> = names.split(", ").filter(|name| !SHELLS.contains(name)).take(SHOWN).collect();
+    let others: Vec<&str> = names.split(", ").filter(|name| !is_shell(name)).take(SHOWN).collect();
     if others.is_empty() { names } else { others.join(", ") }
 }
 

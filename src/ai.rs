@@ -18,8 +18,13 @@ use crate::{
 const NEEDS_PASSWORD: &str = "This needs a password.";
 /// In force at the same time.
 const MOST_CHANGES: usize = 100;
-/// They say little about who runs a command.
-pub(crate) const SHELLS: [&str; 9] = ["sh", "bash", "zsh", "fish", "dash", "login", "env", "xargs", "timeout"];
+
+/// Whether the name of a program says little about who runs a command.
+pub(crate) fn is_shell(program: &str) -> bool {
+    let name = program.strip_suffix(".exe").unwrap_or(program); // on Windows
+    let on_mac = matches!(name, "sh" | "bash" | "zsh" | "fish" | "dash" | "login" | "env" | "xargs" | "timeout");
+    on_mac || matches!(name, "cmd" | "conhost" | "powershell" | "pwsh")
+}
 
 /// The apps that programs may restrict, in a file with a path on each line. Only an administrator can change it.
 pub struct AiApps {
@@ -334,7 +339,7 @@ impl AiChange {
     /// The first one behind it that isn't a shell, such as `claude`.
     pub fn program(&self) -> String {
         let names = short_names(&self.by);
-        let program = names.split(", ").find(|name| !name.is_empty() && !SHELLS.contains(name));
+        let program = names.split(", ").find(|name| !name.is_empty() && !is_shell(name));
         program.unwrap_or("A program").to_string()
     }
 }
