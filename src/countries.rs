@@ -6,8 +6,9 @@ use std::io;
 use std::net::IpAddr;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::OnceLock;
 
-use crate::Invalid;
+use crate::{Invalid, countries_path};
 
 /// Each line has a country's letters, its name, and its outline on a map that is 1000 wide and 440 high. The last
 /// line is for land that no letters stand for. From Natural Earth's countries at 1:110 million, in the public
@@ -55,6 +56,12 @@ pub struct Countries {
 }
 
 impl Countries {
+    /// The table that comes with Doorman. It takes a moment to read, so that happens once, when someone needs it.
+    pub fn shipped() -> &'static Self {
+        static TABLE: OnceLock<Countries> = OnceLock::new();
+        TABLE.get_or_init(|| Self::load(countries_path()).unwrap_or_default())
+    }
+
     pub fn load(table: impl AsRef<Path>) -> io::Result<Self> {
         fs::read(table).map(|table| table.as_slice().into())
     }

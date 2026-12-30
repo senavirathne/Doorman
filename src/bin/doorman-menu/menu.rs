@@ -169,23 +169,18 @@ define_class!(
         /// Someone has clicked a notification.
         #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
         fn open_notification(&self, _: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &DynBlock<dyn Fn()>) {
-            let app = response.notification().request().identifier();
+            let page = response.notification().request().identifier();
             // SAFETY: the method takes a string. macOS doesn't promise that this is the main thread.
-            unsafe { self.performSelectorOnMainThread_withObject_waitUntilDone(sel!(showApp:), Some(&app), false) };
+            unsafe { self.performSelectorOnMainThread_withObject_waitUntilDone(sel!(showPage:), Some(&page), false) };
             done.call(());
         }
     }
 
     impl Controller {
-        /// Shows an app, or the page with this address.
-        #[unsafe(method(showApp:))]
-        fn show_app(&self, app: &NSString) {
-            let app = app.to_string();
-            if app.starts_with('?') {
-                return self.show_window(&app);
-            }
-            let app = form_urlencoded::Serializer::new(String::new()).append_pair("app", &app).finish();
-            self.show_window(&format!("?{app}#clicked"));
+        /// Shows the page with this address.
+        #[unsafe(method(showPage:))]
+        fn show_page(&self, address: &NSString) {
+            self.show_window(&address.to_string());
         }
 
         /// Someone has clicked the door.
@@ -234,11 +229,6 @@ define_class!(
             if popover.isShown() {
                 self.activate(); // macOS's question had the focus
             }
-        }
-
-        #[unsafe(method(openWindow:))]
-        fn open_window(&self, _: Option<&AnyObject>) {
-            self.show_window("");
         }
     }
 );

@@ -1,15 +1,14 @@
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
+use std::sync::LazyLock;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{LazyLock, OnceLock};
 use std::{fs, io, ptr, thread};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
 use doorman::{
-    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, Changes, Connection, Countries, DayUse, Days, Desktop,
-    KnownHost, Log, LogSize, LoggedConnection, Moment, NotChanged, OWN_PAGES, Options, PageAnswer, Pages, Profiles,
-    Question, Router, Settings, Site, Subject, countries_path, image_type, read_text, rules_path,
+    ACTIVITY_SOCKET, AppPath, Changes, Days, Desktop, InBackground, Log, LoggedConnection, Moment, NotChanged, Options,
+    PageAnswer, Pages, Profiles, Question, Settings, Site, Wanted, image_type, read_text, rules_path, wait_for,
 };
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
@@ -25,7 +24,7 @@ use objc2_foundation::{
 use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask, WKWebView, WKWebViewConfiguration};
 
 use super::administrator;
-use super::waiting::{InBackground, wait_for};
+use super::waiting::handle_events;
 
 /// Only root can change it.
 const PROGRAM: &str = "/Library/PrivilegedHelperTools/doorman";
@@ -100,43 +99,16 @@ pub fn load(web_view: &WKWebView, address: &str) {
 
 type Task = ProtocolObject<dyn WKURLSchemeTask>;
 
-/// What an address such as `doorman://window/icon?app=/Applications/Mail.app` is about.
-fn icon_of(address: &str, wanted: &str) -> Option<String> {
-    let (_, query) = address.split_once("/icon?")?;
-    form_urlencoded::parse(query.as_bytes()).find_map(|(key, value)| (key == wanted).then(|| value.into_owned()))
-}
-
-/// The page on the web that a link is about: one of Doorman's own, or one of a company that says what a host is for.
-/// Doorman opens no other address, whatever a page here says.
-fn web_page_of(address: &str) -> Option<Retained<NSURL>> {
-    let (_, query) = address.split_once("/web?")?;
-    let (_, page) = form_urlencoded::parse(query.as_bytes()).find(|(key, _)| key == "page")?;
-    let proofs = KnownHost::all().filter_map(|(_, known)| known.proof);
-    let page = OWN_PAGES.into_iter().chain(proofs).find(|own| *own == page)?;
-    NSURL::URLWithString(&NSString::from_str(page))
-}
-
 /// The folder with the licenses of all that is in this app.
 fn licenses() -> Option<Retained<NSURL>> {
     NSBundle::mainBundle().resourceURL()?.URLByAppendingPathComponent(ns_string!("Licenses"))
-}
-
-/// What a link in the menu asks of the app's delegate, and which page of the window it is about.
-fn action_of(address: &str) -> Option<(Sel, Option<String>)> {
-    let link = address.rsplit_once('/')?.1;
-    match link.split_once('?') {
-        None if link == "open" => Some((sel!(openWindow:), None)),
-        None if link == "pin" => Some((sel!(pinMenu:), None)),
-        Some(("open", page)) => Some((sel!(showApp:), Some(format!("?{page}")))),
-        _ => None,
-    }
 }
 
 /// Has the app's delegate do something, maybe with a page.
 pub fn send(action: Sel, page: Option<&str>, main_thread: MainThreadMarker) {
     let page = page.map(NSString::from_str);
     let page = page.as_deref().map(|page| -> &AnyObject { page });
-    // SAFETY: the delegate has all methods that this is called with. Only `showApp:` uses the page, which is a text.
+    // SAFETY: the delegate has all methods that this is called with. Only `showPage:` uses the page, which is a text.
     unsafe { NSApplication::sharedApplication(main_thread).sendAction_to_from(action, None, page) };
 }
 
@@ -217,29 +189,19 @@ define_class!(
             // SAFETY: this is the main thread.
             let url = unsafe { task.request() }.URL().and_then(|url| url.absoluteString());
             let address = url.map(|url| url.to_string()).unwrap_or_default();
-            if let Some((action, page)) = action_of(&address) {
-                self.answer(task, "text/plain", b"");
-                // Afterwards, because the action can end the web view that waits for this answer.
-                return DispatchQueue::main().exec_async(move || {
-                    let main_thread = MainThreadMarker::new().expect("the main queue runs on the main thread");
-                    send(action, page.as_deref(), main_thread);
-                });
+            match Wanted::by(&address) {
+                Wanted::Window(page) => self.act(task, sel!(showPage:), page),
+                Wanted::Pin => self.act(task, sel!(pinMenu:), String::new()),
+                Wanted::Web(page) => self.open(task, NSURL::URLWithString(&NSString::from_str(page))),
+                Wanted::Licenses => self.open(task, licenses()),
+                Wanted::IconOfSite(site) => find(site, self.icon_request(task)),
+                Wanted::IconOfApp(app) => drop(ICONS.send((app, self.icon_request(task)))), // that thread never ends
+                Wanted::Page => {
+                    // Until this is there, the web view can have left for another page.
+                    let PageAnswer { content_type, body } = self.ivars().pages.open(&address);
+                    self.answer(task, content_type, body.as_bytes());
+                }
             }
-            let page = if address.ends_with("/web?licenses") { licenses() } else { web_page_of(&address) };
-            if let Some(page) = page {
-                NSWorkspace::sharedWorkspace().openURL(&page);
-                return self.answer(task, "text/plain", b"");
-            }
-            if let Some(host) = icon_of(&address, "site").and_then(|site| site.parse().ok()) {
-                return find(Site::of(&host), self.icon_request(task));
-            }
-            if let Some(app) = icon_of(&address, "app") {
-                let _ = ICONS.send((app, self.icon_request(task))); // that thread never ends
-                return;
-            }
-            // Until this is there, the web view can have left for another page.
-            let PageAnswer { content_type, body } = self.ivars().pages.open(&address);
-            self.answer(task, content_type, body.as_bytes());
         }
 
         /// The web view no longer waits.
@@ -256,6 +218,23 @@ impl PageServer {
         let this = Self::alloc(main_thread).set_ivars(Server { pages, waiting: RefCell::default() });
         // SAFETY: this is how an NSObject is created.
         unsafe { msg_send![super(this), init] }
+    }
+
+    /// Has the app's delegate do something, but only after the answer. It can end the web view that waits for that.
+    fn act(&self, task: &Task, action: Sel, page: String) {
+        self.answer(task, "text/plain", b"");
+        DispatchQueue::main().exec_async(move || {
+            let main_thread = MainThreadMarker::new().expect("the main queue runs on the main thread");
+            send(action, Some(&page), main_thread);
+        });
+    }
+
+    /// In the browser, or in Finder.
+    fn open(&self, task: &Task, address: Option<Retained<NSURL>>) {
+        if let Some(address) = address {
+            NSWorkspace::sharedWorkspace().openURL(&address);
+        }
+        self.answer(task, "text/plain", b"");
     }
 
     fn icon_request(&self, task: &Task) -> IconRequest {
@@ -305,9 +284,6 @@ fn response(url: &NSURL, content_type: &str) -> Option<Retained<NSHTTPURLRespons
     )
 }
 
-/// The table takes a moment to read, so it stays.
-static COUNTRIES_TABLE: OnceLock<Countries> = OnceLock::new();
-
 struct Mac(MainThreadMarker);
 
 impl Mac {
@@ -326,14 +302,10 @@ impl Mac {
 }
 
 impl Desktop for Mac {
-    fn activity(&self) -> Option<Activity> {
-        Activity::read(ACTIVITY_SOCKET).ok()
-    }
-
     fn change(&self, words: &[String]) -> Result<bool, String> {
         let request = words.to_vec();
         send(sel!(keepMenuOpen:), None, self.0); // although people click in macOS's question
-        let result = wait_for(move || doorman::change(ACTIVITY_SOCKET, &request), self.0);
+        let result = wait_for(move || doorman::change(ACTIVITY_SOCKET, &request), handle_events(self.0));
         send(sel!(letMenuClose:), None, self.0);
         match result {
             Ok(_) => Ok(true),
@@ -357,48 +329,12 @@ impl Desktop for Mac {
     }
 
     fn connections(&self, days: Days) -> Option<Box<dyn Iterator<Item = LoggedConnection> + '_>> {
-        Some(Box::new(InBackground::new(Log::read(ACTIVITY_SOCKET, days).ok()?, self.0)))
-    }
-
-    fn log_size(&self) -> Option<LogSize> {
-        LogSize::read(ACTIVITY_SOCKET).ok()
-    }
-
-    fn data_history(&self, days: u16) -> Option<Vec<DayUse>> {
-        DayUse::read(ACTIVITY_SOCKET, days).ok()
-    }
-
-    fn now(&self) -> Moment {
-        Moment::now()
-    }
-
-    fn blocklists(&self) -> Vec<BlocklistStatus> {
-        BlocklistStatus::read(ACTIVITY_SOCKET).unwrap_or_default()
-    }
-
-    fn update_blocklists(&self) {
-        let _ = BlocklistStatus::update(ACTIVITY_SOCKET); // the page says it if Doorman is off
-    }
-
-    fn begin_session(&self) {
-        let _ = Activity::begin_session(ACTIVITY_SOCKET); // the page says it if Doorman is off
-    }
-
-    fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>> {
-        doorman::listed(ACTIVITY_SOCKET, connections).unwrap_or_default()
-    }
-
-    fn routers(&self) -> Vec<Router> {
-        Router::read(ACTIVITY_SOCKET).unwrap_or_default()
-    }
-
-    fn countries(&self) -> &Countries {
-        COUNTRIES_TABLE.get_or_init(|| Countries::load(countries_path()).unwrap_or_default())
+        Some(Box::new(InBackground::new(Log::read(ACTIVITY_SOCKET, days).ok()?, handle_events(self.0))))
     }
 
     fn output(&self, words: &[&str]) -> Result<String, String> {
         let words: Vec<String> = words.iter().map(ToString::to_string).collect();
-        let output = wait_for(move || Command::new(PROGRAM).args(words).output(), self.0);
+        let output = wait_for(move || Command::new(PROGRAM).args(words).output(), handle_events(self.0));
         let output = output.map_err(|error| error.to_string())?;
         let [text, problem] = [output.stdout, output.stderr].map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
         if output.status.success() { Ok(text) } else { Err(problem.trim().trim_start_matches("doorman: ").to_string()) }
@@ -424,10 +360,6 @@ impl Desktop for Mac {
         }
         let path = panel.URLs().firstObject().and_then(|url| url.path()).ok_or("There is no such file.")?;
         read_text(Path::new(&path.to_string())).map(Some).map_err(|error| error.to_string())
-    }
-
-    fn folder(&self) -> PathBuf {
-        doorman::user_folder()
     }
 
     fn quit(&self) {

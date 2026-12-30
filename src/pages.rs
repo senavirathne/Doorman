@@ -33,6 +33,7 @@ mod state;
 mod streaming;
 mod table;
 mod terminal;
+mod wanted;
 mod warnings;
 mod why;
 
@@ -55,58 +56,84 @@ use self::past::Past;
 use self::settings::asks_to_keep_all;
 use self::simple::Simple;
 use self::state::Loading;
+pub use self::wanted::Wanted;
 use self::warnings::Known;
 use crate::options::wrong_address;
 use crate::report::Lines;
 use crate::{
-    Action, Activity, App, AppPath, BlocklistStatus, Choice, Connection, Countries, DayUse, Days, Destination,
-    Dismissed, End, Host, Kind, LogSize, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles, Router, Rule,
-    RuleUses, Rules, Subject, Tallies, Timetable, command_line, typed_site,
+    ACTIVITY_SOCKET, Action, Activity, App, AppPath, BlocklistStatus, Choice, Connection, Countries, DayUse, Days,
+    Destination, Dismissed, End, Host, Kind, LogSize, LoggedConnection, Mode, Moment, Profile, ProfileName, Profiles,
+    Router, Rule, RuleUses, Rules, Subject, Tallies, Timetable, command_line, typed_site, user_folder,
 };
 
-/// What the window needs from the Mac.
+/// What the window needs from the system. What the firewall says comes the same way everywhere, and tests have their own.
 pub trait Desktop {
     /// None if the firewall is off.
-    fn activity(&self) -> Option<Activity>;
+    fn activity(&self) -> Option<Activity> {
+        Activity::read(ACTIVITY_SOCKET).ok()
+    }
+
+    /// The apps' data on each of the last days, today included. None if the firewall is off.
+    fn data_history(&self, days: u16) -> Option<Vec<DayUse>> {
+        DayUse::read(ACTIVITY_SOCKET, days).ok()
+    }
+
+    fn now(&self) -> Moment {
+        Moment::now()
+    }
+
+    /// What the firewall has of the blocklists in use. None if it is off.
+    fn blocklists(&self) -> Vec<BlocklistStatus> {
+        BlocklistStatus::read(ACTIVITY_SOCKET).unwrap_or_default()
+    }
+
+    /// Has the firewall look for new versions of the blocklists now.
+    fn update_blocklists(&self) {
+        let _ = BlocklistStatus::update(ACTIVITY_SOCKET); // the page says it if Doorman is off
+    }
+
+    /// Has the firewall count the data of the session from zero.
+    fn begin_session(&self) {
+        let _ = Activity::begin_session(ACTIVITY_SOCKET); // the page says it if Doorman is off
+    }
+
+    /// What the entries of blocklists are about that cover each of these connections.
+    fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>> {
+        crate::listed(ACTIVITY_SOCKET, connections).unwrap_or_default()
+    }
+
+    /// Those that connect this computer to the internet. None if the firewall is off.
+    fn routers(&self) -> Vec<Router> {
+        Router::read(ACTIVITY_SOCKET).unwrap_or_default()
+    }
+
+    /// Tells where addresses are.
+    fn countries(&self) -> &Countries {
+        Countries::shipped()
+    }
+
+    /// What the log has for each day. None if the firewall is off.
+    fn log_size(&self) -> Option<LogSize> {
+        LogSize::read(ACTIVITY_SOCKET).ok()
+    }
+
+    /// Where Doorman keeps files for this user.
+    fn folder(&self) -> PathBuf {
+        user_folder()
+    }
+
+    /// Goes through the log of these days. The open connections come last. None if the firewall is off.
+    fn connections(&self, days: Days) -> Option<Box<dyn Iterator<Item = LoggedConnection> + '_>>;
 
     /// Has the firewall change something, given the words of a command. Someone has to approve it first, which can take a
     /// while. Says whether they have.
     fn change(&self, words: &[String]) -> Result<bool, String>;
 
-    /// Starts the firewall after it has quit. macOS asks for the password first.
+    /// Starts the firewall after it has quit. The system asks for an approval first.
     fn start(&self) -> Result<(), String>;
 
     /// Has the user pick an app. None if they cancel.
     fn choose_app(&self) -> Option<AppPath>;
-
-    /// The apps' data on each of the last days, today included. None if the firewall is off.
-    fn data_history(&self, days: u16) -> Option<Vec<DayUse>>;
-
-    fn now(&self) -> Moment;
-
-    /// What the firewall has of the blocklists in use. None if it is off.
-    fn blocklists(&self) -> Vec<BlocklistStatus>;
-
-    /// Has the firewall look for new versions of the blocklists now.
-    fn update_blocklists(&self);
-
-    /// Has the firewall count the data of the session from zero.
-    fn begin_session(&self);
-
-    /// What the entries of blocklists are about that cover each of these connections.
-    fn listed(&self, connections: &[Connection]) -> Vec<Option<Subject>>;
-
-    /// Those that connect this Mac to the internet. None if the firewall is off.
-    fn routers(&self) -> Vec<Router>;
-
-    /// Tells where addresses are.
-    fn countries(&self) -> &Countries;
-
-    /// Goes through the log of these days. The open connections come last. None if the firewall is off.
-    fn connections(&self, days: Days) -> Option<Box<dyn Iterator<Item = LoggedConnection> + '_>>;
-
-    /// What that log has for each day. None if the firewall is off.
-    fn log_size(&self) -> Option<LogSize>;
 
     /// What a command prints that changes nothing, such as `["log", "7"]`.
     fn output(&self, words: &[&str]) -> Result<String, String>;
@@ -119,9 +146,6 @@ pub trait Desktop {
 
     /// Has the user pick a text file, and returns its text. None if they cancel.
     fn open_file(&self) -> Result<Option<String>, String>;
-
-    /// Where Doorman keeps files for this user.
-    fn folder(&self) -> PathBuf;
 
     /// Has the user choose a place for the file. Returns false if they cancel.
     fn save(&self, name: &str, contents: &str) -> Result<bool, String>;

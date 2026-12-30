@@ -67,6 +67,7 @@ mod system;
 mod terminal;
 mod throttle;
 mod tunnel;
+mod waiting;
 mod warnings;
 mod words;
 
@@ -104,10 +105,10 @@ pub use limit::{Limit, LimitUse, NewLimit, Part, Period};
 pub use log_limit::{KeepLog, LogLimit, LogNotice, LogSize};
 pub use names::{Hostname, Invalid, ListName, ProfileName, ProxyName, SiteName};
 pub use networks::{Network, Router, WayOut, routers, way_out};
-pub use news::{BlockedApps, ByAi, LimitEnded, News, Paused};
+pub use news::{BlockedApps, ByAi, LimitEnded, News, Notice, Paused};
 pub use open_times::OpenTimes;
 pub use options::{Command, HELP, LogForm, LogRequest, Options, SHORT_HELP, Step, WrongArguments};
-pub use pages::{Desktop, PageAnswer, Pages};
+pub use pages::{Desktop, PageAnswer, Pages, Wanted};
 pub use pattern::Pattern;
 pub use pause::{Pause, PauseTime};
 pub use problem_report::{Facts, Link, MailAddress, ProblemReport, REPORT_ADDRESS, State, Way, latest_connections};
@@ -142,5 +143,6 @@ pub use terminal::{
     data_text, proxies_text, rule_uses_text, schedule_text, streaming_sites_text, uninstalled_text,
 };
 pub use tunnel::{ServerStream, Target};
+pub use waiting::{InBackground, wait_for};
 pub use warnings::{Dismissed, Warning, WarningKind, warnings_text};
 pub use words::{BE_ADMINISTRATOR, OS, PC, WORDS_ON_WINDOWS, error_of_system, for_windows};

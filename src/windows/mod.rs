@@ -15,14 +15,14 @@ use std::fs::{self, File};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::os::windows::io::AsRawHandle;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Countries, Country, DirectRule, Download, Firewall, Flow,
     Hostname, ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems, Profiles,
-    Question, Range, Router, RulesFile, Server, Signer, Stopped, System, WayOut, countries_path, note_problems,
-    problems_path, records_path, refuse_quic, rules_path,
+    Question, Range, Router, RulesFile, Server, Signer, Stopped, System, WayOut, note_problems, problems_path,
+    records_path, refuse_quic, rules_path,
 };
 use doorman_network::packet::{Ends, Protocol};
 use doorman_network::routes::Prefix;
@@ -174,10 +174,8 @@ impl System for ThisPc {
         Some(Server { process: program.process.cast_signed(), app: program.path.parse().ok()? })
     }
 
-    /// Reads the table when someone needs it for the first time.
     fn country(&self, address: IpAddr) -> Option<Country> {
-        static TABLE: OnceLock<Countries> = OnceLock::new();
-        TABLE.get_or_init(|| Countries::load(countries_path()).unwrap_or_default()).find(address)
+        Countries::shipped().find(address)
     }
 
     async fn connect_tls(&self, address: SocketAddr, name: String) -> io::Result<DuplexStream> {

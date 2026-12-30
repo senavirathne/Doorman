@@ -21,11 +21,11 @@ use doorman::{
     LogForm, LogLimit, LogRequest, LogSize, Moment, NotChanged, Options, OwnList, OwnLists, PC, Preview, ProblemReport,
     Problems, ProfileName, Profiles, Proxies, ProxyTest, Question, Reset, Router, RuleUses, Rules, RulesFile,
     SHORT_HELP, Settings, Snapshot, Snapshots, State, Status, Step, StreamingSites, Tallies, Timetable, VERSION,
-    Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv, countries_path,
-    coverage_text, create_private, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group,
-    groups_csv, how_to_go_back, is_other_user, is_root, latest_connections, listed, numbered, problems_path,
-    prompts_text, proxies_text, question_for_ai, read_hidden, read_list, read_text, rule_uses_text, rules_path,
-    schedule_text, streaming_sites_text, uninstalled_text, user_folder, warnings_text,
+    Warning, ai_changes_text, blocklists_text, by_country, change, contacts_csv, countries_csv, coverage_text,
+    create_private, csv, data_of_days_csv, data_of_hosts_text, data_text, format_for_ai, group, groups_csv,
+    how_to_go_back, is_other_user, is_root, latest_connections, listed, numbered, problems_path, prompts_text,
+    proxies_text, question_for_ai, read_hidden, read_list, read_text, rule_uses_text, rules_path, schedule_text,
+    streaming_sites_text, uninstalled_text, user_folder, warnings_text,
 };
 
 /// How far back it looks to say what a rule or a list is good for.
@@ -342,17 +342,17 @@ fn show_log(LogRequest { days, filter, form }: &LogRequest, rules: &RulesFile) -
         leave_out_sudo("--new remembers for each user what they have seen")?;
     }
     let (log, rules) = (read_log(*days)?, rules.load()?);
-    let countries = Countries::load(countries_path()).unwrap_or_default();
+    let countries = Countries::shipped();
     let exported = Exported::new(user_folder());
     let are_blocked = |connections: &[Connection]| {
         rules.block(connections, &listed(ACTIVITY_SOCKET, connections).unwrap_or_default())
     };
-    let summaries = filter.summarize(log, &countries, &exported, are_blocked);
+    let summaries = filter.summarize(log, countries, &exported, are_blocked);
     show(&match form {
-        LogForm::Table => csv(filter, &summaries, &countries),
-        LogForm::ForAi => question_for_ai(filter) + &csv(filter, &summaries, &countries),
-        LogForm::ByCountry => countries_csv(&by_country(&summaries, &countries)),
-        LogForm::Groups(by) => groups_csv(&group(summaries.clone(), *by, &countries, filter), *by),
+        LogForm::Table => csv(filter, &summaries, countries),
+        LogForm::ForAi => question_for_ai(filter) + &csv(filter, &summaries, countries),
+        LogForm::ByCountry => countries_csv(&by_country(&summaries, countries)),
+        LogForm::Groups(by) => groups_csv(&group(summaries.clone(), *by, countries, filter), *by),
     })?;
     if filter.without_exported { exported.add(&summaries) } else { Ok(()) }
 }

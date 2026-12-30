@@ -29,14 +29,14 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::os::fd::AsFd;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::{mem, ptr};
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Countries, Country, Download, Firewall, Flow, Hostname,
     ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems, Profiles, Question,
-    Router, RulesFile, Server, Signer, System, WayOut, connect_from, countries_path, note_problems, problems_path,
-    records_path, refuse_quic, usual_source,
+    Router, RulesFile, Server, Signer, System, WayOut, connect_from, note_problems, problems_path, records_path,
+    refuse_quic, usual_source,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::io::DuplexStream;
@@ -167,10 +167,8 @@ impl System for ThisMac {
         processes::server_at(address)
     }
 
-    /// Reads the table when someone needs it for the first time.
     fn country(&self, address: IpAddr) -> Option<Country> {
-        static TABLE: OnceLock<Countries> = OnceLock::new();
-        TABLE.get_or_init(|| Countries::load(countries_path()).unwrap_or_default()).find(address)
+        Countries::shipped().find(address)
     }
 
     async fn connect_tls(&self, address: SocketAddr, name: String) -> io::Result<DuplexStream> {

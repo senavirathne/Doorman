@@ -5,9 +5,11 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::str::FromStr;
 
+use form_urlencoded::Serializer;
+
 use crate::{
-    AiChange, AppPath, Choice, End, Invalid, LimitUse, LocalStream, LogNotice, Moment, ProfileName, Reason, Rule,
-    Switch, Warning, size,
+    AiChange, App, AppPath, Choice, End, Invalid, LimitUse, LocalStream, LogNotice, Moment, ProfileName, Profiles,
+    Reason, Rule, Switch, Warning, size,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +59,38 @@ impl News {
             }
         }
         Ok(())
+    }
+}
+
+/// What a notification shows, and the page that a click on it opens. A later one about the same page takes its place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub address: String,
+    pub title: String,
+    pub text: String,
+}
+
+impl News {
+    /// None for what only the icon shows.
+    pub fn notice(&self, profiles: &Profiles, now: Moment) -> Option<Notice> {
+        let of_app = |app: &AppPath| {
+            let app = Serializer::new(String::new()).append_pair("app", app.as_str()).finish();
+            format!("?{app}#clicked")
+        };
+        let (address, title, text) = match self {
+            Self::Switched(_) => return None,
+            Self::Blocked(apps) => (of_app(apps.0.first()?), apps.title(), apps.text(&profiles.current().ok()?)),
+            Self::Paused(paused) => {
+                let address = if let App::At(app) = &paused.0.app { of_app(app) } else { "?".to_string() };
+                (address, paused.title(), paused.text())
+            }
+            Self::LimitEnded(ended) => ("?".to_string(), ended.title(), ended.text()),
+            Self::ByAi(changes) => ("?terminal#changes".to_string(), changes.title(), changes.text()),
+            Self::Warning(warning) => (warning.address(), warning.title(), warning.text.clone()),
+            Self::Scheduled(switch) => ("?schedule".to_string(), switch.title(), switch.text(now)),
+            Self::Log(notice) => ("?settings#log".to_string(), notice.title(), notice.text(now)),
+        };
+        Some(Notice { address, title, text })
     }
 }
 

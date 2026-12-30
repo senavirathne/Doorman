@@ -5,8 +5,7 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use doorman::{
-    ACTIVITY_SOCKET, App, BlockedApps, Dismissed, Moment, News, Paused, Profiles, Rule, Settings, Warning, Warnings,
-    rules_path, user_folder,
+    ACTIVITY_SOCKET, Dismissed, Moment, News, Notice, Profiles, Settings, Warning, Warnings, rules_path, user_folder,
 };
 use objc2::runtime::Bool;
 use objc2_foundation::{NSBundle, NSError, NSString};
@@ -14,8 +13,6 @@ use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNUserNotificationCenter,
 };
 
-/// The part of the window with what an AI has changed.
-const AI_CHANGES: &str = "?terminal#changes";
 /// While the firewall is off.
 const RETRY_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -57,28 +54,14 @@ fn show(news: News) {
     center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &show);
 }
 
-/// A click on the notification leads to its identifier, which is an app or the address of a page.
+/// A click on the notification leads to its identifier, which is the address of a page.
 fn post(news: &News) {
-    let (app, title, text) = match news {
-        News::Switched(_) => return,
-        News::Blocked(apps @ BlockedApps(list)) => {
-            let (Some(first), Ok(profile)) = (list.first(), Profiles::new(rules_path()).current()) else { return };
-            (first.to_string(), apps.title(), apps.text(&profile))
-        }
-        News::Paused(paused @ Paused(Rule { app: App::At(app), .. })) => {
-            (app.to_string(), paused.title(), paused.text())
-        }
-        News::Paused(paused) => (String::new(), paused.title(), paused.text()),
-        News::LimitEnded(ended) => (String::new(), ended.title(), ended.text()),
-        News::ByAi(changes) => (AI_CHANGES.to_string(), changes.title(), changes.text()),
-        News::Warning(warning) => (warning.address(), warning.title(), warning.text.clone()),
-        News::Scheduled(switch) => ("?schedule".to_string(), switch.title(), switch.text(Moment::now())),
-        News::Log(notice) => ("?settings#log".to_string(), notice.title(), notice.text(Moment::now())),
-    };
+    let notice = news.notice(&Profiles::new(rules_path()), Moment::now());
+    let Some(Notice { address, title, text }) = notice else { return };
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(&title));
     content.setBody(&NSString::from_str(&text));
-    let identifier = NSString::from_str(&app);
+    let identifier = NSString::from_str(&address);
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&identifier, &content, None);
     UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, None);
 }
