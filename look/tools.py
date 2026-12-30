@@ -1,6 +1,7 @@
 """What the tasks for the laboratory share: a person at the machine, who also builds and installs Doorman."""
 
 import importlib
+import json
 import subprocess
 import time
 from pathlib import Path
@@ -66,6 +67,18 @@ class Tools(person.Person):
         if result.returncode:
             raise RuntimeError(result.stderr[-3000:])
         print(f"built after {time.time() - start:.0f} s")
+
+    def run_test(self, folder, name):
+        """A file of tests from a folder of this repository, in the Windows here."""
+        words = ["cargo", "test", "--no-run", "--message-format=json", "--manifest-path", f"{folder}/Cargo.toml",
+                 "--target", "x86_64-pc-windows-gnu", "--test", name]
+        result = subprocess.run(words, capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError(result.stderr[-3000:])
+        built = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+        program = Path([it["executable"] for it in built if it.get("executable")][-1])
+        self.give(program)
+        self.run(f"& C:\\trial\\{program.name} --nocapture --test-threads 1", 120)
 
     def install(self, rules="allow * *"):
         """Doorman as a service, with the programs of this commit."""

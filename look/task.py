@@ -5,26 +5,12 @@ import tools
 importlib.reload(tools)
 t = tools.Tools(lab)
 t.wake()
-
-
-def tell_errors():
-    """The copy that gets built here says what goes wrong."""
-    path = Path("src/bin/doorman-menu/pc/frame.rs")
-    text = path.read_text()
-    old = "let _ = self.view().map(|view| view.set_theme(theme, is_dark));"
-    assert text.count(old) == 1
-    new = """let line = format!("theme {theme:?}, dark {is_dark}: {:?}\\n", self.view().map(|view| view.set_theme(theme, is_dark)));
-        let file = std::fs::File::options().create(true).append(true).open("C:/Users/Public/menu.txt");
-        let _ = file.and_then(|mut file| std::io::Write::write_all(&mut file, line.as_bytes()));"""
-    path.write_text(text.replace(old, new))
-
-
-tell_errors()
+print("==== an app with a short name")
+t.run_test("network", "apps")
 t.build()
-shell("git", "checkout", "-q", "src")
 t.install()
 t.open_eyes()
-t.run("Remove-Item C:\\Users\\tester\\AppData\\Local\\Doorman -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item C:\\Users\\Public\\menu.txt -ErrorAction SilentlyContinue", 30, quiet=True)
+t.run("Remove-Item C:\\Users\\tester\\AppData\\Local\\Doorman -Recurse -Force -ErrorAction SilentlyContinue", 30, quiet=True)
 
 
 def start_menu(words=""):
@@ -45,7 +31,6 @@ def looks_dark(when):
 print("==== dark before the start")
 t.as_person("set theme dark")
 time.sleep(2)
-t.says()
 start_menu()
 print("the window is there:", t.sees("Settings", 15))
 time.sleep(1)
@@ -60,13 +45,12 @@ print("==== dark, with a click")
 t.click_on("Dark", window=t.WINDOW)
 time.sleep(1)
 looks_dark("dark, after 1 s")
-time.sleep(3)
-looks_dark("dark, after 4 s")
 t.picture("dark")
-t.click_on("Done", window=t.WINDOW)
+t.click_on("Advanced", window=t.WINDOW)
 time.sleep(1)
 looks_dark("another page")
-t.run("Get-Content C:\\Users\\Public\\menu.txt; Get-Process doorman-menu, msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Name, Id", 30)
+t.picture("dark-advanced")
+t.click_on("Simple", window=t.WINDOW)
 
 
 print("######## the walk")
