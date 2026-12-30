@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use doorman::{PageAnswer, Pages, Profiles, Theme, Wanted, cache_control, rules_path, user_folder};
+use doorman::{PageAnswer, Pages, Profiles, Wanted, cache_control, rules_path, user_folder};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     ContextMenuRequestedEventHandler, CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
@@ -114,17 +114,15 @@ impl WebView {
         unsafe { self.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) }
     }
 
-    /// The color is what people see before the first page is there.
-    pub fn set_theme(&self, theme: Theme, is_dark: bool) -> Result<()> {
-        let scheme = match theme {
-            Theme::System => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
-            Theme::Light => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
-            Theme::Dark => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
-        };
+    /// The color is what people see before the first page is there. The setting for the theme in WebView2 does nothing for a view
+    /// that keeps nothing, so the pages hear about it as from the tools for developers.
+    pub fn set_dark(&self, is_dark: bool) -> Result<()> {
         let (red, green, blue) = if is_dark { (0x1e, 0x1e, 0x20) } else { (0xff, 0xff, 0xff) };
+        let theme = if is_dark { "dark" } else { "light" };
+        let media = format!(r#"{{"features":[{{"name":"prefers-color-scheme","value":"{theme}"}}]}}"#);
         // SAFETY: this is the thread of the windows.
         unsafe {
-            self.view.cast::<ICoreWebView2_13>()?.Profile()?.SetPreferredColorScheme(scheme)?;
+            self.view.CallDevToolsProtocolMethod(w!("Emulation.setEmulatedMedia"), &HSTRING::from(media), None)?;
             let color = COREWEBVIEW2_COLOR { A: 0xff, R: red, G: green, B: blue };
             self.controller.cast::<ICoreWebView2Controller2>()?.SetDefaultBackgroundColor(color)
         }

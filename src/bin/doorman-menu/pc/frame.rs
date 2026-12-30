@@ -48,7 +48,7 @@ impl Frame {
             Some(view) => view,
             None => {
                 let view = Rc::new(WebView::new(app.browser()?, self.handle, app)?);
-                view.set_theme(self.theme.get(), theme::is_dark(self.theme.get()))?;
+                view.set_dark(theme::is_dark(self.theme.get()))?;
                 self.view.replace(Some(view.clone()));
                 view
             }
@@ -69,7 +69,7 @@ impl Frame {
         self.theme.set(theme);
         let is_dark = theme::is_dark(theme);
         theme::set_dark(self.handle, is_dark);
-        let _ = self.view().map(|view| view.set_theme(theme, is_dark));
+        let _ = self.view().map(|view| view.set_dark(is_dark));
     }
 
     /// So many pixels are this much on a screen without scaling.
