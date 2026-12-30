@@ -516,7 +516,9 @@ fn in_strict_mode_nothing_connects_after_a_crash() {
         }
         assert!(loads_with_curl("https://example.com") && guests.iter().all(loads), "while it runs");
         doorman.crash();
-        assert_eq!(request("1.1.1.1:80").is_ok(), !is_strict);
+        if !is_strict {
+            wait_until(|| request("1.1.1.1:80").is_ok()); // Windows needs a moment to remove the adapter
+        }
         let others: Vec<bool> = guests.iter().map(loads).collect();
         assert_eq!(others, vec![!is_strict; guests.len()], "{guests:?}");
         assert_eq!(request("1.1.1.1:80").is_ok(), !is_strict, "it stays like that");
