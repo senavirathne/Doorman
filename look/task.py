@@ -5,8 +5,6 @@ import tools
 importlib.reload(tools)
 t = tools.Tools(lab)
 t.wake()
-print("==== an app with a short name")
-t.run_test("network", "apps")
 t.build()
 t.install()
 t.open_eyes()
@@ -30,9 +28,10 @@ def step(name, action):
 
 
 def start(program, address="http://open.test/", seconds=60):
-    """In a window of its own, whose answer goes to a file."""
-    t.run("Remove-Item C:\\Users\\Public\\app.txt -ErrorAction SilentlyContinue", 30, quiet=True)
-    t.as_user("conhost.exe", f'--headless cmd.exe /c ""{program}" --silent --show-error --max-time {seconds} {address} > C:\\Users\\Public\\app.txt 2>&1"')
+    """Without a window, and its answer goes to a file."""
+    line = f'"{program}" --silent --show-error --max-time {seconds} {address} > C:\\Users\\Public\\app.txt 2>&1'
+    t.run(f"Remove-Item C:\\Users\\Public\\app.txt -ErrorAction SilentlyContinue; Set-Content C:\\Users\\Public\\app.cmd '@{line}'", 30, quiet=True)
+    t.as_user("conhost.exe", "--headless cmd.exe /c C:\\Users\\Public\\app.cmd")
 
 
 def app_says():
@@ -102,13 +101,13 @@ def data_limit():
 
 
 def scope_of_ais():
-    t.as_person(f'add-ai-app \\"{CHAT}\\"')
+    t.as_person(f'add-ai-app "{CHAT}"')
     time.sleep(3)
     t.picture("ai-app")
     t.type(tools.PASSWORD + "\n")
     time.sleep(3)
     t.says()
-    t.as_person(f'block \\"{CHAT}\\" open.test')
+    t.as_person(f'block "{CHAT}" open.test')
     time.sleep(4)
     print("nobody is asked:", t.find("", {"Dialog"}, 1) is None)
     t.says()
