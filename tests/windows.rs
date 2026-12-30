@@ -698,6 +698,8 @@ fn rules_count_for_devices_nearby() {
     };
     wait_until(|| refuses(&web));
     doorman.expect(&format!("block {program} {web}"));
+    let mut log = Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap();
+    assert!(log.any(|it| it.address.to_string() == web && it.program.as_str() == program), "with the usual name");
     assert!(!refuses(&other), "that one just doesn't answer");
     assert!(self::doorman(&["block", "*", &phone.0]).status().unwrap().success());
     wait_until(|| refuses(&other));

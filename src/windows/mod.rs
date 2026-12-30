@@ -11,7 +11,7 @@ mod web;
 pub use service::{quit, start};
 
 use std::collections::{BTreeSet, HashMap};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::os::windows::io::AsRawHandle;
@@ -275,8 +275,10 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
     });
     let noting = firewall.clone();
     network.on_blocked(move |Blocked { app, ends, is_udp }| {
-        let Ok(app) = app.parse::<AppPath>() else { return };
-        // Windows' filter writes the path in small letters. If the program still has the socket, that says more.
+        // Windows' filter writes the path in small letters.
+        let path = fs::canonicalize(&app).map_or(app, |path| path.display().to_string());
+        let Ok(app) = path.parse::<AppPath>() else { return };
+        // If the program still has the socket, that says more, such as for a web view.
         let protocol = if is_udp { Protocol::Udp } else { Protocol::Tcp };
         let with_socket = Look::default().program_with(protocol, ends).and_then(app_of);
         noting.note_blocked(with_socket.unwrap_or(app), ends.destination, is_udp);
