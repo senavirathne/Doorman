@@ -1,4 +1,4 @@
-# Only for now: can a policy for Doorman's program lead its connections out of a card that forwards?
+# Only for now: which sockets leave through a card that forwards, although the routes lead elsewhere?
 name: Look
 
 on:
@@ -27,7 +27,5 @@ jobs:
       - uses: actions/checkout@v6
       - run: cargo build --release
         working-directory: look
-      - run: cargo build --bin doorman
-      - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/debug/
       - run: look/look.ps1
         timeout-minutes: 7

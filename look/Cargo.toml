@@ -6,6 +6,7 @@ edition = "2024"
 [workspace]
 
 [target.'cfg(windows)'.dependencies]
+socket2 = "0.6"
 windows-link = "0.2"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
