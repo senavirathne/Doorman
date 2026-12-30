@@ -66,6 +66,8 @@ fn approve(question: &str, mut answers: impl Iterator<Item = io::Result<String>>
 /// Windows decides what it offers: a PIN, a fingerprint, a face or the password. It lists the administrators of this PC, and
 /// starts with whoever uses it. None if someone cancels it.
 fn sign_in(owner: HWND, text: &str, last_error: u32) -> io::Result<Option<SignIn>> {
+    front::take_keyboard(owner); // the last dialog can have given it to somebody else
+    front::lift_sign_in();
     let text = wide(text);
     let about = CREDUI_INFOW {
         cbSize: size_of::<CREDUI_INFOW>() as u32,
