@@ -32,7 +32,7 @@ use crate::requested_host::needs_the_rest;
 use crate::reset::should_forget;
 use crate::session::Session;
 use crate::signer::{KnownSigners, Verdict};
-use crate::system::{random, user_of};
+use crate::system::{check_client, random, user_of};
 use crate::throttle::{Pace, Throttle, Throttles};
 use crate::tunnel::{PATIENCE, ServerStream, Target};
 use crate::words::PC;
@@ -528,6 +528,7 @@ impl<S: System> Firewall<S> {
         let mut client = BufReader::new(client);
         let mut request = String::new();
         timeout(ANSWER_TIMEOUT, (&mut client).take(MAX_CHANGE).read_line(&mut request)).await??;
+        check_client(client.get_ref())?;
         if request.trim_end() == "news" {
             return self.tell_news(client).await;
         }

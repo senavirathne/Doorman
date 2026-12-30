@@ -13,7 +13,7 @@ mod pings;
 mod profiles;
 mod rights;
 mod stop;
-mod user;
+mod token;
 mod ways;
 pub mod wintun;
 
@@ -26,6 +26,7 @@ pub use guard::Direct;
 pub use network::{Blocked, Network, Opening, Settings, library, listen, remove_driver, set_up};
 pub use rights::Rights;
 pub use stop::Stop;
+pub use token::Token;
 
 /// Text the way that Windows takes it.
 pub fn wide(text: &str) -> Vec<u16> {

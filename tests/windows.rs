@@ -15,20 +15,29 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::ptr;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use doorman::{
-    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, Days, Log, LoggedConnection, PlaceUse, Router, Signer, Site,
-    Unverified,
+    ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, Days, LocalStream, Log, LoggedConnection, PlaceUse, Router,
+    Signer, Site, Unverified,
 };
 use doorman_network::windows::filter::{Condition, Direction, Filters, Verdict};
-use doorman_network::windows::{Essential, interfaces};
+use doorman_network::windows::{Essential, Rights, Token, interfaces, wide};
 use sha2::{Digest, Sha256};
-use windows_sys::Win32::Foundation::FILETIME;
+use tokio::net::windows::named_pipe::ServerOptions;
+use tokio::task::spawn_blocking;
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+use windows_sys::Win32::Security::{
+    CreateRestrictedToken, ImpersonateLoggedOnUser, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, LUA_TOKEN,
+    LogonUserW, RevertToSelf, SECURITY_ATTRIBUTES, TOKEN_ALL_ACCESS,
+};
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
-use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, GetProcessTimes};
+use windows_sys::Win32::System::Threading::{
+    CREATE_NEW_PROCESS_GROUP, GetCurrentProcess, GetProcessTimes, OpenProcessToken,
+};
 
 const CURL: &str = r"C:\Windows\System32\curl.exe";
 const POWERSHELL: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
@@ -302,6 +311,107 @@ fn shows_the_latest_connections() {
     let last = log.iter().rfind(|connection| connection.program.as_str().eq_ignore_ascii_case(CURL)).unwrap();
     assert_eq!(last.url().as_deref(), Some("http://example.com/page"));
     assert!(last.started_by.starts_with(&this_program()), "{last}");
+}
+
+/// Windows starts the programs of an administrator without their rights, such as Doorman's menu.
+#[test]
+#[ignore = "takes over the network"]
+fn an_administrator_sees_the_connections_without_rights() {
+    let _doorman = Doorman::start("");
+    assert_loads("https://example.com");
+    let activity = as_user(without_rights(), || Activity::read(ACTIVITY_SOCKET)).unwrap();
+    assert!(!activity.recent.is_empty());
+}
+
+/// Such as the child of an administrator, with an account of their own.
+#[test]
+#[ignore = "takes over the network"]
+fn nobody_else_sees_them() {
+    let _doorman = Doorman::start("");
+    assert_loads("https://example.com");
+    let child = Account::new("doorman-child");
+    let answer = as_user(child.token(), || {
+        let mut firewall = LocalStream::connect(ACTIVITY_SOCKET).unwrap();
+        writeln!(firewall, "activity").unwrap();
+        let mut answer = String::new();
+        let _ = firewall.read_to_string(&mut answer); // Windows calls this end a broken pipe, or no error
+        answer
+    });
+    assert_eq!(answer, "");
+}
+
+/// A program can take the name while Doorman doesn't run. It must not get to know what people want to change, or show them
+/// something else than what is true.
+#[tokio::test]
+#[ignore = "takes a name that the other tests need"]
+async fn nobody_else_can_play_doorman() {
+    let this_user = Token::own().unwrap().user().unwrap();
+    let rights = Rights::of(&format!("O:{this_user}D:(A;;GA;;;WD)")).unwrap();
+    let mut attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: rights.descriptor(),
+        bInheritHandle: 0,
+    };
+    let name = format!(r"\\.\pipe\{ACTIVITY_SOCKET}");
+    // SAFETY: Windows only reads the rights, which outlive the call.
+    let _pipe = unsafe {
+        ServerOptions::new().create_with_security_attributes_raw(name, (&raw mut attributes).cast()).unwrap()
+    };
+    let problem = spawn_blocking(|| Activity::read(ACTIVITY_SOCKET)).await.unwrap().unwrap_err();
+    assert_eq!(problem.to_string(), "another program has taken Doorman’s place");
+}
+
+/// Does something with the rights of somebody else, and closes their token.
+fn as_user<T>(token: HANDLE, work: impl FnOnce() -> T) -> T {
+    // SAFETY: the token is open, and has no other owner. The thread has its own rights again afterwards.
+    unsafe {
+        assert_ne!(ImpersonateLoggedOnUser(token), 0, "{}", io::Error::last_os_error());
+        let result = work();
+        assert_ne!(RevertToSelf(), 0);
+        CloseHandle(token);
+        result
+    }
+}
+
+/// What the programs of this user have that weren't started as an administrator.
+fn without_rights() -> HANDLE {
+    let (mut own, mut token) = (ptr::null_mut(), ptr::null_mut());
+    // SAFETY: Windows hands over two tokens, and gets back the first.
+    unsafe {
+        assert_ne!(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut own), 0);
+        let (groups, rights) = (ptr::null(), ptr::null());
+        let result = CreateRestrictedToken(own, LUA_TOKEN, 0, groups, 0, rights, 0, groups, &mut token);
+        assert_ne!(result, 0, "{}", io::Error::last_os_error());
+        CloseHandle(own);
+    }
+    token
+}
+
+/// A user of this PC who isn't an administrator, until the end of a test.
+struct Account(&'static str);
+
+impl Account {
+    const PASSWORD: &str = "Only-For-Tests-1";
+
+    fn new(name: &'static str) -> Self {
+        run("net.exe", &["user", name, Self::PASSWORD, "/add"]);
+        Self(name)
+    }
+
+    fn token(&self) -> HANDLE {
+        let [name, here, password] = [self.0, ".", Self::PASSWORD].map(wide);
+        let (kind, provider, mut token) = (LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, ptr::null_mut());
+        // SAFETY: the texts end with a 0, and Windows hands over a token.
+        let result = unsafe { LogonUserW(name.as_ptr(), here.as_ptr(), password.as_ptr(), kind, provider, &mut token) };
+        assert_ne!(result, 0, "{}", io::Error::last_os_error());
+        token
+    }
+}
+
+impl Drop for Account {
+    fn drop(&mut self) {
+        run("net.exe", &["user", self.0, "/delete"]);
+    }
 }
 
 /// This explains a connection that nobody expects.

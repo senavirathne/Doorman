@@ -94,7 +94,7 @@ pub use data_use::{DataUse, DayUse, PlaceUse, size};
 pub use direct::DirectRule;
 pub use download_speed::{AveragedOver, Downloaded};
 pub use explanation::{Advice, Cause, Explanation};
-pub use exported::{Exported, user_folder};
+pub use exported::Exported;
 pub use files::read_text;
 pub use firewall::{Answer, Firewall, Origin, Scope, Server, System};
 pub use flows::{Flow, OlderConnection, Stopped, connections, flows};
@@ -135,7 +135,7 @@ pub use speed::{Speed, SpeedLimit};
 pub use streaming::{HeavyAddress, StreamingAddress, StreamingSites, heavy_addresses, typed_address, typed_site};
 pub use system::{
     ACTIVITY_SOCKET, LocalClient, LocalListener, LocalStream, countries_path, create_private, is_other_user, is_root,
-    problems_path, read_hidden, records_path, rules_path,
+    problems_path, read_hidden, records_path, rules_path, user_folder,
 };
 pub use terminal::{
     Status, ai_changes_text, blocklists_text, countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text,

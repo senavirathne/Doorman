@@ -3,34 +3,34 @@
 use std::env;
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::iter;
 use std::mem;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::slice;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use doorman_network::windows::{Rights, Token};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
+use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer, ServerOptions};
 use tokio::runtime::{Builder, Runtime};
 use tokio::time::{Instant, sleep, timeout};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_PIPE_BUSY, ERROR_SUCCESS, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree, S_OK,
+    ERROR_PIPE_BUSY, ERROR_SUCCESS, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree, S_OK,
 };
-use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-};
+use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
 use windows_sys::Win32::Security::Cryptography::ProcessPrng;
 use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    IsWellKnownSid, OWNER_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_CREATE_PIPE_INSTANCE, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE, SECURITY_IDENTIFICATION,
 };
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Console::{
@@ -42,9 +42,8 @@ use windows_sys::Win32::System::Pipes::GetNamedPipeClientSessionId;
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_APPEXECLINK;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath};
-use windows_sys::core::{BOOL, PCWSTR};
+use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_ProgramData, SHGetKnownFolderPath};
+use windows_sys::core::{BOOL, GUID, PCWSTR};
 use windows_sys::w;
 
 use crate::{Day, Moment};
@@ -79,18 +78,26 @@ pub fn countries_path() -> PathBuf {
 /// Mostly `C:\ProgramData\Doorman`. The variable of that name doesn't count, because everyone can change it for programs that
 /// they start.
 fn folder() -> PathBuf {
-    static FOLDER: LazyLock<PathBuf> = LazyLock::new(|| {
-        let mut path = ptr::null_mut();
-        // SAFETY: Windows hands over a text that ends with a 0, and takes it back once.
-        unsafe {
-            let result = SHGetKnownFolderPath(&FOLDERID_ProgramData, 0, ptr::null_mut(), &mut path);
-            let length = if result == S_OK { (0..).take_while(|&at| *path.add(at) != 0).count() } else { 0 };
-            let known = (length > 0).then(|| OsString::from_wide(slice::from_raw_parts(path, length)));
-            CoTaskMemFree(path.cast());
-            PathBuf::from(known.unwrap_or(r"C:\ProgramData".into())).join("Doorman")
-        }
-    });
+    static FOLDER: LazyLock<PathBuf> =
+        LazyLock::new(|| known_folder(&FOLDERID_ProgramData).unwrap_or(r"C:\ProgramData".into()).join("Doorman"));
     FOLDER.clone()
+}
+
+/// Where Doorman keeps files for the current user, such as `C:\Users\Me\AppData\Local\Doorman`.
+pub fn user_folder() -> PathBuf {
+    known_folder(&FOLDERID_LocalAppData).unwrap_or_else(env::temp_dir).join("Doorman")
+}
+
+fn known_folder(which: &GUID) -> Option<PathBuf> {
+    let mut path = ptr::null_mut();
+    // SAFETY: Windows hands over a text that ends with a 0, and takes it back once.
+    unsafe {
+        let result = SHGetKnownFolderPath(which, 0, ptr::null_mut(), &mut path);
+        let length = if result == S_OK { (0..).take_while(|&at| *path.add(at) != 0).count() } else { 0 };
+        let known = (length > 0).then(|| OsString::from_wide(slice::from_raw_parts(path, length)).into());
+        CoTaskMemFree(path.cast());
+        known
+    }
 }
 
 /// Several programs can come at the same moment, and there is only one free place at a time.
@@ -104,13 +111,19 @@ pub struct LocalStream {
 }
 
 impl LocalStream {
+    /// The firewall only listens to administrators. Any program can take its name while it doesn't run, but only one of an
+    /// administrator can have a pipe that belongs to them.
     pub fn connect(socket: impl AsRef<Path>) -> io::Result<Self> {
+        let is_firewall = socket.as_ref() == Path::new(ACTIVITY_SOCKET); // tests have others
+        if is_firewall {
+            check_user(&Token::own()?)?;
+        }
         let runtime = Builder::new_current_thread().enable_all().build()?;
         let name = pipe(socket.as_ref());
         let pipe = runtime.block_on(async {
             let end = Instant::now() + LONGEST_QUEUE;
             loop {
-                match ClientOptions::new().open(&name) {
+                match open(&name) {
                     Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && Instant::now() < end => {
                         sleep(Duration::from_millis(5)).await;
                     }
@@ -118,6 +131,9 @@ impl LocalStream {
                 }
             }
         })?;
+        if is_firewall && !belongs_to_administrators(&pipe)? {
+            return Err(io::Error::other("another program has taken Doorman’s place"));
+        }
         Ok(Self { pipe, runtime, patience: Duration::MAX })
     }
 
@@ -143,6 +159,18 @@ impl Write for LocalStream {
     }
 }
 
+/// What the programs of everyone may do with a pipe. Making another one of the same name counts as writing for Windows, but
+/// that is only for the firewall.
+const USE: u32 = (FILE_GENERIC_READ | FILE_GENERIC_WRITE) & !FILE_CREATE_PIPE_INSTANCE;
+
+fn open(name: &str) -> io::Result<NamedPipeClient> {
+    // The firewall may see who asks, and do nothing else in their name.
+    let mut options = File::options();
+    options.access_mode(USE).custom_flags(FILE_FLAG_OVERLAPPED).security_qos_flags(SECURITY_IDENTIFICATION);
+    // SAFETY: this is the only owner of the pipe, which can wait for others.
+    unsafe { NamedPipeClient::from_raw_handle(options.open(name)?.into_raw_handle()) }
+}
+
 pub struct LocalListener {
     name: String,
     /// The place for the next program. There always is one, so that nobody else can take the name.
@@ -153,14 +181,56 @@ impl LocalListener {
     /// Fails if somebody has this name already.
     pub fn bind(socket: impl AsRef<Path>) -> io::Result<Self> {
         let name = pipe(socket.as_ref());
-        let free = ServerOptions::new().first_pipe_instance(true).create(&name)?;
+        let free = create(&name, ServerOptions::new().first_pipe_instance(true))?;
         Ok(Self { name, free })
     }
 
     pub async fn accept(&mut self) -> io::Result<LocalClient> {
         self.free.connect().await?;
-        let next = ServerOptions::new().create(&self.name)?;
+        let next = create(&self.name, &ServerOptions::new())?;
         Ok(mem::replace(&mut self.free, next))
+    }
+}
+
+/// Windows itself (SY), administrators (BA) and the owner (OW) may do everything with it, and whoever is at the PC (IU) may ask.
+fn create(name: &str, options: &ServerOptions) -> io::Result<NamedPipeServer> {
+    let rights = Rights::of(&format!("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)(A;;{USE:#x};;;IU)"))?;
+    let mut attributes = attributes(&rights);
+    // SAFETY: Windows only reads the rights, which outlive the call.
+    unsafe { options.create_with_security_attributes_raw(name, (&raw mut attributes).cast()) }
+}
+
+fn attributes(rights: &Rights) -> SECURITY_ATTRIBUTES {
+    SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: rights.descriptor(),
+        bInheritHandle: 0,
+    }
+}
+
+/// Fails if the user whose program asks isn't an administrator. Windows only knows them once the program has sent something.
+pub(crate) fn check_client(client: &LocalClient) -> io::Result<()> {
+    check_user(&Token::of_client(client)?)
+}
+
+fn check_user(token: &Token) -> io::Result<()> {
+    if token.is_of_administrator()? { Ok(()) } else { Err(ErrorKind::PermissionDenied.into()) }
+}
+
+fn belongs_to_administrators(pipe: &impl AsRawHandle) -> io::Result<bool> {
+    let (mut owner, mut rights, none) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+    let (kind, what) = (SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION);
+    // SAFETY: the pipe is open. The owner is a part of the rights, which Windows takes back once.
+    unsafe {
+        let result =
+            GetSecurityInfo(pipe.as_raw_handle(), kind, what, &mut owner, none, none.cast(), none.cast(), &mut rights);
+        if result != ERROR_SUCCESS {
+            return Err(io::Error::from_raw_os_error(result as i32));
+        }
+        let administrators = [WinBuiltinAdministratorsSid, WinLocalSystemSid];
+        let belongs = administrators.into_iter().any(|kind| IsWellKnownSid(owner, kind) != 0);
+        LocalFree(rights);
+        Ok(belongs)
     }
 }
 
@@ -199,31 +269,13 @@ pub(crate) fn random<const LENGTH: usize>() -> [u8; LENGTH] {
 /// A new file that only its owner and administrators can read. It fails if there is one.
 pub fn create_private(file: &Path) -> io::Result<File> {
     // Its owner (OW), Windows itself (SY) and administrators (BA) may do everything. The folder adds nobody (P).
-    let rights = w!("D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)");
+    let rights = Rights::of("D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)")?;
     let path: Vec<u16> = file.as_os_str().encode_wide().chain(iter::once(0)).collect();
-    let mut descriptor = ptr::null_mut();
-    // SAFETY: both texts end with a 0 and outlive the calls, and so do the rights. Each handle has one owner.
+    let (attributes, kind, no_template) = (attributes(&rights), FILE_ATTRIBUTE_NORMAL, ptr::null_mut());
+    // SAFETY: the path ends with a 0, and outlives the call as the rights do. The handle has one owner.
     unsafe {
-        let (version, size) = (SDDL_REVISION_1, ptr::null_mut());
-        check(ConvertStringSecurityDescriptorToSecurityDescriptorW(rights, version, &mut descriptor, size))?;
-        let attributes = SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor,
-            bInheritHandle: 0,
-        };
-        let new = CreateFileW(
-            path.as_ptr(),
-            GENERIC_WRITE,
-            0,
-            &attributes,
-            CREATE_NEW,
-            FILE_ATTRIBUTE_NORMAL,
-            ptr::null_mut(),
-        );
-        let result =
-            if new == INVALID_HANDLE_VALUE { Err(io::Error::last_os_error()) } else { Ok(File::from_raw_handle(new)) };
-        LocalFree(descriptor);
-        result
+        let new = CreateFileW(path.as_ptr(), GENERIC_WRITE, 0, &attributes, CREATE_NEW, kind, no_template);
+        if new == INVALID_HANDLE_VALUE { Err(io::Error::last_os_error()) } else { Ok(File::from_raw_handle(new)) }
     }
 }
 
@@ -280,17 +332,7 @@ pub fn is_other_user() -> bool {
 
 /// Whether this program may do everything itself, because someone has started it as an administrator.
 pub fn is_root() -> bool {
-    let (mut token, mut elevation, mut length) = (ptr::null_mut(), TOKEN_ELEVATION { TokenIsElevated: 0 }, 0);
-    let size = size_of::<TOKEN_ELEVATION>() as u32;
-    // SAFETY: the buffer has the stated size, and the token gets closed once.
-    unsafe {
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return false;
-        }
-        let result = GetTokenInformation(token, TokenElevation, (&raw mut elevation).cast(), size, &mut length);
-        CloseHandle(token);
-        result != 0 && elevation.TokenIsElevated != 0
-    }
+    Token::own().and_then(|token| token.is_elevated()).unwrap_or(false)
 }
 
 /// Reads a line from the keyboard, without showing it. Fails if nobody is at one.

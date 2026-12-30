@@ -1,7 +1,6 @@
 //! What someone has exported from the log, so that the next export can leave it out.
 
 use std::collections::HashSet;
-use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,11 +10,6 @@ use sha2::{Digest, Sha256};
 use crate::files::delete;
 use crate::report::surroundings;
 use crate::{Host, Summary};
-
-/// Where Doorman keeps files for the current user.
-pub fn user_folder() -> PathBuf {
-    env::home_dir().unwrap_or_default().join("Library/Application Support/Doorman")
-}
 
 /// The latest ones, which take less than 1 MB.
 const LINES_KEPT: usize = 50_000;

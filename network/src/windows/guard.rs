@@ -11,7 +11,7 @@ use super::copies::{Copies, Others};
 use super::filter::{Condition, Direction, Filters, RULES, Verdict};
 use super::interfaces;
 use super::network::{Settings, nobody};
-use super::user::own_user;
+use super::token::Token;
 use crate::log;
 use crate::name_servers::QUESTIONS;
 use crate::others::Exit;
@@ -353,5 +353,5 @@ impl Guard<'_> {
 
 /// Another user could run Doorman's program too, and have it do something else.
 fn own_service() -> io::Result<[Condition; 2]> {
-    Ok([Condition::App(env::current_exe()?.to_string_lossy().into_owned()), Condition::User(own_user()?)])
+    Ok([Condition::App(env::current_exe()?.to_string_lossy().into_owned()), Condition::User(Token::own()?.user()?)])
 }

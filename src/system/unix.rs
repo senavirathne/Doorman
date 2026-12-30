@@ -1,5 +1,6 @@
 //! For macOS, and for Linux, where the tests run too.
 
+use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::mem;
@@ -36,6 +37,11 @@ pub fn problems_path() -> PathBuf {
     "/var/log/doorman.log".into()
 }
 
+/// Where Doorman keeps files for the current user.
+pub fn user_folder() -> PathBuf {
+    env::home_dir().unwrap_or_default().join("Library/Application Support/Doorman")
+}
+
 /// The table of countries, which comes with the app.
 pub fn countries_path() -> PathBuf {
     "/Applications/Doorman.app/Contents/Resources/countries".into()
@@ -53,6 +59,11 @@ impl LocalListener {
     pub async fn accept(&mut self) -> io::Result<LocalClient> {
         self.0.accept().await.map(|(client, _)| client)
     }
+}
+
+/// The rights of the socket's file say who may ask.
+pub(crate) fn check_client(_: &LocalClient) -> io::Result<()> {
+    Ok(())
 }
 
 /// The number of the user whose program asks.
