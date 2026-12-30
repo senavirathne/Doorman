@@ -105,9 +105,11 @@ impl AppPath {
     }
 }
 
-/// The last part of a path.
+/// The last part of a path, also of one that somebody has typed for a script, such as `Tools/backup.py`. On a Mac, a name can
+/// have a backslash in it.
 pub(crate) fn file_name(path: &str) -> &str {
-    path.rsplit(separator(path)).next().unwrap_or_default()
+    let is_on_mac = path.starts_with('/');
+    path.rsplit(|letter| letter == '/' || letter == '\\' && !is_on_mac).next().unwrap_or_default()
 }
 
 fn separator(path: &str) -> char {
