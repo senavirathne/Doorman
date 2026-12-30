@@ -5,25 +5,24 @@ import tools
 importlib.reload(tools)
 t = tools.Tools(lab)
 t.wake()
-lab.run("Get-Service Doorman | Stop-Service; Remove-Item C:\\ProgramData\\Doorman -Recurse -Force -ErrorAction SilentlyContinue", 60, quiet=True)
+lab.key("esc")
 t.build()
 t.install()
-lab.run("Get-ChildItem C:\\ProgramData\\Doorman -Recurse | Select-Object FullName, Length | Format-Table -AutoSize -Wrap", 30)
+lab.run("""
+Stop-Service Doorman
+$program = 'C:\\Program Files\\Doorman\\doorman-approval.exe'
+foreach ($i in 1..3) { "the dialog's program needs $([int](Measure-Command { cmd /c "`"$program`" nothing 2>nul" }).TotalMilliseconds) ms" }
+Start-Process 'C:\\Program Files\\Doorman\\doorman.exe' run -RedirectStandardOutput C:\\trial\\doorman.txt -RedirectStandardError C:\\trial\\doorman-error.txt
+Start-Sleep 5
+Get-MpComputerStatus -ErrorAction SilentlyContinue | Format-List RealTimeProtectionEnabled, AntivirusSignatureLastUpdated, IsTamperProtected
+""", 60)
 
-print("\n==== the first change")
-t.as_person("block C:\\Windows\\System32\\ping.exe")
-t.follow("first", 25)
-lab.run("Get-Process doorman*, Cred* | Format-Table Name, Id, SessionId, StartTime, CPU", 30)
-lab.key("esc")
-time.sleep(3)
-t.says()
-
-print("\n==== and the second")
-t.as_person("block C:\\Windows\\System32\\ping.exe")
-t.follow("second", 12)
-lab.run("Get-Process doorman*, Cred* | Format-Table Name, Id, SessionId, StartTime, CPU", 30)
-lab.key("esc")
-time.sleep(3)
-t.says()
-lab.run("Get-Content C:\\ProgramData\\Doorman\\records\\*.log -Tail 40", 30)
+for name in "first", "second":
+    print(f"\n==== the {name} change")
+    t.as_person("block C:\\Windows\\System32\\ping.exe")
+    t.follow(name, 30 if name == "first" else 8)
+    lab.key("esc")
+    time.sleep(3)
+    t.says()
+lab.run("Get-Content C:\\trial\\doorman.txt -Tail 60; Get-Content C:\\trial\\doorman-error.txt -Tail 20", 30)
 print("THE END")
