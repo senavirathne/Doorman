@@ -1,0 +1,139 @@
+"""What a person does at the virtual machine: looks at the screen, clicks on things by their names, and types."""
+
+import base64
+import subprocess
+import time
+from collections import namedtuple
+from pathlib import Path
+
+from vm import HERE, Machine
+
+KEYS = {" ": "spc", "-": "minus", ".": "dot", ",": "comma", "/": "slash", "\\": "backslash", ";": "semicolon", "=": "equal",
+        "'": "apostrophe", "[": "bracket_left", "]": "bracket_right", "\n": "ret", "\t": "tab"}
+SHIFTED = {"_": "minus", ":": "semicolon", '"': "apostrophe", "?": "slash", "+": "equal", "!": "1", "@": "2", "#": "3", "$": "4",
+           "%": "5", "&": "7", "*": "8", "(": "9", ")": "0", "|": "backslash", "<": "comma", ">": "dot"}
+EYES = "C:\\Users\\Public\\eyes"
+CLICKABLE = {"Button", "Hyperlink", "CheckBox", "RadioButton", "MenuItem", "TabItem", "ListItem", "Edit", "ComboBox"}
+
+# Where it is, is its middle.
+Thing = namedtuple("Thing", "kind state name x y")
+
+
+class Person(Machine):
+    def key(self, *codes):
+        """Presses these together, such as `meta_l`, `r`."""
+        self.qmp("send-key", keys=[{"type": "qcode", "data": code} for code in codes])
+        time.sleep(0.12)
+
+    def type(self, text):
+        for letter in text:
+            if letter in KEYS:
+                self.key(KEYS[letter])
+            elif letter in SHIFTED:
+                self.key("shift", SHIFTED[letter])
+            elif letter.isupper():
+                self.key("shift", letter.lower())
+            else:
+                self.key(letter)
+
+    def point(self, x, y):
+        """Moves the pointer there, in the pixels of the screen."""
+        width, height = self.size()
+        self.qmp("input-send-event", events=[{"type": "abs", "data": {"axis": axis, "value": round(value * 32767 / size)}}
+                                             for axis, value, size in (("x", x, width), ("y", y, height))])
+        time.sleep(0.2)
+
+    def click(self, x, y, button="left"):
+        self.point(x, y)
+        for is_down in (True, False):
+            self.qmp("input-send-event", events=[{"type": "btn", "data": {"down": is_down, "button": button}}])
+            time.sleep(0.1)
+
+    def size(self):
+        file = self.work / "size.ppm"
+        self.qmp("screendump", filename=str(file))
+        time.sleep(0.3)
+        with open(file, "rb") as picture:
+            return [int(number) for number in (picture.readline(), picture.readline())[1].split()]
+
+    def as_user(self, program, words="", highest=False):
+        """Starts a program on the desktop of the person who is logged in."""
+        level = "Highest" if highest else "Limited"
+        self.run(f"""
+        $action = New-ScheduledTaskAction -Execute '{program}' {f"-Argument '{words}'" if words else ""}
+        $who = New-ScheduledTaskPrincipal -UserId tester -LogonType Interactive -RunLevel {level}
+        $how = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -ExecutionTimeLimit 0 -MultipleInstances Parallel
+        Register-ScheduledTask Person -Action $action -Principal $who -Settings $how -Force | Out-Null
+        Start-ScheduledTask Person
+        """, 60, quiet=True)
+
+    def give(self, file, folder="C:\\trial"):
+        """Copies a file into the Windows."""
+        file = Path(file)
+        place = self.work / "files" / file.name
+        if file != place:
+            place.write_bytes(file.read_bytes())
+        self.run(f"curl.exe --silent --fail --output '{folder}\\{file.name}' http://192.168.100.1:8000/{file.name}", 60, quiet=True)
+
+    def open_eyes(self):
+        """From now on, the person can see."""
+        self.give(HERE / "eyes.ps1")
+        self.run(f"Remove-Item {EYES} -Recurse -Force -ErrorAction SilentlyContinue", 30, quiet=True)
+        self.as_user("conhost.exe", "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\trial\\eyes.ps1")
+        self.run(f"foreach ($i in 1..150) {{ if (Test-Path {EYES}\\ready) {{ break }}; Start-Sleep -Milliseconds 200 }}", 50, quiet=True)
+
+    def look(self):
+        """All that is on the screen."""
+        said = self.run(f"""
+        New-Item {EYES}\\ask | Out-Null
+        foreach ($i in 1..300) {{ if (-not (Test-Path {EYES}\\ask)) {{ break }}; Start-Sleep -Milliseconds 50 }}
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes('{EYES}\\answer.txt'))
+        """, 40, quiet=True)
+        self.seen = base64.b64decode(said.strip()).decode("utf-8-sig").splitlines()
+        things = [line.split("|", 6) for line in self.seen if line.count("|") >= 6]
+        return [Thing(kind, state, name, int(x) + int(w) // 2, int(y) + int(h) // 2) for kind, state, x, y, w, h, name in things]
+
+    def find(self, name, kinds=CLICKABLE, seconds=15):
+        """The first thing whose name has this in it. Waits for it, and returns None if it doesn't come."""
+        end = time.time() + seconds
+        while True:
+            for thing in self.look():
+                if name in thing.name and (not kinds or thing.kind in kinds):
+                    return thing
+            if time.time() > end:
+                return None
+            time.sleep(0.3)
+
+    def sees(self, text, seconds=15):
+        return self.find(text, None, seconds) is not None
+
+    def misses(self, text, seconds=15):
+        """Whether the text goes away."""
+        end = time.time() + seconds
+        while time.time() < end:
+            if not any(text in thing.name for thing in self.look()):
+                return True
+            time.sleep(0.3)
+        return False
+
+    def click_on(self, name, button="left", seconds=15):
+        thing = self.find(name, seconds=seconds)
+        if thing is None:
+            self.describe()
+            raise AssertionError(f"there is no {name!r}")
+        self.click(thing.x, thing.y, button)
+        return thing
+
+    def describe(self):
+        """Prints what the person has seen last, for whoever reads the log."""
+        for line in self.seen:
+            print(f"        {line}" if line.startswith("==") else f"          {'|'.join(line.split('|')[i] for i in (0, 1, 6))}"
+                  if line.count("|") >= 6 else f"        {line}")
+
+    def sharp_picture(self, name):
+        """What the screen shows, in all its pixels, as a file."""
+        self.qmp("screendump", filename=str(self.work / "screen.ppm"))
+        time.sleep(0.4)
+        file = self.work / f"{name}.webp"
+        subprocess.run(["convert", self.work / "screen.ppm", "-quality", "60", file], check=True)
+        return file
