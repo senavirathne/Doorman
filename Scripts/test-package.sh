@@ -338,7 +338,6 @@ doorman remove-profile "It's \"odd\""
 
 travel=/etc/doorman.profiles/Travel.rules
 large_file=https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-apple-darwin.tar.xz
-launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist  # GitHub turns it off
 check "a profile can be added" sudo doorman add-profile Travel allow-list
 allow_runner "$travel"
 sudo doorman allow /usr/bin/curl static.rust-lang.org
@@ -349,6 +348,9 @@ check "the menu shows the profile" within 10 menu "Profile: Default" click
 check "it switches to another one" within 10 menu Travel click
 check "that closes the list" within 5 refute menu Default
 check "that ends the download" within 30 refute kill -0 $download  # it pauses, and only notices when it reads on
+# GitHub turns off what shows notifications. While that starts, a click can get lost, as on one of 12 Macs.
+launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist
+sleep 5
 check "apps that aren't on its list can't connect" is_refused https://www.iana.org
 click_door
 sleep 1
@@ -359,7 +361,7 @@ click_door 0.6
 sleep 1
 check "another one closes it" refute is_shown "$popover"
 # These stay on the screen until someone closes them, and leave little room for others.
-for title in "Background Items Added" "App Background Activity"; do
+for title in Tips "Background Items Added" "App Background Activity"; do
     for _ in 1 2 3; do notification "$title" Name:Close >/dev/null && sleep 1; done
 done
 check "macOS asks whether Doorman may show notifications" within 20 notification "“Doorman” Notifications"
@@ -1064,6 +1066,25 @@ if [ "${fast:-0}" -lt 540 ] && [ "$(sw_vers -productVersion | cut -d. -f1) $(una
 else
     check "a streaming site then chooses a lower quality" test "${slow:-0}" -gt 0 -a "${slow:-0}" -lt "${fast:-0}"
 fi
+
+# With the app that people get, and not a build for tests. Both ways take turns, because GitHub's line isn't always as fast.
+huge_file=https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.23.3/codeql-bundle.tar.gz
+speed() {  # speed [past_doorman]: of half a gigabyte, in Mbit/s
+    "$@" /usr/bin/curl --silent --location --max-time 30 --range 0-499999999 --output /dev/null \
+        --write-out '%{speed_download}\n' $huge_file | awk '{ print int($1 * 8 / 1000000) }'
+}
+worked() { ps -o time= -p "$(pgrep -f "doorman run")" | awk -F: '{ print $1 * 60 + $2 }'; }  # in seconds
+middle() { sort -n "$1" | sed -n 2p; }
+stays_fast() {  # enough for most lines at home, or at least half as fast
+    local with without
+    with=$(middle with.txt) without=$(middle without.txt)
+    echo "Large downloads have $with Mbit/s, and $without past Doorman, which works $1 s for each gigabyte"
+    [ "$with" -gt 300 ] || [ "$with" -gt $((without / 2)) ]
+}
+for host in github.com release-assets.githubusercontent.com; do sudo doorman allow /usr/bin/curl $host; done
+before=$(worked)
+for _ in 1 2 3; do speed >>with.txt; speed past_doorman >>without.txt; done
+check "a fast download stays fast" stays_fast "$(echo "$(worked) $before" | awk '{ printf "%.1f", ($1 - $2) / 1.5 }')"
 
 # The firewall in System Settings blocks incoming connections, and a redirected one is incoming to Doorman.
 # It can block the replies to name lookups too, so curl gets the address.
