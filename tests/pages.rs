@@ -2493,7 +2493,7 @@ fn a_new_profile_can_get_a_connection_from_another_one() {
     mac.routers = vec!["a4:91:b1:00:11:22".parse().unwrap()];
     let form = mac.open("doorman://window/?new");
     let words = texts(&form).join("|");
-    let here = "|Office|This Mac has it now. Doorman switches to the profile at once, instead of Work.|";
+    let here = "|Office|This Mac is on this network now. Doorman switches to the profile at once, instead of Work.|";
     assert!(words.contains(here) && !form.contains("name=\"network\""), "it has a name: {words}");
     assert!(words.contains("|Home|Doorman switches to the profile there, instead of Work.|"), "{words}");
     mac.open("doorman://window/?add=Travel&kind=allow-list&router=a4:91:b1:00:11:33");
