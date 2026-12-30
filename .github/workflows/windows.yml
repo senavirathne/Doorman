@@ -60,6 +60,27 @@ jobs:
       - run: cargo test --test windows -- --ignored --test-threads 1 --nocapture --skip is_fast
         timeout-minutes: 15
 
+  # Real clicks in Doorman's window, and real approvals with the password of the user, who gets one for that.
+  window:
+    name: ${{ matrix.name }}, window
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Intel/AMD, machine: windows-2025, wintun: amd64 }
+          - { name: ARM, machine: windows-11-arm, wintun: arm64 }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 30
+    env:
+      DOORMAN_TEST_PASSWORD: For-Tests-1
+    steps:
+      - uses: actions/checkout@v6
+      - run: cargo build --bins
+      - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/debug/
+      - run: net.exe user $env:USERNAME $env:DOORMAN_TEST_PASSWORD
+      - run: cargo test --test windows_window -- --ignored --test-threads 1 --nocapture
+        timeout-minutes: 10
+
   speed:
     name: ${{ matrix.name }}, speed
     strategy:
