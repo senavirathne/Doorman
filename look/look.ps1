@@ -1,52 +1,26 @@
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
-
-function Page {
-    $result = curl.exe --silent --show-error --ipv4 --output NUL --connect-timeout 4 --max-time 8 --write-out '%{http_code}' https://example.com 2>&1 | Out-String
-    $result.Trim() -replace '\s+', ' '
-}
-function Udp { if ((nslookup.exe -type=A -timeout=2 -retry=1 example.org 1.1.1.1 2>&1 | Out-String) -match 'example.org\s+Address') { 'yes' } else { 'no' } }
-function All($when) { "## $when`: PC $(Page), its UDP $(Udp)" }
-function Metric($number) {
-    foreach ($half in '0.0.0.0/1', '128.0.0.0/1') { Set-NetRoute $half -InterfaceAlias Doorman -RouteMetric $number }
-    Start-Sleep 1
-}
-function Hold { $script:policy = Start-Process look\target\release\look.exe "hold `"$program`" `"$main`" $router" -PassThru -NoNewWindow; Start-Sleep 1 }
-
 $route = Get-NetRoute 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1
 $main, $router = $route.InterfaceAlias, $route.NextHop
+$own = (Get-NetIPAddress -InterfaceAlias $main -AddressFamily IPv4).IPAddress
 netsh.exe interface ipv4 set global routepolicies=enabled store=active
 New-VMSwitch -Name Phone -SwitchType Internal | Out-Null
-$rules = "$env:RUNNER_TEMP\look.rules"
-Set-Content $rules 'allow * *'
-$log = "$env:RUNNER_TEMP\look.log"
-$program = (Resolve-Path target\debug\doorman.exe).Path
-$doorman = Start-Process $program "--rules $rules run" -PassThru -NoNewWindow -RedirectStandardOutput $log
-"it runs $((Get-Process -Id $doorman.Id).Path)"
+$nowhere = 'vEthernet (Phone)'
+Start-Sleep 3
+New-NetIPAddress -InterfaceAlias $nowhere -IPAddress 192.168.137.1 -PrefixLength 24 | Out-Null
+# A router that Windows believes in. It takes everything, and never answers.
+New-NetNeighbor -InterfaceAlias $nowhere -IPAddress 192.168.137.77 -LinkLayerAddress 02-00-00-00-00-07 -State Permanent | Out-Null
+Start-Sleep 4
+foreach ($half in '0.0.0.0/1', '128.0.0.0/1') { New-NetRoute $half -InterfaceAlias $nowhere -NextHop 192.168.137.77 -RouteMetric 0 -PolicyStore ActiveStore | Out-Null }
 try {
-    Start-Sleep 5
-    All 'Doorman alone'
-    Metric 9000
-    All 'routes with a bad metric'
+    '## the routes lead away, the card doesn''t forward'
+    look\target\release\look.exe $main $router $own
     Set-NetIPInterface -InterfaceAlias $main -Forwarding Enabled
-    All 'routes with a bad metric, the card forwards'
-    Hold
-    All 'routes with a bad metric, the card forwards, a policy'
-    Stop-Process $policy
-    Metric 0
-    All 'the card forwards'
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File look\share.ps1 $main 'vEthernet (Phone)' 2>&1
-    Start-Sleep 3
-    All 'shared'
-    Metric 9000
-    All 'shared, routes with a bad metric'
-    Hold
-    All 'shared, routes with a bad metric, a policy'
-    Get-NetRoute -InterfaceAlias Doorman, $main -AddressFamily IPv4 | Where-Object DestinationPrefix -match '/[01]$' | Format-Table InterfaceAlias, DestinationPrefix, NextHop, RouteMetric, InterfaceMetric | Out-String
-    Stop-Process $policy
-    Get-Content $log | Select-Object -Last 8
+    Start-Sleep 1
+    '## the routes lead away, the card forwards'
+    look\target\release\look.exe $main $router $own
 } finally {
-    Stop-Process $doorman
+    foreach ($half in '0.0.0.0/1', '128.0.0.0/1') { Remove-NetRoute $half -InterfaceAlias $nowhere -Confirm:$false }
+    Set-NetIPInterface -InterfaceAlias $main -Forwarding Disabled
 }
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File look\share.ps1 $main 'vEthernet (Phone)' off 2>&1
 exit 0

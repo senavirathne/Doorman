@@ -13,7 +13,9 @@ use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::NetworkManagement::IpHelper::{ConvertInterfaceAliasToLuid, ConvertInterfaceLuidToIndex};
 use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::*;
-use windows_sys::Win32::Networking::WinSock::{IP_UNICAST_IF, IPPROTO_IP, setsockopt};
+use windows_sys::Win32::Networking::WinSock::{
+    IP_UNICAST_IF, IPPROTO_IP, SIO_INDEX_BIND, SIO_UCAST_IF, SO_DONTROUTE, SOL_SOCKET, WSAIoctl, getsockopt, setsockopt,
+};
 use windows_sys::Win32::Security::PSECURITY_DESCRIPTOR;
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
 use windows_sys::core::GUID;
@@ -38,7 +40,7 @@ impl Drop for Policy {
 }
 
 impl Policy {
-    fn new(program: &str, adapter: NET_LUID_LH, router: Option<u32>) -> Self {
+    fn new(program: &str, adapter: NET_LUID_LH, router: std::option::Option<u32>) -> Self {
         unsafe {
             let mut session: FWPM_SESSION0 = mem::zeroed();
             session.flags = FWPM_SESSION_FLAG_DYNAMIC;
@@ -82,40 +84,74 @@ impl Policy {
 }
 
 #[derive(Clone, Copy)]
-struct Kind {
-    name: &'static str,
-    options: &'static [(i32, bool)],
-    is_bound: bool,
+enum Step {
+    /// An option for IPv4, with the number of the adapter in the order of the network, or of this PC.
+    Option(i32, bool),
+    /// The same with the adapter's long number (LUID).
+    Long(i32),
+    /// An option of the socket itself.
+    Socket(i32),
+    Control(u32, bool),
+    Bind,
 }
+use Step::*;
 
-const KINDS: [Kind; 9] = [
-    Kind { name: "plain", options: &[], is_bound: false },
-    Kind { name: "UNICAST_IF", options: &[(IP_UNICAST_IF, true)], is_bound: false },
-    Kind { name: "NRT", options: &[(IP_NRT_INTERFACE, true)], is_bound: false },
-    Kind { name: "NRT, host order", options: &[(IP_NRT_INTERFACE, false)], is_bound: false },
-    Kind { name: "UNICAST_IF, NRT", options: &[(IP_UNICAST_IF, true), (IP_NRT_INTERFACE, true)], is_bound: false },
-    Kind { name: "bound", options: &[], is_bound: true },
-    Kind { name: "bound, UNICAST_IF", options: &[(IP_UNICAST_IF, true)], is_bound: true },
-    Kind { name: "bound, NRT", options: &[(IP_NRT_INTERFACE, true)], is_bound: true },
-    Kind { name: "bound, NRT, host order", options: &[(IP_NRT_INTERFACE, false)], is_bound: true },
+const KINDS: [(&str, &[Step]); 14] = [
+    ("plain", &[]),
+    ("UNICAST_IF", &[Option(IP_UNICAST_IF, true)]),
+    ("bound", &[Bind]),
+    ("bound, UNICAST_IF", &[Bind, Option(IP_UNICAST_IF, true)]),
+    ("NRT long", &[Long(IP_NRT_INTERFACE)]),
+    ("bound, NRT long", &[Bind, Long(IP_NRT_INTERFACE)]),
+    ("UNICAST_IF, NRT long", &[Option(IP_UNICAST_IF, true), Long(IP_NRT_INTERFACE)]),
+    ("SIO_INDEX_BIND", &[Control(SIO_INDEX_BIND, false)]),
+    ("SIO_INDEX_BIND, network", &[Control(SIO_INDEX_BIND, true)]),
+    ("SIO_UCAST_IF", &[Control(SIO_UCAST_IF, false)]),
+    ("SIO_UCAST_IF, network", &[Control(SIO_UCAST_IF, true)]),
+    ("bound, SIO_INDEX_BIND", &[Bind, Control(SIO_INDEX_BIND, false)]),
+    ("DONTROUTE", &[Socket(SO_DONTROUTE)]),
+    ("bound, DONTROUTE", &[Bind, Socket(SO_DONTROUTE)]),
 ];
 
-fn attempt(kind: Kind, index: u32, own: Ipv4Addr, is_udp: bool) -> String {
-    const PATIENCE: Duration = Duration::from_millis(1500);
+fn code() -> i32 {
+    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+}
+
+fn attempt(steps: &[Step], index: u32, long: u64, own: Ipv4Addr, is_udp: bool) -> String {
+    const PATIENCE: Duration = Duration::from_millis(1200);
     let run = || -> std::io::Result<String> {
         let (r#type, protocol) = if is_udp { (Type::DGRAM, Protocol::UDP) } else { (Type::STREAM, Protocol::TCP) };
         let socket = Socket::new(Domain::IPV4, r#type, Some(protocol))?;
-        for &(option, is_network_order) in kind.options {
-            let value = if is_network_order { index.to_be() } else { index };
+        let handle = socket.as_raw_socket() as usize;
+        for step in steps {
+            let number = |is_network_order: bool| if is_network_order { index.to_be() } else { index };
             let result = unsafe {
-                setsockopt(socket.as_raw_socket() as usize, IPPROTO_IP, option, (&raw const value).cast(), 4)
+                match *step {
+                    Option(option, order) => {
+                        setsockopt(handle, IPPROTO_IP, option, ptr::from_ref(&number(order)).cast(), 4)
+                    }
+                    Long(option) => setsockopt(handle, IPPROTO_IP, option, (&raw const long).cast(), 8),
+                    Socket(option) => setsockopt(handle, SOL_SOCKET, option, ptr::from_ref(&1u32).cast(), 4),
+                    Control(control, order) => {
+                        let (value, mut length) = (number(order), 0);
+                        WSAIoctl(
+                            handle,
+                            control,
+                            (&raw const value).cast(),
+                            4,
+                            ptr::null_mut(),
+                            0,
+                            &mut length,
+                            ptr::null_mut(),
+                            None,
+                        )
+                    }
+                    Bind => socket.bind(&SocketAddr::from((own, 0)).into()).map_or(-1, |()| 0),
+                }
             };
             if result != 0 {
-                return Ok(format!("no such option ({})", std::io::Error::last_os_error().raw_os_error().unwrap_or(0)));
+                return Ok(format!("refused ({})", code()));
             }
-        }
-        if kind.is_bound {
-            socket.bind(&SocketAddr::from((own, 0)).into())?;
         }
         let server: SocketAddr = format!("{SERVER}:{}", if is_udp { 53 } else { 80 }).parse().unwrap();
         socket.connect_timeout(&server.into(), PATIENCE)?;
@@ -128,9 +164,27 @@ fn attempt(kind: Kind, index: u32, own: Ipv4Addr, is_udp: bool) -> String {
         };
         stream.write_all(request)?;
         let length = stream.read(&mut [0; 512])?;
-        Ok(format!("yes, {length} bytes from {}", stream.local_addr()?.ip()))
+        Ok(format!("YES, {length} bytes from {}", stream.local_addr()?.ip()))
     };
     run().unwrap_or_else(|error| format!("no ({:?})", error.kind()))
+}
+
+/// Which sizes does the option take?
+fn sizes(long: u64) {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).unwrap();
+    let handle = socket.as_raw_socket() as usize;
+    let mut value = [0u8; 64];
+    value[..8].copy_from_slice(&long.to_ne_bytes());
+    let results: Vec<String> = (0..=64)
+        .map(|size| {
+            let result = unsafe { setsockopt(handle, IPPROTO_IP, IP_NRT_INTERFACE, value.as_ptr(), size) };
+            format!("{size}: {}", if result == 0 { 0 } else { code() })
+        })
+        .collect();
+    println!("sizes for NRT: {}", results.join(", "));
+    let (mut length, mut answer) = (64, [0u8; 64]);
+    let result = unsafe { getsockopt(handle, IPPROTO_IP, IP_NRT_INTERFACE, answer.as_mut_ptr(), &mut length) };
+    println!("reading NRT: {} with {length} bytes: {answer:x?}", if result == 0 { 0 } else { code() });
 }
 
 fn main() {
@@ -152,7 +206,10 @@ fn main() {
         assert_eq!(ConvertInterfaceAliasToLuid(wide(&words[0]).as_ptr(), &mut adapter), 0, "the adapter");
         assert_eq!(ConvertInterfaceLuidToIndex(&adapter, &mut index), 0);
     }
-    let policies: [(&str, Option<Option<u32>>); 4] = [
+    let long = unsafe { adapter.Value };
+    sizes(long);
+    type Router = std::option::Option<u32>;
+    let policies: [(&str, std::option::Option<Router>); 4] = [
         ("no policy", None),
         ("a policy with the adapter", Some(None)),
         ("a policy with the adapter and the router", Some(Some(u32::from_ne_bytes(router.octets())))),
@@ -161,11 +218,12 @@ fn main() {
     for (name, policy) in policies {
         let _policy = policy.map(|router| Policy::new(&program, adapter, router));
         println!("-- {name}");
-        let attempts =
-            KINDS.map(|kind| [false, true].map(|is_udp| thread::spawn(move || attempt(kind, index, own, is_udp))));
-        for (kind, results) in KINDS.iter().zip(attempts) {
+        let attempts = KINDS.map(|(_, steps)| {
+            [false, true].map(|is_udp| thread::spawn(move || attempt(steps, index, long, own, is_udp)))
+        });
+        for ((kind, _), results) in KINDS.iter().zip(attempts) {
             let [tcp, udp] = results.map(|result| result.join().unwrap());
-            println!("   {:24} TCP {tcp:38} UDP {udp}", kind.name);
+            println!("   {kind:24} TCP {tcp:32} UDP {udp}");
         }
     }
 }
