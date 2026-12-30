@@ -28,7 +28,7 @@ public static class Level {
 $file = 'C:\trial\before.txt'
 $before = if (Test-Path $file) { Get-Content $file } else { @() }
 Get-CimInstance Win32_Process | Where-Object { "$($_.ProcessId)" -notin $before -and $_.SessionId -gt 0 } | ForEach-Object {
-    $owner = Invoke-CimMethod $_ GetOwner
+    $owner = Invoke-CimMethod -InputObject $_ -MethodName GetOwner
     "$($_.Name) ($($_.ProcessId), started by $($_.ParentProcessId)), user $($owner.User), level $([Level]::Of($_.ProcessId)): $($_.CommandLine)"
 }
 (Get-CimInstance Win32_Process).ProcessId | Set-Content $file
@@ -55,7 +55,7 @@ time.sleep(2)
 t.picture("c-pin")
 dialog = t.find("", {"Dialog"}, 10, SIGN_IN)
 print(dialog)
-t.click(dialog.x - dialog.width // 2 + 72, 612)
+t.click(dialog.x - dialog.width // 2 + 72, 576)
 time.sleep(5)
 t.picture("d-forgot")
 print("\n==== started by the click")
@@ -63,6 +63,8 @@ t.run(PROCESSES, 60)
 time.sleep(5)
 t.picture("e-later")
 t.run(PROCESSES, 60)
+t.look()
+t.describe()
 t.key("esc")
 time.sleep(1)
 t.key("esc")
