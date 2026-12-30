@@ -59,7 +59,7 @@ class Tools:
         built = Path("target/x86_64-pc-windows-gnu/release")
         for name in "doorman", "doorman-approval", "doorman-menu":
             self.give(built / f"{name}.exe")
-        self.give(next(built.glob("build/webview2-com-sys-*/out/x64/WebView2Loader.dll")))
+        self.give(next(built.glob("build/**/x64/WebView2Loader.dll")))
         self.give(self.work / "files" / "wintun.dll")
         self.lab.run(f"""
         sc.exe create Doorman binPath= '"{HOME}\\doorman.exe" run' start= auto depend= BFE | Out-Null
