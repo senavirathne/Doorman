@@ -340,6 +340,8 @@ travel=/etc/doorman.profiles/Travel.rules
 large_file=https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-apple-darwin.tar.xz
 check "a profile can be added" sudo doorman add-profile Travel allow-list
 allow_runner "$travel"
+# Their widgets are on the desktop, and the first notification would be about them.
+for app in Weather Stocks; do sudo doorman --rules "$travel" allow "/System/Applications/$app.app"; done
 sudo doorman allow /usr/bin/curl static.rust-lang.org
 fetch --limit-rate 100k $large_file & download=$!
 check "a download runs" within 10 logs "allow /usr/bin/curl static.rust-lang.org:443"
