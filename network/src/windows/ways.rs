@@ -26,7 +26,7 @@ use crate::log;
 use crate::log::problem;
 use crate::name_servers::NameServers;
 use crate::others::Exit;
-use crate::routes::{Prefix, Route, Way, exits, last_resort, to_cover, way_only_to, way_outside, way_to};
+use crate::routes::{Prefix, Route, Way, exits, last_resort, lead_back, to_cover, way_only_to, way_outside, way_to};
 
 /// One change often comes with others.
 const PAUSE: Duration = Duration::from_millis(20);
@@ -146,18 +146,23 @@ impl Ways {
         Ok(())
     }
 
-    /// Tells it once, if Doorman can't do anything about it.
+    /// If Doorman can't do anything about it.
     pub fn tell_who_blocks(&self, filter: &str) {
+        self.tell_once("another program shuts Doorman out. Until that ends or Windows starts again", filter);
+    }
+
+    pub fn tell_that_they_lead_back(&self) {
+        self.tell_once("this PC passes on what other devices send, as at a mobile hotspot. Until that ends", "");
+    }
+
+    fn tell_once(&self, reason: &str, details: &str) {
         let rest = match self.access() {
             Access::Aside => "Doorman only blocks apps, and can't filter sites",
             Access::Closed => "nothing gets out",
             Access::Open | Access::Off { .. } => return,
         };
         if !self.was_told.swap(true, Ordering::Relaxed) {
-            problem(
-                &format!("another program shuts Doorman out. Until that ends or Windows starts again, {rest}"),
-                filter,
-            );
+            problem(&format!("{reason}, {rest}"), details);
         }
     }
 
@@ -199,8 +204,7 @@ impl Ways {
         let (wanted, metric) = match self.access() {
             Access::Aside => (Vec::new(), 0),
             Access::Off { stay } => (last_resort(stay), LAST),
-            _ if !self.only.is_empty() => (self.only.clone(), 0),
-            Access::Open | Access::Closed => (to_cover(&others), 0),
+            Access::Open | Access::Closed => (self.covered(&others), 0),
         };
         for prefix in &wanted {
             if !own.iter().any(|route| route.prefix == *prefix) {
@@ -218,8 +222,7 @@ impl Ways {
     /// them. If nobody can say what kind of network one leads to, it counts as each of them.
     pub fn exits(&self) -> io::Result<[Vec<Exit>; 2]> {
         let others = self.others.read().unwrap();
-        let covered = if self.only.is_empty() { to_cover(&others) } else { self.only.clone() };
-        let [ipv4, ipv6] = exits(&others, &covered);
+        let [ipv4, ipv6] = exits(&others, &self.covered(&others));
         let profiles = profiles::read().inspect_err(|error| problem("can’t tell the kinds of networks", error));
         let details = |adapters: Vec<u32>| -> io::Result<Vec<Exit>> {
             let mut exits = Vec::new();
@@ -231,6 +234,17 @@ impl Ways {
             Ok(exits)
         };
         Ok([details(ipv4)?, details(ipv6)?])
+    }
+
+    /// Whether Doorman's own connections would come back to it.
+    pub fn lead_back(&self) -> bool {
+        let others = self.others.read().unwrap();
+        lead_back(&others, &self.covered(&others))
+    }
+
+    /// What goes to Doorman when it is ready.
+    fn covered(&self, others: &[Route]) -> Vec<Prefix> {
+        if self.only.is_empty() { to_cover(others) } else { self.only.clone() }
     }
 
     /// The routes of Doorman's adapter, and those of the others.

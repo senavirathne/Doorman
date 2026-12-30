@@ -107,8 +107,8 @@ struct Situation {
 pub enum Access {
     /// Each app that others let through.
     Open,
-    /// Somebody blocks the way, such as a kill switch that came first. So Doorman steps aside, and only blocks apps. The
-    /// internet goes on as without it.
+    /// Somebody blocks the way, such as a kill switch that came first, or Doorman itself has none. So it steps aside, and
+    /// only blocks apps. The internet goes on as without it.
     Aside,
     /// The same in strict mode. Nothing gets out.
     Closed,
@@ -137,8 +137,9 @@ impl<'a> Guard<'a> {
         Self { settings, adapter, address, copies: None, question: None, own: None, is_open: false, blocking }
     }
 
-    /// Finds out how apps get to Doorman. Without it, connections would leave over these exits.
-    pub fn ask(&mut self, exits: [Vec<Exit>; 2]) -> io::Result<Access> {
+    /// Finds out how apps get to Doorman. Without it, connections would leave over these exits. It can't take any if its own
+    /// ones come back to it.
+    pub fn ask(&mut self, exits: [Vec<Exit>; 2], come_back: bool) -> io::Result<Access> {
         let (group, comes_first) = Filters::take_place()?;
         let are_rules_complete = self.update_copies(group, exits)?;
         let place = Place { group, comes_first, are_rules_complete };
@@ -151,7 +152,7 @@ impl<'a> Guard<'a> {
             filters.add(Verdict::PermitForGood, level::QUESTION, Direction::In, &question)?;
             self.question = Some((place, filters));
         }
-        Ok(match (interfaces::is_refused(nobody(self.address)), self.settings.is_strict) {
+        Ok(match (come_back || interfaces::is_refused(nobody(self.address)), self.settings.is_strict) {
             (false, _) => Access::Open,
             (true, false) => Access::Aside,
             (true, true) => Access::Closed,

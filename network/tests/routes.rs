@@ -1,8 +1,8 @@
 use std::net::IpAddr;
 
 use doorman_network::routes::{
-    Prefix, Route, Way, exits, last_resort, on_their_own, own_networks, single_devices, to_cover, way_only_to,
-    way_outside, way_to, ways_out,
+    Prefix, Route, Way, exits, last_resort, lead_back, on_their_own, own_networks, single_devices, to_cover,
+    way_only_to, way_outside, way_to, ways_out,
 };
 
 const DOORMAN: u32 = 9;
@@ -12,7 +12,7 @@ const VPN: u32 = 7;
 
 fn route(prefix: &str, interface: u32, metric: u32) -> Route {
     let prefix = prefix.parse().unwrap();
-    Route { prefix, interface, metric, is_own_network: false, is_ignored: false, router: None }
+    Route { prefix, interface, metric, is_own_network: false, is_ignored: false, forwards: false, router: None }
 }
 
 fn prefixes(texts: &[&str]) -> Vec<Prefix> {
@@ -233,6 +233,20 @@ fn some_adapters_lead_out() {
     let server = over("192.168.1.1", route("203.0.113.9/32", ETHERNET, 25));
     let whole = [&around[..], &[server, route("0.0.0.0/1", VPN, 5), route("128.0.0.0/1", VPN, 5)]].concat();
     assert_eq!(exits(&whole), [vec![VPN], vec![]], "only the VPN itself uses the cable");
+}
+
+/// Such as while the PC shares its connection with a phone.
+#[test]
+fn doorman_comes_back_to_itself_over_an_adapter_that_forwards() {
+    let forwarding = |route: Route| Route { forwards: true, ..route };
+    let leads_back = |routes: &[Route]| lead_back(routes, &to_cover(routes));
+    let (ethernet, wifi) = (route("0.0.0.0/0", ETHERNET, 25), route("0.0.0.0/0", WIFI, 50));
+    assert!(!leads_back(&[ethernet, wifi]));
+    assert!(leads_back(&[forwarding(ethernet), wifi]));
+    assert!(!leads_back(&[ethernet, forwarding(wifi)]), "nothing leaves there now");
+    assert!(!leads_back(&[ethernet, forwarding(own_network("192.168.137.0/24", WIFI))]), "the phone is there");
+    let vpn = [route("0.0.0.0/1", VPN, 5), route("128.0.0.0/1", VPN, 5)];
+    assert!(!leads_back(&[&[forwarding(ethernet)][..], &vpn].concat()), "everything leaves through the VPN");
 }
 
 /// The connections that are open when somebody switches Doorman off still go through its adapter, because they have its

@@ -115,6 +115,7 @@ pub struct Adapter {
     pub metric: u32,
     /// Whether Windows ignores its way to the internet.
     ignores_default_routes: bool,
+    forwards: bool,
 }
 
 /// The connected adapters by number, each for IPv4 (true) and IPv6 (false).
@@ -126,7 +127,8 @@ pub fn adapters() -> io::Result<HashMap<(u32, bool), Adapter>> {
         let rows = slice::from_raw_parts((*interfaces).Table.as_ptr(), (*interfaces).NumEntries as usize);
         let connected = rows.iter().filter(|row| row.Connected);
         let adapters = connected.map(|row| {
-            let adapter = Adapter { metric: row.Metric, ignores_default_routes: row.DisableDefaultRoutes };
+            let (ignores_default_routes, forwards) = (row.DisableDefaultRoutes, row.ForwardingEnabled);
+            let adapter = Adapter { metric: row.Metric, ignores_default_routes, forwards };
             ((row.InterfaceIndex, row.Family == AF_INET), adapter)
         });
         let adapters = adapters.collect();
@@ -185,6 +187,7 @@ pub fn routes() -> io::Result<Vec<Route>> {
                 metric: row.Metric + adapter.metric,
                 is_own_network: row.Protocol == RouteProtocolLocal,
                 is_ignored: prefix.length() == 0 && adapter.ignores_default_routes,
+                forwards: adapter.forwards,
                 router: from_windows(&row.NextHop).filter(|router| !router.is_unspecified()),
             })
         });

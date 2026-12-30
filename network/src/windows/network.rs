@@ -205,18 +205,24 @@ impl Network {
                 guard.rest(ways.exits()?)?;
                 return ways.set_access(Access::Off { stay: relay.are_open() });
             }
-            let access = guard.ask(ways.exits()?)?;
+            let lead_back = ways.lead_back();
+            let access = guard.ask(ways.exits()?, lead_back)?;
             if access == Access::Aside {
                 // Apps connect without Doorman then. That has to work before their way leads there.
                 guard.restrict(access, restrictions, &ways.others(), ways.name_servers())?;
-                return ways.set_access(access);
+                ways.set_access(access)?;
+            } else {
+                // The other way round: once new connections come to Doorman, the ones around it can stop.
+                ways.set_access(access)?;
+                if guard.is_open() && self.settings.only.is_empty() {
+                    restrictions = self.spare_open();
+                }
+                guard.restrict(access, restrictions, &ways.others(), ways.name_servers())?;
             }
-            // The other way round: once new connections come to Doorman, the ones around it can stop.
-            ways.set_access(access)?;
-            if guard.is_open() && self.settings.only.is_empty() {
-                restrictions = self.spare_open();
+            if lead_back {
+                ways.tell_that_they_lead_back();
             }
-            guard.restrict(access, restrictions, &ways.others(), ways.name_servers())
+            Ok(())
         };
 
         let (telling, told) = (self.clone(), Mutex::default());

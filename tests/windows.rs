@@ -739,6 +739,48 @@ fn blocks_apps_while_others_shut_it_out() {
     wait_until(is_with_doorman);
 }
 
+/// While the PC shares its connection, as at a mobile hotspot, Windows ignores through which card a program wants to connect.
+/// Doorman's own connections would come back to it then, so it steps aside.
+#[test]
+#[ignore = "takes over the network"]
+fn steps_aside_while_the_pc_passes_on_what_others_send() {
+    let doorman = Doorman::start(&format!("block {CURL} *\nblock * example.org"));
+    assert!(!loads_with_dotnet("https://example.org"));
+    let router = Forwarding::start();
+    let is_told = |line: &str| line.starts_with("this PC passes on what other devices send");
+    assert!(iter::from_fn(|| doorman.log.recv_timeout(Duration::from_secs(20)).ok()).any(|line| is_told(&line)));
+    assert!(loads_with_dotnet("https://example.com"), "the others go on, without Doorman");
+    assert!(!loads_with_curl("https://example.com"), "the rules for apps still count");
+    drop(router);
+    wait_until(|| !loads_with_dotnet("https://example.org"));
+    assert!(loads_with_dotnet("https://example.com"));
+}
+
+/// The network card that leads to the internet passes on what other devices send, until this is dropped.
+struct Forwarding(String);
+
+impl Forwarding {
+    fn start() -> Self {
+        let best = "(Get-NetRoute 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1).InterfaceAlias";
+        let card = Self(powershell(best).trim().to_string());
+        card.set("Enabled");
+        card
+    }
+
+    fn set(&self, forwarding: &str) {
+        let card = &self.0;
+        powershell(&format!(
+            "Set-NetIPInterface -InterfaceAlias '{card}' -AddressFamily IPv4 -Forwarding {forwarding}"
+        ));
+    }
+}
+
+impl Drop for Forwarding {
+    fn drop(&mut self) {
+        self.set("Disabled");
+    }
+}
+
 /// Apps connect all the time, also at the moment when Doorman starts, or goes off and on.
 #[test]
 #[ignore = "takes over the network"]

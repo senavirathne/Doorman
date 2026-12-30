@@ -23,6 +23,8 @@ pub struct Route {
     /// Whether Windows doesn't use it at the moment. Its own VPN has Windows ignore the other ways to the internet, so that
     /// nothing goes past the VPN.
     pub is_ignored: bool,
+    /// Whether its adapter passes on what other devices send, such as at a mobile hotspot.
+    pub forwards: bool,
     /// The next station, such as the router at home. None if the adapter itself leads there, as for some VPNs.
     pub router: Option<IpAddr>,
 }
@@ -124,6 +126,13 @@ pub fn exits(routes: &[Route], covered: &[Prefix]) -> [Vec<u32>; 2] {
         }
         exits
     })
+}
+
+/// Whether Doorman's own connections would come back to it. It chooses an adapter for each of them. But if that one passes on
+/// what other devices send, Windows ignores the choice. Then only the routes count, and they lead to Doorman.
+pub fn lead_back(routes: &[Route], covered: &[Prefix]) -> bool {
+    let way_to = |prefix: &Prefix| best(routes.iter().filter(|route| !route.is_ignored), prefix.address);
+    covered.iter().filter_map(way_to).any(|route| route.forwards)
 }
 
 /// Where the devices around this PC are, such as printers and the router. The networks for all of them at once come first.

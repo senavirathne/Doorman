@@ -250,36 +250,36 @@ def phone_gets(name):
     return page == f"This is {name}."
 
 
+SHARE = r"""
+$sharing = New-Object -ComObject HNetCfg.HNetShare
+foreach ($side in @{{ name = 'Ethernet'; kind = 0 }}, @{{ name = 'Wi-Fi'; kind = 1 }}) {{
+    $connection = $sharing.EnumEveryConnection | Where-Object {{ $sharing.NetConnectionProps.Invoke($_).Name -eq $side.name }}
+    $sharing.INetSharingConfigurationForINetConnection.Invoke($connection).{how}
+}}
+Start-Sleep 5
+"""
+
+
 def test_hotspot():
     title("A phone uses the connection of this PC, as with Windows' mobile hotspot")
     run("Uninstall")
-    run(r"""
-    $sharing = New-Object -ComObject HNetCfg.HNetShare
-    foreach ($side in @{ name = 'Ethernet'; kind = 0 }, @{ name = 'Wi-Fi'; kind = 1 }) {
-        $connection = $sharing.EnumEveryConnection | Where-Object { $sharing.NetConnectionProps.Invoke($_).Name -eq $side.name }
-        $sharing.INetSharingConfigurationForINetConnection.Invoke($connection).EnableSharing($side.kind)
-    }
-    Start-Sleep 5
-    Get-NetIPAddress -AddressFamily IPv4 | Format-Table InterfaceAlias, IPAddress, PrefixLength
-    """)
+    run(SHARE.format(how="EnableSharing($side.kind)"))
+    run("Get-NetIPAddress -AddressFamily IPv4 | Format-Table InterfaceAlias, IPAddress, PrefixLength")
     connect_phone()
     check("without Doorman, the phone gets a site", phone_gets("open.test"))
+    check("and the PC itself, over IPv4 and IPv6", works())
     run(doorman())
-    check("with Doorman, too", phone_gets("open.test"))
-    check("but not the blocked one", not phone_gets("blocked.test"))
-    check("the PC itself does as well", works() and blocked())
+    check("with Doorman, the phone still gets it", phone_gets("open.test"))
+    check("and the PC itself, over IPv4 and IPv6", works())
+    check("a blocked app gets nowhere", not answers("open.test", BLOCKED_APP))
+    check("Doorman says that it can't filter sites now", says("(Get-Content $log | Select-String 'mobile hotspot').Count", "1"))
     run("Restart-Service DoormanTrial; Start-Sleep 2")
-    check("and after Doorman has started again", phone_gets("open.test"))
-    run("pktmon.exe start --capture --counters-only | Out-Null", quiet=True)
-    phone_gets("open.test")
-    run("""
-    pktmon.exe counters --type drop --drop-reason --include-hidden
-    pktmon.exe stop | Out-Null
-    Get-NetIPInterface -AddressFamily IPv4 | Format-Table InterfaceAlias, Forwarding, ConnectionState
-    Get-Content $log | Select-Object -Last 12
-    """)
-    run("Uninstall")
-    check("without Doorman, it goes on", phone_gets("open.test"))
+    check("after Doorman has started again, both get it", phone_gets("open.test") and works())
+    run(SHARE.format(how="DisableSharing()"))
+    time_needed = until_sites_answer(30)
+    check(f"without the phone, sites answer after {time_needed} ms", time_needed.isdigit())
+    check("and the blocked site doesn't", blocked())
+    run("Get-NetIPInterface | Format-Table InterfaceAlias, AddressFamily, Forwarding; Get-Content $log | Select-Object -Last 12")
 
 
 def seconds_until_desktop():
