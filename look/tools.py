@@ -52,7 +52,7 @@ class Tools:
     def install(self):
         """Doorman as a service, with the programs of this commit."""
         self.lab.run(f"""
-        Stop-Process -Name doorman-menu, look, SystemSettings -Force -ErrorAction SilentlyContinue
+        Stop-Process -Name doorman-menu, doorman-approval, doorman, look, SystemSettings -Force -ErrorAction SilentlyContinue
         if (Get-Service Doorman -ErrorAction SilentlyContinue) {{ Stop-Service Doorman; sc.exe delete Doorman | Out-Null; Start-Sleep 1 }}
         New-Item '{HOME}' -ItemType Directory -Force | Out-Null
         """, 60, quiet=True)
@@ -61,12 +61,13 @@ class Tools:
             self.give(built / f"{name}.exe")
         self.give(next(built.glob("build/**/x64/WebView2Loader.dll")))
         self.give(self.work / "files" / "wintun.dll")
-        self.lab.run(f"""
-        sc.exe create Doorman binPath= '"{HOME}\\doorman.exe" run' start= auto depend= BFE | Out-Null
-        sc.exe start Doorman | Out-Null
+        said = self.lab.run(f"""
+        New-Service Doorman -BinaryPathName '"{HOME}\\doorman.exe" run' -StartupType Automatic -DependsOn BFE | Out-Null
+        Start-Service Doorman
         Start-Sleep 4
-        Get-Service Doorman | Format-Table Status, Name
+        (Get-Service Doorman).Status
         """, 60)
+        assert "Running" in said, "the service doesn't run"
 
     def as_person(self, words):
         """Runs a command in a terminal of the person, without rights."""

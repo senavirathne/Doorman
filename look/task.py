@@ -5,6 +5,8 @@ import tools
 importlib.reload(tools)
 t = tools.Tools(lab)
 t.wake()
+lab.key("esc")  # Windows' own question from the last task
+time.sleep(2)
 t.build()
 t.install()
 
@@ -42,17 +44,12 @@ t.says()
 
 print("\n==== the program that asks goes away")
 t.as_person("block C:\\Windows\\System32\\notepad.exe")
-lab.run("Stop-Process -Name doorman -Force -ErrorAction SilentlyContinue; Start-Sleep 3; Get-Process | Where-Object SessionId -gt 0 | Where-Object Name -match 'doorman|Cred' | Format-Table Name, Id; Get-Service Doorman | Format-Table Status", 60)
+lab.run("Get-Process doorman | Where-Object SessionId -gt 0 | Stop-Process -Force; Start-Sleep 3; Get-Process | Where-Object SessionId -gt 0 | Where-Object Name -match 'doorman|Cred' | Format-Table Name, Id; (Get-Service Doorman).Status", 60)
 t.picture("leaves")
 
-print("\n==== the window and the icon")
-lab.as_user("C:\\Program Files\\Doorman\\doorman-menu.exe")
-time.sleep(12)
-t.picture("window")
-lab.run("""
-Get-Process | Where-Object Name -match 'doorman|msedgewebview2' | Format-Table Name, Id, SessionId, @{ n = 'MB'; e = { [int]($_.WorkingSet64 / 1MB) } }, @{ n = 'private'; e = { [int]($_.PrivateMemorySize64 / 1MB) } }, CPU
-""", 60)
-t.show_icon()
-t.picture("icon")
+print("\n==== a question about an app")
+lab.run("& 'C:\\Program Files\\Doorman\\doorman.exe' add-profile Asks ask; & 'C:\\Program Files\\Doorman\\doorman.exe' use Asks; & 'C:\\Program Files\\Doorman\\doorman.exe' status", 60)
+lab.as_user("cmd.exe", '/c "curl.exe --silent --show-error http://open.test/ > C:\\Users\\Public\\out.txt 2>&1 & echo ended >> C:\\Users\\Public\\out.txt"')
+time.sleep(5)
+t.picture("alert")
 print("THE END")
-# 2
