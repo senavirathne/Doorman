@@ -13,46 +13,18 @@ use core_foundation::string::CFString;
 use core_foundation_sys::base::{CFOptionFlags, CFRelease};
 use core_foundation_sys::string::CFStringRef;
 use core_foundation_sys::user_notification::*;
-use doorman::{Action, Answer, AppPath, Connection, Destination, Origin, Scope, Signer, SignerQuestion, short_names};
+use doorman::{Action, Alert, Answer};
 
 const SECONDS_TO_ANSWER: f64 = 60.0;
 /// How often it looks whether the question is settled.
 const SECONDS_BETWEEN_LOOKS: f64 = 0.5;
 
-/// Asks about a connection that no rule covers. None if nobody answers in time, or once the question is settled.
-pub fn ask(connection: &Connection, origin: &Origin, signer: &Signer, is_settled: &dyn Fn() -> bool) -> Option<Answer> {
-    let host = Destination::of(connection).host;
-    let choices = [
-        (format!("Always, for {host}"), Scope::Host),
-        ("Always, for every address".to_string(), Scope::Everything),
-        ("For an hour, for every address".to_string(), Scope::Hour),
-        ("Until it quits, for every address".to_string(), Scope::Quit),
-        ("Until the Mac restarts, for every address".to_string(), Scope::Restart),
-        ("Only this time".to_string(), Scope::Now),
-    ];
-    let title = format!("Doorman: “{}” wants to connect to {host}", connection.app.name());
-    let mut text = connection.app.to_string();
-    if !origin.started_by.is_empty() {
-        text += &format!("\nStarted by {}", short_names(&origin.started_by));
-    }
-    text += &format!("\nSigned by {}\n\n{}", signer.label(), connection.address);
-    let titles = choices.each_ref().map(|(title, _)| title.as_str());
-    let (action, choice) = ask_person(&title, &text, &titles, is_settled)?;
-    Some(Answer { action, scope: choices.get(choice)?.1 })
-}
-
-/// Asks whether an app may use its rules although somebody else has signed it now, or although macOS can't say who.
-pub fn ask_about_signer(app: &AppPath, before: &Signer, now: &Signer) -> Option<Action> {
-    let SignerQuestion { title, text } = SignerQuestion::new(app, before, now);
-    ask_person(&title, &text, &[], &|| false).map(|(action, _)| action)
-}
-
-/// Shows a question and waits. Returns the answer and the position of the choice, or None if nobody answers.
-fn ask_person(title: &str, text: &str, choices: &[&str], is_settled: &dyn Fn() -> bool) -> Option<(Action, usize)> {
-    let choices: Vec<CFString> = choices.iter().map(|title| CFString::new(title)).collect();
+/// Shows a question and waits. None if nobody answers in time, or once the question is settled.
+pub fn ask(alert: &Alert, is_settled: &dyn Fn() -> bool) -> Option<Answer> {
+    let choices: Vec<CFString> = alert.choices.iter().map(|(label, _)| CFString::new(label)).collect();
     let mut contents = vec![
-        (key(unsafe { kCFUserNotificationAlertHeaderKey }), string(title)),
-        (key(unsafe { kCFUserNotificationAlertMessageKey }), string(text)),
+        (key(unsafe { kCFUserNotificationAlertHeaderKey }), string(&format!("Doorman: {}", alert.title))),
+        (key(unsafe { kCFUserNotificationAlertMessageKey }), string(&alert.text)),
         // The default button answers to the Return key, so a stray key press must not let an app through.
         (key(unsafe { kCFUserNotificationDefaultButtonTitleKey }), string("Block")),
         (key(unsafe { kCFUserNotificationAlternateButtonTitleKey }), string("Allow")),
@@ -68,7 +40,7 @@ fn ask_person(title: &str, text: &str, choices: &[&str], is_settled: &dyn Fn() -
         kCFUserNotificationAlternateResponse => Action::Allow,
         _ => return None,
     };
-    Some((action, response >> 24))
+    alert.answer(&Alert::reply(action, response >> 24))
 }
 
 /// Shows a notice that stays until someone closes it, or until it is over. Doesn't wait for that.

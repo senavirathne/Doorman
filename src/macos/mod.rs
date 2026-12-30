@@ -33,10 +33,10 @@ use std::sync::{Arc, Mutex};
 use std::{mem, ptr};
 
 use doorman::{
-    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Countries, Country, Download, Firewall, Flow, Hostname,
-    ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems, Profiles, Question,
-    Router, RulesFile, Server, Signer, System, WayOut, connect_from, note_problems, problems_path, records_path,
-    refuse_quic, usual_source,
+    ACTIVITY_SOCKET, Action, Alert, Answer, AppPath, Connection, Countries, Country, Download, Firewall, Flow,
+    Hostname, ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems, Profiles,
+    Question, Router, RulesFile, Server, Signer, System, WayOut, connect_from, note_problems, problems_path,
+    records_path, refuse_quic, usual_source,
 };
 use packet_filter::{PacketFilter, Ports};
 use tokio::io::DuplexStream;
@@ -67,11 +67,11 @@ impl System for ThisMac {
         signer: &Signer,
         is_settled: &dyn Fn() -> bool,
     ) -> Option<Answer> {
-        alert::ask(connection, origin, signer, is_settled)
+        alert::ask(&Alert::new(connection, origin, signer), is_settled)
     }
 
     fn ask_about_signer(&self, app: &AppPath, before: &Signer, now: &Signer) -> Option<Action> {
-        alert::ask_about_signer(app, before, now)
+        alert::ask(&Alert::about_signer(app, before, now), &|| false).map(|answer| answer.action)
     }
 
     fn approve(&self, user: Option<u32>, question: &Question, is_over: &dyn Fn() -> bool) -> Result<(), NotChanged> {
