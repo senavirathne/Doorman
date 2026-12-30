@@ -135,6 +135,16 @@ fn attempt(kind: Kind, index: u32, own: Ipv4Addr, is_udp: bool) -> String {
 
 fn main() {
     let words: Vec<String> = env::args().skip(1).collect();
+    if words[0] == "hold" {
+        let mut adapter: NET_LUID_LH = unsafe { mem::zeroed() };
+        assert_eq!(unsafe { ConvertInterfaceAliasToLuid(wide(&words[2]).as_ptr(), &mut adapter) }, 0, "the adapter");
+        let router = words.get(3).map(|router| u32::from_ne_bytes(router.parse::<Ipv4Addr>().unwrap().octets()));
+        let _policy = Policy::new(&words[1], adapter, router);
+        println!("holds a policy for {}", words[1]);
+        loop {
+            thread::park();
+        }
+    }
     let program = env::current_exe().unwrap().display().to_string();
     let (router, own): (Ipv4Addr, Ipv4Addr) = (words[1].parse().unwrap(), words[2].parse().unwrap());
     let (mut adapter, mut index): (NET_LUID_LH, u32) = unsafe { mem::zeroed() };
