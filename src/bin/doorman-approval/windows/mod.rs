@@ -21,7 +21,8 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::EM_SETSEL;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DialogBoxParamW, EndDialog, GetDlgItem, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW, WM_COMMAND, WM_INITDIALOG,
+    DialogBoxParamW, EndDialog, GetDlgItem, ICON_SMALL, IDCANCEL, IDOK, LoadIconW, SendMessageW, SetDlgItemTextW,
+    WM_COMMAND, WM_INITDIALOG, WM_SETICON,
 };
 use windows_sys::w;
 
@@ -105,6 +106,7 @@ fn sign_in(owner: HWND, text: &str, last_error: u32) -> io::Result<Option<SignIn
 }
 
 /// These numbers are in `doorman.rc`.
+const ICON: u16 = 1;
 const LIST: u16 = 100;
 const TEXT: i32 = 101;
 
@@ -125,6 +127,8 @@ unsafe extern "system" fn on_message(dialog: HWND, message: u32, what: WPARAM, v
         match (message, (what & 0xffff) as i32) {
             (WM_INITDIALOG, _) => {
                 SetDlgItemTextW(dialog, TEXT, value as *const u16);
+                let icon = LoadIconW(GetModuleHandleW(ptr::null()), ICON as *const u16);
+                SendMessageW(dialog, WM_SETICON, ICON_SMALL as usize, icon as LPARAM);
                 let text = GetDlgItem(dialog, TEXT);
                 SetFocus(text); // so that the arrows scroll
                 SendMessageW(text, EM_SETSEL, 0, 0);
