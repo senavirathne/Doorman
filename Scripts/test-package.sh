@@ -338,19 +338,22 @@ doorman remove-profile "It's \"odd\""
 
 travel=/etc/doorman.profiles/Travel.rules
 large_file=https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-apple-darwin.tar.xz
+launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist  # GitHub turns it off
 check "a profile can be added" sudo doorman add-profile Travel allow-list
 allow_runner "$travel"
+# Their widgets are on the desktop, and the first notification would be about them.
+for app in Weather Stocks; do sudo doorman --rules "$travel" allow "/System/Applications/$app.app"; done
 sudo doorman allow /usr/bin/curl static.rust-lang.org
 fetch --limit-rate 100k $large_file & download=$!
 check "a download runs" within 10 logs "allow /usr/bin/curl static.rust-lang.org:443"
 open_menu
+use_profile() {  # use_profile <present one> <wanted one>. A click gets lost if macOS takes the focus just then, such as for an update.
+    menu "$2" click || { menu "Profile: $1" click && sleep 0.5 && menu "$2" click; }
+}
 check "the menu shows the profile" within 10 menu "Profile: Default" click
-check "it switches to another one" within 10 menu Travel click
+check "it switches to another one" within 10 use_profile Default Travel
 check "that closes the list" within 5 refute menu Default
 check "that ends the download" within 30 refute kill -0 $download  # it pauses, and only notices when it reads on
-# GitHub turns off what shows notifications. While that starts, a click can get lost, as on one of 12 Macs.
-launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist
-sleep 5
 check "apps that aren't on its list can't connect" is_refused https://www.iana.org
 click_door
 sleep 1
@@ -1162,9 +1165,6 @@ check "so does the command" within 10 shows "^  doorman allow /usr/bin/curl exam
 screencapture -x trying.png
 kill $trying
 check "the dot goes away" within 20 refute menu "Trying to connect, but blocked"
-use_profile() {  # use_profile <present one> <wanted one>. A click gets lost if macOS takes the focus just then, such as for an update.
-    menu "$2" click || { menu "Profile: $1" click && sleep 0.5 && menu "$2" click; }
-}
 check "the menu has the profile" within 10 menu "Profile: Default"
 check "Doorman can be off" within 10 use_profile Default Off
 check "then connections pass by it" within 10 refute redirects
