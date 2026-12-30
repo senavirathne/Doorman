@@ -1891,20 +1891,28 @@ async fn relay_with(
     to_server.write_all(first_bytes).await?;
     add(first_bytes.len(), count.sent);
     let (from_app, to_app) = app.split();
-    let sending = pass(from_app, to_server, |bytes| add(bytes, count.sent), pace, may_send);
-    let receiving = pass(from_server, to_app, |bytes| add(bytes, count.received), pace, |_| true);
+    let sending = pass(from_app, to_server, |bytes| add(bytes, count.sent), pace, may_send, PORTION);
+    let count_received = |bytes| add(bytes, count.received);
+    let receiving = pass(from_server, to_app, count_received, pace, |_| true, LARGEST_PORTION);
     tokio::try_join!(sending, receiving).map(drop)
 }
 
-/// Passes data on until its end, no faster than it may be, and tells how many bytes it was each time.
+/// How much Doorman passes on at once. Each time costs macOS about the same, so a fast download gets larger portions. What an
+/// app sends doesn't, because `may_pass` looks for another request at the start of each.
+const PORTION: usize = 16 * 1024;
+const LARGEST_PORTION: usize = 256 * 1024;
+
+/// Passes data on until its end, no faster than it may be, and tells how many bytes it was each time. The portions grow while
+/// there is more, so that quiet connections need little memory.
 async fn pass(
     mut from: impl AsyncRead + Unpin,
     mut to: impl AsyncWrite + Unpin,
     count: impl Fn(usize),
     pace: &Pace,
     may_pass: impl Fn(&[u8]) -> bool,
+    largest: usize,
 ) -> io::Result<()> {
-    let mut buffer = vec![0; 16 * 1024];
+    let mut buffer = vec![0; PORTION];
     loop {
         let portion = pace.portion().min(buffer.len());
         let length = from.read(&mut buffer[..portion]).await?;
@@ -1917,5 +1925,8 @@ async fn pass(
         pace.pass(length).await;
         to.write_all(&buffer[..length]).await?;
         count(length);
+        if length == buffer.len() && length < largest {
+            buffer = vec![0; 2 * length];
+        }
     }
 }

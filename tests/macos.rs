@@ -863,33 +863,6 @@ fn a_large_upload_goes_through() {
     assert!(result.starts_with("200, 30000000 bytes up"), "{result}");
 }
 
-/// On Windows, small packets between Doorman and the apps once kept downloads below 1 Gbit/s. GitHub's Intel Macs get 500 to
-/// 1,200 Mbit/s with Doorman, and up to 1,900 without it.
-#[test]
-#[ignore = "takes over the network"]
-fn a_fast_download_stays_fast() {
-    // Of GitHub's own, and near its Macs.
-    const TWO_GIGABYTES: &str =
-        "https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.23.3/codeql-bundle.tar.gz";
-    let megabits = || {
-        let part = ["--location", "--max-time", "25", "--range", "0-499999999", "--output", "/dev/null"];
-        let speed = curl(&[&part[..], &["--write-out", "%{speed_download}", TWO_GIGABYTES]].concat());
-        speed.trim().parse::<f64>().unwrap() * 8.0 / 1e6
-    };
-    let usual = || {
-        let mut speeds = [megabits(), megabits(), megabits()];
-        speeds.sort_by(f64::total_cmp);
-        speeds[1]
-    };
-    let without = usual();
-    let doorman = Doorman::start("");
-    let with = usual();
-    run("/bin/ps", &["-o", "time=", "-p", &doorman.process.id().to_string()]); // its work for these three downloads
-    eprintln!("a large download has {with:.0} Mbit/s, and {without:.0} without Doorman");
-    const ENOUGH: f64 = 300.0; // for most lines at home
-    assert!(with > (without * 0.5).min(ENOUGH), "{with} {without}"); // the network isn't always as fast
-}
-
 /// Gives curl a minute, and returns how much it moved and how fast.
 fn transfer(arguments: &[&str]) -> String {
     let report =

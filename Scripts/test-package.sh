@@ -1067,6 +1067,25 @@ else
     check "a streaming site then chooses a lower quality" test "${slow:-0}" -gt 0 -a "${slow:-0}" -lt "${fast:-0}"
 fi
 
+# With the app that people get, and not a build for tests. Both ways take turns, because GitHub's line isn't always as fast.
+huge_file=https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.23.3/codeql-bundle.tar.gz
+speed() {  # speed [past_doorman]: of half a gigabyte, in Mbit/s
+    "$@" /usr/bin/curl --silent --location --max-time 30 --range 0-499999999 --output /dev/null \
+        --write-out '%{speed_download}\n' $huge_file | awk '{ print int($1 * 8 / 1000000) }'
+}
+worked() { ps -o time= -p "$(pgrep -f "doorman run")" | awk -F: '{ print $1 * 60 + $2 }'; }  # in seconds
+middle() { sort -n "$1" | sed -n 2p; }
+stays_fast() {  # enough for most lines at home, or at least half as fast
+    local with without
+    with=$(middle with.txt) without=$(middle without.txt)
+    echo "Large downloads have $with Mbit/s, and $without past Doorman, which works $1 s for each gigabyte"
+    [ "$with" -gt 300 ] || [ "$with" -gt $((without / 2)) ]
+}
+for host in github.com release-assets.githubusercontent.com; do sudo doorman allow /usr/bin/curl $host; done
+before=$(worked)
+for _ in 1 2 3; do speed >>with.txt; speed past_doorman >>without.txt; done
+check "a fast download stays fast" stays_fast "$(echo "$(worked) $before" | awk '{ printf "%.1f", ($1 - $2) / 1.5 }')"
+
 # The firewall in System Settings blocks incoming connections, and a redirected one is incoming to Doorman.
 # It can block the replies to name lookups too, so curl gets the address.
 sudo doorman block /usr/bin/curl blocked.test
