@@ -3,9 +3,7 @@ use std::rc::Rc;
 
 use doorman::{Setting, Settings, user_folder};
 use windows::Win32::Foundation::{POINT, RECT};
-use windows::Win32::Graphics::Gdi::{
-    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
-};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_STYLE, GetClientRect, HWND_TOPMOST, KillTimer, SW_HIDE, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE,
     SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_STYLE,
@@ -14,7 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Result, w};
 
 use super::app::App;
-use super::frame::Frame;
+use super::frame::{self, Frame};
 use super::taskbar::Icon;
 use super::theme;
 
@@ -88,22 +86,10 @@ impl Menu {
         let _ = view.map(|view| view.set_visible(true).and_then(|()| view.focus()));
     }
 
-    /// Next to the icon, or in the corner where the clock is. It never covers the taskbar.
+    /// Next to the icon, or in the corner where the clock is.
     fn place(&self) -> RECT {
-        let (width, height) = (self.frame.scaled(SIZE.0), self.frame.scaled(SIZE.1));
-        let icon = self.icon.place();
-        let at = icon.map_or(POINT { x: i32::MAX, y: i32::MAX }, |icon| POINT {
-            x: i32::midpoint(icon.left, icon.right),
-            y: i32::midpoint(icon.top, icon.bottom),
-        });
-        let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        // SAFETY: Windows fills the structure, which has the stated size.
-        let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY), &mut screen) };
-        let (room, margin) = (screen.rcWork, self.frame.scaled(MARGIN));
-        let within = |wanted: i32, first: i32, last: i32| wanted.min(last).max(first);
-        let left = within(at.x.saturating_sub(width / 2), room.left + margin, room.right - margin - width);
-        let top = within(at.y.saturating_sub(height / 2), room.top + margin, room.bottom - margin - height);
-        self.frame.around(RECT { left, top, right: left + width, bottom: top + height })
+        let corner = POINT { x: i32::MAX, y: i32::MAX };
+        self.frame.place(SIZE, self.icon.place().map_or(corner, frame::middle), MARGIN)
     }
 
     pub fn close(&self) {

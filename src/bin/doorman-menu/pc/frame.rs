@@ -3,7 +3,10 @@ use std::rc::Rc;
 
 use doorman::Theme;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DeleteObject, FillRect, GetMonitorInfoW, HDC, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+    MonitorFromPoint,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -89,6 +92,21 @@ impl Frame {
         content
     }
 
+    /// Where the window can be with content of this size, on a screen without scaling: around a point, and as large as that
+    /// screen has room for. It never covers the taskbar.
+    pub fn place(&self, size: (i32, i32), around: POINT, margin: i32) -> RECT {
+        let content = RECT { left: 0, top: 0, right: self.scaled(size.0), bottom: self.scaled(size.1) };
+        let (window, room, margin) = (self.around(content), room(around), self.scaled(margin));
+        let along = |middle: i32, length: i32, first: i32, last: i32| {
+            let length = length.min(last - first - 2 * margin);
+            let start = middle.saturating_sub(length / 2).min(last - margin - length).max(first + margin);
+            (start, start + length)
+        };
+        let (left, right) = along(around.x, window.right - window.left, room.left, room.right);
+        let (top, bottom) = along(around.y, window.bottom - window.top, room.top, room.bottom);
+        RECT { left, top, right, bottom }
+    }
+
     pub fn move_to(&self, RECT { left, top, right, bottom }: RECT) {
         let how = SWP_NOZORDER | SWP_NOACTIVATE;
         // SAFETY: the window is there.
@@ -117,3 +135,15 @@ impl Frame {
 }
 
 pub const NAME: PCWSTR = w!("Doorman");
+
+/// What the taskbar leaves free of the screen with this place, or of the main one if no screen has it.
+pub fn room(place: POINT) -> RECT {
+    let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: Windows fills the structure, which has the stated size.
+    let _ = unsafe { GetMonitorInfoW(MonitorFromPoint(place, MONITOR_DEFAULTTOPRIMARY), &mut screen) };
+    screen.rcWork
+}
+
+pub fn middle(RECT { left, top, right, bottom }: RECT) -> POINT {
+    POINT { x: i32::midpoint(left, right), y: i32::midpoint(top, bottom) }
+}

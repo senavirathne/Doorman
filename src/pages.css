@@ -305,6 +305,7 @@ p code { white-space: nowrap; }
 .lines .number small { white-space: normal; }
 .lines input { margin: 2px 0 0; }
 p.note { padding: 8px 12px; border-radius: 8px; color: var(--text); background: var(--side); }
+p.note a + a { margin-left: 10px; }
 header > p { flex: 1 1 260px; margin-top: 0; }
 
 figure { position: relative; margin: 16px 0 0; }

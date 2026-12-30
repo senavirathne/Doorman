@@ -4,23 +4,24 @@ use std::sync::mpsc::{self, Receiver};
 use std::{env, process};
 
 use doorman::Settings;
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, DefWindowProcW, FindWindowW, GetSystemMetrics, IDC_ARROW, IsIconic,
-    LoadCursorW, LoadIconW, MB_ICONERROR, MB_OK, MINMAXINFO, MessageBoxW, PostMessageW, RegisterClassExW,
-    RegisterWindowMessageW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
-    WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CLIPCHILDREN,
-    WS_OVERLAPPEDWINDOW,
+    ASFW_ANY, AllowSetForegroundWindow, DefWindowProcW, FindWindowW, IDC_ARROW, IsIconic, LoadCursorW, LoadIconW,
+    MB_ICONERROR, MB_OK, MINMAXINFO, MessageBoxW, PostMessageW, RegisterClassExW, RegisterWindowMessageW, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE,
+    WM_CONTEXTMENU, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER,
+    WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
 use super::events::handle_event;
-use super::frame::Frame;
+use super::frame::{self, Frame};
 use super::menu::{FORGET, Menu};
 use super::news::{Tidings, listen};
 use super::taskbar::{State, numbered};
@@ -83,7 +84,7 @@ fn start() -> Result<()> {
         let _one = CreateMutexW(None, false, w!(r"Local\Doorman menu"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = AllowSetForegroundWindow(ASFW_ANY); // the other one comes to the front
-            let window = FindWindowW(CLASS, super::frame::NAME)?;
+            let window = FindWindowW(CLASS, frame::NAME)?;
             let _ = PostMessageW(Some(window), OPEN, WPARAM(0), LPARAM(0));
             process::exit(0);
         }
@@ -120,7 +121,7 @@ impl App {
     fn new() -> Result<Rc<Self>> {
         let menu = Menu::new()?;
         let style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
-        let window = Frame::new(super::frame::NAME, style, WINDOW_EX_STYLE::default(), SMALLEST)?;
+        let window = Frame::new(frame::NAME, style, WINDOW_EX_STYLE::default(), SMALLEST)?;
         let (sender, tidings) = mpsc::channel();
         listen(sender, menu.frame.handle);
         // SAFETY: the text ends with a 0.
@@ -230,7 +231,8 @@ impl App {
             self.tell_problem(frame.load(address, self));
         }
         if !is_open {
-            frame.move_to(self.middle());
+            let middle = frame::middle(frame::room(POINT::default())); // the main screen begins there
+            frame.move_to(frame.place(SIZE, middle, 0));
         }
         // SAFETY: the window is there.
         unsafe {
@@ -239,15 +241,6 @@ impl App {
             let _ = SetForegroundWindow(frame.handle);
         }
         let _ = frame.view().map(|view| view.set_visible(true).and_then(|()| view.focus()));
-    }
-
-    /// Of the main screen.
-    fn middle(&self) -> RECT {
-        let (width, height) = (self.window.scaled(SIZE.0), self.window.scaled(SIZE.1));
-        // SAFETY: this only returns numbers.
-        let screen = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-        let (left, top) = ((screen.0 - width) / 2, (screen.1 - height) / 2);
-        self.window.around(RECT { left, top, right: left + width, bottom: top + height })
     }
 
     /// Its pages need no memory until someone opens it again.
