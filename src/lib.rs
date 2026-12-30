@@ -113,7 +113,7 @@ pub use networks::{Network, Router, WayOut, routers, way_out};
 pub use news::{BlockedApps, ByAi, LimitEnded, News, Notice, Paused};
 pub use open_times::OpenTimes;
 pub use options::{Command, HELP, LogForm, LogRequest, Options, SHORT_HELP, Step, WrongArguments};
-pub use pages::{Desktop, LETTER, PageAnswer, Pages, Wanted, cache_control};
+pub use pages::{Desktop, LETTER, PageAnswer, Pages, TASKBAR_SETTINGS, Wanted, cache_control};
 pub use pattern::Pattern;
 pub use pause::{Pause, PauseTime};
 pub use problem_report::{Facts, Link, MailAddress, ProblemReport, REPORT_ADDRESS, State, Way, latest_connections};

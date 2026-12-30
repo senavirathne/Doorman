@@ -9,6 +9,7 @@ mod frame;
 mod icons;
 mod menu;
 mod news;
+mod registry;
 mod taskbar;
 mod theme;
 mod web_view;

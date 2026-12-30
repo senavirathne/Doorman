@@ -2,10 +2,9 @@
 
 use std::io;
 
-use form_urlencoded::Serializer;
 use maud::{Html, html};
 
-use super::{Desktop, Page, Pages, mode_switch, navigation};
+use super::{Desktop, Page, Pages, mode_switch, navigation, web_link};
 use crate::about::LICENSE;
 use crate::{About, GUIDE, Mode, RELEASES, VERSION};
 
@@ -22,8 +21,8 @@ impl<D: Desktop> Pages<D> {
                     @for (name, text) in about.facts() { dt { (name) } dd { (text) } }
                 }
                 div.buttons {
-                    a.button href=(web(GUIDE)) { "Guide ↗" }
-                    a.button href=(web(RELEASES)) { "What’s new ↗" }
+                    a.button href=(web_link(GUIDE)) { "Guide ↗" }
+                    a.button href=(web_link(RELEASES)) { "What’s new ↗" }
                     a.button href="?report" { "Report a problem" }
                     @if is_simple { a.button href="?" { "Done" } }
                 }
@@ -35,9 +34,4 @@ impl<D: Desktop> Pages<D> {
             }
         })
     }
-}
-
-/// Leads to a page on the web, in the browser.
-fn web(page: &str) -> String {
-    format!("web?{}", Serializer::new(String::new()).append_pair("page", page).finish())
 }

@@ -7,7 +7,7 @@ use maud::{Html, html};
 
 use super::back::Back;
 use super::overview::icon;
-use super::{Desktop, Pages, Query, brief, mode_switch, navigation, problem_note, state};
+use super::{Desktop, Pages, Query, brief, mode_switch, navigation, problem_note, state, web_link};
 use crate::{
     Action, Advice, App, AppPath, Connection, Contact, Days, Destination, End, Explanation, Mode, Moment, OS, PC,
     ProfileName, Rule, Rules, Source, Tallies, Warning, command_line,
@@ -215,8 +215,7 @@ fn facts(contact: &Contact, explanation: &Explanation, now: Moment) -> Html {
                 dd {
                     (role.purpose())
                     @if let Source::Company(company, page) = source {
-                        @let query = Serializer::new(String::new()).append_pair("page", page).finish();
-                        small { a.quiet title=(page) href={ "web?" (query) } { (company) " says so ↗" } }
+                        small { a.quiet title=(page) href=(web_link(page)) { (company) " says so ↗" } }
                     } @else {
                         small { (source) }
                     }

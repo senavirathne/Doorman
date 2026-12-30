@@ -56,7 +56,8 @@ use self::past::Past;
 use self::settings::asks_to_keep_all;
 use self::simple::Simple;
 use self::state::Loading;
-pub use self::wanted::{LETTER, Wanted, cache_control};
+use self::wanted::web_link;
+pub use self::wanted::{LETTER, TASKBAR_SETTINGS, Wanted, cache_control};
 use self::warnings::Known;
 use crate::options::wrong_address;
 use crate::report::Lines;
@@ -132,6 +133,11 @@ pub trait Desktop {
 
     /// Starts the firewall after it has quit. The system asks for an approval first.
     fn start(&self) -> Result<(), String>;
+
+    /// Whether the system hides Doorman's icon, so that nobody sees at a glance whether Doorman works.
+    fn hides_icon(&self) -> bool {
+        false
+    }
 
     /// Has the user pick an app. None if they cancel.
     fn choose_app(&self) -> Option<AppPath>;
@@ -293,7 +299,7 @@ impl<D: Desktop> Pages<D> {
             self.control.replace(Control::of(&query));
             self.answered.take();
         }
-        let changed = query.text("mode").map_or(Ok(()), |mode| self.change_setting("mode", mode));
+        let changed = self.change_view(&query);
         let (mode, is_menu) = (self.settings().mode, query.has("menu"));
         if is_menu || (mode == Mode::Simple && !IN_BOTH_MODES.iter().any(|page| query.has(page))) {
             let problem = changed.and_then(|()| self.change_at_once(&query)).err();
@@ -404,15 +410,24 @@ impl<D: Desktop> Pages<D> {
         })
     }
 
+    /// Only about what this user sees, on every page of both modes.
+    fn change_view(&self, query: &Query) -> Result<(), String> {
+        let dismissed = Dismissed::new(self.desktop.folder());
+        if let Some(mode) = query.text("mode") {
+            self.change_setting("mode", mode)?;
+        }
+        if let Some(key) = query.text("dismiss") {
+            dismissed.add(key).map_err(|error| error.to_string())?;
+        }
+        if let Some(key) = query.text("restore") {
+            dismissed.remove(key).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Without a change to make, this only says which page the address is for.
     fn change(&self, query: &Query) -> Result<Page, String> {
         self.quit_or_start(query)?;
-        if let Some(key) = query.text("dismiss") {
-            Dismissed::new(self.desktop.folder()).add(key).map_err(|error| error.to_string())?;
-        }
-        if let Some(key) = query.text("restore") {
-            Dismissed::new(self.desktop.folder()).remove(key).map_err(|error| error.to_string())?;
-        }
         if query.has("new") {
             return Ok(Page::New);
         }
@@ -752,6 +767,24 @@ fn protection_note(protection: &Protection) -> Html {
     html! {
         @if *protection != Protection::Everything {
             p.problem role="alert" { strong { (protection.title()) } " " (protection.text()) }
+        }
+    }
+}
+
+impl<D: Desktop> Pages<D> {
+    /// Only people themselves may move an icon of Windows 11 next to the clock.
+    fn icon_note(&self) -> Html {
+        const KEY: &str = "hidden-icon";
+        let is_wanted = self.desktop.hides_icon() && !Dismissed::new(self.desktop.folder()).has(KEY);
+        html! {
+            @if is_wanted {
+                p.note {
+                    strong { "Windows hides Doorman’s door." } " Next to the clock, it shows you all the time whether Doorman is on. "
+                    "In the settings, open “Other system tray icons” and turn Doorman on. "
+                    a.quiet href=(web_link(TASKBAR_SETTINGS)) { "Open the settings" } " "
+                    a.quiet href={ "?dismiss=" (KEY) } { "Leave it there" }
+                }
+            }
         }
     }
 }

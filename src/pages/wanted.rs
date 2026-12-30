@@ -1,3 +1,5 @@
+use form_urlencoded::Serializer;
+
 use crate::{KnownHost, OWN_PAGES, Site};
 
 /// What the web view wants from its app. The app itself does everything that isn't a page.
@@ -9,7 +11,8 @@ pub enum Wanted {
     Pin,
     /// The menu closes, because someone has pressed Escape.
     Close,
-    /// A page on the web, in the browser. It is one of Doorman's own, or one of a company that says what a host is for.
+    /// A page on the web, in the browser. It is one of Doorman's own, or one of a company that says what a host is for. On
+    /// Windows, it can also be a page of the settings.
     Web(&'static str),
     /// The folder with the licenses of all that is in the app.
     Licenses,
@@ -56,8 +59,16 @@ pub fn cache_control(content_type: &str) -> &'static str {
     if is_icon { "max-age=31536000" } else { "no-store" }
 }
 
+/// Where people choose on Windows which icons are next to the clock.
+pub const TASKBAR_SETTINGS: &str = "ms-settings:taskbar";
+
 /// Doorman opens no other address, whatever a page says.
 fn known_page(address: &str) -> Option<&'static str> {
     let proofs = KnownHost::all().filter_map(|(_, known)| known.proof);
-    OWN_PAGES.into_iter().chain(proofs).find(|known| *known == address)
+    OWN_PAGES.into_iter().chain([TASKBAR_SETTINGS]).chain(proofs).find(|known| *known == address)
+}
+
+/// A link that opens one of these pages.
+pub(super) fn web_link(page: &str) -> String {
+    format!("web?{}", Serializer::new(String::new()).append_pair("page", page).finish())
 }

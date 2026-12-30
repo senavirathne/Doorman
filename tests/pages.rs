@@ -6,8 +6,9 @@ use std::fs;
 
 use doorman::{
     AiChanges, Blocklist, BlocklistStatus, Countries, Filter, GUIDE, HELP, LIST_FORMAT, LogLimit, LoggedConnection,
-    Moment, OS, OWN_PAGES, Options, OwnList, PC, Period, Prompt, Purpose, RELEASES, Rules, Settings, Snapshot, VERSION,
-    Warning, WarningKind, command_line, csv, error_of_system, for_this_system, question_for_ai, summarize,
+    Moment, OS, OWN_PAGES, Options, OwnList, PC, Period, Prompt, Purpose, RELEASES, Rules, Settings, Snapshot,
+    TASKBAR_SETTINGS, VERSION, Wanted, Warning, WarningKind, command_line, csv, error_of_system, for_this_system,
+    question_for_ai, summarize,
 };
 
 use fake_desktop::{FakeDesktop, choice, from, link, open, state, tag, texts};
@@ -218,6 +219,23 @@ fn says_when_doorman_can_do_less() {
     assert!(off.contains("Doorman is off") && !off.contains("only block"), "nobody expects more then: {off}");
     let complete = FakeDesktop::new("all", "allow * *", &[]);
     assert!(!complete.open("doorman://window/").contains("only block"));
+}
+
+/// Windows puts each new icon where nobody sees it. Then nobody sees either whether Doorman works.
+#[test]
+fn the_window_says_how_to_show_a_hidden_icon() {
+    const TIP: &str = "Windows hides Doorman’s door";
+    let pcs = [FakeDesktop::new("icon", "allow * *", &[]), FakeDesktop::simple("icon-simple", "allow * *", &[])];
+    for mut pc in pcs {
+        assert!(!pc.open("doorman://window/").contains(TIP));
+        pc.hides_icon = true;
+        let page = pc.open("doorman://window/");
+        assert!(page.contains(TIP) && !pc.open("doorman://window/?menu").contains(TIP), "{page}");
+        let settings = link(&page, "Open the settings").unwrap();
+        assert_eq!(Wanted::by(&settings), Wanted::Web(TASKBAR_SETTINGS));
+        assert!(!pc.click(&page, "Leave it there").contains(TIP));
+        assert!(!pc.open("doorman://window/").contains(TIP), "it doesn't come back");
+    }
 }
 
 /// People who know what they do can choose it. In the simple mode, only those see it who have.

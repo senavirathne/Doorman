@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::env;
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT, RECT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -12,6 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, HICON};
 use windows::core::PCWSTR;
 
 use super::app::CLICKED;
+use super::registry;
 use super::theme::is_taskbar_dark;
 
 /// What the icon shows.
@@ -75,6 +77,19 @@ impl Icon {
         name.encode_utf16().zip(&mut about.szTip).for_each(|(letter, place)| *place = letter);
         // SAFETY: Windows only reads this.
         let _ = unsafe { Shell_NotifyIconW(message, &about) };
+    }
+
+    /// Whether it is only in the small menu beside the visible ones, where Windows 11 puts each new icon. Before Windows 11,
+    /// nobody can say.
+    pub fn is_hidden(&self) -> bool {
+        let Ok(program) = env::current_exe() else { return false };
+        // The first part of the path can be a number instead, which stands for a folder.
+        let end = format!(r"\{}", program.file_name().unwrap_or_default().display()).to_lowercase();
+        let is_own = |place: &String| {
+            registry::text(place, "ExecutablePath").is_some_and(|path| path.to_lowercase().ends_with(&end))
+        };
+        let place = registry::places(r"Control Panel\NotifyIconSettings").into_iter().find(is_own);
+        place.is_some_and(|place| registry::number(&place, "IsPromoted") != Some(1))
     }
 
     /// None while nobody sees it.

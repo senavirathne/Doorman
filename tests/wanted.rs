@@ -1,6 +1,6 @@
 //! What the web view with Doorman's pages asks its app for, on a Mac and on Windows.
 
-use doorman::{GUIDE, KnownHost, LETTER, Site, Wanted, cache_control};
+use doorman::{GUIDE, KnownHost, LETTER, Site, TASKBAR_SETTINGS, Wanted, cache_control};
 
 fn by(address: &str) -> Wanted {
     Wanted::by(&format!("doorman://window/{address}"))
@@ -42,7 +42,8 @@ fn only_known_pages_open_in_the_browser() {
     assert_eq!(by(&format!("web?page={GUIDE}")), Wanted::Web(GUIDE));
     let proof = KnownHost::all().find_map(|(_, known)| known.proof).unwrap();
     assert_eq!(by(&format!("web?page={proof}")), Wanted::Web(proof));
-    for page in ["https://evil.example/", "file:///etc/passwd", "calc.exe", ""] {
+    assert_eq!(by(&format!("web?page={TASKBAR_SETTINGS}")), Wanted::Web(TASKBAR_SETTINGS));
+    for page in ["https://evil.example/", "file:///etc/passwd", "calc.exe", "ms-settings:privacy", ""] {
         assert_eq!(by(&format!("web?page={page}")), Wanted::Page, "{page}");
     }
 }

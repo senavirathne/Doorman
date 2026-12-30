@@ -272,6 +272,10 @@ impl App {
         self.menu.stay(stays);
     }
 
+    pub fn is_icon_hidden(&self) -> bool {
+        self.menu.icon.is_hidden()
+    }
+
     /// Ends the program.
     pub fn quit(&self) -> ! {
         self.menu.icon.remove();

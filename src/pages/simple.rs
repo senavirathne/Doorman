@@ -188,6 +188,7 @@ impl Simple<'_> {
         html! {
             @if let Some(off) = self.overview.off { (off.note(self.overview.timetable, self.overview.now, self.is_menu)) }
             @else { (protection_note(&self.overview.protection)) }
+            @if !self.is_menu { (self.overview.icon_note) }
             @if let Some(problem) = &self.problem { (problem_note(problem)) }
             (self.overview.other_answer())
             @for use_of_limit in &self.overview.limits {

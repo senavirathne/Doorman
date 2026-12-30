@@ -44,6 +44,7 @@ pub struct FakeDesktop {
     /// Whether the firewall runs.
     pub runs: Cell<bool>,
     pub has_quit: Cell<bool>,
+    pub hides_icon: bool,
     /// Whether the user cancels each question.
     pub cancels: Cell<bool>,
     /// What happens in the app while macOS asks.
@@ -84,6 +85,10 @@ impl Desktop for &FakeDesktop {
 
     fn quit(&self) {
         self.has_quit.set(true);
+    }
+
+    fn hides_icon(&self) -> bool {
+        self.hides_icon
     }
 
     fn choose_app(&self) -> Option<AppPath> {
@@ -211,6 +216,7 @@ impl FakeDesktop {
             file,
             runs: Cell::new(true),
             has_quit: Cell::default(),
+            hides_icon: false,
             cancels: Cell::default(),
             while_asking: RefCell::default(),
         }

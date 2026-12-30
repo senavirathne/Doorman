@@ -22,7 +22,7 @@ use windows::Win32::UI::Shell::{
     FOLDERID_ProgramFiles, FOS_FORCEFILESYSTEM, FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem,
     KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN_FILESYSPATH, ShellExecuteW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{Error, GUID, HSTRING, PCWSTR, Result, w};
 
 use super::app::App;
@@ -81,22 +81,22 @@ impl Desktop for Pc {
 
     fn change(&self, words: &[String]) -> std::result::Result<bool, String> {
         let request = words.to_vec();
-        self.meanwhile(|| {
-            // SAFETY: this only says that the sign-in dialog may come to the front, although another program shows it.
-            let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-            match wait_for(move || doorman::change(ACTIVITY_SOCKET, &request), handle_event) {
-                Ok(_) => Ok(true),
-                Err(NotChanged::Cancelled) => Ok(false),
-                Err(NotChanged::Unheard(_)) => {
-                    self.change_without_firewall(&words.iter().map(String::as_str).collect::<Vec<_>>())
-                }
-                Err(problem) => Err(problem.to_string()),
+        self.meanwhile(|| match wait_for(move || doorman::change(ACTIVITY_SOCKET, &request), handle_event) {
+            Ok(_) => Ok(true),
+            Err(NotChanged::Cancelled) => Ok(false),
+            Err(NotChanged::Unheard(_)) => {
+                self.change_without_firewall(&words.iter().map(String::as_str).collect::<Vec<_>>())
             }
+            Err(problem) => Err(problem.to_string()),
         })
     }
 
     fn start(&self) -> std::result::Result<(), String> {
         self.meanwhile(|| self.change_without_firewall(&["start"])).map(drop)
+    }
+
+    fn hides_icon(&self) -> bool {
+        self.app.is_icon_hidden()
     }
 
     fn choose_app(&self) -> Option<AppPath> {

@@ -38,6 +38,7 @@ pub(super) struct Overview<'a> {
     /// Why nothing applies now.
     pub(super) off: Option<Off>,
     pub(super) protection: Protection,
+    pub(super) icon_note: Html,
     pub(super) limits: Vec<LimitUse>,
     /// All apps together, in the time that the user has chosen.
     pub(super) bytes: u64,
@@ -218,6 +219,7 @@ impl<D: Desktop> Pages<D> {
             now: self.desktop.now(),
             off,
             protection: activity.protection.clone(),
+            icon_note: self.icon_note(),
             limits: if has_profile { activity.limits.clone() } else { Vec::new() },
             bytes: activity.data.iter().map(|app| data.of(app)).sum(),
             speed: activity.data.iter().map(|app| app.speed).sum(),
