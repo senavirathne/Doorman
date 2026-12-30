@@ -6,6 +6,7 @@ use std::ffi::c_void;
 use std::io;
 use std::mem;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::process;
 use std::ptr;
 use std::slice;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -29,6 +30,12 @@ pub struct Program {
     pub process: u32,
     /// Such as `C:\Windows\System32\curl.exe`.
     pub path: String,
+}
+
+impl Program {
+    pub fn is_doorman(&self) -> bool {
+        self.process == process::id()
+    }
 }
 
 /// One look at the sockets of this PC. Windows doesn't tell about a single one, and with thousands of them, its answer takes
@@ -77,7 +84,7 @@ impl Look {
     /// The connections that apps have opened to others, past Doorman, each with its process. Those that somebody else has
     /// opened to a program here aren't there.
     pub fn connections(&self) -> Vec<(u32, Ends)> {
-        let own = std::process::id();
+        let own = process::id();
         let sockets = || [false, true].into_iter().flat_map(|is_ipv6| self.sockets(Protocol::Tcp, is_ipv6));
         let listening: HashSet<u16> = sockets().filter(|it| it.is_listening()).map(|it| it.local.port()).collect();
         let is_from_app = |socket: &&Socket| {

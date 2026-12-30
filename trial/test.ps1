@@ -84,7 +84,7 @@ Get-Log | Select-String -NotMatch '^udp' | Write-Host
 Stop-Doorman $doorman
 $doorman = Start-Trial doorman (@('run') + $scope + '--turns', 5, '--seconds', 60)
 Check 'off, and nobody needs Doorman: nothing leads there' {
-    (Wait-Until 12 { Get-Log | Select-String -Quiet 'Off { stay: \[false, false\] }' }) -and
+    (Wait-Until 12 { Get-Log | Select-String -Quiet 'access to Doorman: Off$' }) -and
     -not (Get-NetRoute -InterfaceAlias Doorman -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue)
 }
 Stop-Doorman $doorman

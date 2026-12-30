@@ -843,15 +843,38 @@ fn steps_aside_while_windows_ignores_the_card() {
     let doorman = Doorman::start(&format!("block {CURL} *\nblock * example.org"));
     assert!(!loads_with_dotnet("https://example.org"));
     for option in ["Forwarding", "WeakHostSend"] {
+        let mut before = Kept::open();
+        assert!(before.answers(), "with Doorman");
         let card = CardWith::new(option);
         wait_until(|| request("1.1.1.1:80").is_ok()); // Windows doesn't always tell Doorman. Then it notices with this.
         let is_told = |line: &str| line.starts_with("Windows ignores which network card Doorman uses");
         assert!(iter::from_fn(|| doorman.log.recv_timeout(Duration::from_secs(20)).ok()).any(|line| is_told(&line)));
         assert!(loads_with_dotnet("https://example.com"), "the others go on, without Doorman");
         assert!(!loads_with_curl("https://example.com"), "the rules for apps still count");
+        let mut meanwhile = Kept::open();
+        assert!(before.answers() && meanwhile.answers(), "open connections go on");
         drop(card);
         wait_until(|| !loads_with_dotnet("https://example.org"));
         assert!(loads_with_dotnet("https://example.com"));
+        assert!(before.answers() && meanwhile.answers(), "also when Doorman comes back");
+    }
+}
+
+/// A connection that an app uses again and again.
+struct Kept(TcpStream);
+
+impl Kept {
+    fn open() -> Self {
+        let connection = TcpStream::connect("1.1.1.1:80").unwrap();
+        connection.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        Self(connection)
+    }
+
+    /// Whether the server answers once more.
+    fn answers(&mut self) -> bool {
+        let is_sent = self.0.write_all(b"HEAD / HTTP/1.1\r\nHost: 1.1.1.1\r\n\r\n").is_ok();
+        let mut answer = [0; 4_000];
+        is_sent && self.0.read(&mut answer).is_ok_and(|length| answer[..length].starts_with(b"HTTP/1.1 "))
     }
 }
 

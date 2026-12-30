@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
-use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -239,7 +238,7 @@ impl Calls {
         if self.ways.leaves_alone(app.as_ref(), ends.destination) {
             return Ok(());
         }
-        if app.as_ref().is_some_and(|app| app.process == process::id()) {
+        if app.as_ref().is_some_and(Program::is_doorman) {
             self.ways.note_return(); // Doorman only talks for others
             return Ok(());
         }

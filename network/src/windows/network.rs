@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use std::{env, io, iter, process, thread};
+use std::{env, io, iter, thread};
 
 use tokio::io::{AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
@@ -211,18 +211,18 @@ impl Network {
             let Wishes { is_off, mut restrictions } = self.wishes.lock().unwrap().clone();
             if is_off {
                 guard.rest(ways.exits()?)?;
-                return ways.set_access(Access::Off { stay: relay.are_open() });
+                return ways.set_access(Access::Off, relay.are_open());
             }
             let lead_back = ways.lead_back();
             let access = guard.ask(ways.exits()?, lead_back)?;
             if access == Access::Aside {
                 // Apps connect without Doorman then. That has to work before their way leads there.
                 guard.restrict(access, restrictions, &ways.others(), ways.name_servers())?;
-                ways.set_access(access)?;
+                ways.set_access(access, relay.are_open())?;
             } else {
                 // The other way round: once new connections come to Doorman, the ones around it can stop.
-                ways.set_access(access)?;
-                if guard.is_open() && self.settings.only.is_empty() {
+                ways.set_access(access, relay.are_open())?;
+                if guard.is_aside() && self.settings.only.is_empty() {
                     restrictions = self.spare_open();
                 }
                 guard.restrict(access, restrictions, &ways.others(), ways.name_servers())?;
@@ -268,7 +268,7 @@ impl Network {
             })?;
             // From here on, apps connect without Doorman. All the rest can take a while.
             guard.open()?;
-            ways.set_access(Access::Aside)
+            ways.set_access(Access::Aside, [false; 2])
         };
         thread::scope(|scope| {
             let packets = scope.spawn(|| {
@@ -434,6 +434,10 @@ impl Relay {
                             if self.network.ways.leaves_alone(app.as_ref(), ends.destination) {
                                 continue;
                             }
+                            if app.as_ref().is_some_and(Program::is_doorman) && !ADDRESSES.contains(&ends.source.ip()) {
+                                self.network.ways.note_return(); // this should have left over another card
+                                continue; // Windows sends it again after a second, and then it can leave
+                            }
                             let opening = Opening { ends, app, start, search: start.elapsed() };
                             self.begun.lock().unwrap().insert(ends, opening);
                         }
@@ -471,7 +475,7 @@ impl Relay {
                     let opening = self.redirect(other_end).original(other_end);
                     let opening = opening.and_then(|ends| self.begun.lock().unwrap().remove(&ends));
                     let Some(opening) = opening else { continue };
-                    let is_own = opening.app.as_ref().is_some_and(|app| app.process == process::id());
+                    let is_own = opening.app.as_ref().is_some_and(Program::is_doorman);
                     if is_own && self.network.ways.has_come_back() {
                         continue; // it would only come back once more
                     }

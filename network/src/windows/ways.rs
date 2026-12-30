@@ -66,7 +66,8 @@ pub struct Ways {
     names: RwLock<NameServers>,
     /// The DNS servers that Windows has for Doorman's adapter.
     announced: Mutex<Vec<IpAddr>>,
-    access: Mutex<Access>,
+    /// And whether open connections stay with Doorman although new ones go around it, for IPv4 and IPv6.
+    access: Mutex<(Access, [bool; 2])>,
     /// Whether one of Doorman's own connections has come back to it since the last change of the networks.
     has_come_back: AtomicBool,
     /// Whether it is in the log who blocks this access.
@@ -89,7 +90,7 @@ impl Ways {
             others: RwLock::default(),
             names: RwLock::default(),
             announced: Mutex::default(),
-            access: Mutex::new(Access::Aside), // until somebody says that Doorman is ready
+            access: Mutex::new((Access::Aside, [false; 2])), // until somebody says that Doorman is ready
             has_come_back: AtomicBool::new(false),
             was_told: AtomicBool::new(false),
             changes: Changes::new()?,
@@ -141,10 +142,16 @@ impl Ways {
         is_vpn
     }
 
-    pub fn set_access(&self, access: Access) -> io::Result<()> {
-        if mem::replace(&mut *self.access.lock().unwrap(), access) != access {
-            log!("network\taccess to Doorman: {access:?}");
+    /// New connections go to Doorman, or around it. In that case, those stay with it that are open already, for IPv4 and IPv6.
+    pub fn set_access(&self, access: Access, open: [bool; 2]) -> io::Result<()> {
+        let stay = if matches!(access, Access::Aside | Access::Off) { open } else { [false; 2] };
+        let before = mem::replace(&mut *self.access.lock().unwrap(), (access, stay));
+        if before.0 != access {
             self.was_told.store(false, Ordering::Relaxed);
+        }
+        if before != (access, stay) {
+            let rest = if stay == [false; 2] { "" } else { ", but not for open connections" };
+            log!("network\taccess to Doorman: {access:?}{rest}");
             self.update_routes()?;
         }
         Ok(())
@@ -163,7 +170,7 @@ impl Ways {
         let rest = match self.access() {
             Access::Aside => "Doorman only blocks apps, and can't filter sites",
             Access::Closed => "nothing gets out",
-            Access::Open | Access::Off { .. } => return,
+            Access::Open | Access::Off => return,
         };
         if !self.was_told.swap(true, Ordering::Relaxed) {
             problem(&format!("{reason}, {rest}"), details);
@@ -171,7 +178,7 @@ impl Ways {
     }
 
     fn access(&self) -> Access {
-        *self.access.lock().unwrap()
+        self.access.lock().unwrap().0
     }
 
     /// Lets `follow` look once, because somebody has changed a filter, or wants something else from Doorman.
@@ -207,9 +214,9 @@ impl Ways {
                 *made = wanted;
             }
         }
-        let (wanted, metric) = match self.access() {
-            Access::Aside => (Vec::new(), 0),
-            Access::Off { stay } => (last_resort(stay), LAST),
+        let (access, stay) = *self.access.lock().unwrap();
+        let (wanted, metric) = match access {
+            Access::Aside | Access::Off => (last_resort(stay), LAST),
             Access::Open | Access::Closed => (self.covered(&others), 0),
         };
         for prefix in &wanted {
@@ -289,7 +296,7 @@ impl Ways {
     pub fn announce_names(&self) -> io::Result<()> {
         let servers: Vec<IpAddr> = match self.access() {
             Access::Open | Access::Closed => self.names.read().unwrap().now().iter().map(SocketAddr::ip).collect(),
-            Access::Aside | Access::Off { .. } => Vec::new(),
+            Access::Aside | Access::Off => Vec::new(),
         };
         let mut announced = self.announced.lock().unwrap();
         if *announced != servers {
@@ -321,11 +328,12 @@ impl Ways {
                 );
                 state = Some(now);
             }
-            let time = match self.access() {
+            let (access, stay) = *self.access.lock().unwrap();
+            let time = match access {
                 _ if looks > 0 => TIME_BETWEEN,
-                Access::Off { stay } if stay.contains(&true) => TIME_WHILE_OFF,
-                Access::Aside | Access::Closed => TIME_WHILE_OFF,
-                _ => INFINITE,
+                Access::Open => INFINITE,
+                Access::Off if stay == [false; 2] => INFINITE,
+                Access::Off | Access::Aside | Access::Closed => TIME_WHILE_OFF,
             };
             let events = [stop, self.changes.event.0, self.doubt.0];
             // SAFETY: all of them are open.

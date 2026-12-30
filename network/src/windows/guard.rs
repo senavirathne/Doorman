@@ -112,8 +112,8 @@ pub enum Access {
     Aside,
     /// The same in strict mode. Nothing gets out.
     Closed,
-    /// Nobody needs Doorman now. Only the connections that are open already stay here, for IPv4 and IPv6.
-    Off { stay: [bool; 2] },
+    /// Nobody needs Doorman now.
+    Off,
 }
 
 /// The highest level decides.
@@ -173,9 +173,9 @@ impl<'a> Guard<'a> {
         self.adapt_to(Situation { group, access, own_networks, vpn_servers, name_servers, restrictions })
     }
 
-    /// Whether nothing restricts apps right now, as far as Doorman knows.
-    pub fn is_open(&self) -> bool {
-        self.own.is_none()
+    /// Whether new connections go around Doorman right now, as far as it knows.
+    pub fn is_aside(&self) -> bool {
+        self.own.as_ref().is_none_or(|(situation, _)| situation.access == Access::Aside)
     }
 
     /// Without restrictions, while nobody needs Doorman. What others say still counts for the connections that stay.
