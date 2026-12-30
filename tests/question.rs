@@ -135,6 +135,14 @@ fn it_says_each_change_in_plain_words() {
     }
 }
 
+/// A Mac refuses it before anybody has to approve it.
+#[test]
+#[cfg(windows)]
+fn it_says_what_strict_mode_does() {
+    assert_eq!(text("strict on"), "turn strict mode on, so that nothing connects while it can’t check it");
+    assert_eq!(text("strict off"), "turn strict mode off, so that apps can connect while it can’t check them");
+}
+
 /// Such a change would do nothing, or only take a rule away that still counts. Removing what older versions let through
 /// works.
 #[test]

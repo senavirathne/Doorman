@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use doorman::{
     ACTIVITY_SOCKET, Activity, AppPath, BlocklistStatus, Days, Log, LoggedConnection, PlaceUse, Router, Signer, Site,
-    Unverified,
+    StrictMode, Unverified,
 };
 use doorman_network::windows::filter::{Condition, Direction, Filters, Verdict};
 use doorman_network::windows::{Essential, Rights, Token, interfaces, wide};
@@ -95,6 +95,12 @@ impl Doorman {
             assert!(Instant::now() < end, "it doesn't end");
             thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Ends it from outside, as a crash does.
+    fn crash(mut self) {
+        self.process.kill().unwrap();
+        self.wait_for_end();
     }
 
     /// Waits for a line in the log, skipping the ones about other apps.
@@ -447,31 +453,83 @@ fn says_which_service_has_connected() {
     wait_until(|| Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap().any(is_named));
 }
 
-/// Windows passes on what comes from a container, a virtual machine or WSL, so no program has the connection.
+/// A system within this PC that loads a page. Windows passes on what comes from there, so no program has the connection.
+type Guest = &'static [&'static str];
+
+const CONTAINER: Guest = &[
+    "docker.exe",
+    "run",
+    "--rm",
+    "mcr.microsoft.com/windows/nanoserver:ltsc2025",
+    "curl.exe",
+    "--silent",
+    "--show-error",
+    "--max-time",
+    "15",
+    "https://example.com",
+];
+const LINUX: Guest = &["wsl.exe", "-d", "alpine", "wget", "-T", "15", "-q", "-O", "-", "http://example.com"];
+
+fn loads(guest: &Guest) -> bool {
+    let output = Command::new(guest[0]).args(&guest[1..]).output();
+    let text = output.map(|output| [output.stdout, output.stderr].concat());
+    let text = text.map_or_else(|error| error.to_string(), |text| String::from_utf8_lossy(&text).into_owned());
+    eprintln!("{}: {:.200}", guest.join(" "), text.trim());
+    text.contains("Example Domain")
+}
+
+/// Those that this PC has.
+fn guests() -> Vec<Guest> {
+    [CONTAINER, LINUX].into_iter().filter(loads).collect()
+}
+
 #[test]
 #[ignore = "takes over the network"]
 fn containers_and_linux_get_through() {
-    const IMAGE: &str = "mcr.microsoft.com/windows/nanoserver:ltsc2025";
-    let container = ["docker.exe", "run", "--rm", IMAGE, "curl.exe", "--silent", "--show-error", "https://example.com"];
-    let linux = ["wsl.exe", "-d", "alpine", "wget", "-q", "-O", "-", "http://example.com"];
-    let loads = |command: &&[&str]| {
-        let output = Command::new(command[0]).args(&command[1..]).output();
-        let text = output.map(|output| [output.stdout, output.stderr].concat());
-        let text = text.map_or_else(|error| error.to_string(), |text| String::from_utf8_lossy(&text).into_owned());
-        eprintln!("{}: {:.200}", command.join(" "), text.trim());
-        text.contains("Example Domain")
-    };
     let theirs = || {
         let log = Log::read(ACTIVITY_SOCKET, Days::Last(1)).unwrap();
         log.filter(|it| it.program.name() == "winnat.sys" && it.started_by == "a virtual machine, a container or WSL")
             .count()
     };
-    // Not every PC has them.
-    let there: Vec<&[&str]> = [&container[..], &linux].into_iter().filter(loads).collect();
+    let guests = guests();
     let _doorman = Doorman::start("");
-    for command in there {
+    for guest in guests {
         let before = theirs();
-        assert!(loads(&command) && theirs() > before);
+        assert!(loads(&guest) && theirs() > before);
+    }
+}
+
+/// Then nothing gets past Doorman, whoever sends it.
+#[test]
+#[ignore = "takes over the network"]
+fn in_strict_mode_nothing_connects_after_a_crash() {
+    let (_open, guests) = (OpenAgain, guests());
+    for is_strict in [true, false] {
+        let doorman = Doorman::start("");
+        if is_strict {
+            assert!(self::doorman(&["strict", "on"]).status().unwrap().success());
+            doorman.expect("network\tstrict mode: true");
+        } else {
+            assert!(StrictMode::is_on(&rules_file()), "it stays, also after a crash");
+            assert!(self::doorman(&["strict", "off"]).status().unwrap().success());
+            doorman.expect("network\tstrict mode: false");
+        }
+        assert!(loads_with_curl("https://example.com") && guests.iter().all(loads), "while it runs");
+        doorman.crash();
+        assert_eq!(request("1.1.1.1:80").is_ok(), !is_strict);
+        let others: Vec<bool> = guests.iter().map(loads).collect();
+        assert_eq!(others, vec![!is_strict; guests.len()], "{guests:?}");
+        assert_eq!(request("1.1.1.1:80").is_ok(), !is_strict, "it stays like that");
+    }
+}
+
+/// Lets everything connect again at the end, whatever happens in a test of the strict mode.
+struct OpenAgain;
+
+impl Drop for OpenAgain {
+    fn drop(&mut self) {
+        let _ = StrictMode::turn(&rules_file(), false);
+        Filters::remove_lasting().unwrap();
     }
 }
 

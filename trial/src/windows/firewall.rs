@@ -41,6 +41,7 @@ pub struct Settings {
     pub refuses_quic: bool,
     /// The paths of programs that may not use the network at all.
     pub blocked_apps: BTreeSet<String>,
+    pub is_strict: bool,
     /// So long it is on, then off, and so on.
     pub turns: Option<Duration>,
     /// So long at most, for tests.
@@ -48,7 +49,7 @@ pub struct Settings {
 }
 
 pub fn run(settings: Settings, on_ready: impl FnOnce()) -> io::Result<()> {
-    let Settings { rules, mut network, refuses_quic, blocked_apps, turns, time } = settings;
+    let Settings { rules, mut network, refuses_quic, blocked_apps, is_strict, turns, time } = settings;
     let (runtime, stop) = (Runtime::new()?, Arc::new(Stop::with_name(STOP)?));
     if refuses_quic {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -66,6 +67,7 @@ pub fn run(settings: Settings, on_ready: impl FnOnce()) -> io::Result<()> {
     }
     let network = Arc::new(Network::new(network, runtime.handle().clone())?);
     network.block(blocked_apps);
+    network.be_strict(is_strict);
     if let Some(turn) = turns {
         let network = network.clone();
         thread::spawn(move || {

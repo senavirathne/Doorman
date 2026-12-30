@@ -16,11 +16,13 @@ pub const BE_ADMINISTRATOR: &str =
     if cfg!(windows) { "open the terminal as an administrator" } else { "put sudo in front of the command" };
 
 /// What stands in the longer texts, and what it is on Windows. The longer ones come first, because they have others in them.
-pub const WORDS_ON_WINDOWS: [(&str, &str); 27] = [
+pub const WORDS_ON_WINDOWS: [(&str, &str); 28] = [
     (
-        "stop the firewall and close the door in the menu bar.\n                                            \
-         Both are back when this Mac restarts.",
-        "stop the firewall. It is back when this PC restarts.",
+        "  doorman export <file>                     save",
+        "  doorman strict on                         let nothing connect while Doorman can't check it, such as\n                                            \
+         while the PC shares its connection, or after a crash of Doorman\n  \
+         doorman strict off                        let apps connect then too, except for the blocked ones\n  \
+         doorman export <file>                     save",
     ),
     ("needs no approval, so leave out sudo.", "needs no approval."),
     (
@@ -32,8 +34,9 @@ pub const WORDS_ON_WINDOWS: [(&str, &str); 27] = [
         "Only an administrator. macOS shows each change and asks for the fingerprint or the password, so leave out\n  \
          sudo. The command waits for the answer, up to two minutes. An AI can run it, but only a person can approve\n  \
          it, except for the apps that \"doorman ai-apps\" shows. After a no, wait 20 seconds and ask the user.",
-        "Only an administrator, in a terminal that runs as one. An AI can do it for the apps that \"doorman ai-apps\"\n  \
-         shows.",
+        "Only an administrator. Windows shows each change and asks for the PIN, the fingerprint or the password. The\n  \
+         command waits for the answer, up to two minutes. An AI can run it, but only a person can approve it, except\n  \
+         for the apps that \"doorman ai-apps\" shows. After a no, wait 20 seconds and ask the user.",
     ),
     ("'^(ads|track)'", r#""^(ads|track)""#),
     ("'!google|apple'", r#""!google|apple""#),
@@ -48,6 +51,7 @@ pub const WORDS_ON_WINDOWS: [(&str, &str); 27] = [
     ("/Applications/Example.app", r"C:\ExampleApp\Example.exe"),
     ("/usr/local/bin/updater", r"C:\Example\updater.exe"),
     ("your fingerprint or password", "your PIN, fingerprint or password"),
+    ("door in the menu bar", "door beside the clock"),
     ("removes the door from the menu bar", "removes the door beside the clock"),
     ("like the Mac", "like Windows"),
     ("Like the Mac", "Like Windows"),

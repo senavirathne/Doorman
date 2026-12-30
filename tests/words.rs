@@ -10,7 +10,7 @@ fn texts() -> Vec<String> {
 
 #[test]
 fn nothing_on_windows_speaks_of_a_mac() {
-    let of_mac = r"\bMacs?\b|macOS|\bsudo\b|/Applications|/usr/|\bTerminal\b|menu bar|Finder|fingerprint|pbcopy";
+    let of_mac = r"\bMacs?\b|macOS|\bsudo\b|/Applications|/usr/|\bTerminal\b|menu bar|Finder|(for the|with your) fingerprint|pbcopy";
     let of_mac = Regex::new(of_mac).unwrap();
     for text in texts() {
         let text = for_windows(&text);

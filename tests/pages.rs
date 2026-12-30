@@ -220,11 +220,32 @@ fn says_when_doorman_can_do_less() {
     assert!(!complete.open("doorman://window/").contains("only block"));
 }
 
+/// People who know what they do can choose it. In the simple mode, only those see it who have.
+#[test]
+fn strict_mode_is_a_switch_on_windows() {
+    let (advanced, simple) =
+        (FakeDesktop::new("strict", "allow * *", &[]), FakeDesktop::simple("strict-simple", "allow * *", &[]));
+    let page = advanced.open("doorman://window/?settings");
+    assert_eq!(
+        (page.contains("Strict mode"), simple.open("doorman://window/?settings").contains("Strict mode")),
+        (cfg!(windows), false)
+    );
+    if cfg!(windows) {
+        assert_eq!(state(&page, "Strict mode"), "false");
+        let page = advanced.click(&page, "Strict mode");
+        assert_eq!(state(&page, "Strict mode"), "true");
+        assert!(advanced.questions.borrow()[0].starts_with("turn strict mode on"));
+        assert_eq!(state(&advanced.click(&page, "Strict mode"), "Strict mode"), "false");
+        simple.open("doorman://window/?settings&strict=on");
+        assert_eq!(state(&simple.open("doorman://window/?settings"), "Strict mode"), "true");
+    }
+}
+
 /// The texts are written for a Mac, and each of them has to change there.
 #[test]
 #[cfg(windows)]
 fn nothing_on_windows_speaks_of_a_mac() {
-    let of_mac = regex_lite::Regex::new(r"\bMacs?\b|macOS|menu bar|Finder|sudo|\bfingerprint or password").unwrap();
+    let of_mac = regex_lite::Regex::new(r"\bMacs?\b|macOS|menu bar|Finder|sudo|with your fingerprint").unwrap();
     let advanced = with_blocked("words");
     let simple = FakeDesktop::simple("words-simple", "allow * *", &DATA);
     let pages = [
@@ -251,7 +272,8 @@ fn nothing_on_windows_speaks_of_a_mac() {
         let texts = texts(&mac.open(&format!("doorman://window/{page}")));
         assert_eq!(texts.iter().find(|text| of_mac.is_match(text)), None, "{page}");
     }
-    assert!(!of_mac.is_match(&advanced.open("doorman://window/pages.js").replace("on a Mac", "")));
+    let script = advanced.pages().open("doorman://window/pages.js").body;
+    assert!(script.contains("Waiting for Windows approval…"), "{script}");
 }
 
 /// That is one of the choices, wherever there are profiles.

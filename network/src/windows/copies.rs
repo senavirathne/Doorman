@@ -31,7 +31,7 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
 use windows_sys::Win32::Security::GetLengthSid;
 use windows_sys::core::GUID;
 
-use super::filter::{Condition, Engine, Filters, Found, Value, Verdict, is_own, number};
+use super::filter::{Condition, Direction, Engine, Filters, Found, Value, Verdict, is_own, number};
 use super::{check, text};
 use crate::others::{self, Combined, Exit, Property, Question, Rule, Values, combine, counts};
 
@@ -197,7 +197,7 @@ impl Copies {
         let narrowed: Vec<_> = rule.conditions.iter().map(Narrowed::of).collect();
         let conditions = rule.conditions.iter().zip(&narrowed);
         let conditions = conditions.map(|(it, part)| part.as_ref().map_or(*it.original, |it| it.condition()));
-        let mut conditions: Vec<_> = conditions.chain([through_adapter.condition()]).collect();
+        let mut conditions: Vec<_> = conditions.chain([through_adapter.condition(Direction::Out)]).collect();
         let name = if rule.blocks { &rule.name } else { "Doorman" };
         filters.add_with(name, verdict, place, LAYERS[family], 0, &mut conditions)
     }

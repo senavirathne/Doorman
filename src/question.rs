@@ -271,6 +271,12 @@ impl Change {
             .unwrap_or_default();
         let mut change = match &step.command {
             Command::KeepLog(choice) => Self::plain(LogLimit::from(*choice).change_text(log, changes.now)),
+            Command::Strict(true) => {
+                Self::plain("turn strict mode on, so that nothing connects while it can’t check it")
+            }
+            Command::Strict(false) => {
+                Self::plain("turn strict mode off, so that apps can connect while it can’t check them")
+            }
             command => Self::of_command(command, changes)?,
         };
         change.after += &in_profile;

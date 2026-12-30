@@ -66,6 +66,7 @@ mod snapshot;
 mod sockets;
 mod speed;
 mod streaming;
+mod strict;
 mod system;
 mod terminal;
 mod throttle;
@@ -140,6 +141,7 @@ pub use snapshot::{Preview, Snapshot, Snapshots};
 pub use sockets::{Socket, older_connections, sender, sockets};
 pub use speed::{Speed, SpeedLimit};
 pub use streaming::{HeavyAddress, StreamingAddress, StreamingSites, heavy_addresses, typed_address, typed_site};
+pub use strict::StrictMode;
 pub use system::{
     ACTIVITY_SOCKET, LocalClient, LocalListener, LocalStream, countries_path, create_private, is_other_user, is_root,
     problems_path, read_hidden, records_path, rules_path, user_folder,

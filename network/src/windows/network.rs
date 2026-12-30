@@ -52,8 +52,6 @@ pub struct Settings {
     pub only: Vec<Prefix>,
     /// The programs of VPNs that make no route to their server themselves, such as WireGuard.
     pub vpns: Vec<String>,
-    /// The restrictions stay when Doorman ends in an unexpected way.
-    pub is_strict: bool,
     /// Gets what apps send over QUIC, and refuses it. So they use TCP instead, where Doorman sees the site.
     pub quic_refuser: Option<SocketAddr>,
     /// Where Doorman keeps what it has to remember. Only administrators may change anything there.
@@ -128,6 +126,12 @@ impl Network {
     /// The paths of the programs that may not use the network at all, also while somebody shuts Doorman out.
     pub fn block(&self, apps: BTreeSet<String>) {
         self.wish(|wishes| wishes.restrictions.blocked_apps = apps);
+    }
+
+    /// Whether nothing may connect while Doorman can't take the connections, such as while another program shuts it out. This is
+    /// also for the time after a crash, until Doorman runs again. Else apps connect without it then.
+    pub fn be_strict(&self, is_strict: bool) {
+        self.wish(|wishes| wishes.restrictions.is_strict = is_strict);
     }
 
     /// What Doorman can do now. The first value only counts once `run` is ready.
@@ -223,7 +227,7 @@ impl Network {
                 return ways.set_access(Access::Off, relay.are_open());
             }
             let lead_back = ways.lead_back();
-            let access = guard.ask(ways.exits()?, lead_back)?;
+            let access = guard.ask(ways.exits()?, lead_back, restrictions.is_strict)?;
             if access == Access::Aside {
                 // Apps connect without Doorman then. That has to work before their way leads there.
                 guard.restrict(access, restrictions, &ways.others(), ways.name_servers())?;

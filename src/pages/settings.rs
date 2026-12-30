@@ -6,8 +6,8 @@ use maud::{Html, html};
 
 use super::{Desktop, Page, Pages, Query, mode_switch, navigation, problem_note, words};
 use crate::{
-    Day, KeepLog, LogLimit, LogSize, MenuData, Mode, Moment, OS, PC, Reset, Setting, Settings, SpeedUnit, Theme,
-    Warnings, for_this_system, size,
+    Day, KeepLog, LogLimit, LogSize, MenuData, Mode, Moment, OS, PC, Reset, Setting, Settings, SpeedUnit, StrictMode,
+    Theme, Warnings, for_this_system, size,
 };
 
 /// Each with its title, what it is about, what a click does, and the text to click.
@@ -103,6 +103,7 @@ impl<D: Desktop> Pages<D> {
             MenuData::Month => "This month",
         };
         let (limit, log) = (self.log_limit(), self.desktop.log_size());
+        let is_strict = StrictMode::is_on(self.profiles.file_in_use());
         // People have to scroll to these buttons, and wouldn't see the answer at the top.
         let is_far_down = query.has("state") || query.has("reset");
         let nothing = html! {};
@@ -147,6 +148,7 @@ impl<D: Desktop> Pages<D> {
                     }
                 }
                 p { "Notifications only come for names that imitate a well-known site, and for apps that try to reach a site on a list against scams." }
+                @if cfg!(windows) && (!is_simple || is_strict) { (strict_mode(is_strict)) }
                 (old_data(&limit, log.as_ref(), self.desktop.now()))
                 @if asks_to_keep_all(query) && !limit.is_forever() { (warning(log.as_ref())) }
                 (self.state_section(if query.has("state") { &answer } else { &nothing }))
@@ -174,6 +176,25 @@ impl<D: Desktop> Pages<D> {
                 (mode_switch(mode, false))
             }
         })
+    }
+}
+
+fn strict_mode(is_on: bool) -> Html {
+    html! {
+        h2.section id="strict" { "Strict mode" }
+        ul {
+            li {
+                span.app {
+                    strong { "Nothing connects while Doorman can’t check it" }
+                    small {
+                        "Some VPNs and a mobile hotspot keep apps from Doorman. Usually, they can connect then, except \
+                         for those that you block. With this, none of them can. That is also so after a crash of Doorman."
+                    }
+                }
+                a.switch role="checkbox" aria-checked=(is_on) aria-label="Strict mode"
+                    href={ "?settings&strict=" (if is_on { "off" } else { "on" }) "#strict" } {}
+            }
+        }
     }
 }
 

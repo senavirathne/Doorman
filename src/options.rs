@@ -160,6 +160,8 @@ pub enum Command {
     Undo(Undo),
     LogLimit,
     KeepLog(KeepLog),
+    /// Whether nothing may connect while Doorman can't check it.
+    Strict(bool),
     /// What Doorman says about itself.
     About,
     /// Show a report of a problem, with the latest connections of an app, or open it where someone can send it.
@@ -422,6 +424,8 @@ impl Command {
             ["undo", ref line @ ..] => Self::Undo(Undo::Line(read(&line.join(" "), CHANGE)?)),
             ["keep-log"] => Self::LogLimit,
             ["keep-log", ref limit @ ..] => Self::KeepLog(read(&limit.join(" "), KEEP_LOG)?),
+            ["strict", "on"] => Self::Strict(true),
+            ["strict", "off"] => Self::Strict(false),
             ["settings"] => Self::Settings,
             ["set", name, value] => Self::Set(Setting::parse(name, value).map_err(WrongArguments)?),
             ["do", ref steps @ ..] if !steps.is_empty() => {

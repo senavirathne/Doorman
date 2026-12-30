@@ -25,19 +25,20 @@ use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWP_FILTER_ENUM_OVERLAPPING, FWP_IP_VERSION_V4, FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_ALL_SET, FWP_MATCH_NOT_EQUAL,
     FWP_SECURITY_DESCRIPTOR_TYPE, FWP_UINT8, FWP_UINT16, FWP_UINT32, FWP_UINT64, FWP_V4_ADDR_AND_MASK,
     FWP_V4_ADDR_MASK, FWP_V6_ADDR_AND_MASK, FWP_V6_ADDR_MASK, FWP_VALUE0, FWPM_CONDITION_ALE_APP_ID,
-    FWPM_CONDITION_ALE_USER_ID, FWPM_CONDITION_COMPARTMENT_ID, FWPM_CONDITION_FLAGS, FWPM_CONDITION_IP_LOCAL_INTERFACE,
+    FWPM_CONDITION_ALE_USER_ID, FWPM_CONDITION_COMPARTMENT_ID, FWPM_CONDITION_FLAGS,
+    FWPM_CONDITION_IP_DESTINATION_ADDRESS, FWPM_CONDITION_IP_FORWARD_INTERFACE, FWPM_CONDITION_IP_LOCAL_INTERFACE,
     FWPM_CONDITION_IP_LOCAL_PORT, FWPM_CONDITION_IP_PROTOCOL, FWPM_CONDITION_IP_REMOTE_ADDRESS,
     FWPM_CONDITION_IP_REMOTE_PORT, FWPM_ENGINE_COLLECT_NET_EVENTS, FWPM_ENGINE_NET_EVENT_MATCH_ANY_KEYWORDS,
     FWPM_FILTER_CONDITION0, FWPM_FILTER_ENUM_TEMPLATE0, FWPM_FILTER_FLAG_BOOTTIME, FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT,
     FWPM_FILTER_FLAG_PERSISTENT, FWPM_FILTER0, FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6,
-    FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, FWPM_NET_EVENT_KEYWORD_CLASSIFY_ALLOW,
-    FWPM_NET_EVENT_SUBSCRIPTION0, FWPM_NET_EVENT_TYPE_CLASSIFY_ALLOW, FWPM_NET_EVENT_TYPE_CLASSIFY_DROP,
-    FWPM_NET_EVENT5, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SESSION0, FWPM_SUBLAYER_FLAG_PERSISTENT, FWPM_SUBLAYER0,
-    FwpmEngineClose0, FwpmEngineOpen0, FwpmEngineSetOption0, FwpmFilterAdd0, FwpmFilterCreateEnumHandle0,
-    FwpmFilterDeleteById0, FwpmFilterDestroyEnumHandle0, FwpmFilterEnum0, FwpmFilterGetById0, FwpmFreeMemory0,
-    FwpmGetAppIdFromFileName0, FwpmNetEventSubscribe4, FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0,
-    FwpmSubLayerCreateEnumHandle0, FwpmSubLayerDeleteByKey0, FwpmSubLayerDestroyEnumHandle0, FwpmSubLayerEnum0,
-    FwpmSubLayerGetByKey0,
+    FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, FWPM_LAYER_IPFORWARD_V4,
+    FWPM_LAYER_IPFORWARD_V6, FWPM_NET_EVENT_KEYWORD_CLASSIFY_ALLOW, FWPM_NET_EVENT_SUBSCRIPTION0,
+    FWPM_NET_EVENT_TYPE_CLASSIFY_ALLOW, FWPM_NET_EVENT_TYPE_CLASSIFY_DROP, FWPM_NET_EVENT5, FWPM_SESSION_FLAG_DYNAMIC,
+    FWPM_SESSION0, FWPM_SUBLAYER_FLAG_PERSISTENT, FWPM_SUBLAYER0, FwpmEngineClose0, FwpmEngineOpen0,
+    FwpmEngineSetOption0, FwpmFilterAdd0, FwpmFilterCreateEnumHandle0, FwpmFilterDeleteById0,
+    FwpmFilterDestroyEnumHandle0, FwpmFilterEnum0, FwpmFilterGetById0, FwpmFreeMemory0, FwpmGetAppIdFromFileName0,
+    FwpmNetEventSubscribe4, FwpmNetEventUnsubscribe0, FwpmSubLayerAdd0, FwpmSubLayerCreateEnumHandle0,
+    FwpmSubLayerDeleteByKey0, FwpmSubLayerDestroyEnumHandle0, FwpmSubLayerEnum0, FwpmSubLayerGetByKey0,
 };
 use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
@@ -55,11 +56,13 @@ const DOORMAN: [u128; 2] = [0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c01, 0x6f1c0a52_7
 /// Doorman's rules have a group of their own, right after that. Within one group, an "allow" ends the search, so nobody would ask
 /// what others say about the connection.
 pub(super) const RULES: u128 = 0x6f1c0a52_7e0d_4d0b_9b63_2f4a0d5e8c20;
-const LAYERS: [GUID; 4] = [
+const LAYERS: [GUID; 6] = [
     FWPM_LAYER_ALE_AUTH_CONNECT_V4,
     FWPM_LAYER_ALE_AUTH_CONNECT_V6,
     FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
     FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+    FWPM_LAYER_IPFORWARD_V4,
+    FWPM_LAYER_IPFORWARD_V6,
 ];
 
 const ALREADY_EXISTS: u32 = 0x8032_0009;
@@ -80,6 +83,9 @@ pub enum Verdict {
 pub enum Direction {
     Out,
     In,
+    /// Each packet that this PC passes on for others, such as for a virtual machine or for a device at its hotspot. Windows
+    /// only knows where it goes, and through which adapter.
+    Forwarded,
 }
 
 /// A filter is for the connections that all of its conditions are true for.
@@ -202,9 +208,11 @@ impl Filters {
         let layers = match direction {
             Direction::Out => [FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6],
             Direction::In => [FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6],
+            Direction::Forwarded => [FWPM_LAYER_IPFORWARD_V4, FWPM_LAYER_IPFORWARD_V6],
         };
         let values = conditions.iter().map(Value::of).collect::<io::Result<Vec<Value>>>()?;
-        let mut conditions: Vec<FWPM_FILTER_CONDITION0> = values.iter().map(Value::condition).collect();
+        let mut conditions: Vec<FWPM_FILTER_CONDITION0> =
+            values.iter().map(|value| value.condition(direction)).collect();
         for (layer, is_ipv4) in layers.into_iter().zip([true, false]) {
             if is_for(is_ipv4) {
                 let lifetime = if self.is_lasting { FWPM_FILTER_FLAG_PERSISTENT } else { 0 };
@@ -302,7 +310,11 @@ impl Value {
     }
 
     /// It points into this value.
-    pub(super) fn condition(&self) -> FWPM_FILTER_CONDITION0 {
+    pub(super) fn condition(&self, direction: Direction) -> FWPM_FILTER_CONDITION0 {
+        let (adapter, destination) = match direction {
+            Direction::Out | Direction::In => (FWPM_CONDITION_IP_LOCAL_INTERFACE, FWPM_CONDITION_IP_REMOTE_ADDRESS),
+            Direction::Forwarded => (FWPM_CONDITION_IP_FORWARD_INTERFACE, FWPM_CONDITION_IP_DESTINATION_ADDRESS),
+        };
         // SAFETY: the empty value is valid, and each kind gets the member that belongs to it.
         unsafe {
             let mut value: FWP_CONDITION_VALUE0 = mem::zeroed();
@@ -318,7 +330,7 @@ impl Value {
                 }
                 Self::Through(luid) => {
                     to.uint64 = (&raw const **luid).cast_mut();
-                    (FWPM_CONDITION_IP_LOCAL_INTERFACE, FWP_MATCH_EQUAL, FWP_UINT64)
+                    (adapter, FWP_MATCH_EQUAL, FWP_UINT64)
                 }
                 Self::WithinThisPc => {
                     to.uint32 = FWP_CONDITION_FLAG_IS_LOOPBACK;
@@ -330,11 +342,11 @@ impl Value {
                 }
                 Self::ToIpv4(prefix) => {
                     to.v4AddrMask = (&raw const **prefix).cast_mut();
-                    (FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, FWP_V4_ADDR_MASK)
+                    (destination, FWP_MATCH_EQUAL, FWP_V4_ADDR_MASK)
                 }
                 Self::ToIpv6(prefix) => {
                     to.v6AddrMask = (&raw const **prefix).cast_mut();
-                    (FWPM_CONDITION_IP_REMOTE_ADDRESS, FWP_MATCH_EQUAL, FWP_V6_ADDR_MASK)
+                    (destination, FWP_MATCH_EQUAL, FWP_V6_ADDR_MASK)
                 }
                 Self::ToPort(port) => {
                     to.uint16 = *port;

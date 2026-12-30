@@ -8,7 +8,7 @@ use crate::snapshot::is_saved_state;
 use crate::{
     AiApps, AiChanges, App, Command, End, ListName, ListSource, ListsInUse, LogLimit, Moment, OwnList, OwnLists, Part,
     Pause, Preview, Profiles, Proxies, ProxyName, ProxyPlace, ProxyRule, Reset, Router, Rule, RulesFile, Schedule,
-    Settings, Snapshot, Snapshots, SpeedLimit, Step, StreamingSites, command_line,
+    Settings, Snapshot, Snapshots, SpeedLimit, Step, StreamingSites, StrictMode, command_line,
 };
 
 /// Everything is in files next to the rules, which the firewall reads again whenever they change.
@@ -184,6 +184,7 @@ impl Changes<'_> {
                 expect(lists.forget(&source)? || has_file, || format!("there is no list {source}"))
             }
             Command::KeepLog(change) => LogLimit::change(rules, change),
+            Command::Strict(is_on) => StrictMode::turn(rules, is_on),
             Command::Reset(what @ (Reset::Rules | Reset::Everything)) => {
                 let saved = self.save(&self.present()?)?;
                 what.for_mac(rules)?;
@@ -249,6 +250,9 @@ impl Step {
                 limit.starting(now).until.map_or(Ok(()), |end| check_end(end, now))
             }
             Command::AddSchedule(_, Schedule::Once { from, to }) => from.day.check().and_then(|()| check_end(*to, now)),
+            Command::Strict(_) if cfg!(not(windows)) => {
+                Err("Strict mode is only for Windows. A Mac doesn’t need it.".to_string())
+            }
             Command::Do(steps) => steps.iter().enumerate().try_for_each(|(index, step)| {
                 step.check(now).map_err(|problem| format!("step {}: {problem}", index + 1))
             }),

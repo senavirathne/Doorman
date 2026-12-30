@@ -77,6 +77,8 @@ pub struct Restrictions {
     pub stopped_ports: BTreeSet<u16>,
     /// These connections were open before Doorman's restrictions. They may go on.
     pub older: BTreeSet<Ends>,
+    /// Nothing may go around Doorman, also not while somebody shuts it out. The restrictions stay when it crashes.
+    pub is_strict: bool,
 }
 
 /// Where Doorman's filters are.
@@ -126,7 +128,7 @@ impl<'a> Guard<'a> {
 
     /// Finds out how apps get to Doorman. Without it, connections would leave over these exits. It can't take any if its own
     /// ones come back to it.
-    pub fn ask(&mut self, exits: [Vec<Exit>; 2], come_back: bool) -> io::Result<Access> {
+    pub fn ask(&mut self, exits: [Vec<Exit>; 2], come_back: bool, is_strict: bool) -> io::Result<Access> {
         let (group, comes_first) = Filters::take_place()?;
         let are_rules_complete = self.update_copies(group, exits)?;
         let place = Place { group, comes_first, are_rules_complete };
@@ -139,7 +141,7 @@ impl<'a> Guard<'a> {
             filters.add(Verdict::PermitForGood, level::QUESTION, Direction::In, &question)?;
             self.question = Some((place, filters));
         }
-        Ok(match (come_back || interfaces::is_refused(nobody(self.address)), self.settings.is_strict) {
+        Ok(match (come_back || interfaces::is_refused(nobody(self.address)), is_strict) {
             (false, _) => Access::Open,
             (true, false) => Access::Aside,
             (true, true) => Access::Closed,
@@ -207,7 +209,9 @@ impl<'a> Guard<'a> {
         let new = self.fill_rules(&filters[1], &situation)?;
         self.fill(&filters[0], &situation)?;
         blocking[1] = mem::replace(&mut blocking[0], new);
-        if self.settings.is_strict {
+        let was_strict = self.own.as_ref().map(|(before, _)| before.restrictions.is_strict);
+        let is_strict = situation.restrictions.is_strict;
+        if is_strict {
             // Without Doorman, nobody can use the address of a site, so nobody has to ask for it.
             let (older, stopped_ports) = Default::default();
             let restrictions = Restrictions { older, stopped_ports, ..situation.restrictions.clone() };
@@ -216,8 +220,11 @@ impl<'a> Guard<'a> {
                 self.fill_rules(rules, &lasting)?;
                 self.fill(filters, &lasting)
             })?;
-        } else if self.own.is_none() {
-            Filters::remove_lasting()?; // it could have been strict before
+        } else if was_strict != Some(false) {
+            Filters::remove_lasting()?; // there can also be some from before a crash
+        }
+        if was_strict.is_some_and(|before| before != is_strict) {
+            log!("network\tstrict mode: {is_strict}");
         }
         self.own = Some((situation, filters)); // the ones before go now, all at once
         Ok(())
@@ -275,8 +282,23 @@ impl<'a> Guard<'a> {
             if situation.access != Access::Aside {
                 add(Verdict::Block, level::ALL_THE_REST, &[])?;
             }
+            if situation.restrictions.is_strict {
+                self.fill_forwarded(filters, &situation.own_networks)?;
+            }
         }
         Ok(())
+    }
+
+    /// No program of this PC sends these packets. While Doorman runs, they come to it like all others. Without it, they would
+    /// leave directly.
+    fn fill_forwarded(&self, filters: &Filters, own_networks: &[Prefix]) -> io::Result<()> {
+        let add =
+            |verdict, level, conditions: &[Condition]| filters.add(verdict, level, Direction::Forwarded, conditions);
+        add(Verdict::Permit, level::EXCEPTIONS, &[Condition::Through(self.adapter)])?;
+        for network in own_networks {
+            add(Verdict::Permit, level::EXCEPTIONS, &[Condition::To(*network)])?;
+        }
+        add(Verdict::Block, level::ALL_THE_REST, &[])
     }
 }
 

@@ -19,14 +19,15 @@ use std::fs::{self, File};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::os::windows::io::AsRawHandle;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use doorman::{
     ACTIVITY_SOCKET, Action, Alert, Answer, AppPath, Connection, Countries, Country, DirectRule, Download, Firewall,
     Flow, Hostname, ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems,
-    Profiles, Protection, Question, Range, Router, RulesFile, Server, Signer, Stopped, System, WayOut, note_problems,
-    problems_path, records_path, refuse_quic, rules_path,
+    Profiles, Protection, Question, Range, Router, RulesFile, Server, Signer, Stopped, StrictMode, System, WayOut,
+    note_problems, problems_path, records_path, refuse_quic, rules_path,
 };
 use doorman_network::packet::{Ends, Protocol};
 use doorman_network::routes::Prefix;
@@ -261,6 +262,8 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
         ..Settings::default()
     };
     let network = Arc::new(Network::new(settings, runtime.handle().clone())?);
+    network.be_strict(StrictMode::is_on(rules.path()));
+    runtime.spawn(essential(follow_strict_mode(rules.path().to_path_buf(), network.clone())));
     let system = ThisPc { network: network.clone(), apps: Mutex::default(), stop: stop.clone() };
     let firewall = Arc::new(Firewall::new(system, rules, records));
     let mut switch = firewall.switch();
@@ -324,6 +327,13 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
 async fn essential<T>(part: impl Future<Output = T>) -> T {
     let _essential = Essential;
     part.await
+}
+
+async fn follow_strict_mode(rules: PathBuf, network: Arc<Network>) {
+    loop {
+        sleep(Duration::from_secs(1)).await;
+        network.be_strict(StrictMode::is_on(&rules));
+    }
 }
 
 /// Tells people when something keeps the connections of apps from Doorman, and when that is over. Some of it only lasts a moment,

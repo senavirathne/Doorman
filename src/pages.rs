@@ -474,6 +474,9 @@ impl<D: Desktop> Pages<D> {
             if let Some(choice) = query.get("keep-log").filter(|_| !asks_to_keep_all(query)) {
                 self.limit_log(choice)?;
             }
+            if let Some(on_or_off) = query.text("strict") {
+                self.request(&[&"strict", &on_or_off])?;
+            }
             if query.has("uninstall") {
                 self.uninstall(query.has("everything"))?;
             }

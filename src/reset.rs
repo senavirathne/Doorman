@@ -23,7 +23,7 @@ pub enum Reset {
 /// What the installer puts there.
 const FIRST_RULES: &str = include_str!("../Resources/doorman.rules");
 /// How the names of all other files end that Doorman keeps next to the rules.
-const OTHERS: [&str; 10] = [
+const OTHERS: [&str; 11] = [
     "ai-apps",
     "ai-changes",
     "blocklists",
@@ -34,6 +34,7 @@ const OTHERS: [&str; 10] = [
     "profiles",
     "proxies",
     "streaming-sites",
+    "strict",
 ];
 
 impl Reset {

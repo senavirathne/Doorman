@@ -177,7 +177,7 @@ mod on_windows {
                 "--seconds" => settings.time = Some(seconds(value()?)?),
                 "--turns" => settings.turns = Some(seconds(value()?)?),
                 "--log" => log::to_file(value()?.as_ref())?,
-                "--strict" => settings.network.is_strict = true,
+                "--strict" => settings.is_strict = true,
                 "--refuse-quic" => settings.refuses_quic = true,
                 "--block-unknown" => settings.rules.blocks_unknown = true,
                 _ => return Err(HELP.into()),
