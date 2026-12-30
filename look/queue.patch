@@ -47,10 +47,10 @@ index 2abfcc1..20fe519 100644
              let Some(mut packet) = Packet::read(&mut bytes) else {
                  if let Some(ping) = Ping::read(&bytes) {
 diff --git a/src/windows/mod.rs b/src/windows/mod.rs
-index be28a14..7b96a62 100644
+index be28a14..b74ad79 100644
 --- a/src/windows/mod.rs
 +++ b/src/windows/mod.rs
-@@ -236,7 +236,12 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
+@@ -236,12 +236,17 @@ fn run_firewall(rules: RulesFile, stop: &Arc<Stop>, on_ready: &dyn Fn()) -> io::
          Profiles::new(rules.path()).end_rules_until_restart()?;
      }
  
@@ -64,6 +64,38 @@ index be28a14..7b96a62 100644
      let quic = runtime.block_on(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)))?;
      let settings = Settings {
          vpns: VPNS.map(String::from).to_vec(),
+         quic_refuser: Some(quic.local_addr()?),
+-        mtu: MTU,
++        mtu: variant.split_once("mtu ").map_or(MTU, |(_, mtu)| mtu.trim().parse().unwrap()),
+         folder: records.clone(),
+         ..Settings::default()
+     };
+diff --git a/tests/windows.rs b/tests/windows.rs
+index 4c0d355..0eb05d3 100644
+--- a/tests/windows.rs
++++ b/tests/windows.rs
+@@ -633,6 +633,21 @@ fn counts_calls_and_games() {
+     wait_until(|| counted() == before + 102_800);
+ }
+ 
++/// Some phones begin a call with one that is too large for a packet of the internet. On its way there, it gets split, but
++/// Doorman has to see it whole.
++#[test]
++#[ignore = "takes over the network"]
++fn a_large_packet_of_an_app_gets_through() {
++    let _doorman = Doorman::start("");
++    let app: AppPath = this_program().parse().unwrap();
++    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
++    socket.send_to(&[7; 4000], "203.0.113.8:5060").unwrap(); // nobody has this address
++    wait_until(|| {
++        let activity = Activity::read(ACTIVITY_SOCKET).unwrap();
++        activity.places.iter().any(|place| place.data.app == app && place.data.today >= 4028)
++    });
++}
++
+ /// It answers everybody.
+ const TIME_SERVER: &str = "162.159.200.123:123";
+ 
 diff --git a/trial/src/lib.rs b/trial/src/lib.rs
 index 57e6eb6..6fff3d6 100644
 --- a/trial/src/lib.rs
@@ -93,27 +125,27 @@ index b6c5acd..986d264 100644
          self.packets.len()
      }
 diff --git a/trial/src/main.rs b/trial/src/main.rs
-index b230c57..a0fa279 100644
+index b230c57..a760fbd 100644
 --- a/trial/src/main.rs
 +++ b/trial/src/main.rs
 @@ -73,6 +73,7 @@ fn run(words: &[String]) -> Result<(), Box<dyn Error>> {
              println!("{}", serde_json::to_string(&measure::answers(address.parse()?, seconds(time)?)?)?);
              Ok(())
          }
-+        ["queue", address, time] => Ok(measure::queue(address.parse()?, seconds(time)?)?),
++        ["queue", address, time, way] => Ok(measure::queue(address.parse()?, seconds(time)?, way == "up")?),
          ["pause", address, count, megabytes, time] => {
              let bytes = megabytes.parse::<usize>()? << 20;
              Ok(measure::pause(address.parse()?, count.parse()?, bytes, seconds(time)?)?)
 diff --git a/trial/src/measure.rs b/trial/src/measure.rs
-index b0279c7..58a9bc9 100644
+index b0279c7..b272b12 100644
 --- a/trial/src/measure.rs
 +++ b/trial/src/measure.rs
-@@ -195,6 +195,78 @@ fn fill(server: IpAddr, downloads: usize, uploads: usize, plan: &Plan) -> io::Re
+@@ -195,6 +195,79 @@ fn fill(server: IpAddr, downloads: usize, uploads: usize, plan: &Plan) -> io::Re
      })
  }
  
 +/// Only for now: where small packets are held up during a download.
-+pub fn queue(server: IpAddr, time: Duration) -> io::Result<()> {
++pub fn queue(server: IpAddr, time: Duration, is_up: bool) -> io::Result<()> {
 +    use crate::watch::{moment, now, processor};
 +    let is_over = AtomicBool::new(false);
 +    let socket = UdpSocket::bind(("0.0.0.0", 0))?;
@@ -123,7 +155,8 @@ index b0279c7..58a9bc9 100644
 +    let (socket, plan) = (&socket, &plan);
 +    thread::scope(|scope| {
 +        let (begin, before) = (now(), processor());
-+        let downloads: Vec<_> = (0..CONNECTIONS).map(|_| scope.spawn(|| download(server, &is_over))).collect();
++        let transfer = || if is_up { upload(server, &is_over) } else { download(server, &is_over) };
++        let downloads: Vec<_> = (0..CONNECTIONS).map(|_| scope.spawn(transfer)).collect();
 +        let start = Instant::now();
 +        let first = moment();
 +        let sending = scope.spawn(move || {
@@ -171,7 +204,7 @@ index b0279c7..58a9bc9 100644
 +            part(2),
 +            late.len()
 +        );
-+        for (sent, times) in late.iter().step_by(5) {
++        for (sent, times) in late.iter().step_by(40) {
 +            println!(
 +                "  late: after {:.2} s: {:.0} there, {:.0} line, {:.0} back",
 +                (sent - first) as f64 / 1e9,
