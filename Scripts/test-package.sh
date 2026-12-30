@@ -811,6 +811,20 @@ screencapture -x settings.png
 check "it leads to its rules" within 10 page "All rules" press
 check "they can be removed there" within 10 page "Remove block /usr/bin/curl example.org"
 screencapture -x rules.png
+check "a profile can be made in the window" within 10 page "New profile" press
+check "it gets a name" within 10 page "Name" focus
+osascript -e 'tell application "System Events" to keystroke "Desk"'
+check "it blocks nothing by itself" within 10 page "Block list*" press  # the programs of this Mac's runner go on
+check "it can be for the network of this Mac" within 10 page "This internet connection*" press
+check "which gets a name, too" within 10 page "Name of this internet connection" focus
+osascript -e 'tell application "System Events" to keystroke "Office"'
+sleep 1
+screencapture -x new-profile.png
+check "one click adds both" within 10 page "Add profile" press
+check "Doorman uses it at once" within 10 shows "^[*] Desk [(]block-list, on Office[)]$" doorman profiles
+sudo doorman remove-network Desk Office
+check "without the network, the one from before is back" within 10 in_use Default
+sudo doorman remove-profile Desk
 
 # The screenshots go into the log too, for whoever can't open a run's downloads.
 print_pictures() {  # print_pictures <height> <width> <top> <left> <name...>
@@ -827,7 +841,7 @@ print_menu menu asked switched permission notification
 print_pictures 420 480 130 $(((width - 480) / 2)) question
 print_pictures 620 800 110 $(((width - 800) / 2)) list
 print_pictures 620 800 110 $(((width - 800) / 2)) window data month session about report browser speed icons columns for-ai warning connections days map schedule blocklists pasted import privacy \
-    settings rules limit signer
+    settings rules new-profile limit signer
 
 # Another process, WebKit's, makes Safari's connections.
 check "a rule can name Safari" sudo doorman block /Applications/Safari.app example.net
