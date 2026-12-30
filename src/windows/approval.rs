@@ -39,7 +39,7 @@ fn ask(session: u32, ask: &Ask, is_over: &dyn Fn() -> bool) -> io::Result<Option
     let end = Instant::now() + ask.question.time_to_answer();
     let mut dialog = Dialog::open(session, "approve")?;
     dialog.send(&ask.question.encode())?;
-    while let Some(answer) = dialog.answer(end, is_over) {
+    while let Some(answer) = dialog.answer(Some(end), is_over) {
         let Some(sign_in) = SignIn::decode(&answer) else { return Ok(Some(ask.outcome(&answer))) };
         match check(&sign_in) {
             Ok(()) => return Ok(Some(Ok(()))),

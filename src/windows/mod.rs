@@ -1,6 +1,7 @@
 //! The firewall on Windows. Its network leads new connections here, and says which app has made them.
 
 mod administrator;
+mod alert;
 mod approval;
 mod dialog;
 mod files;
@@ -22,9 +23,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use doorman::{
-    ACTIVITY_SOCKET, Action, Answer, AppPath, Connection, Countries, Country, DirectRule, Download, Firewall, Flow,
-    Hostname, ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems, Profiles,
-    Protection, Question, Range, Router, RulesFile, Server, Signer, Stopped, System, WayOut, note_problems,
+    ACTIVITY_SOCKET, Action, Alert, Answer, AppPath, Connection, Countries, Country, DirectRule, Download, Firewall,
+    Flow, Hostname, ListAddress, LocalClient, LocalListener, Moment, NotChanged, OlderConnection, Origin, Problems,
+    Profiles, Protection, Question, Range, Router, RulesFile, Server, Signer, Stopped, System, WayOut, note_problems,
     problems_path, records_path, refuse_quic, rules_path,
 };
 use doorman_network::packet::{Ends, Protocol};
@@ -75,12 +76,18 @@ impl System for ThisPc {
         None
     }
 
-    fn ask(&self, _: &Connection, _: &Origin, _: &Signer, _: &dyn Fn() -> bool) -> Option<Answer> {
-        None
+    fn ask(
+        &self,
+        connection: &Connection,
+        origin: &Origin,
+        signer: &Signer,
+        is_settled: &dyn Fn() -> bool,
+    ) -> Option<Answer> {
+        alert::ask(&Alert::new(connection, origin, signer), is_settled)
     }
 
-    fn ask_about_signer(&self, _: &AppPath, _: &Signer, _: &Signer) -> Option<Action> {
-        None
+    fn ask_about_signer(&self, app: &AppPath, before: &Signer, now: &Signer) -> Option<Action> {
+        alert::ask(&Alert::about_signer(app, before, now), &|| false).map(|answer| answer.action)
     }
 
     fn approve(&self, session: Option<u32>, question: &Question, is_over: &dyn Fn() -> bool) -> Result<(), NotChanged> {
@@ -100,8 +107,8 @@ impl System for ThisPc {
         false
     }
 
-    fn tell(&self, title: &str, text: &str, _: Box<dyn Fn() -> bool + Send>) {
-        log(&format!("{title}: {text}"));
+    fn tell(&self, title: &str, text: &str, is_over: Box<dyn Fn() -> bool + Send>) {
+        alert::tell(title, text, is_over);
     }
 
     fn log(&self, message: &str) {

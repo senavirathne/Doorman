@@ -1,12 +1,15 @@
-//! On Windows, the firewall starts this program on the desktop of a person. It shows Windows' own sign-in dialog, and gives the
-//! firewall what someone has entered there. The firewall ends it as soon as it knows enough.
+//! On Windows, the firewall starts this program on the desktop of a person. It shows a question or a notice there, and gives the
+//! firewall the answer. The firewall ends it as soon as it knows enough.
 
+mod alert;
+
+use std::env;
 use std::error::Error;
 use std::io::{self, stdin};
 use std::ptr;
 use std::slice;
 
-use doorman::{Ask, SignIn};
+use doorman::{Alert, Ask, SignIn};
 use doorman_network::windows::wide;
 use windows_sys::Win32::Foundation::{ERROR_CANCELLED, ERROR_SUCCESS, HWND, LPARAM, WPARAM};
 use windows_sys::Win32::Security::Credentials::{
@@ -22,11 +25,26 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::w;
 
-/// Reads the question, and writes what someone has entered. If that was wrong, the firewall answers with a number of an error,
-/// and the dialog shows it and asks again.
-pub fn ask() -> Result<(), Box<dyn Error>> {
+/// Its first word says what this is about, and its first line what to show.
+pub fn run() -> Result<(), Box<dyn Error>> {
+    let kind = env::args().nth(1).unwrap_or_default();
     let mut lines = stdin().lines();
-    let ask = Ask::decode(&lines.next().ok_or("Which question?")??);
+    let mut line = || lines.next().ok_or("Doorman starts this program by itself.");
+    match kind.as_str() {
+        "approve" => approve(&line()??, lines),
+        "alert" => {
+            println!("{}", alert::ask(&Alert::decode(&line()??).ok_or("Which app?")?)?);
+            Ok(())
+        }
+        "notice" => Ok(alert::tell(&Alert::decode(&line()??).ok_or("Which program?")?)?),
+        _ => Err("Doorman starts this program by itself.".into()),
+    }
+}
+
+/// Shows Windows' own sign-in dialog, and writes what someone has entered. If that was wrong, the firewall answers with a number
+/// of an error, and the dialog shows it and asks again.
+fn approve(question: &str, mut answers: impl Iterator<Item = io::Result<String>>) -> Result<(), Box<dyn Error>> {
+    let ask = Ask::decode(question);
     let wants_to = ask.question.list.as_ref().is_none_or(|list| has_read(list));
     let text = ask.question.for_password(true)?;
     let mut last_error = ERROR_SUCCESS;
@@ -40,7 +58,7 @@ pub fn ask() -> Result<(), Box<dyn Error>> {
                 Err(error) => ask.reply(Err(error.to_string())),
             }
         );
-        let Some(line) = lines.next() else { return Ok(()) };
+        let Some(line) = answers.next() else { return Ok(()) };
         last_error = line?.parse()?;
     }
 }

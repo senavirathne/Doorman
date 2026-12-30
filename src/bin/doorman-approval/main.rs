@@ -24,7 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    windows::ask()
+    windows::run()
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]

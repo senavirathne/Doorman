@@ -60,8 +60,8 @@ impl Dialog {
     }
 
     /// The next answer. It is empty if the dialog has ended without one, and None if the time is over before.
-    pub fn answer(&self, end: Instant, is_over: &dyn Fn() -> bool) -> Option<String> {
-        while !is_over() && Instant::now() < end {
+    pub fn answer(&self, end: Option<Instant>, is_over: &dyn Fn() -> bool) -> Option<String> {
+        while !is_over() && end.is_none_or(|end| Instant::now() < end) {
             match self.answers.recv_timeout(TIME_BETWEEN_LOOKS) {
                 Ok(answer) => return Some(answer),
                 Err(RecvTimeoutError::Disconnected) => return Some(String::new()),
