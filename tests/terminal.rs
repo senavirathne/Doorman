@@ -1,9 +1,9 @@
 //! What the `doorman` command shows.
 
 use doorman::{
-    Activity, BlocklistStatus, Countries, DayUse, ListSource, LoggedConnection, OS, OwnList, Profile, Profiles,
-    Purpose, Router, RuleUses, Rules, SpeedUnit, Status, blocklists_text, by_country, countries_csv, coverage_text,
-    data_of_days_csv, data_of_hosts_text, data_text, rule_uses_text, summarize,
+    Activity, BlocklistStatus, Countries, DayUse, ListSource, LoggedConnection, OS, Obstacle, OwnList, Profile,
+    Profiles, Protection, Purpose, Router, RuleUses, Rules, SpeedUnit, Status, blocklists_text, by_country,
+    countries_csv, coverage_text, data_of_days_csv, data_of_hosts_text, data_text, rule_uses_text, summarize,
 };
 
 const ACTIVITY: &str = "\
@@ -63,6 +63,12 @@ These keep trying, although Doorman blocks them. This would allow them:
 The latest connections";
     let text = Status { activity: Some(&activity), ..status }.to_string();
     assert!(text.contains(trying), "{text}");
+
+    let activity = Activity { protection: Protection::OnlyApps(Obstacle::Sharing), ..activity };
+    let less = Status { activity: Some(&activity), ..status }.to_string();
+    let expected = "Doorman can only block apps now. This PC shares its internet connection. So your rules for sites, \
+                    speeds and data don’t work until you turn that off.";
+    assert_eq!(less.lines().nth(1), Some(expected));
 
     let off = Status { activity: None, ..status }.to_string();
     assert!(off.starts_with("Doorman isn't running, so every app can connect."), "{off}");

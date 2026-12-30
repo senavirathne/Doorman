@@ -8,9 +8,9 @@ use crate::data_use::CALLS;
 use crate::report::cell;
 use crate::{
     Action, Activity, AiChange, BlocklistStatus, Choice, CountrySummary, Coverage, DataUse, DayUse, Destination,
-    Difference, End, Host, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile, Proxy,
-    ProxyName, Purpose, RecentConnection, Router, Rule, Schedule, SpeedUnit, StreamingAddress, Timetable, command_line,
-    short_names, size,
+    Difference, End, Host, LimitUse, LineCoverage, ListName, ListSource, Moment, OwnList, PlaceUse, Profile,
+    Protection, Proxy, ProxyName, Purpose, RecentConnection, Router, Rule, Schedule, SpeedUnit, StreamingAddress,
+    Timetable, command_line, short_names, size,
 };
 
 /// What is in use, and what has just happened.
@@ -30,7 +30,7 @@ impl fmt::Display for Status<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         let profile = self.profile.to_string();
         let profile = profile.trim_start_matches(['*', ' ']);
-        let Some(Activity { questions, recent, data, limits, problems, .. }) = self.activity else {
+        let Some(Activity { questions, recent, data, limits, problems, protection, .. }) = self.activity else {
             return writeln!(
                 formatter,
                 "Doorman isn't running, so every app can connect. “doorman start” starts it with the profile {profile}."
@@ -43,6 +43,9 @@ impl fmt::Display for Status<'_> {
             );
         }
         writeln!(formatter, "Doorman is on, with the profile {profile}.")?;
+        if *protection != Protection::Everything {
+            writeln!(formatter, "{}. {}", protection.title(), protection.text())?;
+        }
         let (today, speed) = (data.iter().map(|data| data.today).sum(), data.iter().map(|data| data.speed).sum());
         writeln!(formatter, "Data: {} today, {} now", size(today), self.speed_unit.text_or_zero(speed))?;
         for LimitUse { part, used, limit } in limits {
