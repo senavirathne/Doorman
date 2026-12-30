@@ -278,9 +278,9 @@ a.until:hover { color: var(--text); }
 .old-data { margin: 12px 0; }
 .old-data li { min-height: 36px; padding: 5px 0; border: 0; gap: 4px 12px; }
 .old-data .kinds { margin: 0; }
-.kind { display: flex; align-items: center; gap: 8px; min-width: 78px; }
-.kind::before { content: ""; flex: none; box-sizing: border-box; width: 16px; height: 16px; border: 1px solid var(--edge); border-radius: 50%; background: var(--field); }
-.kind[aria-checked="true"]::before { border: 5px solid var(--accent); background: #fff; }
+.old-data .kind { display: flex; align-items: center; gap: 8px; min-width: 78px; }
+.old-data .kind::before { content: ""; flex: none; box-sizing: border-box; width: 16px; height: 16px; border: 1px solid var(--edge); border-radius: 50%; background: var(--field); }
+.old-data .kind[aria-checked="true"]::before { border: 5px solid var(--accent); background: #fff; }
 .settings input[type="text"] { width: 220px; }
 input.quantity, .settings input.quantity { width: 72px; }
 .usage { display: flex; align-items: center; gap: 10px; }
