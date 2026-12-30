@@ -76,8 +76,8 @@ impl<D: Desktop> Pages<D> {
         if let Some(router) = query.get::<Router>("router") {
             let profiles = self.profiles.list().map_err(|error| error.to_string())?;
             let before = known(&profiles).find(|(_, network)| network.router == router);
-            let network = before.map(|(_, network)| network.name.as_str()).or(query.text("network")).map(str::trim);
-            let network = network.filter(|name| !name.is_empty());
+            let typed = query.text("network").map(str::trim).filter(|name| !name.is_empty());
+            let network = before.map(|(_, network)| network.name.as_str()).or(typed);
             let network = network.ok_or("This internet connection needs a name, such as Home.")?;
             commands.push(words(&[&"add-network", &name, &network, &router]));
         }
