@@ -1,4 +1,4 @@
-# Only for now: does one lost packet of a download hold up all others?
+# Only for now: how long is the adapter full, if apps don't read what they get?
 name: Look
 
 on:
@@ -18,6 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         machine: [windows-2025, windows-11-arm]
+        number: [1, 2]
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 20
     env:
@@ -27,5 +28,5 @@ jobs:
       - run: git apply --ignore-whitespace look/hole.patch
       - run: cargo build --release --manifest-path trial/Cargo.toml
       - run: trial/get-wintun.ps1 $env:KIND
-      - run: look/hole.ps1 1500
+      - run: look/unread.ps1
         timeout-minutes: 10
