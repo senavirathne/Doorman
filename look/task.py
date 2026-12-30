@@ -5,117 +5,41 @@ import tools
 importlib.reload(tools)
 t = tools.Tools(lab)
 t.wake()
+shell("sudo", "rm", "-f", "/run/router-2.pid")
+shell("trial/vm/place.sh", "2", "2")
+time.sleep(5)
 t.build()
 t.install()
-t.open_eyes()
-CHAT = "C:\\Program Files\\My Chat\\chat.exe"
-t.run(f"""
-New-Item 'C:\\Program Files\\My Chat' -ItemType Directory -Force | Out-Null
-Copy-Item C:\\Windows\\System32\\curl.exe '{CHAT}' -Force
-Remove-Item C:\\Users\\tester\\AppData\\Local\\Doorman -Recurse -Force -ErrorAction SilentlyContinue
-""", 30, quiet=True)
-
-
-def connect(program, *addresses):
-    for address in addresses:
-        t.as_user("conhost.exe", f'--headless "{program}" --silent --insecure --max-time 5 --output NUL {address}')
-
-
-def gets(program, address="http://open.test/"):
-    return "This is" in t.run(f"& '{program}' --silent --max-time 5 {address}", 30, quiet=True)
-
-
-def step(name, action):
-    """A failure is not the end of the walk."""
-    print(f"\n==== {name}", flush=True)
-    try:
-        action()
-    except Exception as error:
-        print(f"FAILED: {error!r}", flush=True)
-        t.look()
-        t.describe()
-    t.picture(name.replace(" ", "-"))
-
-
-def icon():
-    t.as_user(f"{tools.HOME}\\doorman-menu.exe", "at-sign-in")
-    time.sleep(5)
-    t.click_on("Show Hidden Icons")
-    print("the door is in the small menu:", t.sees("Doorman", 5))
-    t.describe()
-
-
-def window():
-    t.key("esc")
-    t.as_user(f"{tools.HOME}\\doorman-menu.exe")
-    print("the window says that the door is hidden:", t.sees("Windows hides Doorman", 15))
-    t.describe()
-
-
-def menu():
-    t.show_icon()
-    start = time.time()
-    thing = t.click_on("Doorman", seconds=5)
-    print(thing)
-    print("the menu shows the app:", t.sees("chat", 10), f"{time.time() - start:.1f} s")
-    t.describe()
-
-
-def switch():
-    t.click_on("chat")
-    time.sleep(2)
-    t.picture("switch-asks")
-    t.type(tools.PASSWORD + "\n")
-    time.sleep(3)
-    t.run(f"{tools.DOORMAN} rules", 30)
-    print("the app gets the site:", gets(CHAT), "and another one does:", gets("curl.exe"))
-    t.look()
-    t.describe()
-
-
-def escape():
-    t.key("esc")
-    time.sleep(1)
-    print("the menu is closed:", t.misses("Quit Doorman", 3))
-
-
-def advanced():
-    t.as_user(f"{tools.HOME}\\doorman-menu.exe")
-    t.click_on("Advanced")
-    time.sleep(2)
-    t.look()
-    t.describe()
-
-
-def connections():
-    t.click_on("Connections")
-    time.sleep(3)
-    t.look()
-    t.describe()
-
-
-def settings():
-    t.click_on("Settings")
-    time.sleep(2)
-    t.look()
-    t.describe()
-
-
-def dark():
-    t.click_on("Dark")
-    time.sleep(2)
-
-
-connect("C:\\Windows\\System32\\curl.exe", "http://open.test/", "https://www.blocked.test/")
-connect(CHAT, "http://open.test/big", "https://office.test/", "http://secret.office.test/")
-step("icon", icon)
-step("window", window)
-step("menu", menu)
-step("switch", switch)
-step("escape", escape)
-step("advanced", advanced)
-step("connections", connections)
-step("settings", settings)
-step("dark", dark)
-t.run("Get-Process doorman*, msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Name, Id, @{ n = 'MB'; e = { [int]($_.WorkingSet64 / 1MB) } }, @{ n = 'private'; e = { [int]($_.PrivateMemorySize64 / 1MB) } }, CPU", 30)
+WAIT = r"""
+$start = Get-Date
+$answers = @{}
+while (((Get-Date) - $start).TotalSeconds -lt 40 -and $answers.Count -lt 2) {
+    foreach ($way in @{ name = 'by address'; words = 'http://203.0.113.10/' }, @{ name = 'by name'; words = 'http://open.test/' }) {
+        if (-not $answers[$way.name] -and (curl.exe --silent --max-time 2 $way.words) -match 'This is') { $answers[$way.name] = 1; "$($way.name): after $([int]((Get-Date) - $start).TotalMilliseconds) ms" }
+    }
+    Start-Sleep -Milliseconds 100
+}
+"answers: $($answers.Keys -join ', ')"
+"""
+COUNT = r"""
+netsh.exe wfp show filters file=C:\trial\filters.xml | Out-Null
+"filters of Doorman: $((Select-String -SimpleMatch '<name>Doorman</name>' C:\trial\filters.xml).Count)"
+"""
+t.run(f"{tools.DOORMAN} strict on; Start-Sleep 4", 30)
+t.run(WAIT, 60)
+print("\n==== after a crash")
+t.run("Stop-Process -Name doorman -Force; Start-Sleep 1", 30)
+t.run(COUNT, 60)
+t.run("curl.exe --silent --show-error --max-time 3 http://open.test/; curl.exe --silent --show-error --max-time 3 http://203.0.113.10/", 30)
+print("\n==== strict off, without the firewall")
+t.run(f"{tools.DOORMAN} strict off", 30)
+t.run(WAIT, 60)
+t.run(COUNT, 60)
+print("\n==== strict on, a crash, and Doorman comes back")
+t.run(f"Start-Service Doorman; Start-Sleep 3; {tools.DOORMAN} strict on; Start-Sleep 3; Stop-Process -Name doorman -Force; Start-Sleep 1; Start-Service Doorman", 60)
+t.run(WAIT, 60)
+print("\n==== strict off, while it runs")
+t.run(f"{tools.DOORMAN} strict off; Start-Sleep 3; Stop-Process -Name doorman -Force", 30)
+t.run(WAIT, 60)
+t.run(COUNT, 60)
 print("THE END")
