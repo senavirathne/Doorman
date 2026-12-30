@@ -1,4 +1,4 @@
-# Only for now: how large should the packets between apps and Doorman be?
+# Only for now: does the test for large packets fail with the size from before?
 name: Look
 
 on:
@@ -13,26 +13,21 @@ concurrency:
   group: look-${{ github.sha }}
 
 jobs:
-  queue:
-    name: ${{ matrix.machine }} ${{ matrix.number }}
-    strategy:
-      fail-fast: false
-      matrix:
-        machine: [windows-11-arm]
-        number: [1, 2]
-        include:
-          - { machine: windows-2025, number: 1 }
-          - { machine: windows-2025, number: 2 }
-    runs-on: ${{ matrix.machine }}
-    timeout-minutes: 30
-    env:
-      KIND: ${{ matrix.machine == 'windows-2025' && 'amd64' || 'arm64' }}
+  large-packet:
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
-      - run: git apply --ignore-whitespace look/queue.patch
-      - run: cargo build --release --bins
-      - run: trial/get-wintun.ps1 $env:KIND target/release/
-      - run: cargo build --release --manifest-path trial/Cargo.toml
-      - run: trial/get-wintun.ps1 $env:KIND
-      - run: look/queue.ps1 5
+      - run: |
+          $file = 'network/src/windows/network.rs'
+          (Get-Content $file) -replace 'const MTU: u32 = 9000', 'const MTU: u32 = 1500' | Set-Content $file
+          git diff --stat
+      - run: cargo build --bins
+      - run: trial/get-wintun.ps1 amd64 target/debug/
+      - run: |
+          cargo test --test windows -- --ignored --test-threads 1 --nocapture large_packet
+          if ($LASTEXITCODE -eq 0) { Write-Host '::error::it passes with 1,500 bytes too, so it says nothing'; exit 1 }
+          exit 0
+      - run: git checkout -- network
+      - run: cargo build --bins
       - run: cargo test --test windows -- --ignored --test-threads 1 --nocapture large_packet
