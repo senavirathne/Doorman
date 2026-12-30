@@ -88,9 +88,13 @@ class Person(Machine):
         self.run(f"curl.exe --silent --fail --output '{folder}\\{file.name}' http://192.168.100.1:8000/{file.name}", 60, quiet=True)
 
     def open_eyes(self):
-        """From now on, the person can see."""
+        """From now on, the person can see. Eyes from before would answer too."""
         self.give(HERE / "eyes.ps1")
-        self.run(f"Remove-Item {EYES} -Recurse -Force -ErrorAction SilentlyContinue", 30, quiet=True)
+        self.run(f"""
+        Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object CommandLine -match 'eyes.ps1' |
+            ForEach-Object {{ Stop-Process $_.ProcessId -Force }}
+        Remove-Item {EYES} -Recurse -Force -ErrorAction SilentlyContinue
+        """, 30, quiet=True)
         self.as_user("conhost.exe", "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\trial\\eyes.ps1")
         self.run(f"foreach ($i in 1..150) {{ if (Test-Path {EYES}\\ready) {{ break }}; Start-Sleep -Milliseconds 200 }}", 50, quiet=True)
 
