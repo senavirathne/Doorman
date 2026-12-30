@@ -12,7 +12,9 @@ def picture(name, quality=45):
 
 lab.picture = picture  # smaller ones
 shell("cargo", "build", "--release", "--target", "x86_64-pc-windows-gnu", cwd="look/approval")
-lab.run("Stop-Process -Name look, cmd, conhost -ErrorAction SilentlyContinue", quiet=True)
+lab.qmp("system_reset")
+lab.wait_until_ready(400)
+time.sleep(40)  # until the desktop is there
 lab.give("look/approval/target/x86_64-pc-windows-gnu/release/look.exe")
 Path(work / "files" / "desk.ps1").write_text("""
 Set-ItemProperty 'HKCU:\\Control Panel\\Desktop' WallPaper ''
@@ -44,4 +46,6 @@ lab.key("meta_l", "r")
 time.sleep(2)
 lab.type("ms-settings:signinoptions\n")
 time.sleep(8)
+lab.click(598, 349)
+time.sleep(2)
 lab.picture("sign-in options")
