@@ -18,5 +18,5 @@ pub use system::{
     problems_path, read_hidden, records_path, rules_path, user_folder,
 };
 pub(crate) use system::{
-    check_client, link, local_time, make_way_for_dialog, program_behind, random, this_system, user_of,
+    check_client, is_shut_out, link, local_time, make_way_for_dialog, program_behind, random, this_system, user_of,
 };

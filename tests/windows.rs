@@ -522,6 +522,10 @@ fn in_strict_mode_nothing_connects_after_a_crash() {
         let others: Vec<bool> = guests.iter().map(loads).collect();
         assert_eq!(others, vec![!is_strict; guests.len()], "{guests:?}");
         assert_eq!(request("1.1.1.1:80").is_ok(), !is_strict, "it stays like that");
+        let said = self::doorman(&["status"]).output().unwrap().stdout;
+        let expected =
+            if is_strict { "So nothing can connect until it runs again." } else { "so every app can connect." };
+        assert!(String::from_utf8_lossy(&said).contains(expected), "{}", String::from_utf8_lossy(&said));
     }
 }
 

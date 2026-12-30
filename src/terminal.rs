@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::data_use::CALLS;
+use crate::protection::without_firewall;
 use crate::report::cell;
 use crate::{
     Action, Activity, AiChange, BlocklistStatus, Choice, CountrySummary, Coverage, DataUse, DayUse, Destination,
@@ -31,10 +32,8 @@ impl fmt::Display for Status<'_> {
         let profile = self.profile.to_string();
         let profile = profile.trim_start_matches(['*', ' ']);
         let Some(Activity { questions, recent, data, limits, problems, protection, .. }) = self.activity else {
-            return writeln!(
-                formatter,
-                "Doorman isn't running, so every app can connect. “doorman start” starts it with the profile {profile}."
-            );
+            let state = without_firewall();
+            return writeln!(formatter, "{state} “doorman start” starts it with the profile {profile}.");
         };
         if !self.profile.is_in_use {
             return writeln!(

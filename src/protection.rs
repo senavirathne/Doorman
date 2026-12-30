@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::Invalid;
+use crate::{Invalid, system};
 
 /// How much Doorman can do while it is on. On a Mac, that is always everything.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,6 +53,15 @@ impl Protection {
             Obstacle::Sharing => format!("This PC shares its internet connection. {effect} you turn that off."),
             Obstacle::Unknown => format!("Something keeps apps from Doorman. {effect} that ends."),
         }
+    }
+}
+
+/// What it means for all apps that the firewall doesn't run.
+pub(crate) fn without_firewall() -> &'static str {
+    if system::is_shut_out() {
+        "Doorman isn’t running, and strict mode is on. So nothing can connect until it runs again."
+    } else {
+        "Doorman isn’t running, so every app can connect."
     }
 }
 

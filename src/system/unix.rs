@@ -74,6 +74,11 @@ pub(crate) fn user_of(client: &LocalClient) -> io::Result<u32> {
 /// A Mac shows the question for an approval in front by itself.
 pub(crate) fn make_way_for_dialog() {}
 
+/// Only Windows has a strict mode.
+pub(crate) fn is_shut_out() -> bool {
+    false
+}
+
 pub(crate) fn local_time() -> Moment {
     // SAFETY: the time and the result outlive both calls, and all zeros are a valid `tm`.
     let now = unsafe {

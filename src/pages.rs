@@ -60,6 +60,7 @@ use self::wanted::web_link;
 pub use self::wanted::{LETTER, TASKBAR_SETTINGS, Wanted, cache_control};
 use self::warnings::Known;
 use crate::options::wrong_address;
+use crate::protection::without_firewall;
 use crate::report::Lines;
 use crate::{
     ACTIVITY_SOCKET, Action, Activity, App, AppPath, BlocklistStatus, Choice, Connection, Countries, DayUse, Days,
@@ -748,7 +749,7 @@ impl Off {
         html! {
             @match self {
                 Self::NoFirewall => {
-                    (problem_note("Doorman isn’t running, so every app can connect."))
+                    (problem_note(without_firewall()))
                     div.buttons { a.button href=(address) { "Start Doorman…" } }
                 }
                 Self::NoProfile => {

@@ -258,6 +258,11 @@ pub(crate) fn make_way_for_dialog() {
     unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
+/// Whether nothing can connect because the firewall has crashed in strict mode. This is for when it doesn't run.
+pub(crate) fn is_shut_out() -> bool {
+    doorman_network::windows::is_shut_out()
+}
+
 pub(crate) fn local_time() -> Moment {
     // SAFETY: the result outlives the call, and all zeros are valid in it.
     let now = unsafe {

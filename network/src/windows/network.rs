@@ -108,6 +108,11 @@ pub fn open_again() -> io::Result<()> {
     Filters::remove_lasting().and_then(|()| set_dead_ends(&[]))
 }
 
+/// Whether that is so now. This is also for when Doorman doesn't run.
+pub fn is_shut_out() -> bool {
+    interfaces::dead_ends().is_ok_and(|ends| !ends.is_empty())
+}
+
 impl Network {
     /// Makes the adapter. It leads nobody here yet.
     pub fn new(settings: Settings, runtime: Handle) -> io::Result<Self> {

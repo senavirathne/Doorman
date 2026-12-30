@@ -71,7 +71,7 @@ The latest connections";
     assert_eq!(less.lines().nth(1), Some(expected));
 
     let off = Status { activity: None, ..status }.to_string();
-    assert!(off.starts_with("Doorman isn't running, so every app can connect."), "{off}");
+    assert!(off.starts_with("Doorman isn’t running, so every app can connect."), "{off}");
     let not_in_use = Profile { is_in_use: false, ..profile.clone() };
     let off = Status { profile: &not_in_use, ..status }.to_string();
     let expected = "Doorman is off, because no profile is in use. Every app can connect. “doorman on” uses the profile Default (block-list, 500 MB a day) again.\n";
