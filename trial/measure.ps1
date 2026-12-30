@@ -41,6 +41,8 @@ function Measure-Without {
     & $measure measure 198.18.0.10 5 @options | ConvertFrom-Json
     if ($LASTEXITCODE) {
         if ($doorman -and -not $firewall) { Get-Log | Select-Object -Last 12 | Write-Host }
+        Get-NetTCPConnection | Where-Object { "$($_.LocalAddress) $($_.RemoteAddress)" -match '198\.1[89]\.|10\.255\.77\.' } |
+            Format-Table LocalAddress, LocalPort, RemoteAddress, RemotePort, State, OwningProcess | Out-String -Width 150 | Write-Host
         throw "The measurement has failed $(if ($doorman) { 'with' } else { 'without' }) Doorman"
     }
 }

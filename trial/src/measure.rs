@@ -230,6 +230,8 @@ fn download(server: IpAddr, is_over: &AtomicBool) -> io::Result<(f64, Duration)>
 fn upload(server: IpAddr, is_over: &AtomicBool) -> io::Result<(f64, Duration)> {
     let mut stream = TcpStream::connect((server, WEB))?;
     SockRef::from(&stream).set_send_buffer_size(4 << 20)?; // else this would be what limits the speed
+    stream.set_write_timeout(Some(LONGEST))?;
+    stream.set_read_timeout(Some(LONGEST))?;
     stream.write_all(b"POST /upload HTTP/1.1\r\nHost: upload.example\r\n\r\n")?;
     let (block, mut progress) = (vec![b'x'; 64 << 10], Progress::start());
     while !is_over.load(Ordering::Relaxed) {
