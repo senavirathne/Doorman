@@ -2460,6 +2460,61 @@ fn a_speed_limit_of_an_app_shows_too() {
     assert_eq!(mac.current_rules(), "allow * *\n");
 }
 
+/// Such as one profile for the phone's connection, and one for all the others.
+#[test]
+fn a_new_profile_is_for_one_internet_connection_or_for_any() {
+    let mut mac = FakeDesktop::new("where", "allow * *\n", &[]);
+    let any = "name=\"router\" value=\"\" checked";
+    let form = mac.open("doorman://window/?new");
+    assert!(form.contains(any) && texts(&form).contains(&"Any internet connection".into()), "{form}");
+    assert_eq!(form.matches("name=\"router\"").count(), 1, "there is no other one: {form}");
+    mac.open("doorman://window/?add=Everywhere&kind=block-list&router=&network=");
+    assert!(!mac.rules("Everywhere").contains("use"));
+
+    mac.routers = vec!["a4:91:b1:00:11:22".parse().unwrap()];
+    let form = mac.open("doorman://window/?new");
+    assert!(form.contains(any) && form.contains("name=\"router\" value=\"a4:91:b1:00:11:22\">"), "{form}");
+    assert!(texts(&form).contains(&"This internet connection".into()) && form.contains("name=\"network\""), "{form}");
+    mac.questions.take();
+    let page = mac.open("doorman://window/?add=Travel&kind=allow-list&router=a4:91:b1:00:11:22&network=iPhone");
+    assert!(page.contains("<h1>Travel</h1>") && texts(&page).contains(&"iPhone".into()), "{page}");
+    assert!(mac.rules("Travel").ends_with("\nuse network a4:91:b1:00:11:22 iPhone\n"));
+    let questions = mac.questions.take();
+    assert!(questions.len() == 1 && questions[0].contains("“iPhone”"), "both with one approval: {questions:?}");
+}
+
+#[test]
+fn a_new_profile_can_get_a_connection_from_another_one() {
+    let mut mac = FakeDesktop::new("where-else", "allow * *\n", &[]);
+    mac.open("doorman://window/?add=Work&kind=block-list");
+    for (network, router) in [("Office", "a4:91:b1:00:11:22"), ("Home", "a4:91:b1:00:11:33")] {
+        mac.open(&format!("doorman://window/?profile=Work&network={network}&router={router}"));
+    }
+    mac.routers = vec!["a4:91:b1:00:11:22".parse().unwrap()];
+    let form = mac.open("doorman://window/?new");
+    let words = texts(&form).join("|");
+    let here = "|Office|This Mac has it now. Doorman switches to the profile at once, instead of Work.|";
+    assert!(words.contains(here) && !form.contains("name=\"network\""), "it has a name: {words}");
+    assert!(words.contains("|Home|Doorman switches to the profile there, instead of Work.|"), "{words}");
+    mac.open("doorman://window/?add=Travel&kind=allow-list&router=a4:91:b1:00:11:33");
+    assert!(mac.rules("Travel").ends_with("\nuse network a4:91:b1:00:11:33 Home\n"));
+    assert!(mac.rules("Work").contains("Office") && !mac.rules("Work").contains("Home"));
+}
+
+/// So nobody has to type it once more.
+#[test]
+fn what_someone_has_chosen_for_a_new_profile_stays_after_a_mistake() {
+    let mut mac = FakeDesktop::new("after-a-mistake", "allow * *\n", &[]);
+    mac.routers = vec!["a4:91:b1:00:11:22".parse().unwrap()];
+    let form = mac.open("doorman://window/?add=Travel&kind=ask&router=a4:91:b1:00:11:22&network=+");
+    assert!(form.contains("This internet connection needs a name, such as Home."), "{form}");
+    assert!(form.contains("value=\"Travel\"") && form.contains("value=\"ask\" checked"), "{form}");
+    assert!(form.contains("name=\"router\" value=\"a4:91:b1:00:11:22\" checked"), "{form}");
+    assert!(mac.questions.take().is_empty() && link(&form, "Travel").is_none(), "nothing has changed: {form}");
+    let form = mac.open("doorman://window/?add=Default&kind=ask&router=a4:91:b1:00:11:22&network=iPhone");
+    assert!(form.contains("there already is a profile Default") && form.contains("value=\"iPhone\""), "{form}");
+}
+
 #[test]
 fn a_profile_can_have_its_networks() {
     let mut mac = FakeDesktop::new("networks", "allow * *\n", &[]);
