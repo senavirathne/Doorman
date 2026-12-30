@@ -14,7 +14,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{ConvertInterfaceAliasToLui
 use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::*;
 use windows_sys::Win32::Networking::WinSock::{
-    IP_UNICAST_IF, IPPROTO_IP, SIO_INDEX_BIND, SIO_UCAST_IF, SO_DONTROUTE, SOL_SOCKET, WSAIoctl, getsockopt, setsockopt,
+    IP_UNICAST_IF, IPPROTO_IP, SIO_INDEX_BIND, SIO_UCAST_IF, SO_DONTROUTE, SOL_SOCKET, WSAIoctl, setsockopt,
 };
 use windows_sys::Win32::Security::PSECURITY_DESCRIPTOR;
 use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_DEFAULT;
@@ -119,7 +119,8 @@ fn code() -> i32 {
 
 fn attempt(steps: &[Step], index: u32, long: u64, own: Ipv4Addr, is_udp: bool) -> String {
     const PATIENCE: Duration = Duration::from_millis(1200);
-    let run = || -> std::io::Result<String> {
+    let mut from = String::new();
+    let mut run = || -> std::io::Result<String> {
         let (r#type, protocol) = if is_udp { (Type::DGRAM, Protocol::UDP) } else { (Type::STREAM, Protocol::TCP) };
         let socket = Socket::new(Domain::IPV4, r#type, Some(protocol))?;
         let handle = socket.as_raw_socket() as usize;
@@ -154,7 +155,13 @@ fn attempt(steps: &[Step], index: u32, long: u64, own: Ipv4Addr, is_udp: bool) -
             }
         }
         let server: SocketAddr = format!("{SERVER}:{}", if is_udp { 53 } else { 80 }).parse().unwrap();
-        socket.connect_timeout(&server.into(), PATIENCE)?;
+        socket.set_nonblocking(true)?;
+        let _ = socket.connect(&server.into());
+        from = socket.local_addr()?.as_socket_ipv4().map_or("?".into(), |own| own.ip().to_string());
+        socket.set_nonblocking(false)?;
+        if !is_udp {
+            thread::sleep(PATIENCE);
+        }
         socket.set_read_timeout(Some(PATIENCE))?;
         let mut stream = std::net::TcpStream::from(socket);
         let request: &[u8] = if is_udp {
@@ -166,25 +173,7 @@ fn attempt(steps: &[Step], index: u32, long: u64, own: Ipv4Addr, is_udp: bool) -
         let length = stream.read(&mut [0; 512])?;
         Ok(format!("YES, {length} bytes from {}", stream.local_addr()?.ip()))
     };
-    run().unwrap_or_else(|error| format!("no ({:?})", error.kind()))
-}
-
-/// Which sizes does the option take?
-fn sizes(long: u64) {
-    let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).unwrap();
-    let handle = socket.as_raw_socket() as usize;
-    let mut value = [0u8; 64];
-    value[..8].copy_from_slice(&long.to_ne_bytes());
-    let results: Vec<String> = (0..=64)
-        .map(|size| {
-            let result = unsafe { setsockopt(handle, IPPROTO_IP, IP_NRT_INTERFACE, value.as_ptr(), size) };
-            format!("{size}: {}", if result == 0 { 0 } else { code() })
-        })
-        .collect();
-    println!("sizes for NRT: {}", results.join(", "));
-    let (mut length, mut answer) = (64, [0u8; 64]);
-    let result = unsafe { getsockopt(handle, IPPROTO_IP, IP_NRT_INTERFACE, answer.as_mut_ptr(), &mut length) };
-    println!("reading NRT: {} with {length} bytes: {answer:x?}", if result == 0 { 0 } else { code() });
+    run().unwrap_or_else(|error| format!("no answer to {from} ({:?})", error.kind()))
 }
 
 fn main() {
@@ -207,7 +196,6 @@ fn main() {
         assert_eq!(ConvertInterfaceLuidToIndex(&adapter, &mut index), 0);
     }
     let long = unsafe { adapter.Value };
-    sizes(long);
     type Router = std::option::Option<u32>;
     let policies: [(&str, std::option::Option<Router>); 4] = [
         ("no policy", None),
@@ -223,7 +211,7 @@ fn main() {
         });
         for ((kind, _), results) in KINDS.iter().zip(attempts) {
             let [tcp, udp] = results.map(|result| result.join().unwrap());
-            println!("   {kind:24} TCP {tcp:32} UDP {udp}");
+            println!("   {kind:24} TCP {tcp:50} UDP {udp}");
         }
     }
 }
