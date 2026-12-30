@@ -1,0 +1,14 @@
+diff --git a/src/firewall.rs b/src/firewall.rs
+index 213e100..c45737e 100644
+--- a/src/firewall.rs
++++ b/src/firewall.rs
+@@ -1904,7 +1904,8 @@ async fn pass(
+     pace: &Pace,
+     may_pass: impl Fn(&[u8]) -> bool,
+ ) -> io::Result<()> {
+-    let mut buffer = vec![0; 16 * 1024];
++    let size = std::env::var("LOOK_BUFFER").ok().and_then(|size| size.parse().ok()).unwrap_or(16 * 1024);
++    let mut buffer = vec![0; size];
+     loop {
+         let portion = pace.portion().min(buffer.len());
+         let length = from.read(&mut buffer[..portion]).await?;
