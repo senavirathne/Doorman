@@ -53,6 +53,7 @@ jobs:
           "XRAY=$env:RUNNER_TEMP\xray\xray.exe" >> $env:GITHUB_ENV
       # A small Linux for WSL. GitHub's machine with ARM can't run any.
       - if: matrix.wintun == 'amd64'
+        timeout-minutes: 5
         run: |
           $address = 'https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.0-x86_64.tar.gz'
           Invoke-WebRequest $address -OutFile "$env:RUNNER_TEMP/alpine.tar.gz"
@@ -78,6 +79,11 @@ jobs:
       - run: cargo build --bins
       - run: trial/get-wintun.ps1 ${{ matrix.wintun }} target/debug/
       - run: net.exe user $env:USERNAME $env:DOORMAN_TEST_PASSWORD
+      # On the machine with ARM, the page of Windows' first start covers the screen. And Windows' own firewall asks about each
+      # program that listens, unless it is a service.
+      - run: |
+          Get-Process | Where-Object Name -match 'WWAHost|CloudExperienceHost|WebExperienceHost|UserOOBE' | Stop-Process -Force -PassThru
+          Set-NetFirewallProfile -All -NotifyOnListen False
       - run: cargo test --test windows_window -- --ignored --test-threads 1 --nocapture
         timeout-minutes: 10
 

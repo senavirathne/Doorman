@@ -37,6 +37,8 @@ impl Doorman {
         assert!(lines.by_ref().any(|line| line == "started"), "it doesn't start");
         thread::spawn(move || lines.for_each(|line| eprintln!("doorman: {line}")));
         let menu = Command::new(env!("CARGO_BIN_EXE_doorman-menu")).spawn().unwrap();
+        thread::sleep(Duration::from_secs(5));
+        take_picture(); // of what else is on the screen
         Self(vec![menu, firewall])
     }
 }

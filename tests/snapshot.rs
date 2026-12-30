@@ -239,7 +239,7 @@ fn a_file_has_strict_mode() {
     let question = other.question("import state.txt").map(|question| question.text);
     if cfg!(windows) {
         let change = "turn strict mode on, so that nothing connects while it can’t check it";
-        assert_eq!(question, Ok(format!("load the state from today 14:00, with this change: {change}")));
+        assert_eq!(question, Ok(format!("load the state from today 14:00, with this change:\n1. {change}")));
         for (state, is_on) in [(&text, true), (&Mac::new("strict-off").state().to_string(), false)] {
             other.load(state).unwrap();
             assert_eq!(StrictMode::is_on(&other.rules()), is_on);
