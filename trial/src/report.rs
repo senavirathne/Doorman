@@ -72,7 +72,7 @@ const ANSWERS: [(&str, Answers, Option<f64>, Speed); 9] = [
 const MUCH_FASTER: f64 = 10.0;
 /// So many percent of the packets more may get lost.
 const MOST_LOST: f64 = 0.05;
-/// If chance alone does the same more often than this, it doesn't count.
+/// If chance alone does the same more often than this, it doesn't count. For that, there have to be at least seven rounds.
 const CHANCE: f64 = 0.01;
 
 /// In percent of the whole processor.
@@ -91,18 +91,20 @@ pub fn report(version: &str, all: &[Results]) -> Report {
     };
     let list: String = missed.iter().map(|what| format!("\n- {what}")).collect();
     let text = format!(
-        "Measured with {version}.\n\n**{result}**{list}\n\nAll numbers are medians of the rounds. Answer times are those that 95 % of the answers stay below.\n{tables}"
+        "Measured with {version}.\n\n**{result}**{list}\n\nAll numbers are medians of the rounds. Answer times are those that 95 % of the answers stay below. A miss doesn't count if chance alone does the same in more than 1 % of all cases.\n{tables}"
     );
     Report { text, missed }
 }
 
 fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -> std::fmt::Result {
     let Results { machine, line, rounds, .. } = results;
-    let mut check = |what: &str, is_met: bool, details: &str| {
-        if !is_met {
+    let mut check = |what: &str, is_met: bool, chance: Option<f64>, details: &str| match chance {
+        _ if is_met => "met".to_string(),
+        Some(chance) if chance > CHANCE => format!("can be chance ({:.0} %)", chance * 100.0),
+        _ => {
             missed.push(format!("{what} ({machine}, {line}){details}"));
+            "**MISSED**".to_string()
         }
-        if is_met { "met" } else { "**MISSED**" }
     };
     writeln!(text, "\n### {line}: {machine}\n\n{} rounds.\n", rounds.len())?;
     writeln!(text, "| | Without | With Doorman | Difference | Target | |\n|---|--:|--:|--:|--:|---|")?;
@@ -110,7 +112,8 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
         let Some(values) = values(rounds, speed) else { continue };
         let [without, with] = medians(&values);
         let change = faster(&values);
-        let result = check(what, change > LEAST_SPEED, &each_round(&values));
+        let chance = chance_of_rounds(&values[0], &values[1]);
+        let result = check(what, change > LEAST_SPEED, chance, &each_round(&values));
         writeln!(
             text,
             "| {what} | {without:.1} Mbit/s | {with:.1} Mbit/s | {change:+.1} % | above {LEAST_SPEED} % | {result} |"
@@ -125,7 +128,10 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
             Some(most) if change >= most && transfer > MUCH_FASTER => {
                 format!("the transfer was {transfer:.0} % faster")
             }
-            Some(most) => check(what, change < most, &each_round(&values)).into(),
+            Some(most) => {
+                let chance = chance_of_rounds(&values[1], &values[0]);
+                check(what, change < most, chance, &each_round(&values))
+            }
             None => String::new(),
         };
         let target = most.map(|most| format!("below {most:+} ms")).unwrap_or_default();
@@ -153,7 +159,7 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
     };
     let sent = sum(&with, |packets| packets.sent);
     let change = more.iter().sum::<i64>() as f64 / sent as f64 * 100.0;
-    let result = check("Lost packets", change < MOST_LOST || chance(&more) > CHANCE, "");
+    let result = check("Lost packets", change < MOST_LOST, Some(chance(&more)), "");
     writeln!(
         text,
         "| Lost packets of {sent}, full line | {} | {} | {change:+.3} % | below {MOST_LOST:+} %, if it is no chance | {result} |",
@@ -161,7 +167,7 @@ fn write_table(text: &mut String, missed: &mut Vec<String>, results: &Results) -
         sum(&with, |packets| packets.lost)
     )?;
 
-    let result = check("Processor, idle", results.idle_processor < MOST_IDLE_PROCESSOR, "");
+    let result = check("Processor, idle", results.idle_processor < MOST_IDLE_PROCESSOR, None, "");
     writeln!(
         text,
         "| Processor, idle | | {:.2} % | | below {MOST_IDLE_PROCESSOR} % | {result} |",
@@ -207,8 +213,15 @@ fn each_round(values: &[Vec<f64>; 2]) -> String {
     format!(": {without} without Doorman, {with} with it")
 }
 
-/// How probable at least so many more losses with Doorman are, if in each pair of measurements either one could have been the one
-/// with Doorman. Packets get lost together, so a single one says little.
+/// How probable it is that the first ones are at least so much larger by chance. None if there are too few rounds to tell.
+fn chance_of_rounds(larger: &[f64], smaller: &[f64]) -> Option<f64> {
+    let clearest = 0.5_f64.powi(larger.len() as i32);
+    let more = larger.iter().zip(smaller).map(|(larger, smaller)| ((larger - smaller) * 1000.0) as i64);
+    (clearest <= CHANCE).then(|| chance(&more.collect::<Vec<_>>()))
+}
+
+/// How probable at least so much more in all pairs together is, if in each pair of measurements either one could have been the one
+/// with Doorman. What disturbs one measurement says little: packets get lost together, for example.
 fn chance(more: &[i64]) -> f64 {
     let mut sums = BTreeMap::from([(0, 1.0)]);
     for difference in more {

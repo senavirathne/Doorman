@@ -409,7 +409,7 @@ def test_speed():
     output = run(script + r"\pause.ps1", 900)
     check("others are not affected", "with Doorman" in output and "FAILED" not in output)
     title("100 Mbit/s, 10 ms each way")
-    output = run(script + r"\measure.ps1 100 10 6", 1500)
+    output = run(script + r"\measure.ps1 100 10", 1800)
     check("no target is missed", "All targets are met" in output)
     print("        For the report:")
     run(r"Get-Content C:\trial\results\*.json | ConvertFrom-Json | ConvertTo-Json -Depth 8 -Compress")

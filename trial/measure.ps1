@@ -1,9 +1,10 @@
-# measure.ps1 <Mbit/s> <delay in ms, each way> <rounds> [<doorman.exe>]: measures the test network without Doorman and with it, in
+# measure.ps1 <Mbit/s> <delay in ms, each way> [-firewall <doorman.exe>]: measures the test network without Doorman and with it, in
 # turns. With the path of the real firewall, that is the service that people have, with some rules. Otherwise it is the trial.
-# Saves the results for the report. Both directions at once are only for some lines. These computers also have to be the internet,
-# and a gigabit in both directions is too much for them. And how the two directions share a long line is chance: from 40 to
-# 80 of 100 Mbit/s, also without Doorman.
-param([Parameter(Mandatory)][int]$speed, [Parameter(Mandatory)][double]$delay, [int]$rounds = 4, [string]$firewall)
+# Saves the results for the report. That needs at least seven rounds to tell what is chance.
+# Both directions at once are only for some lines. These computers also have to be the internet, and a gigabit in both
+# directions is too much for them. And how the two directions share a long line is chance: from 40 to 80 of 100 Mbit/s, also
+# without Doorman.
+param([Parameter(Mandatory)][int]$speed, [Parameter(Mandatory)][double]$delay, [int]$rounds = 8, [string]$firewall)
 $options = @(if ($speed -ge 1000 -or $delay -ge 50) { '--one-way' })
 . $PSScriptRoot/common.ps1
 

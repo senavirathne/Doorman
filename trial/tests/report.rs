@@ -27,7 +27,11 @@ fn measurement() -> Measurement {
 
 /// Four rounds, changed by this.
 fn results(change: impl Fn(&mut Measurement, usize)) -> Results {
-    let rounds = (0..4).map(|round| {
+    results_of(4, change)
+}
+
+fn results_of(rounds: usize, change: impl Fn(&mut Measurement, usize)) -> Results {
+    let rounds = (0..rounds).map(|round| {
         let (without, mut with) = (measurement(), measurement());
         change(&mut with, round);
         Round { without, with }
@@ -108,6 +112,27 @@ fn one_slow_round_does_not_count() {
         .len(),
         1
     );
+}
+
+/// Two directions share a full line differently each time, also without Doorman.
+#[test]
+fn a_difference_only_counts_if_it_is_no_chance() {
+    let change = |it: &mut Measurement, by: [f64; 8], round: usize| it.both.as_mut().unwrap().download += by[round];
+    let varied = results_of(8, |it, round| change(it, [-20.0, 25.0, -8.0, -15.0, 10.0, -9.0, 30.0, -12.0], round));
+    let report = report("", &[varied]);
+    assert_eq!(report.missed, [] as [&str; 0]);
+    assert!(report.text.contains("| -9.4 % | above -5 % | can be chance (52 %) |"), "{}", report.text);
+    let always = results_of(8, |it, round| change(it, [-20.0, -7.0, -8.0, -15.0, -4.0, -9.0, -6.0, -12.0], round));
+    assert_eq!(doorman_trial::report::report("", &[always]).missed.len(), 1);
+    let slow = results_of(8, |it, round| it.idle = delays([25.0, 18.0, 24.0, 23.0, 17.0, 25.0, 23.0, 16.0][round]));
+    assert_eq!(doorman_trial::report::report("", &[slow]).missed.len(), 0);
+}
+
+/// Four rounds can't tell what is chance. So it isn't an excuse there.
+#[test]
+fn with_few_rounds_each_difference_counts() {
+    let change = |it: &mut Measurement, round: usize| it.download.download += [-20.0, 25.0, -8.0, -15.0][round];
+    assert_eq!(missed(change).len(), 1);
 }
 
 /// So anyone can see whether it was one bad round.

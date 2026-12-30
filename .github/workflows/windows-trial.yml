@@ -70,10 +70,10 @@ jobs:
       matrix:
         kind: [x64, ARM64]
         line:
-          - { speed: 100, delay: 10, rounds: 6 }
-          - { speed: 300, delay: 5, rounds: 6 }
-          - { speed: 1000, delay: 2, rounds: 6 }
-          - { speed: 100, delay: 60, rounds: 4 }
+          - { speed: 100, delay: 10 }
+          - { speed: 300, delay: 5 }
+          - { speed: 1000, delay: 2 }
+          - { speed: 100, delay: 60 }
         include:
           - { kind: x64, runner: windows-2025, wintun: amd64 }
           - { kind: ARM64, runner: windows-11-arm, wintun: arm64 }
@@ -86,7 +86,7 @@ jobs:
           name: trial-${{ matrix.kind }}
           path: trial/target/release
       - run: ./get-wintun.ps1 ${{ matrix.wintun }}
-      - run: ./measure.ps1 ${{ matrix.line.speed }} ${{ matrix.line.delay }} ${{ matrix.line.rounds }}
+      - run: ./measure.ps1 ${{ matrix.line.speed }} ${{ matrix.line.delay }}
       - uses: actions/upload-artifact@v7
         with:
           name: results-${{ matrix.kind }}-${{ matrix.line.speed }}-${{ matrix.line.delay }}
